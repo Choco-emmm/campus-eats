@@ -1,0 +1,246 @@
+package com.campuseats.storage
+
+import androidx.room.withTransaction
+import com.campuseats.core.Clock
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.storage.db.ChannelEntryEntity
+import com.campuseats.storage.db.CustomGroupEntity
+import com.campuseats.storage.db.MerchantEntity
+import com.campuseats.storage.db.MerchantGroupCrossRef
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+
+class MerchantRepository(
+    private val database: CampusEatsDatabase,
+    private val clock: Clock,
+) {
+    private val merchantDao = database.merchantDao()
+    private val groupDao = database.customGroupDao()
+
+    fun observeMerchant(merchantId: String): Flow<MerchantProfile?> {
+        return merchantDao.observeMerchantById(merchantId).map { it?.toDomain() }
+    }
+
+    fun observeMerchants(filter: MerchantFilter = MerchantFilter()): Flow<List<MerchantProfile>> {
+        return merchantDao.observeAllActiveMerchants().map { rows ->
+            rows.map { it.toDomain() }.filter { profile -> matchesFilter(profile, filter) }
+        }
+    }
+
+    fun observeGroups(): Flow<List<CustomGroup>> {
+        return groupDao.observeAllGroups().map { list -> list.map { it.toDomain() } }
+    }
+
+    suspend fun createGroup(name: String): CustomGroup {
+        val cleaned = name.trim()
+        require(cleaned.isNotEmpty()) { "分组名称不能为空" }
+        require(groupDao.getByName(cleaned) == null) { "已存在同名分组：$cleaned" }
+
+        val entity = CustomGroupEntity(
+            id = UUID.randomUUID().toString(),
+            name = cleaned,
+            sortOrder = groupDao.maxSortOrder() + 1,
+            createdAtEpochMillis = clock.nowEpochMillis(),
+        )
+        groupDao.insertGroup(entity)
+        return entity.toDomain()
+    }
+
+    suspend fun renameGroup(groupId: String, newName: String): CustomGroup {
+        val cleaned = newName.trim()
+        require(cleaned.isNotEmpty()) { "分组名称不能为空" }
+        val existing = requireNotNull(groupDao.getById(groupId)) { "分组不存在" }
+        val conflict = groupDao.getByName(cleaned)
+        require(conflict == null || conflict.id == groupId) { "已存在同名分组：$cleaned" }
+
+        val updated = existing.copy(name = cleaned)
+        groupDao.updateGroup(updated)
+        return updated.toDomain()
+    }
+
+    suspend fun deleteGroup(groupId: String) {
+        groupDao.deleteGroup(groupId)
+    }
+
+    suspend fun updateMerchant(draft: MerchantDraft): MerchantProfile {
+        val merchantId = requireNotNull(draft.id?.takeIf { it.isNotBlank() }) { "更新商家需要提供 ID" }
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+
+        val cleanedName = draft.name.trim()
+        require(cleanedName.isNotEmpty()) { "商家名称不能为空" }
+
+        val validChannels = normalizeChannels(draft.channels)
+        require(validChannels.isNotEmpty()) { "至少需要配置一个渠道入口" }
+
+        val now = clock.nowEpochMillis()
+        val cleanedAliases = normalizeAliases(draft.aliases)
+        val cleanedNoteUrl = draft.noteUrl?.trim()?.takeIf { it.isNotEmpty() }
+
+        val updatedEntity = existing.merchant.copy(
+            name = cleanedName,
+            aliases = cleanedAliases,
+            supplyMode = draft.supplyMode,
+            stance = draft.stance,
+            noteUrl = cleanedNoteUrl,
+            updatedAtEpochMillis = now,
+        )
+
+        val channelEntities = validChannels.mapIndexed { index, ch ->
+            ChannelEntryEntity(
+                id = ch.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+                merchantId = merchantId,
+                platform = ch.platform,
+                label = ch.label.trim().ifEmpty { ch.platform.displayName },
+                rawTarget = ch.rawTarget.trim(),
+                isPreferred = ch.isPreferred,
+                createdAtEpochMillis = now + index,
+            )
+        }
+
+        database.withTransaction {
+            merchantDao.updateMerchant(updatedEntity)
+            merchantDao.deleteChannelsForMerchant(merchantId)
+            merchantDao.insertChannels(channelEntities)
+            merchantDao.deleteGroupCrossRefsForMerchant(merchantId)
+            if (draft.groupIds.isNotEmpty()) {
+                merchantDao.insertGroupCrossRefs(
+                    draft.groupIds.map { groupId -> MerchantGroupCrossRef(merchantId, groupId) }
+                )
+            }
+        }
+
+        return requireNotNull(merchantDao.getMerchantWithRelations(merchantId)?.toDomain())
+    }
+
+    suspend fun updateStance(merchantId: String, stance: MerchantStance) {
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+        merchantDao.updateMerchant(
+            existing.merchant.copy(
+                stance = stance,
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            )
+        )
+    }
+
+    suspend fun setArchived(merchantId: String, archived: Boolean) {
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+        merchantDao.updateMerchant(
+            existing.merchant.copy(
+                isArchived = archived,
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            )
+        )
+    }
+
+    suspend fun softDeleteMerchant(merchantId: String) {
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+        val now = clock.nowEpochMillis()
+        merchantDao.updateMerchant(
+            existing.merchant.copy(
+                deletedAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        )
+    }
+
+    suspend fun restoreMerchant(merchantId: String) {
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+        merchantDao.updateMerchant(
+            existing.merchant.copy(
+                deletedAtEpochMillis = null,
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            )
+        )
+    }
+
+    suspend fun permanentlyDeleteMerchant(merchantId: String) {
+        merchantDao.hardDeleteMerchant(merchantId)
+    }
+
+    suspend fun createMerchant(draft: MerchantDraft): MerchantProfile {
+        val cleanedName = draft.name.trim()
+        require(cleanedName.isNotEmpty()) { "商家名称不能为空" }
+
+        val validChannels = normalizeChannels(draft.channels)
+        require(validChannels.isNotEmpty()) { "至少需要配置一个渠道入口" }
+
+        val now = clock.nowEpochMillis()
+        val merchantId = draft.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        val cleanedAliases = normalizeAliases(draft.aliases)
+        val cleanedNoteUrl = draft.noteUrl?.trim()?.takeIf { it.isNotEmpty() }
+
+        val merchantEntity = MerchantEntity(
+            id = merchantId,
+            name = cleanedName,
+            aliases = cleanedAliases,
+            supplyMode = draft.supplyMode,
+            stance = draft.stance,
+            noteUrl = cleanedNoteUrl,
+            isArchived = false,
+            deletedAtEpochMillis = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+
+        val channelEntities = validChannels.mapIndexed { index, ch ->
+            ChannelEntryEntity(
+                id = ch.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+                merchantId = merchantId,
+                platform = ch.platform,
+                label = ch.label.trim().ifEmpty { ch.platform.displayName },
+                rawTarget = ch.rawTarget.trim(),
+                isPreferred = ch.isPreferred,
+                createdAtEpochMillis = now + index,
+            )
+        }
+
+        database.withTransaction {
+            merchantDao.upsertMerchant(merchantEntity)
+            merchantDao.deleteChannelsForMerchant(merchantId)
+            merchantDao.insertChannels(channelEntities)
+            merchantDao.deleteGroupCrossRefsForMerchant(merchantId)
+            if (draft.groupIds.isNotEmpty()) {
+                merchantDao.insertGroupCrossRefs(
+                    draft.groupIds.map { groupId -> MerchantGroupCrossRef(merchantId, groupId) }
+                )
+            }
+        }
+
+        return requireNotNull(merchantDao.getMerchantWithRelations(merchantId)?.toDomain())
+    }
+
+    private fun normalizeAliases(aliases: List<String>): List<String> {
+        val seen = LinkedHashSet<String>()
+        for (raw in aliases) {
+            val trimmed = raw.trim()
+            if (trimmed.isNotEmpty()) {
+                seen.add(trimmed)
+            }
+        }
+        return seen.toList()
+    }
+
+    private fun normalizeChannels(channels: List<ChannelEntryDraft>): List<ChannelEntryDraft> {
+        val nonBlank = channels.filter { it.rawTarget.isNotBlank() }
+        if (nonBlank.isEmpty()) return emptyList()
+        val firstPreferredIndex = nonBlank.indexOfFirst { it.isPreferred }.let { if (it >= 0) it else 0 }
+        return nonBlank.mapIndexed { index, item ->
+            item.copy(isPreferred = index == firstPreferredIndex)
+        }
+    }
+
+    private fun matchesFilter(profile: MerchantProfile, filter: MerchantFilter): Boolean {
+        if (!filter.includeArchived && profile.merchant.isArchived) return false
+        if (filter.supplyMode != null && profile.merchant.supplyMode != filter.supplyMode) return false
+        if (filter.stance != null && profile.merchant.stance != filter.stance) return false
+        if (filter.groupId != null && profile.groups.none { it.id == filter.groupId }) return false
+        val q = filter.query.trim()
+        if (q.isNotEmpty()) {
+            val hitName = profile.merchant.name.contains(q, ignoreCase = true)
+            val hitAlias = profile.merchant.aliases.any { it.contains(q, ignoreCase = true) }
+            if (!hitName && !hitAlias) return false
+        }
+        return true
+    }
+}

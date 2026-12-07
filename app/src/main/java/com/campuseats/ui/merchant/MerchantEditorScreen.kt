@@ -1,0 +1,517 @@
+package com.campuseats.ui.merchant
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.CustomGroup
+import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.SupplyMode
+
+private data class EditableChannelRow(
+    val id: String? = null,
+    val platform: ChannelPlatform = ChannelPlatform.MEITUAN,
+    val label: String = "",
+    val rawTarget: String = "",
+    val isPreferred: Boolean = false,
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun MerchantEditorScreen(
+    existingProfile: MerchantProfile?,
+    initialSupplyMode: SupplyMode,
+    groups: List<CustomGroup>,
+    onBack: () -> Unit,
+    onCreateGroupInline: (String, onCreated: (CustomGroup) -> Unit) -> Unit,
+    onSave: (MerchantDraft) -> Unit,
+) {
+    var name by remember(existingProfile?.merchant?.id) {
+        mutableStateOf(existingProfile?.merchant?.name ?: "")
+    }
+    var supplyMode by remember(existingProfile?.merchant?.id) {
+        mutableStateOf(existingProfile?.merchant?.supplyMode ?: initialSupplyMode)
+    }
+    var stance by remember(existingProfile?.merchant?.id) {
+        mutableStateOf(existingProfile?.merchant?.stance ?: MerchantStance.TO_EXPLORE)
+    }
+    var noteUrl by remember(existingProfile?.merchant?.id) {
+        mutableStateOf(existingProfile?.merchant?.noteUrl ?: "")
+    }
+    var aliasInput by remember { mutableStateOf("") }
+    val aliases = remember(existingProfile?.merchant?.id) {
+        mutableStateListOf<String>().apply {
+            existingProfile?.merchant?.aliases?.let { addAll(it) }
+        }
+    }
+    var selectedGroupIds by remember(existingProfile?.merchant?.id) {
+        mutableStateOf(existingProfile?.groups?.map { it.id }?.toSet() ?: emptySet())
+    }
+    val channelRows = remember(existingProfile?.merchant?.id) {
+        mutableStateListOf<EditableChannelRow>().apply {
+            if (existingProfile != null && existingProfile.channels.isNotEmpty()) {
+                addAll(
+                    existingProfile.channels.map { ch ->
+                        EditableChannelRow(
+                            id = ch.id,
+                            platform = ch.platform,
+                            label = ch.label,
+                            rawTarget = ch.rawTarget,
+                            isPreferred = ch.isPreferred,
+                        )
+                    }
+                )
+            } else {
+                val defaultPlatform = when (initialSupplyMode) {
+                    SupplyMode.DELIVERY -> ChannelPlatform.MEITUAN
+                    SupplyMode.CAMPUS_GROUP_MEAL -> ChannelPlatform.WECHAT_GROUP
+                    SupplyMode.ONLINE_BAKERY -> ChannelPlatform.WEIDIAN
+                }
+                add(EditableChannelRow(platform = defaultPlatform, isPreferred = true))
+            }
+        }
+    }
+
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var showNewGroupDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                title = {
+                    Text(
+                        text = if (existingProfile == null) "新建商家" else "编辑商家",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                actions = {
+                    TextButton(
+                        onClick = {
+                            val trimmedName = name.trim()
+                            val validChannels = channelRows.filter { it.rawTarget.isNotBlank() }
+                            when {
+                                trimmedName.isEmpty() -> validationError = "请输入商家主名"
+                                validChannels.isEmpty() -> validationError = "请至少填写一个有效的渠道入口"
+                                else -> {
+                                    validationError = null
+                                    onSave(
+                                        MerchantDraft(
+                                            id = existingProfile?.merchant?.id,
+                                            name = trimmedName,
+                                            aliases = aliases.toList(),
+                                            supplyMode = supplyMode,
+                                            stance = stance,
+                                            noteUrl = noteUrl.trim().takeIf { it.isNotEmpty() },
+                                            groupIds = selectedGroupIds,
+                                            channels = validChannels.map { row ->
+                                                ChannelEntryDraft(
+                                                    id = row.id,
+                                                    platform = row.platform,
+                                                    label = row.label,
+                                                    rawTarget = row.rawTarget,
+                                                    isPreferred = row.isPreferred,
+                                                )
+                                            },
+                                        )
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("save_merchant_button"),
+                    ) {
+                        Text("保存", fontWeight = FontWeight.Bold)
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            validationError?.let { error ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("商家主名 *") },
+                placeholder = { Text("例如：甜品商家A") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("merchant_name_input"),
+            )
+
+            // 供给形态
+            SectionHeader("供给形态")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SupplyMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = supplyMode == mode,
+                        onClick = { supplyMode = mode },
+                        label = { Text(mode.displayName) },
+                        modifier = Modifier.testTag("supply_mode_${mode.name}"),
+                    )
+                }
+            }
+
+            // 店铺立场
+            SectionHeader("店铺立场")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MerchantStance.entries.forEach { item ->
+                    FilterChip(
+                        selected = stance == item,
+                        onClick = { stance = item },
+                        label = { Text(item.displayName) },
+                        modifier = Modifier.testTag("stance_${item.name}"),
+                    )
+                }
+            }
+
+            // 别名列表
+            SectionHeader("别名（用于跨平台或群名匹配）")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = aliasInput,
+                    onValueChange = { aliasInput = it },
+                    placeholder = { Text("输入别名后点击添加") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = {
+                        val cleaned = aliasInput.trim()
+                        if (cleaned.isNotEmpty() && cleaned !in aliases) {
+                            aliases.add(cleaned)
+                        }
+                        aliasInput = ""
+                    },
+                ) {
+                    Text("添加")
+                }
+            }
+            if (aliases.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    aliases.forEach { alias ->
+                        InputChip(
+                            selected = false,
+                            onClick = { aliases.remove(alias) },
+                            label = { Text(alias) },
+                            trailingIcon = {
+                                Icon(Icons.Default.Close, contentDescription = "移除别名", modifier = Modifier.size(16.dp))
+                            },
+                        )
+                    }
+                }
+            }
+
+            // 自定义分组（可多选）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionHeader("自定义分组（可多选）")
+                TextButton(onClick = { showNewGroupDialog = true }) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("新建分组")
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (groups.isEmpty()) {
+                    Text(
+                        text = "暂无分组，可点击右上角新建",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    groups.forEach { group ->
+                        val selected = group.id in selectedGroupIds
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                selectedGroupIds = if (selected) {
+                                    selectedGroupIds - group.id
+                                } else {
+                                    selectedGroupIds + group.id
+                                }
+                            },
+                            label = { Text(group.name) },
+                        )
+                    }
+                }
+            }
+
+            // 可选备注外链
+            OutlinedTextField(
+                value = noteUrl,
+                onValueChange = { noteUrl = it },
+                label = { Text("可选备注外链") },
+                placeholder = { Text("菜单、攻略或评价链接（选填）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // 1..N 个渠道入口
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionHeader("渠道入口（至少 1 个，指定首选）")
+                TextButton(
+                    onClick = {
+                        channelRows.add(
+                            EditableChannelRow(
+                                platform = ChannelPlatform.MEITUAN,
+                                isPreferred = false,
+                            )
+                        )
+                    },
+                    modifier = Modifier.testTag("add_channel_button"),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("添加入口")
+                }
+            }
+
+            channelRows.forEachIndexed { index, row ->
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(
+                                    selected = row.isPreferred,
+                                    onClick = {
+                                        for (i in channelRows.indices) {
+                                            channelRows[i] = channelRows[i].copy(isPreferred = i == index)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("channel_${index}_preferred_radio"),
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = if (row.isPreferred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (row.isPreferred) "首选渠道入口" else "设为首选",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (row.isPreferred) FontWeight.Bold else FontWeight.Normal,
+                                )
+                            }
+                            if (channelRows.size > 1) {
+                                IconButton(
+                                    onClick = {
+                                        val wasPreferred = row.isPreferred
+                                        channelRows.removeAt(index)
+                                        if (wasPreferred && channelRows.isNotEmpty()) {
+                                            channelRows[0] = channelRows[0].copy(isPreferred = true)
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "删除渠道入口")
+                                }
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ChannelPlatform.entries.forEach { platform ->
+                                FilterChip(
+                                    selected = row.platform == platform,
+                                    onClick = { channelRows[index] = row.copy(platform = platform) },
+                                    label = { Text(platform.displayName) },
+                                    modifier = Modifier.testTag("channel_${index}_platform_${platform.name}"),
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = row.rawTarget,
+                            onValueChange = { channelRows[index] = row.copy(rawTarget = it) },
+                            label = { Text("链接 / 口令 / 群名 *") },
+                            placeholder = { Text(channelHint(row.platform)) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("channel_${index}_target_input"),
+                        )
+
+                        OutlinedTextField(
+                            value = row.label,
+                            onValueChange = { channelRows[index] = row.copy(label = it) },
+                            label = { Text("入口别名（选填）") },
+                            placeholder = { Text("默认使用平台名：${row.platform.displayName}") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    if (showNewGroupDialog) {
+        var groupName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewGroupDialog = false },
+            title = { Text("新建自定义分组") },
+            text = {
+                OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { groupName = it },
+                    placeholder = { Text("输入分组名称") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (groupName.isNotBlank()) {
+                            onCreateGroupInline(groupName) { created ->
+                                selectedGroupIds = selectedGroupIds + created.id
+                            }
+                            showNewGroupDialog = false
+                        }
+                    },
+                ) {
+                    Text("创建")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewGroupDialog = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+private fun channelHint(platform: ChannelPlatform): String = when (platform) {
+    ChannelPlatform.MEITUAN -> "https://dpurl.cn/... 或美团口令"
+    ChannelPlatform.TAOBAO_SHANGOU -> "淘宝闪购口令或分享链接"
+    ChannelPlatform.WECHAT_GROUP -> "微信群名称（跳转时自动复制）"
+    ChannelPlatform.WEIDIAN -> "https://weidian.com/?userid=..."
+    ChannelPlatform.KUAITUANTUAN -> "#小程序://快团团/... 或 H5 链接"
+    ChannelPlatform.QUNJIELONG -> "#小程序://群接龙/... 或 H5 链接"
+    ChannelPlatform.CUSTOM_LINK -> "任意外链或备注文字"
+}
