@@ -17,6 +17,10 @@ import com.campuseats.reminder.ReminderPort
 import com.campuseats.recommend.RecommendationEngine
 import com.campuseats.recommend.RecommendationService
 import com.campuseats.recommend.UrgentGroupMealProvider
+import com.campuseats.storage.backup.AndroidBackupDocumentStore
+import com.campuseats.storage.backup.BackupFileStore
+import com.campuseats.storage.backup.BackupService
+import com.campuseats.storage.backup.DirectoryBackupFileStore
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
@@ -38,6 +42,8 @@ open class AppContainer(
     val reminderPort: ReminderPort = NoOpReminderPort,
     val ocrEngine: OcrEngine = NoOpOcrEngine,
     urgentGroupMealProviderOverride: UrgentGroupMealProvider? = null,
+    backupFileStore: BackupFileStore? = null,
+    backupDocumentStoreOverride: AndroidBackupDocumentStore? = null,
 ) {
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
 
@@ -106,6 +112,17 @@ open class AppContainer(
         )
     }
 
+    private val injectedBackupFileStore: BackupFileStore? = backupFileStore
+
+    val backupFileStore: BackupFileStore by lazy {
+        injectedBackupFileStore
+            ?: DirectoryBackupFileStore(java.io.File(System.getProperty("java.io.tmpdir"), "campus-eats-backups"))
+    }
+
+    val backupDocumentStore: AndroidBackupDocumentStore? = backupDocumentStoreOverride
+
+    val backupService: BackupService by lazy { BackupService(database, clock) }
+
     companion object {
         fun createDefault(context: Context): AppContainer {
             val appContext = context.applicationContext
@@ -117,6 +134,8 @@ open class AppContainer(
                 mealPhotoPort = AndroidMealPhotoPort(appContext),
                 reminderPort = AndroidReminderPort(appContext),
                 ocrEngine = MlKitChineseOcrEngine(appContext),
+                backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),
+                backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),
             )
         }
     }

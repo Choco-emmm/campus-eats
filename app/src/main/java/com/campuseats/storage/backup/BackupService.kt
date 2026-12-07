@@ -1,0 +1,629 @@
+package com.campuseats.storage.backup
+
+import androidx.room.withTransaction
+import com.campuseats.core.Clock
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.storage.db.ChannelEntryEntity
+import com.campuseats.storage.db.CustomGroupEntity
+import com.campuseats.storage.db.GroupBuyActivityEntity
+import com.campuseats.storage.db.MealRecordEntity
+import com.campuseats.storage.db.MerchantEntity
+import com.campuseats.storage.db.MerchantGroupCrossRef
+import com.campuseats.storage.db.PriceCheckPlanEntity
+import com.campuseats.storage.db.dayMaskToDays
+import com.campuseats.storage.db.daysToDayMask
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
+import java.time.DayOfWeek
+
+/** 全量备份导入方式。 */
+enum class FullImportMode {
+    /** 非破坏性增量合并：已存在的记录保留本地编辑，只补缺。 */
+    MERGE,
+
+    /** 清空恢复：先落回滚快照，再清库写入备份内容。 */
+    RESTORE,
+}
+
+data class ImportSummary(
+    var merchantsAdded: Int = 0,
+    var channelsAdded: Int = 0,
+    var groupsAdded: Int = 0,
+    var mealsAdded: Int = 0,
+    var plansAdded: Int = 0,
+    var activitiesAdded: Int = 0,
+    /** 清空恢复时写入的回滚快照名；增量合并时为 null。 */
+    var snapshotName: String? = null,
+)
+
+/** 规范化去重键：去空白、转小写。 */
+internal fun normalizeName(raw: String): String =
+    raw.trim().lowercase().replace(Regex("\\s+"), "")
+
+/**
+ * 双模式 JSON 导入导出核心（ADR-0002）。
+ *
+ * - 导出全部经白名单 DTO 构造，不直接序列化 Room entity；
+ * - 模板模式剥离立场、私人备注与用餐记录；
+ * - 导入软去重键：稳定 UUID，退化时「平台 + 规范化名称」；
+ * - 清空恢复必须先落盘并读回校验回滚快照，失败则中止清库。
+ */
+class BackupService(
+    private val database: CampusEatsDatabase,
+    private val clock: Clock,
+) {
+    private val merchantDao get() = database.merchantDao()
+    private val groupDao get() = database.customGroupDao()
+    private val channelDao get() = database.merchantDao()
+    private val mealDao get() = database.mealRecordDao()
+    private val activityDao get() = database.groupBuyActivityDao()
+    private val planDao get() = database.priceCheckPlanDao()
+
+    // ---------------------------------------------------------------------
+    // 导出
+    // ---------------------------------------------------------------------
+
+    /** 同校清单模板：商家 + 渠道入口 + 自定义分组，剥离立场 / 私人备注 / 用餐记录。 */
+    suspend fun exportTemplate(): BackupFile {
+        val merchants = merchantDao.getAllMerchants().filter { it.deletedAtEpochMillis == null }
+        val merchantIds = merchants.map { it.id }.toSet()
+        val channels = channelDao.getAllChannels().filter { it.merchantId in merchantIds }
+        val groups = groupDao.getAllGroups()
+        val refs = merchantDao.getAllCrossRefs()
+
+        return BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.TEMPLATE,
+            exportedAtEpochMillis = clock.nowEpochMillis(),
+            merchants = merchants.map { m ->
+                MerchantDto(
+                    id = m.id,
+                    name = m.name,
+                    aliases = m.aliases,
+                    supplyMode = m.supplyMode.name,
+                    stance = null,
+                    noteUrl = null,
+                    groupIds = refs.filter { it.merchantId == m.id }.map { it.groupId }.distinct(),
+                )
+            },
+            channels = channels.map { it.toDto() },
+            groups = groups.map { GroupDto(id = it.id, name = it.name, sortOrder = it.sortOrder) },
+            meals = emptyList(),
+            priceCheckPlans = emptyList(),
+            groupBuyActivities = emptyList(),
+        )
+    }
+
+    /** 个人全量备份：全部结构化业务记录；本机回看配图不落盘。 */
+    suspend fun exportFull(): BackupFile {
+        val merchants = merchantDao.getAllMerchants().filter { it.deletedAtEpochMillis == null }
+        val merchantIds = merchants.map { it.id }.toSet()
+        val channels = channelDao.getAllChannels().filter { it.merchantId in merchantIds }
+        val groups = groupDao.getAllGroups()
+        val refs = merchantDao.getAllCrossRefs()
+
+        return BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = clock.nowEpochMillis(),
+            merchants = merchants.map { m ->
+                MerchantDto(
+                    id = m.id,
+                    name = m.name,
+                    aliases = m.aliases,
+                    supplyMode = m.supplyMode.name,
+                    stance = m.stance.name,
+                    noteUrl = m.noteUrl,
+                    groupIds = refs.filter { it.merchantId == m.id }.map { it.groupId }.distinct(),
+                )
+            },
+            channels = channels.map { it.toDto() },
+            groups = groups.map { GroupDto(id = it.id, name = it.name, sortOrder = it.sortOrder) },
+            meals = mealDao.getAllRecords()
+                .filter { it.merchantId in merchantIds }
+                .map { it.toDto() },
+            priceCheckPlans = planDao.getAllPlans().map { it.toDto() },
+            groupBuyActivities = activityDao.getAllActivities()
+                .filter { it.merchantId in merchantIds }
+                .map { it.toDto() },
+        )
+    }
+
+    fun encode(file: BackupFile): String =
+        backupJson.encodeToString(BackupFile.serializer(), file)
+
+    fun decode(text: String): BackupFile =
+        backupJson.decodeFromString(BackupFile.serializer(), text)
+
+    // ---------------------------------------------------------------------
+    // 导入
+    // ---------------------------------------------------------------------
+
+    /** 模板导入：非破坏性增量合并，本地立场 / 备注 / 分组编辑不被覆盖。 */
+    suspend fun importTemplate(file: BackupFile): ImportSummary {
+        val summary = ImportSummary()
+        val groupIdMap = mergeGroups(file.groups, summary)
+
+        val existingMerchants = merchantDao.getAllMerchants().toMutableList()
+        val existingChannels = channelDao.getAllChannels().toMutableList()
+        val merchantIdMap = mutableMapOf<String, String>()
+
+        for (dto in file.merchants) {
+            val match = existingMerchants.firstOrNull { it.id == dto.id }
+                ?: existingMerchants.firstOrNull { candidate ->
+                    normalizeName(candidate.name) == normalizeName(dto.name) &&
+                        sharesPlatform(candidate.id, dto, file, existingChannels)
+                }
+            if (match != null) {
+                // 已存在：保留本地立场 / 备注，只补缺渠道与分组归属。
+                merchantIdMap[dto.id] = match.id
+                insertMissingChannels(dto, match.id, file, existingChannels, summary)
+                attachGroups(dto, match.id, groupIdMap)
+                continue
+            }
+
+            val now = clock.nowEpochMillis()
+            val entity = MerchantEntity(
+                id = dto.id,
+                name = dto.name.trim(),
+                aliases = dto.aliases,
+                supplyMode = parseSupplyMode(dto.supplyMode),
+                stance = MerchantStance.TO_EXPLORE,
+                noteUrl = null,
+                isArchived = false,
+                deletedAtEpochMillis = null,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+            merchantDao.upsertMerchant(entity)
+            existingMerchants.add(entity)
+            merchantIdMap[dto.id] = dto.id
+            summary.merchantsAdded++
+            insertMissingChannels(dto, entity.id, file, existingChannels, summary)
+            attachGroups(dto, entity.id, groupIdMap)
+        }
+        return summary
+    }
+
+    /** 全量备份导入：增量合并或清空恢复。 */
+    suspend fun importFull(
+        file: BackupFile,
+        mode: FullImportMode,
+        store: BackupFileStore,
+    ): ImportSummary = when (mode) {
+        FullImportMode.MERGE -> mergeFull(file)
+        FullImportMode.RESTORE -> restoreFull(file, store)
+    }
+
+    private suspend fun mergeFull(file: BackupFile): ImportSummary {
+        val summary = ImportSummary()
+        val groupIdMap = mergeGroups(file.groups, summary)
+
+        val existingMerchants = merchantDao.getAllMerchants().toMutableList()
+        val existingChannels = channelDao.getAllChannels().toMutableList()
+        val merchantIdMap = mutableMapOf<String, String>()
+
+        for (dto in file.merchants) {
+            val match = existingMerchants.firstOrNull { it.id == dto.id }
+                ?: existingMerchants.firstOrNull { candidate ->
+                    normalizeName(candidate.name) == normalizeName(dto.name) &&
+                        sharesPlatform(candidate.id, dto, file, existingChannels)
+                }
+            if (match != null) {
+                // 非破坏性：本地已有记录保留本地编辑，只补缺渠道与分组归属。
+                merchantIdMap[dto.id] = match.id
+                insertMissingChannels(dto, match.id, file, existingChannels, summary)
+                attachGroups(dto, match.id, groupIdMap)
+                continue
+            }
+
+            val now = clock.nowEpochMillis()
+            val entity = MerchantEntity(
+                id = dto.id,
+                name = dto.name.trim(),
+                aliases = dto.aliases,
+                supplyMode = parseSupplyMode(dto.supplyMode),
+                stance = parseStance(dto.stance),
+                noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
+                isArchived = false,
+                deletedAtEpochMillis = null,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+            merchantDao.upsertMerchant(entity)
+            existingMerchants.add(entity)
+            merchantIdMap[dto.id] = entity.id
+            summary.merchantsAdded++
+            insertMissingChannels(dto, entity.id, file, existingChannels, summary)
+            attachGroups(dto, entity.id, groupIdMap)
+        }
+
+        mergeMeals(file, merchantIdMap, summary)
+        mergePlans(file, merchantIdMap, summary)
+        mergeActivities(file, merchantIdMap, summary)
+        return summary
+    }
+
+    private suspend fun restoreFull(file: BackupFile, store: BackupFileStore): ImportSummary {
+        // 1. 先把当前库导成全量快照并落盘；读回校验通过前绝不清库。
+        val snapshot = exportFull()
+        val snapshotText = encode(snapshot)
+        val snapshotName = store.writeSnapshot("rollback-${clock.nowEpochMillis()}.json", snapshotText)
+        val readback = store.readSnapshot(snapshotName)
+        require(!readback.isNullOrBlank()) { "回滚快照写入失败，已中止清空恢复" }
+        val parsedSnapshot = runCatching { decode(readback) }.getOrNull()
+        requireNotNull(parsedSnapshot) { "回滚快照读回校验失败，已中止清空恢复" }
+
+        // 2. 校验通过后清库并按依赖顺序写回备份。
+        database.withTransaction {
+            database.clearAllTables()
+            insertAll(file)
+        }
+
+        return ImportSummary(
+            merchantsAdded = file.merchants.size,
+            channelsAdded = file.channels.size,
+            groupsAdded = file.groups.size,
+            mealsAdded = file.meals.size,
+            plansAdded = file.priceCheckPlans.size,
+            activitiesAdded = file.groupBuyActivities.size,
+            snapshotName = snapshotName,
+        )
+    }
+
+    // ---------------------------------------------------------------------
+    // 内部合并步骤
+    // ---------------------------------------------------------------------
+
+    private suspend fun mergeGroups(
+        dtos: List<GroupDto>,
+        summary: ImportSummary,
+    ): Map<String, String> {
+        val existing = groupDao.getAllGroups().toMutableList()
+        val map = mutableMapOf<String, String>()
+        for (dto in dtos) {
+            val match = existing.firstOrNull { it.id == dto.id }
+                ?: existing.firstOrNull { normalizeName(it.name) == normalizeName(dto.name) }
+            if (match != null) {
+                map[dto.id] = match.id
+                continue
+            }
+            val entity = CustomGroupEntity(
+                id = dto.id,
+                name = dto.name.trim(),
+                sortOrder = dto.sortOrder,
+                createdAtEpochMillis = clock.nowEpochMillis(),
+            )
+            groupDao.insertGroup(entity)
+            existing.add(entity)
+            map[dto.id] = dto.id
+            summary.groupsAdded++
+        }
+        return map
+    }
+
+    private suspend fun insertMissingChannels(
+        merchantDto: MerchantDto,
+        targetMerchantId: String,
+        file: BackupFile,
+        existingChannels: MutableList<ChannelEntryEntity>,
+        summary: ImportSummary,
+    ) {
+        val dtos = file.channels.filter { it.merchantId == merchantDto.id }
+        for (dto in dtos) {
+            val existing = existingChannels.firstOrNull { it.id == dto.id }
+                ?: existingChannels.firstOrNull {
+                    it.merchantId == targetMerchantId &&
+                        it.platform.name == dto.platform &&
+                        normalizeName(it.label) == normalizeName(dto.label)
+                }
+            if (existing != null) continue
+            val entity = ChannelEntryEntity(
+                id = dto.id,
+                merchantId = targetMerchantId,
+                platform = parsePlatform(dto.platform),
+                label = dto.label.trim().ifEmpty { parsePlatform(dto.platform).displayName },
+                rawTarget = dto.rawTarget.trim(),
+                isPreferred = dto.isPreferred,
+                createdAtEpochMillis = clock.nowEpochMillis(),
+            )
+            channelDao.insertChannels(listOf(entity))
+            existingChannels.add(entity)
+            summary.channelsAdded++
+        }
+    }
+
+    private suspend fun attachGroups(
+        merchantDto: MerchantDto,
+        targetMerchantId: String,
+        groupIdMap: Map<String, String>,
+    ) {
+        val targetGroupIds = merchantDto.groupIds.mapNotNull { groupIdMap[it] }.distinct()
+        if (targetGroupIds.isEmpty()) return
+        val existingRefs = merchantDao.getAllCrossRefs()
+            .filter { it.merchantId == targetMerchantId }
+            .map { it.groupId }
+            .toSet()
+        val missing = targetGroupIds.filter { it !in existingRefs }
+        if (missing.isNotEmpty()) {
+            merchantDao.insertGroupCrossRefs(missing.map { MerchantGroupCrossRef(targetMerchantId, it) })
+        }
+    }
+
+    private suspend fun mergeMeals(
+        file: BackupFile,
+        merchantIdMap: Map<String, String>,
+        summary: ImportSummary,
+    ) {
+        val existing = mealDao.getAllRecords().map { it.id }.toSet()
+        for (dto in file.meals) {
+            val targetMerchantId = merchantIdMap[dto.merchantId] ?: continue
+            if (dto.id in existing) continue
+            val entity = MealRecordEntity(
+                id = dto.id,
+                merchantId = targetMerchantId,
+                channelEntryId = dto.channelEntryId,
+                eatenAtEpochMillis = dto.eatenAtEpochMillis,
+                itemNames = dto.itemNames,
+                paidPriceCents = dto.paidPriceCents,
+                couponNote = dto.couponNote,
+                sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
+                reviewNote = dto.reviewNote,
+                photoPaths = emptyList(),
+                createdAtEpochMillis = dto.eatenAtEpochMillis,
+                updatedAtEpochMillis = dto.eatenAtEpochMillis,
+            )
+            mealDao.upsert(entity)
+            summary.mealsAdded++
+        }
+    }
+
+    private suspend fun mergePlans(
+        file: BackupFile,
+        merchantIdMap: Map<String, String>,
+        summary: ImportSummary,
+    ) {
+        val existing = planDao.getAllPlans().map { it.id }.toSet()
+        for (dto in file.priceCheckPlans) {
+            if (dto.id in existing) continue
+            val entity = PriceCheckPlanEntity(
+                id = dto.id,
+                name = dto.name.trim(),
+                triggerMinuteOfDay = dto.triggerMinuteOfDay,
+                repeatDayMask = daysToDayMask(parseDays(dto.repeatDays)),
+                groupId = dto.groupId,
+                merchantIds = dto.merchantIds.mapNotNull { merchantIdMap[it] ?: it }.distinct(),
+                silentWhenLogged = dto.silentWhenLogged,
+                enabled = dto.enabled,
+                couponUrl = dto.couponUrl,
+                createdAtEpochMillis = clock.nowEpochMillis(),
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+                // 计划 DTO 未导出时间戳，合并时以当前时间落库。
+            )
+            planDao.upsert(entity)
+            summary.plansAdded++
+        }
+    }
+
+    private suspend fun mergeActivities(
+        file: BackupFile,
+        merchantIdMap: Map<String, String>,
+        summary: ImportSummary,
+    ) {
+        val existing = activityDao.getAllActivities().map { it.id }.toSet()
+        for (dto in file.groupBuyActivities) {
+            val targetMerchantId = merchantIdMap[dto.merchantId] ?: continue
+            if (dto.id in existing) continue
+            val entity = GroupBuyActivityEntity(
+                id = dto.id,
+                merchantId = targetMerchantId,
+                channelEntryId = dto.channelEntryId,
+                openAtEpochMillis = dto.openAtEpochMillis,
+                cutoffAtEpochMillis = dto.cutoffAtEpochMillis,
+                cutoffIsEstimated = dto.cutoffIsEstimated,
+                pickupAtEpochMillis = dto.pickupAtEpochMillis,
+                summary = dto.summary.trim(),
+                isClosed = dto.isClosed,
+                disposition = parseDisposition(dto.disposition),
+                manuallyEdited = true,
+                createdAtEpochMillis = dto.createdAtEpochMillis,
+                updatedAtEpochMillis = dto.updatedAtEpochMillis,
+            )
+            activityDao.upsert(entity)
+            summary.activitiesAdded++
+        }
+    }
+
+    private suspend fun insertAll(file: BackupFile) {
+        file.groups.forEach { dto ->
+            groupDao.insertGroup(
+                CustomGroupEntity(
+                    id = dto.id,
+                    name = dto.name.trim(),
+                    sortOrder = dto.sortOrder,
+                    createdAtEpochMillis = clock.nowEpochMillis(),
+                )
+            )
+        }
+        file.merchants.forEach { dto ->
+            merchantDao.upsertMerchant(
+                MerchantEntity(
+                    id = dto.id,
+                    name = dto.name.trim(),
+                    aliases = dto.aliases,
+                    supplyMode = parseSupplyMode(dto.supplyMode),
+                    stance = parseStance(dto.stance),
+                    noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
+                    isArchived = false,
+                    deletedAtEpochMillis = null,
+                    createdAtEpochMillis = clock.nowEpochMillis(),
+                    updatedAtEpochMillis = clock.nowEpochMillis(),
+                )
+            )
+        }
+        file.channels.forEach { dto ->
+            channelDao.insertChannels(
+                listOf(
+                    ChannelEntryEntity(
+                        id = dto.id,
+                        merchantId = dto.merchantId,
+                        platform = parsePlatform(dto.platform),
+                        label = dto.label.trim().ifEmpty { parsePlatform(dto.platform).displayName },
+                        rawTarget = dto.rawTarget.trim(),
+                        isPreferred = dto.isPreferred,
+                        createdAtEpochMillis = clock.nowEpochMillis(),
+                    )
+                )
+            )
+        }
+        file.merchants.forEach { dto ->
+            if (dto.groupIds.isNotEmpty()) {
+                merchantDao.insertGroupCrossRefs(
+                    dto.groupIds.distinct().map { MerchantGroupCrossRef(dto.id, it) }
+                )
+            }
+        }
+        file.meals.forEach { dto ->
+            mealDao.upsert(
+                MealRecordEntity(
+                    id = dto.id,
+                    merchantId = dto.merchantId,
+                    channelEntryId = dto.channelEntryId,
+                    eatenAtEpochMillis = dto.eatenAtEpochMillis,
+                    itemNames = dto.itemNames,
+                    paidPriceCents = dto.paidPriceCents,
+                    couponNote = dto.couponNote,
+                    sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
+                    reviewNote = dto.reviewNote,
+                    photoPaths = emptyList(),
+                    createdAtEpochMillis = clock.nowEpochMillis(),
+                    updatedAtEpochMillis = clock.nowEpochMillis(),
+                )
+            )
+        }
+        file.priceCheckPlans.forEach { dto ->
+            planDao.upsert(
+                PriceCheckPlanEntity(
+                    id = dto.id,
+                    name = dto.name.trim(),
+                    triggerMinuteOfDay = dto.triggerMinuteOfDay,
+                    repeatDayMask = daysToDayMask(parseDays(dto.repeatDays)),
+                    groupId = dto.groupId,
+                    merchantIds = dto.merchantIds.distinct(),
+                    silentWhenLogged = dto.silentWhenLogged,
+                    enabled = dto.enabled,
+                    couponUrl = dto.couponUrl,
+                    createdAtEpochMillis = clock.nowEpochMillis(),
+                    updatedAtEpochMillis = clock.nowEpochMillis(),
+                )
+            )
+        }
+        file.groupBuyActivities.forEach { dto ->
+            activityDao.upsert(
+                GroupBuyActivityEntity(
+                    id = dto.id,
+                    merchantId = dto.merchantId,
+                    channelEntryId = dto.channelEntryId,
+                    openAtEpochMillis = dto.openAtEpochMillis,
+                    cutoffAtEpochMillis = dto.cutoffAtEpochMillis,
+                    cutoffIsEstimated = dto.cutoffIsEstimated,
+                    pickupAtEpochMillis = dto.pickupAtEpochMillis,
+                    summary = dto.summary.trim(),
+                    isClosed = dto.isClosed,
+                    disposition = parseDisposition(dto.disposition),
+                    manuallyEdited = true,
+                    createdAtEpochMillis = dto.createdAtEpochMillis,
+                    updatedAtEpochMillis = dto.updatedAtEpochMillis,
+                )
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 映射小工具
+    // ---------------------------------------------------------------------
+
+    private fun sharesPlatform(
+        merchantId: String,
+        dto: MerchantDto,
+        file: BackupFile,
+        existingChannels: List<ChannelEntryEntity>,
+    ): Boolean {
+        val dtoPlatforms = file.channels
+            .filter { it.merchantId == dto.id }
+            .map { it.platform }
+            .toSet()
+        if (dtoPlatforms.isEmpty()) return true
+        return existingChannels
+            .filter { it.merchantId == merchantId }
+            .any { it.platform.name in dtoPlatforms }
+    }
+
+    private fun parseSupplyMode(raw: String): SupplyMode =
+        runCatching { SupplyMode.valueOf(raw) }.getOrDefault(SupplyMode.DELIVERY)
+
+    private fun parseStance(raw: String?): MerchantStance =
+        raw?.let { runCatching { MerchantStance.valueOf(it) }.getOrNull() } ?: MerchantStance.TO_EXPLORE
+
+    private fun parsePlatform(raw: String): ChannelPlatform =
+        runCatching { ChannelPlatform.valueOf(raw) }.getOrDefault(ChannelPlatform.CUSTOM_LINK)
+
+    private fun parseDisposition(raw: String): GroupBuyDisposition =
+        runCatching { GroupBuyDisposition.valueOf(raw) }.getOrDefault(GroupBuyDisposition.PENDING)
+
+    private fun parseDays(raw: List<String>): Set<DayOfWeek> =
+        raw.mapNotNull { runCatching { DayOfWeek.valueOf(it) }.getOrNull() }.toSet()
+
+    private fun ChannelEntryEntity.toDto(): ChannelDto = ChannelDto(
+        id = id,
+        merchantId = merchantId,
+        platform = platform.name,
+        label = label,
+        rawTarget = rawTarget,
+        isPreferred = isPreferred,
+    )
+
+    private fun MealRecordEntity.toDto(): MealDto = MealDto(
+        id = id,
+        merchantId = merchantId,
+        channelEntryId = channelEntryId,
+        eatenAtEpochMillis = eatenAtEpochMillis,
+        itemNames = itemNames,
+        paidPriceCents = paidPriceCents,
+        couponNote = couponNote,
+        sentiment = sentiment?.name,
+        reviewNote = reviewNote,
+    )
+
+    private fun PriceCheckPlanEntity.toDto(): PriceCheckPlanDto = PriceCheckPlanDto(
+        id = id,
+        name = name,
+        triggerMinuteOfDay = triggerMinuteOfDay,
+        repeatDays = dayMaskToDays(repeatDayMask).map { it.name },
+        groupId = groupId,
+        merchantIds = merchantIds,
+        silentWhenLogged = silentWhenLogged,
+        enabled = enabled,
+        couponUrl = couponUrl,
+    )
+
+    private fun GroupBuyActivityEntity.toDto(): GroupBuyActivityDto = GroupBuyActivityDto(
+        id = id,
+        merchantId = merchantId,
+        channelEntryId = channelEntryId,
+        openAtEpochMillis = openAtEpochMillis,
+        cutoffAtEpochMillis = cutoffAtEpochMillis,
+        cutoffIsEstimated = cutoffIsEstimated,
+        pickupAtEpochMillis = pickupAtEpochMillis,
+        summary = summary,
+        isClosed = isClosed,
+        disposition = disposition.name,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+}

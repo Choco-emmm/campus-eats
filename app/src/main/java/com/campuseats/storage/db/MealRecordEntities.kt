@@ -63,6 +63,9 @@ interface MealRecordDao {
     @Query("SELECT * FROM meal_records ORDER BY eatenAtEpochMillis DESC")
     fun observeAll(): Flow<List<MealRecordEntity>>
 
+    @Query("SELECT * FROM meal_records")
+    suspend fun getAllRecords(): List<MealRecordEntity>
+
     @Query("SELECT * FROM meal_records WHERE merchantId = :merchantId ORDER BY eatenAtEpochMillis DESC")
     fun observeForMerchant(merchantId: String): Flow<List<MealRecordEntity>>
 
