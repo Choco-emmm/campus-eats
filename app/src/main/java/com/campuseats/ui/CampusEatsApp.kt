@@ -29,8 +29,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.campuseats.capture.ShareTextParser
 import com.campuseats.core.AppContainer
+import com.campuseats.parser.L2AssistOutcome
+import com.campuseats.parser.L2Draft
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
+import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MealInsights
@@ -48,6 +51,7 @@ import com.campuseats.storage.UserPreferences
 import com.campuseats.ui.capture.EatQuickCaptureBar
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
+import com.campuseats.ui.capture.MealL2AssistUi
 import com.campuseats.ui.eat.EatDecisionSection
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
@@ -65,6 +69,7 @@ import com.campuseats.ui.merchant.MerchantListScreen
 import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
 import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
+import com.campuseats.ui.settings.ByokL2SettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.share.ShareImportScreen
 import com.campuseats.ui.theme.CampusEatsTheme
@@ -88,6 +93,7 @@ object AppRoutes {
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
     const val MEAL_CAPTURE = "capture/meal?uri={uri}"
     const val BACKUP = "settings/backup"
+    const val BYOK_SETTINGS = "settings/l2"
     const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
@@ -196,6 +202,48 @@ fun CampusEatsApp(
 
         var mealPrefill by remember { mutableStateOf<MealRecordDraft?>(null) }
 
+        // L2 手动辅助解析状态（Spec #19）：未触发时零外网请求；草稿只回填确认表单，不静默写库。
+        var mealL2State by remember { mutableStateOf<MealL2AssistUi>(MealL2AssistUi.Idle) }
+        var leadL2Outcomes by remember { mutableStateOf<Map<String, L2AssistOutcome>>(emptyMap()) }
+        var leadL2Errors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var leadL2NeedsConfig by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+        fun requestMealL2(rawText: String) {
+            if (rawText.isBlank()) return
+            scope.launch {
+                val config = container.l2AssistedParseService.currentConfig()
+                if (!config.isConfigured) {
+                    mealL2State = MealL2AssistUi.NotConfigured
+                    return@launch
+                }
+                mealL2State = MealL2AssistUi.Running
+                val result = container.l2AssistedParseService.assist(rawText)
+                result.onSuccess { mealL2State = MealL2AssistUi.Ready(it) }
+                    .onFailure { mealL2State = MealL2AssistUi.Failed(it.message ?: "L2 解析失败") }
+            }
+        }
+
+        fun requestLeadL2(lead: CaptureLead) {
+            val rawText = lead.rawText
+            if (rawText.isNullOrBlank()) return
+            scope.launch {
+                val config = container.l2AssistedParseService.currentConfig()
+                if (!config.isConfigured) {
+                    leadL2NeedsConfig = leadL2NeedsConfig + lead.id
+                    showMessage("尚未配置 BYOK L2 端点，请先前往设置")
+                    return@launch
+                }
+                val result = container.l2AssistedParseService.assist(rawText)
+                result.onSuccess { outcome ->
+                    leadL2Outcomes = leadL2Outcomes + (lead.id to outcome)
+                    leadL2Errors = leadL2Errors - lead.id
+                    leadL2NeedsConfig = leadL2NeedsConfig - lead.id
+                }.onFailure {
+                    leadL2Errors = leadL2Errors + (lead.id to (it.message ?: "L2 解析失败"))
+                }
+            }
+        }
+
         // 双模式 JSON 导入导出：文档选择走 SAF 启动器，读写经薄端口，核心逻辑在 BackupService。
         var pendingExport by remember { mutableStateOf<BackupMode?>(null) }
         var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
@@ -267,6 +315,45 @@ fun CampusEatsApp(
             mealPrefill = container.mealCaptureService.toDraft(order, merchantId)
             navController.navigate(AppRoutes.newMealRecord(merchantId)) {
                 popUpTo(AppRoutes.MEAL_CAPTURE) { inclusive = true }
+            }
+        }
+
+        /** L2 草稿回填：仍走既有商家匹配 / 新建流程，用户在编辑器点保存才落库。 */
+        fun applyMealL2Draft(draft: L2Draft) {
+            val order = com.campuseats.capture.ParsedBillOrder(
+                merchantName = draft.merchantName ?: "",
+                paidPriceCents = draft.paidPriceCents,
+                couponNote = draft.couponNote,
+                itemNames = draft.itemNames,
+                cancelled = false,
+                nonFood = false,
+            )
+            val matched = container.mealCaptureService.matchMerchant(order.merchantName, activeMerchants)
+            if (matched != null) {
+                startMealRecord(order, matched.merchant.id)
+                return
+            }
+            scope.launch {
+                runCatching {
+                    container.merchantRepository.createMerchant(
+                        com.campuseats.storage.MerchantDraft(
+                            name = order.merchantName.ifBlank { "未命名商家" },
+                            supplyMode = SupplyMode.DELIVERY,
+                            aliases = emptyList(),
+                            channels = listOf(
+                                ChannelEntryDraft(
+                                    platform = ChannelPlatform.MEITUAN,
+                                    label = "待补渠道入口",
+                                    rawTarget = "https://i.meituan.com/",
+                                    isPreferred = true,
+                                )
+                            ),
+                        )
+                    )
+                }.onSuccess { created ->
+                    startMealRecord(order, created.merchant.id)
+                    showMessage("已新建商家，记得补上真实渠道入口")
+                }.onFailure { showMessage(it.message ?: "新建商家失败") }
             }
         }
 
@@ -409,6 +496,11 @@ fun CampusEatsApp(
                             container.groupBuyReminderScheduler.onCalendarSyncToggled(enabled)
                         }
                     },
+                    onAssistLead = { lead -> requestLeadL2(lead) },
+                    leadL2Outcomes = leadL2Outcomes,
+                    leadL2Errors = leadL2Errors,
+                    leadL2NeedsConfig = leadL2NeedsConfig,
+                    onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                 )
             },
         )
@@ -454,6 +546,7 @@ fun CampusEatsApp(
                                 showMessage(outcome.message)
                             },
                             onOpenBackup = { navController.navigate(AppRoutes.BACKUP) },
+                            onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                         )
                     }
 
@@ -728,11 +821,21 @@ fun CampusEatsApp(
                                 )
                         }
 
+                        LaunchedEffect(imageUri, retryToken) { mealL2State = MealL2AssistUi.Idle }
+
                         MealCaptureScreen(
                             state = state,
                             merchants = activeMerchants,
+                            l2State = mealL2State,
                             onBack = { navController.popBackStack() },
                             onRetry = { retryToken += 1 },
+                            onRequestL2 = {
+                                val rawText = (state as? MealCaptureUiState.Ready)?.result?.rawText.orEmpty()
+                                requestMealL2(rawText)
+                            },
+                            onApplyL2Draft = { draft -> applyMealL2Draft(draft) },
+                            onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onDismissL2 = { mealL2State = MealL2AssistUi.Idle },
                             onUseOrder = { order, merchantId, rememberAlias ->
                                 scope.launch {
                                     if (rememberAlias) {
@@ -856,6 +959,32 @@ fun CampusEatsApp(
                             onImportTemplate = { importTemplate() },
                             onExportFull = { exportFull() },
                             onImportFull = { mode -> importFull(mode) },
+                        )
+                    }
+
+                    composable(AppRoutes.BYOK_SETTINGS) {
+                        var keyConfigured by remember { mutableStateOf(container.l2SecretStore.read() != null) }
+                        ByokL2SettingsScreen(
+                            initialBaseUrl = preferences.l2BaseUrl,
+                            initialModelName = preferences.l2ModelName,
+                            initialKeyConfigured = keyConfigured,
+                            onBack = { navController.popBackStack() },
+                            onSave = { url, model, key ->
+                                scope.launch {
+                                    runCatching {
+                                        container.preferencesRepository.updateL2Config(url, model)
+                                        if (key.isNotBlank()) container.l2SecretStore.write(key)
+                                    }.onSuccess {
+                                        keyConfigured = true
+                                        showMessage("L2 配置已保存")
+                                    }.onFailure { showMessage(it.message ?: "保存失败") }
+                                }
+                            },
+                            onClearKey = {
+                                container.l2SecretStore.clear()
+                                keyConfigured = false
+                                showMessage("已清除本机 API Key")
+                            },
                         )
                     }
 

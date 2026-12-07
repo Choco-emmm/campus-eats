@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Storefront
@@ -81,6 +82,7 @@ fun HomeScreen(
     onOpenMerchantDetail: (String) -> Unit,
     onLaunchPreferred: (MerchantProfile) -> Unit,
     onOpenBackup: () -> Unit,
+    onOpenByokSettings: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.WHAT_TO_EAT) }
 
@@ -115,6 +117,18 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    TextButton(
+                        onClick = onOpenByokSettings,
+                        modifier = Modifier.testTag("open_byok_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("L2 解析")
+                    }
                     TextButton(
                         onClick = onOpenBackup,
                         modifier = Modifier.testTag("open_backup_button"),

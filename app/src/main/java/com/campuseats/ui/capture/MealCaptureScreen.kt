@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -26,7 +27,9 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -45,6 +48,9 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.capture.MealCaptureCandidate
 import com.campuseats.capture.MealCaptureResult
 import com.campuseats.capture.ParsedBillOrder
+import com.campuseats.core.Money
+import com.campuseats.parser.L2AssistOutcome
+import com.campuseats.parser.L2Draft
 import com.campuseats.storage.MerchantProfile
 
 /**
@@ -57,6 +63,17 @@ sealed interface MealCaptureUiState {
 }
 
 /**
+ * L2 手动辅助解析的界面状态（Spec #19）：未触发 / 未配置 / 进行中 / 失败 / 已出草稿。
+ */
+sealed interface MealL2AssistUi {
+    data object Idle : MealL2AssistUi
+    data object NotConfigured : MealL2AssistUi
+    data object Running : MealL2AssistUi
+    data class Failed(val message: String) : MealL2AssistUi
+    data class Ready(val outcome: L2AssistOutcome) : MealL2AssistUi
+}
+
+/**
  * 截屏 OCR 预填页（Spec #15）：多单勾选 → 商家匹配 / 一键新建并记住别名 → 交给用餐记录编辑器。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -64,10 +81,15 @@ sealed interface MealCaptureUiState {
 fun MealCaptureScreen(
     state: MealCaptureUiState,
     merchants: List<MerchantProfile>,
+    l2State: MealL2AssistUi = MealL2AssistUi.Idle,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onUseOrder: (order: ParsedBillOrder, merchantId: String, rememberAlias: Boolean) -> Unit,
     onCreateMerchant: (order: ParsedBillOrder, name: String, rememberAlias: Boolean) -> Unit,
+    onRequestL2: () -> Unit = {},
+    onApplyL2Draft: (draft: L2Draft) -> Unit = {},
+    onOpenByokSettings: () -> Unit = {},
+    onDismissL2: () -> Unit = {},
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -143,8 +165,13 @@ fun MealCaptureScreen(
                     BillCaptureContent(
                         result = state.result,
                         merchants = merchants,
+                        l2State = l2State,
                         onUseOrder = onUseOrder,
                         onCreateMerchant = onCreateMerchant,
+                        onRequestL2 = onRequestL2,
+                        onApplyL2Draft = onApplyL2Draft,
+                        onOpenByokSettings = onOpenByokSettings,
+                        onDismissL2 = onDismissL2,
                     )
                 }
             }
@@ -157,10 +184,16 @@ fun MealCaptureScreen(
 private fun BillCaptureContent(
     result: MealCaptureResult,
     merchants: List<MerchantProfile>,
+    l2State: MealL2AssistUi,
     onUseOrder: (ParsedBillOrder, String, Boolean) -> Unit,
     onCreateMerchant: (ParsedBillOrder, String, Boolean) -> Unit,
+    onRequestL2: () -> Unit,
+    onApplyL2Draft: (L2Draft) -> Unit,
+    onOpenByokSettings: () -> Unit,
+    onDismissL2: () -> Unit,
 ) {
     val selectable = result.selectable
+
     var pickedKey by remember(result) {
         mutableStateOf(if (selectable.size == 1) selectable.first().order.merchantName + "|0" else null)
     }
@@ -329,7 +362,172 @@ private fun BillCaptureContent(
     ) {
         Text("新建商家并记一餐")
     }
+
+    Spacer(Modifier.height(16.dp))
+    L2AssistantSection(
+        state = l2State,
+        onRequestL2 = onRequestL2,
+        onApplyDraft = onApplyL2Draft,
+        onOpenSettings = onOpenByokSettings,
+        onDismiss = onDismissL2,
+    )
     Spacer(Modifier.height(32.dp))
+}
+
+@Composable
+private fun L2AssistantSection(
+    state: MealL2AssistUi,
+    onRequestL2: () -> Unit,
+    onApplyDraft: (L2Draft) -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    when (state) {
+        MealL2AssistUi.Idle -> {
+            FilledTonalButton(
+                onClick = onRequestL2,
+                modifier = Modifier.testTag("capture_l2_assist"),
+            ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("用 L2 辅助解析")
+            }
+            Text(
+                text = "仅发送本机脱敏后的文本，发送前可展开预览；草稿需你确认后才会保存。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        MealL2AssistUi.NotConfigured -> {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("尚未配置 BYOK L2 端点或 API Key", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "配置后才可手动触发智能兜底解析；未配置时 App 不发起外网请求。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("capture_l2_settings"),
+                    ) {
+                        Text("前往配置")
+                    }
+                }
+            }
+        }
+
+        MealL2AssistUi.Running -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                Text(
+                    text = "正在调用 L2 解析…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("capture_l2_running"),
+                )
+            }
+        }
+
+        is MealL2AssistUi.Failed -> {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("L2 解析失败", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("capture_l2_error"),
+                    )
+                    Text("可以继续使用下方离线识别结果或手动填写。", style = MaterialTheme.typography.bodySmall)
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("capture_l2_dismiss"),
+                    ) {
+                        Text("返回手填")
+                    }
+                }
+            }
+        }
+
+        is MealL2AssistUi.Ready -> L2DraftCard(outcome = state.outcome, onApplyDraft = onApplyDraft)
+    }
+}
+
+@Composable
+private fun L2DraftCard(outcome: L2AssistOutcome, onApplyDraft: (L2Draft) -> Unit) {
+    val draft = outcome.draft
+    var previewExpanded by remember { mutableStateOf(false) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "L2 草稿 · 待确认，不会自动保存",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "商家：${draft.merchantName ?: "未识别到"}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "实付：${Money.formatYuan(draft.paidPriceCents)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                draft.couponNote?.let { coupon ->
+                    Text(text = "用券：$coupon", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (draft.itemNames.isNotEmpty()) {
+                Text(
+                    text = "品名：${draft.itemNames.joinToString("、")}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            TextButton(
+                onClick = { previewExpanded = !previewExpanded },
+                modifier = Modifier.testTag("capture_l2_preview"),
+            ) {
+                Text(if (previewExpanded) "收起脱敏文本" else "查看即将发送的脱敏文本")
+            }
+            if (previewExpanded) {
+                Text(
+                    text = outcome.redactedPreview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("capture_l2_preview_text"),
+                )
+            }
+            Button(
+                onClick = { onApplyDraft(draft) },
+                modifier = Modifier.testTag("capture_l2_apply"),
+            ) {
+                Text("采用这份草稿")
+            }
+        }
+    }
 }
 
 @Composable
