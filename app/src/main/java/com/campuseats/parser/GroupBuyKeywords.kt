@@ -17,11 +17,11 @@ internal object GroupBuyKeywords {
         "停接", "截单", "满员", "截团", "已满", "报满", "结束", "停了", "没有了", "报不上了",
     )
 
-    /** 群内噪声 / 履约通知 / 平台运营消息：不进入捕获线索。 */
+    /** 群内噪声 / 平台运营消息：不进入捕获线索。履约 / 物流词表见 [OrderStatusKeywords] 单一来源。 */
     private val NOISE = listOf(
         "[转账]", "已收款", "邀请", "加入了群聊", "不是朋友关系", "服务通知",
-        "大包菜驾到", "付款成功", "派送中", "已签收", "到了", "订单状态提醒",
-    )
+        "大包菜驾到", "订单状态提醒",
+    ) + OrderStatusKeywords.FULFILLMENT + OrderStatusKeywords.LOGISTICS
 
     fun hasOpenAction(text: String): Boolean = OPEN_ACTION.any { text.contains(it) }
 

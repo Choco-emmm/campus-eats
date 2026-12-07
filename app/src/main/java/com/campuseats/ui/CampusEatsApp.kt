@@ -34,8 +34,6 @@ import com.campuseats.parser.L2Draft
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
-import com.campuseats.storage.ChannelEntryDraft
-import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
@@ -346,14 +344,7 @@ fun CampusEatsApp(
                             name = order.merchantName.ifBlank { "未命名商家" },
                             supplyMode = SupplyMode.DELIVERY,
                             aliases = emptyList(),
-                            channels = listOf(
-                                ChannelEntryDraft(
-                                    platform = ChannelPlatform.MEITUAN,
-                                    label = "待补渠道入口",
-                                    rawTarget = "https://i.meituan.com/",
-                                    isPreferred = true,
-                                )
-                            ),
+                            channels = emptyList(),
                         )
                     )
                 }.onSuccess { created ->
@@ -867,14 +858,7 @@ fun CampusEatsApp(
                                                 } else {
                                                     emptyList()
                                                 },
-                                                channels = listOf(
-                                                    ChannelEntryDraft(
-                                                        platform = ChannelPlatform.MEITUAN,
-                                                        label = "待补渠道入口",
-                                                        rawTarget = "https://i.meituan.com/",
-                                                        isPreferred = true,
-                                                    )
-                                                ),
+                                                channels = emptyList(),
                                             )
                                         )
                                         created
