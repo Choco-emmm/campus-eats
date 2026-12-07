@@ -1,0 +1,407 @@
+package com.campuseats.storage.backup
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyRepository
+import com.campuseats.storage.MealRecordDraft
+import com.campuseats.storage.MealRecordRepository
+import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PriceCheckPlanDraft
+import com.campuseats.storage.PriceCheckPlanRepository
+import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.testutil.FakeClock
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class BackupServiceTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var database: CampusEatsDatabase
+    private lateinit var clock: FakeClock
+    private lateinit var merchants: MerchantRepository
+    private lateinit var meals: MealRecordRepository
+    private lateinit var plans: PriceCheckPlanRepository
+    private lateinit var groupBuys: GroupBuyRepository
+    private lateinit var service: BackupService
+    private lateinit var store: DirectoryBackupFileStore
+
+    @Before
+    fun setUp() {
+        database = newInMemoryDb()
+        clock = FakeClock(1_760_000_000_000L)
+        merchants = MerchantRepository(database, clock)
+        meals = MealRecordRepository(database, clock)
+        plans = PriceCheckPlanRepository(database, clock)
+        groupBuys = GroupBuyRepository(database, clock)
+        service = BackupService(database, clock)
+        store = DirectoryBackupFileStore(File(tempFolder.root, "snapshots"))
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private fun newInMemoryDb(): CampusEatsDatabase {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        return Room.inMemoryDatabaseBuilder(context, CampusEatsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+    }
+
+    private suspend fun seedSampleData() {
+        val group = merchants.createGroup("午饭")
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                id = "merchant-shared-1",
+                name = "同校甜品店",
+                aliases = listOf("甜品店A"),
+                supplyMode = SupplyMode.DELIVERY,
+                stance = MerchantStance.FAVORITE,
+                noteUrl = "https://example.com/private-notes",
+                groupIds = setOf(group.id),
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        label = "美团主店",
+                        rawTarget = "https://dpurl.cn/shared-a",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+        meals.upsert(
+            MealRecordDraft(
+                merchantId = merchant.merchant.id,
+                itemNames = listOf("招牌菜A"),
+                paidPriceCents = 1250,
+                couponNote = "神券¥5",
+                reviewNote = "分量足的私人短评",
+                photoPaths = listOf("/data/data/com.campuseats/files/meal_photos/meal_a.jpg"),
+            )
+        )
+        plans.upsert(
+            PriceCheckPlanDraft(
+                name = "午饭比价",
+                triggerMinuteOfDay = 720,
+                groupId = group.id,
+            )
+        )
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "本周面包开团",
+            )
+        )
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收 1：双模式导出脱敏边界
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun exportTemplate_stripsStanceNotesMealsAndPhotos() = runTest {
+        seedSampleData()
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+
+        // 顶层契约
+        assertThat(file.schemaVersion).isEqualTo(BACKUP_SCHEMA_VERSION)
+        assertThat(file.mode).isEqualTo(BackupMode.TEMPLATE)
+        assertThat(text).contains("\"schemaVersion\": 1")
+
+        // 白名单内的基础字段仍在
+        assertThat(text).contains("同校甜品店")
+        assertThat(text).contains("https://dpurl.cn/shared-a")
+
+        // 敏感 / 私人标记一律不得出现
+        assertThat(text).doesNotContain("apiKey")
+        assertThat(text).doesNotContain("sk-")
+        assertThat(text).doesNotContain("content://")
+        assertThat(text).doesNotContain(".jpg")
+        assertThat(text).doesNotContain("photoPaths")
+        assertThat(text).doesNotContain("stance")
+        assertThat(text).doesNotContain("noteUrl")
+        assertThat(text).doesNotContain("reviewNote")
+        assertThat(text).doesNotContain("couponNote")
+        assertThat(text).doesNotContain("分量足的私人短评")
+        assertThat(text).doesNotContain("神券¥5")
+
+        // 模板不含用餐记录 / 查价计划 / 开团活动
+        assertThat(file.meals).isEmpty()
+        assertThat(file.priceCheckPlans).isEmpty()
+        assertThat(file.groupBuyActivities).isEmpty()
+    }
+
+    @Test
+    fun exportFull_keepsStructuredRecordsButDropsLocalPhotosAndKeys() = runTest {
+        seedSampleData()
+
+        val file = service.exportFull()
+        val text = service.encode(file)
+
+        assertThat(file.mode).isEqualTo(BackupMode.FULL)
+        assertThat(file.meals).hasSize(1)
+        assertThat(file.priceCheckPlans).hasSize(1)
+        assertThat(file.groupBuyActivities).hasSize(1)
+
+        // 结构化文本保留
+        assertThat(text).contains("招牌菜A")
+        assertThat(text).contains("分量足的私人短评")
+
+        // 本机配图路径与任何 Key 标记不得泄漏
+        assertThat(text).doesNotContain("meal_a.jpg")
+        assertThat(text).doesNotContain(".jpg")
+        assertThat(text).doesNotContain("content://")
+        assertThat(text).doesNotContain("photoPaths")
+        assertThat(text).doesNotContain("apiKey")
+        assertThat(text).doesNotContain("sk-")
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收 2：模板增量合并去重幂等、保留本地编辑
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun importTemplate_isIdempotentAndPreservesLocalEdits() = runTest {
+        seedSampleData()
+        val template = service.encode(service.exportTemplate())
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock)
+        val targetMerchants = MerchantRepository(targetDb, clock)
+
+        // 目标库已有同 UUID 商家，但立场 / 备注是本地编辑，导入不得覆盖。
+        targetMerchants.createMerchant(
+            MerchantDraft(
+                id = "merchant-shared-1",
+                name = "同校甜品店",
+                supplyMode = SupplyMode.DELIVERY,
+                stance = MerchantStance.AVOID,
+                noteUrl = "本地私人备注",
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        label = "本地旧入口",
+                        rawTarget = "https://local/old",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+
+        val first = targetService.importTemplate(targetService.decode(template))
+        assertThat(first.merchantsAdded).isEqualTo(0)
+        assertThat(first.groupsAdded).isEqualTo(1)
+        assertThat(first.channelsAdded).isEqualTo(1)
+
+        // 既有商家本地立场与备注保留
+        val profile = targetMerchants.observeMerchant("merchant-shared-1").first()
+        assertThat(profile!!.merchant.stance).isEqualTo(MerchantStance.AVOID)
+        assertThat(profile.merchant.noteUrl).isEqualTo("本地私人备注")
+
+        // 第二次导入：数量不变，幂等
+        val second = targetService.importTemplate(targetService.decode(template))
+        assertThat(second.merchantsAdded).isEqualTo(0)
+        assertThat(second.groupsAdded).isEqualTo(0)
+        assertThat(second.channelsAdded).isEqualTo(0)
+
+        assertThat(targetDb.merchantDao().getAllMerchants()).hasSize(1)
+        assertThat(targetDb.merchantDao().getAllChannels()).hasSize(2)
+        assertThat(targetDb.customGroupDao().getAllGroups()).hasSize(1)
+
+        targetDb.close()
+    }
+
+    @Test
+    fun importTemplate_fallbackMatchesByPlatformAndNormalizedName() = runTest {
+        seedSampleData()
+        val template = service.exportTemplate()
+        // 退化情形：换一个新 UUID，仅靠平台 + 规范化名称匹配
+        val rewritten = template.copy(
+            merchants = template.merchants.map { it.copy(id = "merchant-new-uuid") },
+            channels = template.channels.map { it.copy(merchantId = "merchant-new-uuid") },
+        )
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock)
+        val targetMerchants = MerchantRepository(targetDb, clock)
+        targetMerchants.createMerchant(
+            MerchantDraft(
+                name = " 同校甜品店 ", // 带空格，规范化后应命中
+                supplyMode = SupplyMode.DELIVERY,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        rawTarget = "https://dpurl.cn/shared-a",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+
+        val summary = targetService.importTemplate(rewritten)
+        assertThat(summary.merchantsAdded).isEqualTo(0)
+        assertThat(targetDb.merchantDao().getAllMerchants()).hasSize(1)
+
+        targetDb.close()
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收 3：全量备份合并 / 清空恢复 + 回滚快照
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun importFull_merge_addsMissingRecordsWithoutOverwritingLocalEdits() = runTest {
+        seedSampleData()
+        val backup = service.encode(service.exportFull())
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock)
+        val targetMerchants = MerchantRepository(targetDb, clock)
+        targetMerchants.createMerchant(
+            MerchantDraft(
+                id = "merchant-shared-1",
+                name = "同校甜品店",
+                supplyMode = SupplyMode.DELIVERY,
+                stance = MerchantStance.AVOID,
+                noteUrl = "本地私人备注",
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        rawTarget = "https://local/old",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+
+        val summary = targetService.importFull(
+            targetService.decode(backup),
+            FullImportMode.MERGE,
+            store,
+        )
+        assertThat(summary.merchantsAdded).isEqualTo(0)
+        assertThat(summary.mealsAdded).isEqualTo(1)
+        assertThat(summary.plansAdded).isEqualTo(1)
+        assertThat(summary.activitiesAdded).isEqualTo(1)
+        assertThat(summary.snapshotName).isNull()
+
+        val profile = targetMerchants.observeMerchant("merchant-shared-1").first()
+        assertThat(profile!!.merchant.stance).isEqualTo(MerchantStance.AVOID)
+        assertThat(profile.merchant.noteUrl).isEqualTo("本地私人备注")
+
+        targetDb.close()
+    }
+
+    @Test
+    fun restoreFull_writesReadableSnapshotBeforeClearingDatabase() = runTest {
+        seedSampleData()
+        val backup = service.encode(service.exportFull())
+
+        // 目标库先放一批「本地」数据，清空恢复后应被备份内容替换
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock)
+        val targetMerchants = MerchantRepository(targetDb, clock)
+        targetMerchants.createMerchant(
+            MerchantDraft(
+                name = "即将被替换的本地店",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.WEIDIAN,
+                        rawTarget = "https://weidian.com/?userid=1",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+
+        val summary = targetService.importFull(
+            targetService.decode(backup),
+            FullImportMode.RESTORE,
+            store,
+        )
+
+        // 回滚快照已落盘且可读回关键字数据
+        assertThat(store.listSnapshots()).hasSize(1)
+        assertThat(summary.snapshotName).isNotNull()
+        val snapshotText = store.readSnapshot(summary.snapshotName!!)
+        assertThat(snapshotText).isNotNull()
+        val snapshot = targetService.decode(snapshotText!!)
+        assertThat(snapshot.merchants.map { it.name }).contains("即将被替换的本地店")
+
+        // 库内容已替换为备份内容
+        val merchants = targetDb.merchantDao().getAllMerchants()
+        assertThat(merchants.map { it.name }).containsExactly("同校甜品店")
+        assertThat(targetDb.mealRecordDao().getAllRecords()).hasSize(1)
+        assertThat(targetDb.priceCheckPlanDao().getAllPlans()).hasSize(1)
+        assertThat(targetDb.groupBuyActivityDao().getAllActivities()).hasSize(1)
+
+        targetDb.close()
+    }
+
+    @Test
+    fun restoreFull_abortsWithoutClearingWhenSnapshotIsUnreadable() = runTest {
+        seedSampleData()
+        val backup = service.exportFull()
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock)
+        val targetMerchants = MerchantRepository(targetDb, clock)
+        targetMerchants.createMerchant(
+            MerchantDraft(
+                name = "必须保留的本地店",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.WEIDIAN,
+                        rawTarget = "https://weidian.com/?userid=2",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+
+        val failingStore = object : BackupFileStore {
+            override suspend fun writeSnapshot(name: String, content: String): String = name
+            override suspend fun readSnapshot(name: String): String? = null
+            override suspend fun listSnapshots(): List<String> = emptyList()
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                targetService.importFull(backup, FullImportMode.RESTORE, failingStore)
+            }
+        }
+
+        // 快照不可读 → 不清库，本地数据原样保留
+        assertThat(targetDb.merchantDao().getAllMerchants().map { it.name })
+            .containsExactly("必须保留的本地店")
+
+        targetDb.close()
+    }
+}

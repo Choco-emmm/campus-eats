@@ -1,0 +1,117 @@
+package com.campuseats.storage.backup
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * 双模式 JSON 交换契约（ADR-0002）。
+ *
+ * 所有导出都通过这里的白名单 DTO 构造，绝不直接序列化 Room entity，
+ * 这样未来实体新增敏感字段（例如 BYOK API Key）时不会意外泄漏到导出文件。
+ */
+
+/** 当前 JSON 契约版本；结构不兼容升级时递增。 */
+const val BACKUP_SCHEMA_VERSION = 1
+
+enum class BackupMode {
+    /** 同校清单模板：仅商家 / 渠道入口 / 自定义分组，剥离立场、私人备注与全部用餐记录。 */
+    TEMPLATE,
+
+    /** 个人全量备份：全部结构化业务记录（不含本机回看配图、不含 API Key）。 */
+    FULL,
+}
+
+@Serializable
+data class MerchantDto(
+    val id: String,
+    val name: String,
+    val aliases: List<String>,
+    val supplyMode: String,
+    /** 仅全量备份携带；模板模式固定为 null，剥离主观店铺立场。 */
+    val stance: String? = null,
+    /** 仅全量备份携带；模板模式固定为 null，剥离私人备注外链。 */
+    val noteUrl: String? = null,
+    val groupIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class ChannelDto(
+    val id: String,
+    val merchantId: String,
+    val platform: String,
+    val label: String,
+    val rawTarget: String,
+    val isPreferred: Boolean,
+)
+
+@Serializable
+data class GroupDto(
+    val id: String,
+    val name: String,
+    val sortOrder: Int,
+)
+
+@Serializable
+data class MealDto(
+    val id: String,
+    val merchantId: String,
+    val channelEntryId: String? = null,
+    val eatenAtEpochMillis: Long,
+    val itemNames: List<String>,
+    val paidPriceCents: Long? = null,
+    val couponNote: String? = null,
+    val sentiment: String? = null,
+    val reviewNote: String? = null,
+    // 注意：photoPaths 故意不出现在契约里 —— 本机回看配图绝不进入 JSON（ADR-0003）。
+)
+
+@Serializable
+data class PriceCheckPlanDto(
+    val id: String,
+    val name: String,
+    val triggerMinuteOfDay: Int,
+    val repeatDays: List<String>,
+    val groupId: String? = null,
+    val merchantIds: List<String>,
+    val silentWhenLogged: Boolean,
+    val enabled: Boolean,
+    val couponUrl: String? = null,
+)
+
+@Serializable
+data class GroupBuyActivityDto(
+    val id: String,
+    val merchantId: String,
+    val channelEntryId: String? = null,
+    val openAtEpochMillis: Long? = null,
+    val cutoffAtEpochMillis: Long? = null,
+    val cutoffIsEstimated: Boolean = false,
+    val pickupAtEpochMillis: Long? = null,
+    val summary: String,
+    val isClosed: Boolean,
+    val disposition: String,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class BackupFile(
+    val schemaVersion: Int,
+    val mode: BackupMode,
+    val exportedAtEpochMillis: Long,
+    val merchants: List<MerchantDto> = emptyList(),
+    val channels: List<ChannelDto> = emptyList(),
+    val groups: List<GroupDto> = emptyList(),
+    val meals: List<MealDto> = emptyList(),
+    val priceCheckPlans: List<PriceCheckPlanDto> = emptyList(),
+    val groupBuyActivities: List<GroupBuyActivityDto> = emptyList(),
+)
+
+val backupJson: Json = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    prettyPrint = true
+    // 模板模式下立场 / 备注等敏感可选字段为 null，直接不写出该键，
+    // 保证导出文本里不会出现 `stance` / `noteUrl` 等私字段名。
+    explicitNulls = false
+}

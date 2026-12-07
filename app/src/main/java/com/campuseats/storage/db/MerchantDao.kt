@@ -23,6 +23,15 @@ interface MerchantDao {
     @Query("SELECT * FROM merchants WHERE id = :merchantId")
     suspend fun getMerchantWithRelations(merchantId: String): MerchantWithRelations?
 
+    @Query("SELECT * FROM merchants")
+    suspend fun getAllMerchants(): List<MerchantEntity>
+
+    @Query("SELECT * FROM channel_entries")
+    suspend fun getAllChannels(): List<ChannelEntryEntity>
+
+    @Query("SELECT * FROM merchant_group_cross_ref")
+    suspend fun getAllCrossRefs(): List<MerchantGroupCrossRef>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMerchant(entity: MerchantEntity)
 
@@ -50,6 +59,9 @@ interface CustomGroupDao {
 
     @Query("SELECT * FROM custom_groups ORDER BY sortOrder ASC, createdAtEpochMillis ASC")
     fun observeAllGroups(): Flow<List<CustomGroupEntity>>
+
+    @Query("SELECT * FROM custom_groups")
+    suspend fun getAllGroups(): List<CustomGroupEntity>
 
     @Query("SELECT * FROM custom_groups WHERE id = :groupId")
     suspend fun getById(groupId: String): CustomGroupEntity?

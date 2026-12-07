@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,18 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
+
+// Release 签名只在 CI Secrets 注入的环境变量存在时生效；
+// 本地无 keystore / 密码时 release 回退 debug 签名，assembleDebug 与单元测试不受影响。
+// 仓库本身不提交任何 keystore、密码或个人数据（ADR-0001 / ADR-0002）。
+val signingStoreFile = System.getenv("CAMPUS_EATS_KEYSTORE_FILE")?.let { File(it) }
+val signingStorePassword = System.getenv("CAMPUS_EATS_STORE_PASSWORD")
+val signingKeyAlias = System.getenv("CAMPUS_EATS_KEY_ALIAS")
+val signingKeyPassword = System.getenv("CAMPUS_EATS_KEY_PASSWORD")
+val hasReleaseSigning = signingStoreFile?.exists() == true &&
+    !signingStorePassword.isNullOrEmpty() &&
+    !signingKeyAlias.isNullOrEmpty() &&
+    !signingKeyPassword.isNullOrEmpty()
 
 android {
     namespace = "com.campuseats"
@@ -20,6 +34,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = signingStoreFile
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -29,6 +54,11 @@ android {
             )
             ndk {
                 abiFilters += "arm64-v8a"
+            }
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
         }
     }
