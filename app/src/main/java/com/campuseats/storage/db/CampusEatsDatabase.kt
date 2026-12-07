@@ -13,8 +13,10 @@ import androidx.room.TypeConverters
         CustomGroupEntity::class,
         MerchantGroupCrossRef::class,
         MealRecordEntity::class,
+        GroupBuyActivityEntity::class,
+        CaptureLeadEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -22,6 +24,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun merchantDao(): MerchantDao
     abstract fun customGroupDao(): CustomGroupDao
     abstract fun mealRecordDao(): MealRecordDao
+    abstract fun groupBuyActivityDao(): GroupBuyActivityDao
+    abstract fun captureLeadDao(): CaptureLeadDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"

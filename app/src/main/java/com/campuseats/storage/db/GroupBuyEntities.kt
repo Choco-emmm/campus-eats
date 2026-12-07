@@ -1,0 +1,133 @@
+package com.campuseats.storage.db
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import com.campuseats.storage.CaptureLead
+import com.campuseats.storage.CaptureLeadSource
+import com.campuseats.storage.CaptureLeadStatus
+import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.LeadSlot
+import kotlinx.coroutines.flow.Flow
+
+@Entity(
+    tableName = "group_buy_activities",
+    foreignKeys = [
+        ForeignKey(
+            entity = MerchantEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["merchantId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [
+        Index(value = ["merchantId"]),
+        Index(value = ["cutoffAtEpochMillis"]),
+        Index(value = ["openAtEpochMillis"]),
+    ],
+)
+data class GroupBuyActivityEntity(
+    @PrimaryKey val id: String,
+    val merchantId: String,
+    val channelEntryId: String?,
+    val openAtEpochMillis: Long?,
+    val cutoffAtEpochMillis: Long?,
+    val cutoffIsEstimated: Boolean,
+    val pickupAtEpochMillis: Long?,
+    val summary: String,
+    val isClosed: Boolean,
+    val disposition: GroupBuyDisposition,
+    val manuallyEdited: Boolean,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+) {
+    fun toDomain(): GroupBuyActivity = GroupBuyActivity(
+        id = id,
+        merchantId = merchantId,
+        channelEntryId = channelEntryId,
+        openAtEpochMillis = openAtEpochMillis,
+        cutoffAtEpochMillis = cutoffAtEpochMillis,
+        cutoffIsEstimated = cutoffIsEstimated,
+        pickupAtEpochMillis = pickupAtEpochMillis,
+        summary = summary,
+        isClosed = isClosed,
+        disposition = disposition,
+        manuallyEdited = manuallyEdited,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+}
+
+@Entity(
+    tableName = "capture_leads",
+    indices = [Index(value = ["status"]), Index(value = ["createdAtEpochMillis"])],
+)
+data class CaptureLeadEntity(
+    @PrimaryKey val id: String,
+    val source: CaptureLeadSource,
+    val rawText: String?,
+    val imageUri: String?,
+    val merchantId: String?,
+    val candidateMerchantName: String?,
+    val status: CaptureLeadStatus,
+    val slots: List<LeadSlot>,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+) {
+    fun toDomain(): CaptureLead = CaptureLead(
+        id = id,
+        source = source,
+        rawText = rawText,
+        imageUri = imageUri,
+        merchantId = merchantId,
+        candidateMerchantName = candidateMerchantName,
+        status = status,
+        slots = slots,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+}
+
+@Dao
+interface GroupBuyActivityDao {
+
+    @Query("SELECT * FROM group_buy_activities ORDER BY COALESCE(openAtEpochMillis, cutoffAtEpochMillis) ASC")
+    fun observeAll(): Flow<List<GroupBuyActivityEntity>>
+
+    @Query("SELECT * FROM group_buy_activities WHERE id = :activityId")
+    suspend fun getById(activityId: String): GroupBuyActivityEntity?
+
+    @Query("SELECT * FROM group_buy_activities WHERE id = :activityId")
+    fun observeById(activityId: String): Flow<GroupBuyActivityEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: GroupBuyActivityEntity)
+
+    @Query("DELETE FROM group_buy_activities WHERE id = :activityId")
+    suspend fun delete(activityId: String)
+}
+
+@Dao
+interface CaptureLeadDao {
+
+    @Query("SELECT * FROM capture_leads WHERE status = 'PENDING' ORDER BY createdAtEpochMillis DESC")
+    fun observePending(): Flow<List<CaptureLeadEntity>>
+
+    @Query("SELECT * FROM capture_leads ORDER BY createdAtEpochMillis DESC")
+    fun observeAll(): Flow<List<CaptureLeadEntity>>
+
+    @Query("SELECT * FROM capture_leads WHERE id = :leadId")
+    suspend fun getById(leadId: String): CaptureLeadEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: CaptureLeadEntity)
+
+    @Query("DELETE FROM capture_leads WHERE id = :leadId")
+    suspend fun delete(leadId: String)
+}

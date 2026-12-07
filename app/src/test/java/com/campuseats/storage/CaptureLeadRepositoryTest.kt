@@ -1,0 +1,211 @@
+package com.campuseats.storage
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.testutil.FakeClock
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Instant
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class CaptureLeadRepositoryTest {
+
+    private lateinit var database: CampusEatsDatabase
+    private lateinit var clock: FakeClock
+    private lateinit var merchants: MerchantRepository
+    private lateinit var groupBuys: GroupBuyRepository
+    private lateinit var repository: CaptureLeadRepository
+
+    private val zone get() = clock.zoneId()
+    private val today: Long get() = clock.today().toEpochDay()
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, CampusEatsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        clock = FakeClock(1_760_000_000_000L) // 2025-10-09 14:13 CST
+        merchants = MerchantRepository(database, clock)
+        groupBuys = GroupBuyRepository(database, clock)
+        repository = CaptureLeadRepository(database, clock, groupBuys)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private suspend fun createMerchant(name: String): MerchantProfile = merchants.createMerchant(
+        MerchantDraft(
+            name = name,
+            supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+            stance = MerchantStance.TO_EXPLORE,
+            channels = listOf(
+                ChannelEntryDraft(
+                    platform = ChannelPlatform.QUNJIELONG,
+                    label = "群接龙",
+                    rawTarget = "campus-eats://group/$name",
+                    isPreferred = true,
+                )
+            ),
+        )
+    )
+
+    @Test
+    fun createLead_landsInPendingInboxAndDiscardTakesItOut() = runTest {
+        val first = repository.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "  甜品商家A 双拼 13.8 元  \n今晚 18:00 前截单",
+            candidateMerchantName = "甜品商家A",
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+        val second = repository.createLead(source = CaptureLeadSource.MANUAL, rawText = "群里有新团")
+
+        assertThat(first.rawText).startsWith("甜品商家A 双拼")
+        assertThat(first.status).isEqualTo(CaptureLeadStatus.PENDING)
+        assertThat(first.isPending).isTrue()
+        assertThat(repository.observePendingLeads().first().map { it.id })
+            .containsExactly(first.id, second.id)
+
+        repository.discard(first.id)
+
+        assertThat(repository.observePendingLeads().first().map { it.id }).containsExactly(second.id)
+        assertThat(repository.getLead(first.id)?.status).isEqualTo(CaptureLeadStatus.DISCARDED)
+        assertThat(repository.observeAllLeads().first()).hasSize(2)
+    }
+
+    @Test
+    fun convertSingle_usesBoundMerchantAndFirstSlotWithoutTouchingOtherSlots() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val lead = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元\n12:00 开团，18:00 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(
+                LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60),
+                LeadSlot(dateEpochDay = today + 1, pickupMinuteOfDay = 12 * 60),
+            ),
+        )
+
+        val created = repository.convertSingle(lead.id)
+
+        assertThat(created.merchantId).isEqualTo(merchant.merchant.id)
+        assertThat(created.disposition).isEqualTo(GroupBuyDisposition.PENDING)
+        assertThat(created.summary).isEqualTo("双拼 13.8 元")
+        // 只给取餐时刻 → 截单按提前 30 分钟推算。
+        assertThat(created.pickupAtEpochMillis)
+            .isEqualTo(Instant.parse("2025-10-09T10:00:00Z").toEpochMilli())
+        assertThat(created.cutoffAtEpochMillis)
+            .isEqualTo(Instant.parse("2025-10-09T09:30:00Z").toEpochMilli())
+        assertThat(created.cutoffIsEstimated).isTrue()
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+        assertThat(repository.getLead(lead.id)?.status).isEqualTo(CaptureLeadStatus.CONVERTED)
+    }
+
+    @Test
+    fun convertSingle_withoutAnySlotStillCreatesTodayActivity() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val lead = repository.createLead(
+            source = CaptureLeadSource.SCREENSHOT_OCR,
+            rawText = "明天下午群里开团",
+            merchantId = merchant.merchant.id,
+        )
+
+        val created = repository.convertSingle(lead.id)
+
+        assertThat(created.openAtEpochMillis).isNull()
+        assertThat(created.cutoffAtEpochMillis).isNull()
+        assertThat(created.summary).isEqualTo("明天下午群里开团")
+    }
+
+    @Test
+    fun convertSingle_requiresMerchantBeforeCreatingActivity() = runTest {
+        val lead = repository.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "甜品商家A 双拼 13.8 元",
+            candidateMerchantName = "甜品商家A",
+        )
+
+        val error = assertThrows(IllegalStateException::class.java) {
+            kotlinx.coroutines.runBlocking { repository.convertSingle(lead.id) }
+        }
+        assertThat(error.message).isEqualTo("请先为这条线索指定商家")
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(repository.getLead(lead.id)?.status).isEqualTo(CaptureLeadStatus.PENDING)
+    }
+
+    @Test
+    fun convert_onlyBuildsCheckedSlotsAndHonorsExplicitCutoff() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val lead = repository.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "周二两场团",
+            slots = listOf(
+                LeadSlot(
+                    dateEpochDay = today,
+                    openMinuteOfDay = 11 * 60,
+                    cutoffMinuteOfDay = 11 * 60 + 40,
+                    pickupMinuteOfDay = 12 * 60,
+                ),
+                LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60),
+                LeadSlot(dateEpochDay = today + 1, pickupMinuteOfDay = 12 * 60),
+            ),
+        )
+
+        val selections = LeadSlotSelection.defaultsOf(lead.slots)
+        assertThat(selections.map { it.createActivity }).containsExactly(true, false, false).inOrder()
+
+        val created = repository.convert(
+            leadId = lead.id,
+            merchantId = merchant.merchant.id,
+            selections = listOf(
+                selections[0],
+                selections[2].copy(createActivity = true),
+            ),
+            summaryOverride = "  两场团  ",
+        )
+
+        assertThat(created).hasSize(2)
+        assertThat(created.map { it.summary }).containsExactly("两场团", "两场团")
+        assertThat(created[0].cutoffIsEstimated).isFalse()
+        assertThat(created[0].cutoffAtEpochMillis)
+            .isEqualTo(Instant.parse("2025-10-09T03:40:00Z").toEpochMilli())
+        assertThat(created[1].pickupAtEpochMillis)
+            .isEqualTo(Instant.parse("2025-10-10T04:00:00Z").toEpochMilli())
+        assertThat(created[1].cutoffIsEstimated).isTrue()
+        assertThat(repository.observePendingLeads().first()).isEmpty()
+    }
+
+    @Test
+    fun convert_requiresAtLeastOneCheckedSlot() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val lead = repository.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "群接龙",
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 12 * 60)),
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.convert(
+                    leadId = lead.id,
+                    merchantId = merchant.merchant.id,
+                    selections = listOf(LeadSlotSelection(lead.slots.first(), createActivity = false)),
+                )
+            }
+        }
+        assertThat(repository.getLead(lead.id)?.status).isEqualTo(CaptureLeadStatus.PENDING)
+    }
+}

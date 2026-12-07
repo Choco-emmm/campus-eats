@@ -1,0 +1,184 @@
+package com.campuseats.storage
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.testutil.FakeClock
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class GroupBuyRepositoryTest {
+
+    private lateinit var database: CampusEatsDatabase
+    private lateinit var clock: FakeClock
+    private lateinit var merchants: MerchantRepository
+    private lateinit var repository: GroupBuyRepository
+
+    private val now: Long get() = clock.nowEpochMillis()
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, CampusEatsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        clock = FakeClock(1_760_000_000_000L) // 2025-10-09 14:13 CST
+        merchants = MerchantRepository(database, clock)
+        repository = GroupBuyRepository(database, clock)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private suspend fun createMerchant(
+        name: String,
+        supplyMode: SupplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+    ): MerchantProfile = merchants.createMerchant(
+        MerchantDraft(
+            name = name,
+            supplyMode = supplyMode,
+            stance = MerchantStance.TO_EXPLORE,
+            channels = listOf(
+                ChannelEntryDraft(
+                    platform = ChannelPlatform.WECHAT_GROUP,
+                    label = "群接龙",
+                    rawTarget = "campus-eats://group/$name",
+                    isPreferred = true,
+                )
+            ),
+        )
+    )
+
+    private suspend fun activity(
+        merchantId: String,
+        cutoffAt: Long? = now + 10 * 60_000L,
+        openAt: Long? = now - 60 * 60_000L,
+        isClosed: Boolean = false,
+        disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
+        summary: String = "双拼 13.8 元",
+    ): GroupBuyActivity = repository.upsert(
+        GroupBuyActivityDraft(
+            merchantId = merchantId,
+            openAtEpochMillis = openAt,
+            cutoffAtEpochMillis = cutoffAt,
+            pickupAtEpochMillis = cutoffAt?.plus(30 * 60_000L),
+            summary = summary,
+            isClosed = isClosed,
+            disposition = disposition,
+        )
+    )
+
+    @Test
+    fun upsert_persistsManualActivityAndListsByStartTime() = runTest {
+        val merchant = createMerchant("甜品商家A")
+
+        val later = activity(
+            merchantId = merchant.merchant.id,
+            openAt = now + 2 * 3_600_000L,
+            cutoffAt = now + 5 * 3_600_000L,
+        )
+
+        // 同一商家重新建活动时 openAt 缺失，应排在最后而不是报错。
+        val noStart = activity(merchantId = merchant.merchant.id, openAt = null, cutoffAt = now + 6 * 3_600_000L)
+
+        val listed = repository.observeActivities().first()
+
+        assertThat(listed).hasSize(2)
+        assertThat(listed.first().id).isEqualTo(later.id)
+        assertThat(listed.last().id).isEqualTo(noStart.id)
+        assertThat(listed.first().manuallyEdited).isTrue()
+        assertThat(listed.first().summary).isEqualTo("双拼 13.8 元")
+        assertThat(repository.getActivity(later.id)?.pickupAtEpochMillis)
+            .isEqualTo(later.cutoffAtEpochMillis!! + 30 * 60_000L)
+    }
+
+    @Test
+    fun setDisposition_joinedAndSkippedAlsoStopReminders() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val joined = activity(merchantId = merchant.merchant.id)
+        val skipped = activity(merchantId = merchant.merchant.id)
+        val watching = activity(merchantId = merchant.merchant.id)
+
+        val joinedAfter = repository.setDisposition(joined.id, GroupBuyDisposition.JOINED)
+        val skippedAfter = repository.setDisposition(skipped.id, GroupBuyDisposition.SKIPPED)
+        val watchingAfter = repository.setDisposition(watching.id, GroupBuyDisposition.WATCHING)
+
+        assertThat(joinedAfter.disposition).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(joinedAfter.isClosed).isTrue()
+        assertThat(joinedAfter.acceptsReminders).isFalse()
+        assertThat(skippedAfter.isClosed).isTrue()
+        assertThat(skippedAfter.acceptsReminders).isFalse()
+        assertThat(watchingAfter.isClosed).isFalse()
+        assertThat(watchingAfter.acceptsReminders).isTrue()
+
+        // 恢复后重新允许提醒（编辑页「停接开关」用它）。
+        assertThat(repository.reopen(joined.id).acceptsReminders).isTrue()
+        assertThat(repository.setClosed(watching.id, true).acceptsReminders).isFalse()
+    }
+
+    @Test
+    fun urgentActivities_requireCampusGroupMealWithinWindowAndStillAccepting() = runTest {
+        val campus = createMerchant("甜品商家A")
+        val otherCampus = createMerchant("甜品商家B")
+        val delivery = createMerchant("商家X", supplyMode = SupplyMode.DELIVERY)
+
+        val soon = activity(merchantId = campus.merchant.id, cutoffAt = now + 12 * 60_000L)
+        val boundary = activity(merchantId = otherCampus.merchant.id, cutoffAt = now + GroupBuyRepository.URGENT_WINDOW_MILLIS)
+        activity(merchantId = campus.merchant.id, cutoffAt = now + GroupBuyRepository.URGENT_WINDOW_MILLIS + 1)
+        activity(merchantId = campus.merchant.id, cutoffAt = now - 60_000L)
+        activity(merchantId = delivery.merchant.id, cutoffAt = now + 5 * 60_000L)
+        activity(merchantId = campus.merchant.id, cutoffAt = now + 5 * 60_000L, isClosed = true)
+        activity(
+            merchantId = campus.merchant.id,
+            cutoffAt = now + 5 * 60_000L,
+            disposition = GroupBuyDisposition.JOINED,
+        )
+        activity(merchantId = campus.merchant.id, cutoffAt = null)
+
+        val urgent = repository.observeUrgentActivities().first()
+
+        assertThat(urgent.map { it.id }).containsExactly(soon.id, boundary.id).inOrder()
+        assertThat(repository.observeUrgentActivities().first().map { it.cutoffAtEpochMillis })
+            .containsExactly(now + 12 * 60_000L, now + GroupBuyRepository.URGENT_WINDOW_MILLIS)
+            .inOrder()
+    }
+
+    @Test
+    fun upsert_rejectsUnknownMerchantAndMissingDraftId() = runTest {
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.upsert(GroupBuyActivityDraft(merchantId = " ", cutoffAtEpochMillis = now))
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.upsert(GroupBuyActivityDraft(merchantId = "not-exists", cutoffAtEpochMillis = now))
+            }
+        }
+        assertThat(repository.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun delete_removesActivityOnly() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val kept = activity(merchantId = merchant.merchant.id)
+        val removed = activity(merchantId = merchant.merchant.id)
+
+        repository.delete(removed.id)
+
+        assertThat(repository.observeActivities().first().map { it.id }).containsExactly(kept.id)
+    }
+}

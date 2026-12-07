@@ -1,0 +1,696 @@
+package com.campuseats.ui.groupbuy
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.campuseats.storage.CaptureLead
+import com.campuseats.storage.CaptureLeadSource
+import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyTimes
+import com.campuseats.storage.LeadSlot
+import com.campuseats.storage.LeadSlotSelection
+import com.campuseats.storage.MerchantProfile
+import com.campuseats.ui.components.StatusPill
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val DAY_HEADER_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
+
+/**
+ * 「开团与线索」主内容：待核实捕获线索收件箱 + 正式开团活动时间线（Ticket #13）。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun GroupBuysAndLeadsSection(
+    activities: List<GroupBuyActivity>,
+    leads: List<CaptureLead>,
+    merchants: List<MerchantProfile>,
+    zoneId: ZoneId,
+    nowEpochMillis: Long,
+    onConvertLead: (CaptureLead, String?, List<LeadSlotSelection>, String?) -> Unit,
+    onDiscardLead: (CaptureLead) -> Unit,
+    onOpenActivity: (GroupBuyActivity) -> Unit,
+    onCreateActivity: () -> Unit,
+    onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
+    onDeleteActivity: (GroupBuyActivity) -> Unit,
+) {
+    var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
+    var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // ---- 捕获线索收件箱 ----
+        SectionHeader(
+            title = "捕获线索收件箱",
+            subtitle = "待核实 ${leads.size} 条",
+        )
+
+        if (leads.isEmpty()) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "暂无待核实的捕获线索。群消息与截屏抓取会先落在这里，确认后再转成正式开团活动。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        } else {
+            leads.forEachIndexed { index, lead ->
+                LeadCard(
+                    index = index,
+                    lead = lead,
+                    merchantName = merchants.firstOrNull { it.merchant.id == lead.merchantId }?.merchant?.name
+                        ?: lead.candidateMerchantName,
+                    zoneId = zoneId,
+                    onConvert = {
+                        if (lead.slots.size > 1) {
+                            convertingLead = lead
+                        } else {
+                            onConvertLead(
+                                lead,
+                                null,
+                                lead.slots.firstOrNull()?.let { LeadSlotSelection.single(it) } ?: emptyList(),
+                                null,
+                            )
+                        }
+                    },
+                    onBatchConvert = { convertingLead = lead },
+                    onBindMerchant = { bindingLead = lead },
+                    onDiscard = { onDiscardLead(lead) },
+                )
+            }
+        }
+
+        // ---- 开团活动时间线 ----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionHeader(title = "开团活动时间线", subtitle = "共 ${activities.size} 场")
+            FilledTonalButton(
+                onClick = onCreateActivity,
+                modifier = Modifier.testTag("create_group_activity_button"),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("新建")
+            }
+        }
+
+        if (activities.isEmpty()) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上面包开团。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        } else {
+            ActivityTimeline(
+                activities = activities,
+                merchants = merchants,
+                zoneId = zoneId,
+                nowEpochMillis = nowEpochMillis,
+                onOpenActivity = onOpenActivity,
+                onSetDisposition = onSetDisposition,
+                onDeleteActivity = onDeleteActivity,
+            )
+        }
+    }
+
+    val batchTarget = convertingLead
+    if (batchTarget != null) {
+        LeadBatchConvertDialog(
+            lead = batchTarget,
+            merchants = merchants,
+            zoneId = zoneId,
+            onDismiss = { convertingLead = null },
+            onConfirm = { merchantId, selections, summary ->
+                convertingLead = null
+                onConvertLead(batchTarget, merchantId, selections, summary)
+            },
+        )
+    }
+
+    val bindTarget = bindingLead
+    if (bindTarget != null) {
+        LeadMerchantPickerDialog(
+            lead = bindTarget,
+            merchants = merchants,
+            onDismiss = { bindingLead = null },
+            onPicked = { merchantId ->
+                bindingLead = null
+                onConvertLead(
+                    bindTarget,
+                    merchantId,
+                    bindTarget.slots.firstOrNull()?.let { LeadSlotSelection.single(it) } ?: emptyList(),
+                    null,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, subtitle: String) {
+    Column {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LeadCard(
+    index: Int,
+    lead: CaptureLead,
+    merchantName: String?,
+    zoneId: ZoneId,
+    onConvert: () -> Unit,
+    onBatchConvert: () -> Unit,
+    onBindMerchant: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lead_card_$index"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusPill(
+                    text = lead.source.displayName,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = lead.slots.size.let { if (it > 1) "$it 个候选场次" else "待补全" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Text(
+                text = merchantName ?: "未匹配到商家",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            lead.rawText?.let { raw ->
+                Text(
+                    text = raw.take(120),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (lead.slots.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    lead.slots.forEach { slot ->
+                        StatusPill(
+                            text = slotLabel(slot, zoneId),
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = if (merchantName == null) onBindMerchant else onConvert,
+                    modifier = Modifier.testTag("lead_convert_$index"),
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (merchantName == null) "绑定商家" else "转为开团活动")
+                }
+                if (lead.slots.size > 1) {
+                    OutlinedButton(
+                        onClick = onBatchConvert,
+                        modifier = Modifier.testTag("lead_batch_$index"),
+                    ) {
+                        Text("批量勾选")
+                    }
+                }
+                TextButton(
+                    onClick = onDiscard,
+                    modifier = Modifier.testTag("lead_discard_$index"),
+                ) {
+                    Text("丢弃")
+                }
+            }
+        }
+    }
+}
+
+private fun slotLabel(slot: LeadSlot, zoneId: ZoneId): String {
+    val date = LocalDate.ofEpochDay(slot.dateEpochDay)
+    val open = slot.openMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
+    val cutoff = slot.cutoffMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
+    return buildString {
+        append(date.format(DateTimeFormatter.ofPattern("M/d")))
+        open?.let { append(" 开团 $it") }
+        cutoff?.let { append(" 截单 $it") }
+    }
+}
+
+@Composable
+private fun ActivityTimeline(
+    activities: List<GroupBuyActivity>,
+    merchants: List<MerchantProfile>,
+    zoneId: ZoneId,
+    nowEpochMillis: Long,
+    onOpenActivity: (GroupBuyActivity) -> Unit,
+    onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
+    onDeleteActivity: (GroupBuyActivity) -> Unit,
+) {
+    val nameById = merchants.associate { it.merchant.id to it.merchant.name }
+    val grouped = activities
+        .sortedBy { it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: it.pickupAtEpochMillis ?: it.createdAtEpochMillis }
+        .groupBy { activity ->
+            val anchor = activity.openAtEpochMillis
+                ?: activity.cutoffAtEpochMillis
+                ?: activity.pickupAtEpochMillis
+                ?: activity.createdAtEpochMillis
+            Instant.ofEpochMilli(anchor).atZone(zoneId).toLocalDate()
+        }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        var flatIndex = 0
+        grouped.forEach { (date, dayActivities) ->
+            Text(
+                text = date.format(DAY_HEADER_FORMATTER) + if (date == LocalDate.now(zoneId)) " · 今天" else "",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            dayActivities.forEach { activity ->
+                ActivityCard(
+                    index = flatIndex,
+                    activity = activity,
+                    merchantName = nameById[activity.merchantId] ?: "未知商家",
+                    zoneId = zoneId,
+                    nowEpochMillis = nowEpochMillis,
+                    onClick = { onOpenActivity(activity) },
+                    onSetDisposition = { onSetDisposition(activity, it) },
+                    onDelete = { onDeleteActivity(activity) },
+                )
+                flatIndex += 1
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActivityCard(
+    index: Int,
+    activity: GroupBuyActivity,
+    merchantName: String,
+    zoneId: ZoneId,
+    nowEpochMillis: Long,
+    onClick: () -> Unit,
+    onSetDisposition: (GroupBuyDisposition) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val cutoff = activity.cutoffAtEpochMillis
+    val minutesLeft = cutoff?.let { (it - nowEpochMillis) / 60_000L }
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("activity_card_$index"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = merchantName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (activity.isClosed) {
+                        StatusPill(
+                            text = "已停接",
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                    StatusPill(
+                        text = activity.disposition.displayName,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            Text(
+                text = buildString {
+                    activity.openAtEpochMillis?.let { append("开团 ${GroupBuyTimes.instantText(it, zoneId)}") }
+                    activity.cutoffAtEpochMillis?.let {
+                        if (isNotEmpty()) append(" · ")
+                        append("截单 ${GroupBuyTimes.instantText(it, zoneId)}")
+                        if (activity.cutoffIsEstimated) append("（推算）")
+                    }
+                    activity.pickupAtEpochMillis?.let {
+                        if (isNotEmpty()) append(" · ")
+                        append("取餐 ${GroupBuyTimes.instantText(it, zoneId)}")
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders) {
+                Text(
+                    text = "$minutesLeft 分钟后截单",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            if (activity.summary.isNotBlank()) {
+                Text(
+                    text = activity.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                GroupBuyDisposition.entries.forEach { disposition ->
+                    OutlinedButton(
+                        onClick = { onSetDisposition(disposition) },
+                        modifier = Modifier.testTag("disposition_${activity.id}_${disposition.name}"),
+                    ) {
+                        Text(
+                            text = disposition.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (activity.disposition == disposition) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("delete_activity_$index"),
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "删除活动", modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 一对多批量转化：逐项勾选并用 `HH:mm` 微调时间。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun LeadBatchConvertDialog(
+    lead: CaptureLead,
+    merchants: List<MerchantProfile>,
+    zoneId: ZoneId,
+    onDismiss: () -> Unit,
+    onConfirm: (String?, List<LeadSlotSelection>, String?) -> Unit,
+) {
+    val initialMerchantId = lead.merchantId ?: merchants.firstOrNull()?.merchant?.id
+    var selectedMerchantId by remember { mutableStateOf(initialMerchantId) }
+    // 必须用 SnapshotStateList：原地改 MutableList 不会触发重组，勾选与时间微调会静默失效。
+    val selections = remember(lead.id) {
+        LeadSlotSelection.defaultsOf(lead.slots).toMutableStateList()
+    }
+    var summary by remember(lead.id) { mutableStateOf(lead.rawText?.lineSequence()?.firstOrNull()?.take(40).orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("批量转为开团活动") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "勾选要生成的场次，时间可用 HH:mm 微调。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                selections.forEachIndexed { index, selection ->
+                    val slot = selection.slot
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = selection.createActivity,
+                            onCheckedChange = { checked ->
+                                selections[index] = selection.copy(createActivity = checked)
+                            },
+                            modifier = Modifier.testTag("lead_slot_checkbox_$index"),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = LocalDate.ofEpochDay(slot.dateEpochDay)
+                                    .format(DateTimeFormatter.ofPattern("M月d日")),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SlotTimeField(
+                                    label = "开团",
+                                    initialMinuteOfDay = slot.openMinuteOfDay,
+                                    tag = "lead_slot_open_$index",
+                                ) { minute ->
+                                    selections[index] = selections[index].copy(
+                                        slot = selections[index].slot.copy(openMinuteOfDay = minute)
+                                    )
+                                }
+                                SlotTimeField(
+                                    label = "截单",
+                                    initialMinuteOfDay = slot.cutoffMinuteOfDay,
+                                    tag = "lead_slot_cutoff_$index",
+                                ) { minute ->
+                                    selections[index] = selections[index].copy(
+                                        slot = selections[index].slot.copy(cutoffMinuteOfDay = minute)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = summary,
+                    onValueChange = { summary = it },
+                    label = { Text("活动摘要") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lead_batch_summary"),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selectedMerchantId, selections.toList(), summary) },
+                enabled = selections.any { it.createActivity },
+                modifier = Modifier.testTag("lead_batch_confirm"),
+            ) {
+                Text("生成 ${selections.count { it.createActivity }} 场")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+@Composable
+private fun SlotTimeField(
+    label: String,
+    initialMinuteOfDay: Int?,
+    tag: String,
+    onMinuteChange: (Int?) -> Unit,
+) {
+    var text by remember {
+        mutableStateOf(initialMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }.orEmpty())
+    }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { raw ->
+            text = raw
+            onMinuteChange(parseMinuteOfDay(raw))
+        },
+        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+        singleLine = true,
+        modifier = Modifier
+            .width(96.dp)
+            .testTag(tag),
+    )
+}
+
+private fun parseMinuteOfDay(raw: String): Int? {
+    val cleaned = raw.trim().replace('：', ':')
+    if (cleaned.isEmpty()) return null
+    val parts = cleaned.split(':')
+    if (parts.size != 2) return null
+    val hour = parts[0].toIntOrNull() ?: return null
+    val minute = parts[1].toIntOrNull() ?: return null
+    if (hour !in 0..23 || minute !in 0..59) return null
+    return hour * 60 + minute
+}
+
+@Composable
+private fun LeadMerchantPickerDialog(
+    lead: CaptureLead,
+    merchants: List<MerchantProfile>,
+    onDismiss: () -> Unit,
+    onPicked: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("绑定到哪个商家？") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (merchants.isEmpty()) {
+                    Text("还没有可绑定的商家，请先在商家管理里新建。")
+                }
+                merchants.forEach { profile ->
+                    TextButton(
+                        onClick = { onPicked(profile.merchant.id) },
+                        modifier = Modifier.testTag("lead_pick_merchant_${profile.merchant.id}"),
+                    ) {
+                        Text(profile.merchant.name)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+/**
+ * 30 分钟临期校园团餐紧急条：无满足条件活动时完全不渲染。
+ */
+@Composable
+fun UrgentGroupMealBanner(
+    activities: List<GroupBuyActivity>,
+    merchantNames: Map<String, String>,
+    zoneId: ZoneId,
+    nowEpochMillis: Long,
+    onClick: (GroupBuyActivity) -> Unit,
+) {
+    if (activities.isEmpty()) return
+    val first = activities.first()
+    val minutesLeft = ((first.cutoffAtEpochMillis ?: nowEpochMillis) - nowEpochMillis) / 60_000L
+    val name = merchantNames[first.merchantId] ?: "校园团餐"
+    Card(
+        onClick = { onClick(first) },
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("urgent_banner"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.NotificationsActive,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "「$name」${if (minutesLeft <= 0) "正在截单" else "${minutesLeft} 分钟后截单"}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                    text = if (activities.size > 1) {
+                        "还有 ${activities.size - 1} 场校园团餐即将截单 · 点击直达"
+                    } else {
+                        "点击直达渠道入口，别错过选品"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        }
+    }
+}

@@ -109,7 +109,7 @@ class CampusEatsUiTest {
 
         // Switch to 开团与线索 tab
         composeRule.onNodeWithTag("tab_GROUP_BUYS_AND_LEADS").performClick()
-        composeRule.onNodeWithText("还没有开团追踪商家").assertIsDisplayed()
+        composeRule.onNodeWithText("捕获线索收件箱").assertIsDisplayed()
 
         // Switch back to 今天吃什么
         composeRule.onNodeWithTag("tab_WHAT_TO_EAT").performClick()

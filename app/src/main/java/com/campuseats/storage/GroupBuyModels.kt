@@ -1,0 +1,137 @@
+package com.campuseats.storage
+
+import kotlinx.serialization.Serializable
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+
+/**
+ * 开团处置 — 用户对某次开团活动的个人行动决定（GLOSSARY.md）。
+ */
+enum class GroupBuyDisposition(val displayName: String) {
+    PENDING("待定"),
+    WATCHING("已关注"),
+    JOINED("已跟团"),
+    SKIPPED("本期跳过"),
+}
+
+/**
+ * 开团活动 — 由某个商家发起的一次限时供给事件（GLOSSARY.md）。
+ */
+data class GroupBuyActivity(
+    val id: String,
+    val merchantId: String,
+    val channelEntryId: String?,
+    val openAtEpochMillis: Long?,
+    val cutoffAtEpochMillis: Long?,
+    val cutoffIsEstimated: Boolean,
+    val pickupAtEpochMillis: Long?,
+    val summary: String,
+    val isClosed: Boolean,
+    val disposition: GroupBuyDisposition,
+    val manuallyEdited: Boolean,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+) {
+    /** 未停接且未被「已跟团 / 本期跳过」处置的活动才允许继续打扰用户。 */
+    val acceptsReminders: Boolean
+        get() = !isClosed && disposition != GroupBuyDisposition.JOINED && disposition != GroupBuyDisposition.SKIPPED
+}
+
+data class GroupBuyActivityDraft(
+    val id: String? = null,
+    val merchantId: String,
+    val channelEntryId: String? = null,
+    val openAtEpochMillis: Long? = null,
+    val cutoffAtEpochMillis: Long? = null,
+    val cutoffIsEstimated: Boolean = false,
+    val pickupAtEpochMillis: Long? = null,
+    val summary: String = "",
+    val isClosed: Boolean = false,
+    val disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
+)
+
+/**
+ * 捕获线索来源（Spec #10）。
+ */
+enum class CaptureLeadSource(val displayName: String) {
+    NOTIFICATION("通知监听"),
+    SCREENSHOT_OCR("截屏识别"),
+    SHARE_TEXT("系统分享"),
+    MANUAL("手动录入"),
+}
+
+enum class CaptureLeadStatus(val displayName: String) {
+    PENDING("待核实"),
+    CONVERTED("已转化"),
+    DISCARDED("已丢弃"),
+}
+
+/**
+ * 线索中解析出的候选场次：日期 + 可选时刻（分钟数，0..1439）。
+ */
+@Serializable
+data class LeadSlot(
+    val dateEpochDay: Long,
+    val openMinuteOfDay: Int? = null,
+    val cutoffMinuteOfDay: Int? = null,
+    val pickupMinuteOfDay: Int? = null,
+) {
+    fun openMillis(zoneId: ZoneId): Long? = openMinuteOfDay?.let { at(zoneId, it) }
+    fun cutoffMillis(zoneId: ZoneId): Long? = cutoffMinuteOfDay?.let { at(zoneId, it) }
+    fun pickupMillis(zoneId: ZoneId): Long? = pickupMinuteOfDay?.let { at(zoneId, it) }
+
+    fun date(zoneId: ZoneId): LocalDate = LocalDate.ofEpochDay(dateEpochDay)
+
+    private fun at(zoneId: ZoneId, minuteOfDay: Int): Long {
+        val time = LocalTime.of((minuteOfDay / 60).coerceIn(0, 23), (minuteOfDay % 60).coerceIn(0, 59))
+        return LocalDate.ofEpochDay(dateEpochDay).atTime(time).atZone(zoneId).toInstant().toEpochMilli()
+    }
+}
+
+/**
+ * 捕获线索 — 由通知监听或截屏离线 OCR 产生的待核实原始信息（GLOSSARY.md）。
+ */
+data class CaptureLead(
+    val id: String,
+    val source: CaptureLeadSource,
+    val rawText: String?,
+    val imageUri: String?,
+    val merchantId: String?,
+    val candidateMerchantName: String?,
+    val status: CaptureLeadStatus,
+    val slots: List<LeadSlot>,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+) {
+    val isPending: Boolean get() = status == CaptureLeadStatus.PENDING
+    val hasMultipleSlots: Boolean get() = slots.size > 1
+}
+
+/**
+ * 换算后的单场开团时间（供 1 键转化 / 一对多批量勾选使用）。
+ */
+data class LeadSlotSelection(
+    val slot: LeadSlot,
+    val createActivity: Boolean = true,
+) {
+    companion object {
+        fun defaultsOf(slots: List<LeadSlot>): List<LeadSlotSelection> =
+            slots.mapIndexed { index, slot ->
+                LeadSlotSelection(slot = slot, createActivity = index == 0 || slots.size == 1)
+            }
+
+        fun single(slot: LeadSlot): List<LeadSlotSelection> = listOf(LeadSlotSelection(slot))
+    }
+}
+
+internal object GroupBuyTimes {
+    const val ESTIMATED_CUTOFF_LEAD_MINUTES = 30L
+
+    fun instantText(epochMillis: Long?, zoneId: ZoneId): String {
+        if (epochMillis == null) return "—"
+        return Instant.ofEpochMilli(epochMillis).atZone(zoneId)
+            .let { "%d/%d %02d:%02d".format(it.monthValue, it.dayOfMonth, it.hour, it.minute) }
+    }
+}
