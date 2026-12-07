@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
 
     <queries>
         <package android:name="com.sankuai.meituan" />
@@ -48,6 +50,14 @@
 
         <receiver
             android:name=".reminder.PriceCheckAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".reminder.GroupBuyAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".reminder.GroupBuyChannelLaunchReceiver"
             android:exported="false" />
 
         <receiver

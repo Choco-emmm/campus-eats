@@ -64,6 +64,7 @@ fun GroupBuyActivityEditorScreen(
     existing: GroupBuyActivity?,
     zoneId: ZoneId,
     nowEpochMillis: Long,
+    defaultLeadMinutes: Int = 10,
     onBack: () -> Unit,
     onSave: (GroupBuyActivityDraft) -> Unit,
     onDelete: ((String) -> Unit)? = null,
@@ -87,6 +88,12 @@ fun GroupBuyActivityEditorScreen(
     var closed by remember(existing?.id) { mutableStateOf(existing?.isClosed ?: false) }
     var disposition by remember(existing?.id) {
         mutableStateOf(existing?.disposition ?: GroupBuyDisposition.PENDING)
+    }
+    var openOverride by remember(existing?.id) {
+        mutableStateOf(existing?.openLeadMinutesOverride)
+    }
+    var cutoffOverride by remember(existing?.id) {
+        mutableStateOf(existing?.cutoffLeadMinutesOverride)
     }
 
     val suggestedMode = existing?.let { activity ->
@@ -202,6 +209,21 @@ fun GroupBuyActivityEditorScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            LeadMinutesSelector(
+                label = "开团前提醒",
+                selected = openOverride,
+                defaultMinutes = defaultLeadMinutes,
+                tagPrefix = "activity_open_lead",
+                onChange = { openOverride = it },
+            )
+            LeadMinutesSelector(
+                label = "截单前提醒",
+                selected = cutoffOverride,
+                defaultMinutes = defaultLeadMinutes,
+                tagPrefix = "activity_cutoff_lead",
+                onChange = { cutoffOverride = it },
+            )
+
             OutlinedTextField(
                 value = summary,
                 onValueChange = { summary = it },
@@ -262,6 +284,8 @@ fun GroupBuyActivityEditorScreen(
                             summary = summary,
                             isClosed = closed,
                             disposition = disposition,
+                            openLeadMinutesOverride = openOverride,
+                            cutoffLeadMinutesOverride = cutoffOverride,
                         )
                     )
                 },
@@ -288,6 +312,52 @@ fun GroupBuyActivityEditorScreen(
 
             Spacer(Modifier.height(48.dp))
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LeadMinutesSelector(
+    label: String,
+    selected: Int?,
+    defaultMinutes: Int,
+    tagPrefix: String,
+    onChange: (Int?) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = selected == null,
+                onClick = { onChange(null) },
+                label = { Text("默认 ${defaultMinutes} 分") },
+                modifier = Modifier.testTag("${tagPrefix}_default"),
+            )
+            com.campuseats.reminder.GroupBuyReminderPlanner.PRESET_LEAD_MINUTES.forEach { preset ->
+                FilterChip(
+                    selected = selected == preset,
+                    onClick = { onChange(preset) },
+                    label = { Text("${preset} 分") },
+                    modifier = Modifier.testTag("${tagPrefix}_$preset"),
+                )
+            }
+        }
+        var customText by remember(selected) {
+            mutableStateOf(selected?.takeIf { it !in com.campuseats.reminder.GroupBuyReminderPlanner.PRESET_LEAD_MINUTES }?.toString().orEmpty())
+        }
+        OutlinedTextField(
+            value = customText,
+            onValueChange = { raw ->
+                customText = raw
+                val minutes = raw.trim().toIntOrNull()
+                onChange(if (minutes != null && minutes in 0..120) minutes else null)
+            },
+            label = { Text("自定义分钟数（可选）", style = MaterialTheme.typography.labelSmall) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${tagPrefix}_custom"),
+        )
     }
 }
 

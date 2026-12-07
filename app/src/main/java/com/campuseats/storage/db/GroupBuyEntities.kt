@@ -44,6 +44,9 @@ data class GroupBuyActivityEntity(
     val isClosed: Boolean,
     val disposition: GroupBuyDisposition,
     val manuallyEdited: Boolean,
+    val openLeadMinutesOverride: Int?,
+    val cutoffLeadMinutesOverride: Int?,
+    val calendarEventId: String?,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -59,6 +62,9 @@ data class GroupBuyActivityEntity(
         isClosed = isClosed,
         disposition = disposition,
         manuallyEdited = manuallyEdited,
+        openLeadMinutesOverride = openLeadMinutesOverride,
+        cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
+        calendarEventId = calendarEventId,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

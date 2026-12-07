@@ -31,6 +31,12 @@ data class GroupBuyActivity(
     val isClosed: Boolean,
     val disposition: GroupBuyDisposition,
     val manuallyEdited: Boolean,
+    /** 单活动覆写的「开团前」提前提醒分钟数；null 表示跟随全局默认。 */
+    val openLeadMinutesOverride: Int? = null,
+    /** 单活动覆写的「截单前」提前提醒分钟数；null 表示跟随全局默认。 */
+    val cutoffLeadMinutesOverride: Int? = null,
+    /** 已写入系统日历的事件 id；未同步或已删除时为 null。 */
+    val calendarEventId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -50,6 +56,8 @@ data class GroupBuyActivityDraft(
     val summary: String = "",
     val isClosed: Boolean = false,
     val disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
+    val openLeadMinutesOverride: Int? = null,
+    val cutoffLeadMinutesOverride: Int? = null,
 )
 
 /**

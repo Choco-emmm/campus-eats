@@ -205,7 +205,7 @@ class GroupBuyUiTest {
         var captured: Pair<String?, List<LeadSlotSelection>>? = null
 
         composeRule.setContent {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 GroupBuysAndLeadsSection(
                     activities = emptyList(),
                     leads = listOf(target),
