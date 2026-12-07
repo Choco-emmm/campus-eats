@@ -3,7 +3,11 @@ package com.campuseats.core
 import android.content.Context
 import com.campuseats.capture.AndroidMealPhotoPort
 import com.campuseats.capture.MealPhotoPort
+import com.campuseats.capture.MealCaptureService
 import com.campuseats.capture.MerchantShareImporter
+import com.campuseats.capture.MlKitChineseOcrEngine
+import com.campuseats.capture.NoOpOcrEngine
+import com.campuseats.capture.OcrEngine
 import com.campuseats.groupbuy.GroupBuyUrgentProvider
 import com.campuseats.reminder.AndroidReminderPort
 import com.campuseats.reminder.PriceCheckPlanScheduler
@@ -32,6 +36,7 @@ open class AppContainer(
     val externalLaunchPort: ExternalLaunchPort,
     val mealPhotoPort: MealPhotoPort? = null,
     val reminderPort: ReminderPort = NoOpReminderPort,
+    val ocrEngine: OcrEngine = NoOpOcrEngine,
     urgentGroupMealProviderOverride: UrgentGroupMealProvider? = null,
 ) {
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
@@ -74,6 +79,14 @@ open class AppContainer(
         MerchantShareImporter(merchantRepository)
     }
 
+    val mealCaptureService: MealCaptureService by lazy {
+        MealCaptureService(
+            ocrEngine = ocrEngine,
+            merchants = merchantRepository,
+            clock = clock,
+        )
+    }
+
     val priceCheckPlanRepository: PriceCheckPlanRepository by lazy {
         PriceCheckPlanRepository(database, clock)
     }
@@ -103,6 +116,7 @@ open class AppContainer(
                 externalLaunchPort = AndroidExternalLaunchPort(appContext),
                 mealPhotoPort = AndroidMealPhotoPort(appContext),
                 reminderPort = AndroidReminderPort(appContext),
+                ocrEngine = MlKitChineseOcrEngine(appContext),
             )
         }
     }
