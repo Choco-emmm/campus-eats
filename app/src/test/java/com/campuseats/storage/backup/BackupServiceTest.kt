@@ -308,7 +308,14 @@ class BackupServiceTest {
         assertThat(summary.mealsAdded).isEqualTo(1)
         assertThat(summary.plansAdded).isEqualTo(1)
         assertThat(summary.activitiesAdded).isEqualTo(1)
-        assertThat(summary.snapshotName).isNull()
+
+        // 增量合并执行前同样强制留存可读回的回滚快照（Spec #20）。
+        assertThat(summary.snapshotName).isNotNull()
+        assertThat(store.listSnapshots()).hasSize(1)
+        val snapshotText = store.readSnapshot(summary.snapshotName!!)
+        assertThat(snapshotText).isNotNull()
+        val snapshot = targetService.decode(snapshotText!!)
+        assertThat(snapshot.merchants.map { it.noteUrl }).contains("本地私人备注")
 
         val profile = targetMerchants.observeMerchant("merchant-shared-1").first()
         assertThat(profile!!.merchant.stance).isEqualTo(MerchantStance.AVOID)

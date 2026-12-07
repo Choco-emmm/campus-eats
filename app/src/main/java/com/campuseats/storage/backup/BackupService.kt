@@ -37,7 +37,7 @@ data class ImportSummary(
     var mealsAdded: Int = 0,
     var plansAdded: Int = 0,
     var activitiesAdded: Int = 0,
-    /** 清空恢复时写入的回滚快照名；增量合并时为 null。 */
+    /** 导入前写入的回滚快照名；MERGE 与 RESTORE 两种模式都会留存。 */
     var snapshotName: String? = null,
 )
 
@@ -190,14 +190,32 @@ class BackupService(
         return summary
     }
 
-    /** 全量备份导入：增量合并或清空恢复。 */
+    /** 全量备份导入：增量合并或清空恢复；两种模式执行前都强制在本地留存可读回的回滚快照（Spec #20）。 */
     suspend fun importFull(
         file: BackupFile,
         mode: FullImportMode,
         store: BackupFileStore,
-    ): ImportSummary = when (mode) {
-        FullImportMode.MERGE -> mergeFull(file)
-        FullImportMode.RESTORE -> restoreFull(file, store)
+    ): ImportSummary {
+        val snapshotName = writeRollbackSnapshot(store)
+        return when (mode) {
+            FullImportMode.MERGE -> mergeFull(file).copy(snapshotName = snapshotName)
+            FullImportMode.RESTORE -> restoreFull(file).copy(snapshotName = snapshotName)
+        }
+    }
+
+    /**
+     * 导入前把当前库导成全量快照并落盘；读回校验通过前绝不改动库内容。
+     * 增量合并与清空恢复共用同一道回滚保底。
+     */
+    private suspend fun writeRollbackSnapshot(store: BackupFileStore): String {
+        val snapshot = exportFull()
+        val snapshotText = encode(snapshot)
+        val snapshotName = store.writeSnapshot("rollback-${clock.nowEpochMillis()}.json", snapshotText)
+        val readback = store.readSnapshot(snapshotName)
+        require(!readback.isNullOrBlank()) { "回滚快照写入失败，已中止导入" }
+        val parsedSnapshot = runCatching { decode(readback) }.getOrNull()
+        requireNotNull(parsedSnapshot) { "回滚快照读回校验失败，已中止导入" }
+        return snapshotName
     }
 
     private suspend fun mergeFull(file: BackupFile): ImportSummary {
@@ -249,17 +267,8 @@ class BackupService(
         return summary
     }
 
-    private suspend fun restoreFull(file: BackupFile, store: BackupFileStore): ImportSummary {
-        // 1. 先把当前库导成全量快照并落盘；读回校验通过前绝不清库。
-        val snapshot = exportFull()
-        val snapshotText = encode(snapshot)
-        val snapshotName = store.writeSnapshot("rollback-${clock.nowEpochMillis()}.json", snapshotText)
-        val readback = store.readSnapshot(snapshotName)
-        require(!readback.isNullOrBlank()) { "回滚快照写入失败，已中止清空恢复" }
-        val parsedSnapshot = runCatching { decode(readback) }.getOrNull()
-        requireNotNull(parsedSnapshot) { "回滚快照读回校验失败，已中止清空恢复" }
-
-        // 2. 校验通过后清库并按依赖顺序写回备份。
+    private suspend fun restoreFull(file: BackupFile): ImportSummary {
+        // 回滚快照已在 [importFull] 阶段写盘并读回校验通过；此处才清库并按依赖顺序写回备份。
         database.withTransaction {
             database.clearAllTables()
             insertAll(file)
@@ -272,7 +281,6 @@ class BackupService(
             mealsAdded = file.meals.size,
             plansAdded = file.priceCheckPlans.size,
             activitiesAdded = file.groupBuyActivities.size,
-            snapshotName = snapshotName,
         )
     }
 
