@@ -1,6 +1,7 @@
 package com.campuseats.capture
 
 import com.campuseats.core.Clock
+import com.campuseats.notify.NotificationCaptureSink
 import com.campuseats.parser.CaptureAction
 import com.campuseats.parser.GroupBuyL1Parser
 import com.campuseats.parser.MerchantMatch
@@ -52,7 +53,7 @@ class GroupBuyCaptureService(
     private val matcher: MerchantMatcher = MerchantMatcher(),
     private val parser: GroupBuyL1Parser = GroupBuyL1Parser(),
     private val aggregator: MessageAggregator = MessageAggregator(),
-) {
+) : NotificationCaptureSink {
 
     /** 截屏 OCR 快捷导入：识别文本后走与通知消息相同的解析 / 入库管线。 */
     suspend fun analyzeScreenshot(imageUri: String): Result<GroupBuyCaptureOutcome> {
@@ -64,12 +65,12 @@ class GroupBuyCaptureService(
     /**
      * 通知消息入口：同一白名单群 90 秒滑动窗口内的连续载荷先聚合，再合并解析。
      */
-    suspend fun ingestNotification(
+    override suspend fun ingestNotification(
         groupKey: String,
         messageId: String,
         text: String,
         epochMillis: Long,
-        channelTarget: String? = null,
+        channelTarget: String?,
     ): GroupBuyCaptureOutcome {
         val payload = aggregator.ingest(
             MessageAggregator.IncomingMessage(

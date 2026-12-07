@@ -1,0 +1,99 @@
+package com.campuseats.storage
+
+import com.campuseats.core.Clock
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.storage.db.CaptureAuditLogEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+
+/**
+ * 一条本地捕获审计记录（Spec #18 验收标准 5）。
+ */
+data class CaptureAuditLog(
+    val id: String,
+    val sourceName: String?,
+    val channelId: String?,
+    val title: String?,
+    val bodyPreview: String?,
+    val outcome: String,
+    val cleaned: Boolean,
+    val leadId: String?,
+    val activityId: String?,
+    val rejectReason: String?,
+    val createdAtEpochMillis: Long,
+)
+
+/**
+ * 审计日志仓库：写入即按 `Clock` 滚动清理超过 7 天的记录；提供一键清空。
+ * 清理规则基于可注入的 [Clock]，单测可推进时间验证过期淘汰。
+ */
+class CaptureAuditLogRepository(
+    private val database: CampusEatsDatabase,
+    private val clock: Clock,
+) {
+    private val dao = database.captureAuditLogDao()
+
+    fun observeLogs(): Flow<List<CaptureAuditLog>> =
+        dao.observeAll().map { rows -> rows.map { it.toDomain() } }
+
+    suspend fun record(
+        sourceName: String?,
+        channelId: String?,
+        title: String?,
+        bodyPreview: String?,
+        outcome: String,
+        cleaned: Boolean,
+        leadId: String? = null,
+        activityId: String? = null,
+        rejectReason: String? = null,
+    ): CaptureAuditLog {
+        val now = clock.nowEpochMillis()
+        val entity = CaptureAuditLogEntity(
+            id = UUID.randomUUID().toString(),
+            sourceName = sourceName,
+            channelId = channelId,
+            title = title?.trim()?.takeIf { it.isNotEmpty() },
+            bodyPreview = bodyPreview?.trim()?.take(BODY_PREVIEW_MAX_LENGTH),
+            outcome = outcome,
+            cleaned = cleaned,
+            leadId = leadId,
+            activityId = activityId,
+            rejectReason = rejectReason,
+            createdAtEpochMillis = now,
+        )
+        dao.upsert(entity)
+        pruneExpired()
+        return entity.toDomain()
+    }
+
+    /** 删除早于 7 天保留窗口的审计记录。 */
+    suspend fun pruneExpired() {
+        val cutoff = clock.nowEpochMillis() - RETENTION_DAYS * DAY_MILLIS
+        dao.deleteOlderThan(cutoff)
+    }
+
+    suspend fun clearAll() {
+        dao.clearAll()
+    }
+
+    private fun CaptureAuditLogEntity.toDomain(): CaptureAuditLog = CaptureAuditLog(
+        id = id,
+        sourceName = sourceName,
+        channelId = channelId,
+        title = title,
+        bodyPreview = bodyPreview,
+        outcome = outcome,
+        cleaned = cleaned,
+        leadId = leadId,
+        activityId = activityId,
+        rejectReason = rejectReason,
+        createdAtEpochMillis = createdAtEpochMillis,
+    )
+
+    companion object {
+        const val RETENTION_DAYS = 7
+        private const val DAY_MILLIS = 24 * 60 * 60_000L
+        private const val BODY_PREVIEW_MAX_LENGTH = 120
+    }
+}

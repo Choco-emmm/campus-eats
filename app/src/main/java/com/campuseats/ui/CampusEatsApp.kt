@@ -71,6 +71,8 @@ import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.ui.settings.ByokL2SettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
+import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
+import com.campuseats.notify.NotifySource
 import com.campuseats.ui.share.ShareImportScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +96,7 @@ object AppRoutes {
     const val MEAL_CAPTURE = "capture/meal?uri={uri}"
     const val BACKUP = "settings/backup"
     const val BYOK_SETTINGS = "settings/l2"
+    const val SETTINGS_NOTIFY = "settings/notify"
     const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
@@ -134,6 +137,9 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyList())
         val pendingLeads by remember {
             container.captureLeadRepository.observePendingLeads()
+        }.collectAsState(initial = emptyList())
+        val auditLogs by remember {
+            container.captureAuditLogRepository.observeLogs()
         }.collectAsState(initial = emptyList())
         val urgentActivities by remember {
             container.groupBuyRepository.observeUrgentActivities()
@@ -547,6 +553,7 @@ fun CampusEatsApp(
                             },
                             onOpenBackup = { navController.navigate(AppRoutes.BACKUP) },
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
                         )
                     }
 
@@ -984,6 +991,56 @@ fun CampusEatsApp(
                                 container.l2SecretStore.clear()
                                 keyConfigured = false
                                 showMessage("已清除本机 API Key")
+                            },
+                        )
+                    }
+
+                    composable(AppRoutes.SETTINGS_NOTIFY) {
+                        NotifyCaptureSettingsScreen(
+                            permissionGranted = container.notificationGateway.isPermissionGranted(),
+                            preferences = preferences,
+                            auditLogs = auditLogs,
+                            zoneId = container.clock.zoneId(),
+                            onBack = { navController.popBackStack() },
+                            onOpenPermissionSettings = {
+                                container.notificationGateway.openPermissionSettings()
+                            },
+                            onUpdateWechatGroups = { names ->
+                                scope.launch { container.preferencesRepository.setWechatGroupWhitelist(names) }
+                            },
+                            onUpdateWecomServices = { names ->
+                                scope.launch { container.preferencesRepository.setWecomServiceWhitelist(names) }
+                            },
+                            onUpdateServiceNoticeMiniPrograms = { names ->
+                                scope.launch { container.preferencesRepository.setWechatServiceNoticeWhitelist(names) }
+                            },
+                            onUpdateWeidianMerchants = { names ->
+                                scope.launch { container.preferencesRepository.setWeidianMerchantWhitelist(names) }
+                            },
+                            onToggleWeidianPushChannel = { enabled ->
+                                scope.launch { container.preferencesRepository.setWeidianPushChannelEnabled(enabled) }
+                            },
+                            onToggleAutoClean = { source, enabled ->
+                                scope.launch {
+                                    when (source) {
+                                        NotifySource.WECHAT_GROUP ->
+                                            container.preferencesRepository.setAutoCleanWechatGroup(enabled)
+                                        NotifySource.WECHAT_SERVICE_NOTICE ->
+                                            container.preferencesRepository.setAutoCleanServiceNotice(enabled)
+                                        NotifySource.WECOM_SERVICE ->
+                                            container.preferencesRepository.setAutoCleanWecomService(enabled)
+                                        NotifySource.WEIDIAN ->
+                                            container.preferencesRepository.setAutoCleanWeidian(enabled)
+                                    }
+                                }
+                            },
+                            onToggleForceCleanFoldedGroup = { group, enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setForceCleanFoldedGroup(group, enabled)
+                                }
+                            },
+                            onClearAuditLogs = {
+                                scope.launch { container.captureAuditLogRepository.clearAll() }
                             },
                         )
                     }
