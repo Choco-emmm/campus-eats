@@ -1,0 +1,69 @@
+package com.campuseats.parser
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+class MessageAggregatorTest {
+
+    private val aggregator = MessageAggregator()
+    private val base = 1_760_000_000_000L
+
+    @Test
+    fun mergesCardAndBodyWithinNinetySecondsIntoSinglePayload() {
+        val card = MessageAggregator.IncomingMessage(
+            groupKey = "group-campus",
+            messageId = "m1",
+            text = "本店精选55件口碑好物，快来进店选购吧！",
+            epochMillis = base,
+        )
+        val body = MessageAggregator.IncomingMessage(
+            groupKey = "group-campus",
+            messageId = "m2",
+            text = "@所有人\n明天❗午餐11:30—11:45左右",
+            epochMillis = base + 40_000L,
+        )
+
+        aggregator.ingest(card)
+        val merged = aggregator.ingest(body)
+
+        assertThat(merged.merged).isTrue()
+        assertThat(merged.messageIds).containsExactly("m1", "m2")
+        assertThat(merged.text).contains("本店精选55件")
+        assertThat(merged.text).contains("11:30—11:45")
+    }
+
+    @Test
+    fun messagesBeyondWindowStaySeparatePayloads() {
+        val first = MessageAggregator.IncomingMessage("g", "m1", "第一场团", base)
+        val second = MessageAggregator.IncomingMessage("g", "m2", "第二场团", base + 91_000L)
+
+        aggregator.ingest(first)
+        val result = aggregator.ingest(second)
+
+        assertThat(result.merged).isFalse()
+        assertThat(result.messageIds).containsExactly("m2")
+        assertThat(result.text).isEqualTo("第二场团")
+    }
+
+    @Test
+    fun differentGroupsNeverMerge() {
+        val a = MessageAggregator.IncomingMessage("g-a", "m1", "A 群消息", base)
+        val b = MessageAggregator.IncomingMessage("g-b", "m2", "B 群消息", base + 5_000L)
+
+        aggregator.ingest(a)
+        val result = aggregator.ingest(b)
+
+        assertThat(result.merged).isFalse()
+        assertThat(result.groupKey).isEqualTo("g-b")
+    }
+
+    @Test
+    fun drainExpiredClearsStalePendingPayloads() {
+        aggregator.ingest(MessageAggregator.IncomingMessage("g", "m1", "旧消息", base))
+
+        val expired = aggregator.drainExpired(base + 90_001L)
+
+        assertThat(expired).hasSize(1)
+        assertThat(aggregator.drainExpired(base + 90_001L)).isEmpty()
+    }
+}

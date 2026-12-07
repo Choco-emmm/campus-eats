@@ -2,6 +2,7 @@ package com.campuseats.core
 
 import android.content.Context
 import com.campuseats.capture.AndroidMealPhotoPort
+import com.campuseats.capture.GroupBuyCaptureService
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
 import com.campuseats.capture.MerchantShareImporter
@@ -99,6 +100,16 @@ open class AppContainer(
         MealCaptureService(
             ocrEngine = ocrEngine,
             merchants = merchantRepository,
+            clock = clock,
+        )
+    }
+
+    val groupBuyCaptureService: GroupBuyCaptureService by lazy {
+        GroupBuyCaptureService(
+            ocrEngine = ocrEngine,
+            merchants = merchantRepository,
+            leadRepository = captureLeadRepository,
+            groupBuyRepository = groupBuyRepository,
             clock = clock,
         )
     }

@@ -104,6 +104,15 @@ data class MerchantDraft(
     val channels: List<ChannelEntryDraft>,
 )
 
+/**
+ * 三级商家匹配阶梯（Spec #16）：① 渠道入口精确绑定；② 主名 / 别名命中；③ 相似度模糊候选。
+ */
+enum class MerchantMatchTier {
+    CHANNEL_BINDING,
+    NAME_ALIAS,
+    FUZZY,
+}
+
 data class MerchantFilter(
     val query: String = "",
     val supplyMode: SupplyMode? = null,
