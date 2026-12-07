@@ -431,6 +431,9 @@ class BackupService(
                 isClosed = dto.isClosed,
                 disposition = parseDisposition(dto.disposition),
                 manuallyEdited = true,
+                openLeadMinutesOverride = dto.openLeadMinutesOverride,
+                cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
+                calendarEventId = null,
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
             )
@@ -537,6 +540,9 @@ class BackupService(
                     isClosed = dto.isClosed,
                     disposition = parseDisposition(dto.disposition),
                     manuallyEdited = true,
+                    openLeadMinutesOverride = dto.openLeadMinutesOverride,
+                    cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
+                    calendarEventId = null,
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -623,6 +629,10 @@ class BackupService(
         summary = summary,
         isClosed = isClosed,
         disposition = disposition.name,
+        openLeadMinutesOverride = openLeadMinutesOverride,
+        cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
+        // 日历事件 id 属于本机系统资源，换机恢复后不复用，交给提醒调度按需重建。
+        calendarEventId = null,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

@@ -90,6 +90,12 @@ data class GroupBuyActivityDto(
     val summary: String,
     val isClosed: Boolean,
     val disposition: String,
+    /** 单活动覆写的「开团前」提前提醒分钟数（null 表示跟随全局默认）。 */
+    val openLeadMinutesOverride: Int? = null,
+    /** 单活动覆写的「截单前」提前提醒分钟数（null 表示跟随全局默认）。 */
+    val cutoffLeadMinutesOverride: Int? = null,
+    /** 已同步的系统日历事件 id（仅本机有效，恢复后按需重建）。 */
+    val calendarEventId: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 )
