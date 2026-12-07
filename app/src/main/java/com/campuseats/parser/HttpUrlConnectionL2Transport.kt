@@ -1,0 +1,69 @@
+package com.campuseats.parser
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 真机外网传输实现：调用 OpenAI 兼容 `/chat/completions`。
+ *
+ * 只在 [OpenAiCompatibleL2Client] 校验 BYOK 配齐、且用户手动触发后被调用；
+ * 请求体只含已脱敏文本，不在日志里打印 Key 或原文。
+ */
+class HttpUrlConnectionL2Transport : L2Transport {
+
+    override suspend fun postChatCompletion(request: L2ChatRequest): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val connection = (URL(request.endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = CONNECT_TIMEOUT_MILLIS
+                    readTimeout = READ_TIMEOUT_MILLIS
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Authorization", "Bearer ${request.apiKey}")
+                }
+
+                val body = buildJsonObject {
+                    put("model", request.model)
+                    put(
+                        "messages",
+                        buildJsonArray {
+                            add(buildJsonObject {
+                                put("role", "system")
+                                put("content", request.systemPrompt)
+                            })
+                            add(buildJsonObject {
+                                put("role", "user")
+                                put("content", request.userText)
+                            })
+                        },
+                    )
+                    put("temperature", 0.1)
+                }.toString()
+
+                connection.outputStream.use { stream ->
+                    stream.write(body.toByteArray(Charsets.UTF_8))
+                }
+
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val responseBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+
+                if (status !in 200..299) {
+                    error("L2 端点返回 HTTP $status")
+                }
+                responseBody
+            }
+        }
+
+    private companion object {
+        const val CONNECT_TIMEOUT_MILLIS = 10_000
+        const val READ_TIMEOUT_MILLIS = 30_000
+    }
+}
