@@ -9,7 +9,15 @@ import com.campuseats.capture.MlKitChineseOcrEngine
 import com.campuseats.capture.NoOpOcrEngine
 import com.campuseats.capture.OcrEngine
 import com.campuseats.groupbuy.GroupBuyUrgentProvider
+import com.campuseats.reminder.AndroidCalendarPort
+import com.campuseats.reminder.AndroidGroupBuyReminderPort
 import com.campuseats.reminder.AndroidReminderPort
+import com.campuseats.reminder.CalendarPort
+import com.campuseats.reminder.GroupBuyReminderScheduler
+import com.campuseats.reminder.GroupBuyReminderTrigger
+import com.campuseats.reminder.GroupBuyReminderPort
+import com.campuseats.reminder.NoOpCalendarPort
+import com.campuseats.reminder.NoOpGroupBuyReminderPort
 import com.campuseats.reminder.PriceCheckPlanScheduler
 import com.campuseats.reminder.PriceCheckTrigger
 import com.campuseats.reminder.NoOpReminderPort
@@ -40,6 +48,8 @@ open class AppContainer(
     val externalLaunchPort: ExternalLaunchPort,
     val mealPhotoPort: MealPhotoPort? = null,
     val reminderPort: ReminderPort = NoOpReminderPort,
+    val groupBuyReminderPort: GroupBuyReminderPort = NoOpGroupBuyReminderPort,
+    val calendarPort: CalendarPort = NoOpCalendarPort,
     val ocrEngine: OcrEngine = NoOpOcrEngine,
     urgentGroupMealProviderOverride: UrgentGroupMealProvider? = null,
     backupFileStore: BackupFileStore? = null,
@@ -123,16 +133,38 @@ open class AppContainer(
 
     val backupService: BackupService by lazy { BackupService(database, clock) }
 
+    val groupBuyReminderScheduler: GroupBuyReminderScheduler by lazy {
+        GroupBuyReminderScheduler(
+            activities = groupBuyRepository,
+            reminderPort = groupBuyReminderPort,
+            calendarPort = calendarPort,
+            preferences = preferencesRepository,
+            clock = clock,
+        )
+    }
+
+    val groupBuyReminderTrigger: GroupBuyReminderTrigger by lazy {
+        GroupBuyReminderTrigger(
+            activities = groupBuyRepository,
+            reminderPort = groupBuyReminderPort,
+            preferences = preferencesRepository,
+            clock = clock,
+        )
+    }
+
     companion object {
         fun createDefault(context: Context): AppContainer {
             val appContext = context.applicationContext
+            val clock = SystemClock()
             return AppContainer(
-                clock = SystemClock(),
+                clock = clock,
                 database = CampusEatsDatabase.create(appContext),
                 preferencesRepository = UserPreferencesRepository.create(appContext),
                 externalLaunchPort = AndroidExternalLaunchPort(appContext),
                 mealPhotoPort = AndroidMealPhotoPort(appContext),
                 reminderPort = AndroidReminderPort(appContext),
+                groupBuyReminderPort = AndroidGroupBuyReminderPort(appContext),
+                calendarPort = AndroidCalendarPort(appContext, clock),
                 ocrEngine = MlKitChineseOcrEngine(appContext),
                 backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),

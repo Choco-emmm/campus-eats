@@ -23,10 +23,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,11 +75,22 @@ fun GroupBuysAndLeadsSection(
     onCreateActivity: () -> Unit,
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
     onDeleteActivity: (GroupBuyActivity) -> Unit,
+    defaultLeadMinutes: Int = 10,
+    calendarSyncEnabled: Boolean = false,
+    onChangeDefaultLeadMinutes: (Int) -> Unit = {},
+    onToggleCalendarSync: (Boolean) -> Unit = {},
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        ReminderSettingsCard(
+            defaultLeadMinutes = defaultLeadMinutes,
+            calendarSyncEnabled = calendarSyncEnabled,
+            onChangeDefaultLeadMinutes = onChangeDefaultLeadMinutes,
+            onToggleCalendarSync = onToggleCalendarSync,
+        )
+
         // ---- 捕获线索收件箱 ----
         SectionHeader(
             title = "捕获线索收件箱",
@@ -197,6 +210,59 @@ fun GroupBuysAndLeadsSection(
                 )
             },
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReminderSettingsCard(
+    defaultLeadMinutes: Int,
+    calendarSyncEnabled: Boolean,
+    onChangeDefaultLeadMinutes: (Int) -> Unit,
+    onToggleCalendarSync: (Boolean) -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "默认提前提醒 · 日历同步",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.campuseats.reminder.GroupBuyReminderPlanner.PRESET_LEAD_MINUTES.forEach { minutes ->
+                        FilterChip(
+                            selected = defaultLeadMinutes == minutes,
+                            onClick = { onChangeDefaultLeadMinutes(minutes) },
+                            label = { Text("$minutes 分") },
+                            modifier = Modifier.testTag("default_lead_$minutes"),
+                        )
+                    }
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Switch(
+                    checked = calendarSyncEnabled,
+                    onCheckedChange = onToggleCalendarSync,
+                    modifier = Modifier.testTag("calendar_sync_switch"),
+                )
+                Text(
+                    text = "日历",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

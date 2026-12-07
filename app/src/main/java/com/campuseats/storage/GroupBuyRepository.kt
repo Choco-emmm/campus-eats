@@ -8,6 +8,7 @@ import com.campuseats.storage.db.GroupBuyActivityDao
 import com.campuseats.storage.db.GroupBuyActivityEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
@@ -33,6 +34,9 @@ class GroupBuyRepository(
 
     suspend fun getActivity(activityId: String): GroupBuyActivity? =
         activityDao.getById(activityId)?.toDomain()
+
+    suspend fun getAllActivities(): List<GroupBuyActivity> =
+        activityDao.observeAll().first().map { it.toDomain() }
 
     /**
      * 临期校园团餐：30 分钟内即将截单、未停接、且处置不是「已跟团 / 本期跳过」。
@@ -78,6 +82,9 @@ class GroupBuyRepository(
             isClosed = draft.isClosed,
             disposition = draft.disposition,
             manuallyEdited = true,
+            openLeadMinutesOverride = draft.openLeadMinutesOverride?.coerceIn(0, 120),
+            cutoffLeadMinutesOverride = draft.cutoffLeadMinutesOverride?.coerceIn(0, 120),
+            calendarEventId = existing?.calendarEventId,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
@@ -113,6 +120,12 @@ class GroupBuyRepository(
 
     suspend fun delete(activityId: String) {
         activityDao.delete(activityId)
+    }
+
+    /** 持久化系统日历事件 id（同步成功写入；移除事件时传 null）。 */
+    suspend fun setCalendarEventId(activityId: String, eventId: String?) {
+        val existing = activityDao.getById(activityId) ?: return
+        activityDao.upsert(existing.copy(calendarEventId = eventId, updatedAtEpochMillis = clock.nowEpochMillis()))
     }
 
     /**
