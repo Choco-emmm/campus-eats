@@ -53,6 +53,7 @@ class GroupBuyCaptureService(
     private val matcher: MerchantMatcher = MerchantMatcher(),
     private val parser: GroupBuyL1Parser = GroupBuyL1Parser(),
     private val aggregator: MessageAggregator = MessageAggregator(),
+    private val dismissalPort: GroupBuyDismissalPort = NoOpGroupBuyDismissalPort,
 ) : NotificationCaptureSink {
 
     /** 截屏 OCR 快捷导入：识别文本后走与通知消息相同的解析 / 入库管线。 */
@@ -102,13 +103,18 @@ class GroupBuyCaptureService(
         }
 
         if (result.action == CaptureAction.STOP_CLOSED) {
-            match?.let {
+            // 仅 ① 渠道精确绑定 / ② 名称别名两级可参与停接关单；③ 模糊命中只落线索，绝不自动关单。
+            if (match != null && match.autoPromotable) {
                 val dateEpochDay = result.slots.firstOrNull()?.dateEpochDay ?: clock.today().toEpochDay()
                 val closed = groupBuyRepository.closeOpenActivitiesForMerchantOnDate(
-                    it.profile.merchant.id,
+                    match.profile.merchant.id,
                     dateEpochDay,
                 )
-                if (closed.isNotEmpty()) return GroupBuyCaptureOutcome.ClosedExisting(closed)
+                if (closed.isNotEmpty()) {
+                    // 关单后立即撤回这些活动尚未触发的闹钟，并删除已同步的日历事件（Spec #17）。
+                    closed.forEach { dismissalPort.dismissActivity(it.id) }
+                    return GroupBuyCaptureOutcome.ClosedExisting(closed)
+                }
             }
             return GroupBuyCaptureOutcome.LeadCreated(
                 persistLead(text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots)

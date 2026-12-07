@@ -3,6 +3,7 @@ package com.campuseats.core
 import android.content.Context
 import com.campuseats.capture.AndroidMealPhotoPort
 import com.campuseats.capture.GroupBuyCaptureService
+import com.campuseats.capture.GroupBuyDismissalPort
 import com.campuseats.capture.L2AssistedParseService
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
@@ -133,6 +134,11 @@ open class AppContainer(
             leadRepository = captureLeadRepository,
             groupBuyRepository = groupBuyRepository,
             clock = clock,
+            dismissalPort = object : GroupBuyDismissalPort {
+                override suspend fun dismissActivity(activityId: String) {
+                    groupBuyReminderScheduler.onActivityDismissed(activityId)
+                }
+            },
         )
     }
 

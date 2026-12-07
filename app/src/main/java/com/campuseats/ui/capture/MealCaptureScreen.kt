@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -194,8 +195,10 @@ private fun BillCaptureContent(
 ) {
     val selectable = result.selectable
 
-    var pickedKey by remember(result) {
-        mutableStateOf(if (selectable.size == 1) selectable.first().order.merchantName + "|0" else null)
+    var selectedKeys by remember(result) {
+        mutableStateOf<Set<String>>(
+            if (selectable.size == 1) setOf(orderKey(selectable.first(), 0)) else emptySet()
+        )
     }
 
     Text(
@@ -228,17 +231,19 @@ private fun BillCaptureContent(
     }
 
     Text(
-        text = if (selectable.size > 1) "识别到 ${selectable.size} 张有效订单，选一张" else "识别到 1 张订单",
+        text = if (selectable.size > 1) "识别到 ${selectable.size} 张有效订单，勾选要记入用餐记录的条目" else "识别到 1 张订单",
         style = MaterialTheme.typography.labelMedium,
     )
 
     selectable.forEachIndexed { index, candidate ->
-        val key = candidate.order.merchantName + "|" + index
-        val selected = pickedKey == key
+        val key = orderKey(candidate, index)
+        val checked = key in selectedKeys
         Card(
-            onClick = { pickedKey = key },
+            onClick = {
+                selectedKeys = if (checked) selectedKeys - key else selectedKeys + key
+            },
             colors = CardDefaults.cardColors(
-                containerColor = if (selected) {
+                containerColor = if (checked) {
                     MaterialTheme.colorScheme.secondaryContainer
                 } else {
                     MaterialTheme.colorScheme.surface
@@ -248,76 +253,130 @@ private fun BillCaptureContent(
                 .fillMaxWidth()
                 .testTag("capture_order_$index"),
         ) {
-            Column(
+            Row(
                 modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = candidate.order.merchantName.ifBlank { "未识别到商家名" },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = candidate.order.paidPriceText ?: "未识别金额",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                if (candidate.order.itemNames.isNotEmpty()) {
-                    Text(
-                        text = candidate.order.itemNames.joinToString("、"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                candidate.order.couponNote?.let { note ->
-                    Text(
-                        text = "用券：$note",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = if (selected) "已选中" else "点击选择这一单",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = {
+                        selectedKeys = if (checked) selectedKeys - key else selectedKeys + key
+                    },
+                    modifier = Modifier.testTag("capture_check_$index"),
                 )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = candidate.order.merchantName.ifBlank { "未识别到商家名" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = candidate.order.paidPriceText ?: "未识别金额",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    if (candidate.order.itemNames.isNotEmpty()) {
+                        Text(
+                            text = candidate.order.itemNames.joinToString("、"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    candidate.order.couponNote?.let { note ->
+                        Text(
+                            text = "用券：$note",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = if (checked) "已勾选" else "点击勾选这一单",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }
 
-    val picked: MealCaptureCandidate? = pickedKey?.let { key ->
-        selectable.firstOrNull { candidate ->
-            key == candidate.order.merchantName + "|" + selectable.indexOf(candidate)
-        }
+    val selected = selectable.mapIndexedNotNull { index, candidate ->
+        if (orderKey(candidate, index) in selectedKeys) candidate to index else null
     }
 
-    if (picked == null) {
+    Button(
+        onClick = {},
+        enabled = selected.isNotEmpty(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("capture_next"),
+    ) {
+        Text(if (selected.isEmpty()) "下一步" else "下一步（已选 ${selected.size} 单）")
+    }
+
+    if (selected.isEmpty()) {
         Text(
-            text = "先选一张订单，再决定记到哪家商家。",
+            text = "先勾选要记入用餐记录的订单，再决定记到哪家商家。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("capture_pick_hint"),
         )
         return
     }
 
-    val order = picked.order
+    selected.forEach { (candidate, index) ->
+        OrderBindingSection(
+            candidate = candidate,
+            index = index,
+            merchants = merchants,
+            multi = selectable.size > 1,
+            onUseOrder = onUseOrder,
+            onCreateMerchant = onCreateMerchant,
+        )
+    }
+
+    Spacer(Modifier.height(16.dp))
+    L2AssistantSection(
+        state = l2State,
+        onRequestL2 = onRequestL2,
+        onApplyDraft = onApplyL2Draft,
+        onOpenSettings = onOpenByokSettings,
+        onDismiss = onDismissL2,
+    )
+    Spacer(Modifier.height(32.dp))
+}
+
+private fun orderKey(candidate: MealCaptureCandidate, index: Int): String =
+    candidate.order.merchantName + "|" + index
+
+@Composable
+private fun OrderBindingSection(
+    candidate: MealCaptureCandidate,
+    index: Int,
+    merchants: List<MerchantProfile>,
+    multi: Boolean,
+    onUseOrder: (ParsedBillOrder, String, Boolean) -> Unit,
+    onCreateMerchant: (ParsedBillOrder, String, Boolean) -> Unit,
+) {
+    val order = candidate.order
+    val suffix = if (multi) "_$index" else ""
     var rememberAlias by remember(order) { mutableStateOf(true) }
     var newName by remember(order) { mutableStateOf(order.merchantName) }
 
     Text("记到哪家商家？", style = MaterialTheme.typography.labelMedium)
-    picked.matchedMerchant?.let { merchant ->
+    candidate.matchedMerchant?.let { merchant ->
         Text(
             text = "匹配到已有商家「${merchant.merchant.name}」",
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("capture_matched_name"),
+            modifier = Modifier.testTag("capture_matched_name$suffix"),
         )
         Button(
             onClick = { onUseOrder(order, merchant.merchant.id, rememberAlias) },
-            modifier = Modifier.testTag("capture_use_matched"),
+            modifier = Modifier.testTag("capture_use_matched$suffix"),
         ) {
             Text("记到这家")
         }
@@ -326,7 +385,7 @@ private fun BillCaptureContent(
         }
     }
 
-    if (picked.matchedMerchant == null && merchants.isNotEmpty()) {
+    if (candidate.matchedMerchant == null && merchants.isNotEmpty()) {
         Text(
             text = "没匹配到已有商家，可以挂到下面某一家，或直接新建。",
             style = MaterialTheme.typography.bodySmall,
@@ -336,7 +395,7 @@ private fun BillCaptureContent(
             merchants.forEach { profile ->
                 FilledTonalButton(
                     onClick = { onUseOrder(order, profile.merchant.id, rememberAlias) },
-                    modifier = Modifier.testTag("capture_bind_${profile.merchant.id}"),
+                    modifier = Modifier.testTag("capture_bind_${profile.merchant.id}$suffix"),
                 ) {
                     Text(profile.merchant.name)
                 }
@@ -352,26 +411,16 @@ private fun BillCaptureContent(
         singleLine = true,
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("capture_new_name"),
+            .testTag("capture_new_name$suffix"),
     )
     Button(
         onClick = { onCreateMerchant(order, newName, rememberAlias) },
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("capture_create_merchant"),
+            .testTag("capture_create_merchant$suffix"),
     ) {
         Text("新建商家并记一餐")
     }
-
-    Spacer(Modifier.height(16.dp))
-    L2AssistantSection(
-        state = l2State,
-        onRequestL2 = onRequestL2,
-        onApplyDraft = onApplyL2Draft,
-        onOpenSettings = onOpenByokSettings,
-        onDismiss = onDismissL2,
-    )
-    Spacer(Modifier.height(32.dp))
 }
 
 @Composable
