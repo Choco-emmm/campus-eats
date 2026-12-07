@@ -10,6 +10,10 @@ import com.campuseats.capture.MlKitChineseOcrEngine
 import com.campuseats.capture.NoOpOcrEngine
 import com.campuseats.capture.OcrEngine
 import com.campuseats.groupbuy.GroupBuyUrgentProvider
+import com.campuseats.notify.AndroidNotificationGateway
+import com.campuseats.notify.NoOpNotificationGateway
+import com.campuseats.notify.NotificationCaptureOrchestrator
+import com.campuseats.notify.NotificationGateway
 import com.campuseats.reminder.AndroidCalendarPort
 import com.campuseats.reminder.AndroidGroupBuyReminderPort
 import com.campuseats.reminder.AndroidReminderPort
@@ -30,6 +34,7 @@ import com.campuseats.storage.backup.AndroidBackupDocumentStore
 import com.campuseats.storage.backup.BackupFileStore
 import com.campuseats.storage.backup.BackupService
 import com.campuseats.storage.backup.DirectoryBackupFileStore
+import com.campuseats.storage.CaptureAuditLogRepository
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
@@ -55,7 +60,9 @@ open class AppContainer(
     urgentGroupMealProviderOverride: UrgentGroupMealProvider? = null,
     backupFileStore: BackupFileStore? = null,
     backupDocumentStoreOverride: AndroidBackupDocumentStore? = null,
+    notificationGateway: NotificationGateway = NoOpNotificationGateway,
 ) {
+    private val injectedNotificationGateway: NotificationGateway = notificationGateway
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
 
     val groupBuyRepository: GroupBuyRepository by lazy {
@@ -110,6 +117,22 @@ open class AppContainer(
             merchants = merchantRepository,
             leadRepository = captureLeadRepository,
             groupBuyRepository = groupBuyRepository,
+            clock = clock,
+        )
+    }
+
+    val notificationGateway: NotificationGateway by lazy { injectedNotificationGateway }
+
+    val captureAuditLogRepository: CaptureAuditLogRepository by lazy {
+        CaptureAuditLogRepository(database, clock)
+    }
+
+    val notificationOrchestrator: NotificationCaptureOrchestrator by lazy {
+        NotificationCaptureOrchestrator(
+            sink = groupBuyCaptureService,
+            auditRepository = captureAuditLogRepository,
+            preferences = preferencesRepository,
+            gateway = notificationGateway,
             clock = clock,
         )
     }
@@ -179,6 +202,7 @@ open class AppContainer(
                 ocrEngine = MlKitChineseOcrEngine(appContext),
                 backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),
+                notificationGateway = AndroidNotificationGateway(appContext),
             )
         }
     }
