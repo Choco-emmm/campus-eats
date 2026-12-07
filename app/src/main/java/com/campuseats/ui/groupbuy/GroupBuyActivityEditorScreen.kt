@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -333,6 +334,7 @@ private fun String.toMinuteOfDay(): Int? {
 fun GroupQuickCaptureBar(
     onCreateActivity: () -> Unit,
     leadCount: Int,
+    onPickScreenshot: () -> Unit = {},
 ) {
     Card(
         shape = MaterialTheme.shapes.large,
@@ -359,6 +361,14 @@ fun GroupQuickCaptureBar(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            OutlinedButton(
+                onClick = onPickScreenshot,
+                modifier = Modifier.testTag("group_capture_pick"),
+            ) {
+                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("截屏识别")
             }
             OutlinedButton(onClick = onCreateActivity) {
                 Text("新建活动")

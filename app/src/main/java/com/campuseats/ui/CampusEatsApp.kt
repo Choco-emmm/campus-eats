@@ -46,6 +46,8 @@ import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.eat.EatDecisionSection
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
+import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
+import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
@@ -80,6 +82,7 @@ object AppRoutes {
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
     const val MEAL_CAPTURE = "capture/meal?uri={uri}"
+    const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
         "merchant/new?supplyMode=${supplyMode.name}"
@@ -92,6 +95,8 @@ object AppRoutes {
     fun editGroupActivity(activityId: String): String = "groupbuy/$activityId/edit"
     fun priceCheckEdit(planId: String): String = "pricecheck/$planId/edit"
     fun mealCapture(uri: String): String = "capture/meal?uri=${Uri.encode(uri)}"
+
+    fun groupCapture(uri: String): String = "capture/groupbuy?uri=${Uri.encode(uri)}"
 }
 
 @Composable
@@ -174,6 +179,12 @@ fun CampusEatsApp(
             }
         }
 
+        val groupImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                navController.navigate(AppRoutes.groupCapture(uri.toString()))
+            }
+        }
+
         var mealPrefill by remember { mutableStateOf<MealRecordDraft?>(null) }
 
         fun startMealRecord(order: com.campuseats.capture.ParsedBillOrder, merchantId: String) {
@@ -249,6 +260,11 @@ fun CampusEatsApp(
                 GroupQuickCaptureBar(
                     onCreateActivity = { navController.navigate(AppRoutes.newGroupActivity()) },
                     leadCount = pendingLeads.size,
+                    onPickScreenshot = {
+                        groupImagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
                 )
             },
             groupActivityContent = { merchants ->
@@ -263,6 +279,10 @@ fun CampusEatsApp(
                             runCatching {
                                 val targetId = merchantIdOverride ?: lead.merchantId
                                     ?: error("请先为这条线索指定商家")
+                                // 人工关联时默认把消息候选名记为该商家别名。
+                                lead.candidateMerchantName?.let {
+                                    container.groupBuyCaptureService.rememberAlias(targetId, it)
+                                }
                                 if (selections.isEmpty()) {
                                     container.captureLeadRepository.convertSingle(lead.id, targetId)
                                 } else {
@@ -663,6 +683,37 @@ fun CampusEatsApp(
                                         .onFailure { showMessage(it.message ?: "新建商家失败") }
                                 }
                             },
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.GROUP_CAPTURE,
+                        arguments = listOf(navArgument("uri") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
+                        var retryToken by remember { mutableStateOf(0) }
+                        val groupState by produceState<GroupBuyCaptureUiState>(
+                            initialValue = GroupBuyCaptureUiState.Loading,
+                            imageUri,
+                            retryToken,
+                        ) {
+                            value = GroupBuyCaptureUiState.Loading
+                            value = runCatching { container.groupBuyCaptureService.analyzeScreenshot(imageUri) }
+                                .fold(
+                                    onSuccess = { result ->
+                                        result.fold(
+                                            onSuccess = { GroupBuyCaptureUiState.Ready(it) },
+                                            onFailure = { GroupBuyCaptureUiState.Failed(it.message ?: "识别失败") },
+                                        )
+                                    },
+                                    onFailure = { GroupBuyCaptureUiState.Failed(it.message ?: "识别失败") },
+                                )
+                        }
+
+                        GroupBuyCaptureScreen(
+                            state = groupState,
+                            onBack = { navController.popBackStack() },
+                            onRetry = { retryToken += 1 },
                         )
                     }
 

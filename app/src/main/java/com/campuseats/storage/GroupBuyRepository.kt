@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import com.campuseats.core.Clock
+import com.campuseats.parser.SoftDeduplicator
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.CaptureLeadDao
 import com.campuseats.storage.db.CaptureLeadEntity
@@ -9,6 +10,7 @@ import com.campuseats.storage.db.GroupBuyActivityEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -77,7 +79,7 @@ class GroupBuyRepository(
             summary = draft.summary.trim(),
             isClosed = draft.isClosed,
             disposition = draft.disposition,
-            manuallyEdited = true,
+            manuallyEdited = !draft.autoCaptured,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
@@ -114,6 +116,136 @@ class GroupBuyRepository(
     suspend fun delete(activityId: String) {
         activityDao.delete(activityId)
     }
+
+    suspend fun listActivitiesForMerchant(merchantId: String): List<GroupBuyActivity> =
+        activityDao.listByMerchant(merchantId).map { it.toDomain() }
+
+    /**
+     * 停接联动（Spec #16）：命中「停接 / 截单 / 满员 / 截团」且当日存在该商家未结束活动时，
+     * 将这些活动标为已停接；已跟团 / 本期跳过的活动保持原处置不动。不新建活动。
+     */
+    suspend fun closeOpenActivitiesForMerchantOnDate(
+        merchantId: String,
+        dateEpochDay: Long,
+    ): List<GroupBuyActivity> {
+        val zone = clock.zoneId()
+        val targets = activityDao.listByMerchant(merchantId)
+            .map { it.toDomain() }
+            .filter { activity ->
+                !activity.isClosed &&
+                    activity.disposition != GroupBuyDisposition.JOINED &&
+                    activity.disposition != GroupBuyDisposition.SKIPPED &&
+                    activityDateEpochDay(activity, zone) == dateEpochDay
+            }
+        return targets.map { activity ->
+            val updated = activity.copy(
+                isClosed = true,
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            )
+            activityDao.upsert(updated.let { entityOf(it) })
+            updated
+        }
+    }
+
+    /**
+     * 自动捕获写入：先按「商家 + 日期 + 时段桶 / 3 小时内」软去重；
+     * 既有活动若被人工编辑或已是「已跟团 / 本期跳过」，绝不被自动捕获覆盖。
+     */
+    suspend fun upsertAutoCaptured(draft: GroupBuyActivityDraft): GroupBuyActivity? {
+        require(draft.merchantId.trim().isNotEmpty()) { "开团活动必须归属一个商家" }
+        requireNotNull(merchantDao.getMerchantWithRelations(draft.merchantId)) { "商家不存在，无法创建开团活动" }
+
+        // 人工编辑或已有「已跟团 / 本期跳过」处置的同日活动，任何情况下都不被自动捕获覆盖。
+        findProtected(draft)?.let { return it }
+
+        val existing = findMergeable(draft)
+        if (existing != null) {
+            val protectedByUser = existing.manuallyEdited ||
+                existing.disposition == GroupBuyDisposition.JOINED ||
+                existing.disposition == GroupBuyDisposition.SKIPPED
+            if (protectedByUser) return existing
+            val merged = existing.copy(
+                channelEntryId = existing.channelEntryId ?: draft.channelEntryId,
+                openAtEpochMillis = existing.openAtEpochMillis ?: draft.openAtEpochMillis,
+                cutoffAtEpochMillis = existing.cutoffAtEpochMillis ?: draft.cutoffAtEpochMillis,
+                cutoffIsEstimated = existing.cutoffIsEstimated && draft.cutoffIsEstimated,
+                pickupAtEpochMillis = existing.pickupAtEpochMillis ?: draft.pickupAtEpochMillis,
+                summary = existing.summary.ifBlank { draft.summary },
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            )
+            activityDao.upsert(entityOf(merged))
+            return merged
+        }
+        return upsert(draft.copy(autoCaptured = true))
+    }
+
+    private suspend fun findProtected(draft: GroupBuyActivityDraft): GroupBuyActivity? {
+        val zone = clock.zoneId()
+        val draftAnchor = draft.openAtEpochMillis ?: draft.cutoffAtEpochMillis ?: draft.pickupAtEpochMillis
+        val draftDate = draftAnchor?.let {
+            Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay()
+        } ?: return null
+        return activityDao.listByMerchant(draft.merchantId)
+            .map { it.toDomain() }
+            .firstOrNull { activity ->
+                val activityAnchor = activity.openAtEpochMillis
+                    ?: activity.cutoffAtEpochMillis ?: activity.pickupAtEpochMillis ?: return@firstOrNull false
+                val activityDate = Instant.ofEpochMilli(activityAnchor).atZone(zone)
+                    .toLocalDate().toEpochDay()
+                draftDate == activityDate && (
+                    activity.manuallyEdited ||
+                        activity.disposition == GroupBuyDisposition.JOINED ||
+                        activity.disposition == GroupBuyDisposition.SKIPPED
+                )
+            }
+    }
+
+    private suspend fun findMergeable(draft: GroupBuyActivityDraft): GroupBuyActivity? {
+        val zone = clock.zoneId()
+        val draftAnchor = draft.openAtEpochMillis ?: draft.cutoffAtEpochMillis ?: draft.pickupAtEpochMillis
+        val draftDate = draftAnchor?.let {
+            Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay()
+        }
+        return activityDao.listByMerchant(draft.merchantId)
+            .map { it.toDomain() }
+            .firstOrNull { activity ->
+                val activityAnchor = activity.openAtEpochMillis
+                    ?: activity.cutoffAtEpochMillis ?: activity.pickupAtEpochMillis
+                if (draftAnchor == null || activityAnchor == null) return@firstOrNull false
+                val activityDate = Instant.ofEpochMilli(activityAnchor).atZone(zone)
+                    .toLocalDate().toEpochDay()
+                val sameDay = draftDate != null && draftDate == activityDate
+                val sameBucket = bucketOf(draftAnchor, zone) == bucketOf(activityAnchor, zone)
+                sameDay && (sameBucket || SoftDeduplicator.withinMergeWindow(draftAnchor, activityAnchor))
+            }
+    }
+
+    private fun bucketOf(anchor: Long, zone: java.time.ZoneId): com.campuseats.parser.TimeBucket {
+        val zdt = Instant.ofEpochMilli(anchor).atZone(zone)
+        return com.campuseats.parser.TimeBucket.ofMinuteOfDay(zdt.hour * 60 + zdt.minute)
+    }
+
+    private fun activityDateEpochDay(activity: GroupBuyActivity, zone: java.time.ZoneId): Long? {
+        val anchor = activity.openAtEpochMillis
+            ?: activity.cutoffAtEpochMillis ?: activity.pickupAtEpochMillis ?: return null
+        return Instant.ofEpochMilli(anchor).atZone(zone).toLocalDate().toEpochDay()
+    }
+
+    private fun entityOf(activity: GroupBuyActivity): GroupBuyActivityEntity = GroupBuyActivityEntity(
+        id = activity.id,
+        merchantId = activity.merchantId,
+        channelEntryId = activity.channelEntryId,
+        openAtEpochMillis = activity.openAtEpochMillis,
+        cutoffAtEpochMillis = activity.cutoffAtEpochMillis,
+        cutoffIsEstimated = activity.cutoffIsEstimated,
+        pickupAtEpochMillis = activity.pickupAtEpochMillis,
+        summary = activity.summary,
+        isClosed = activity.isClosed,
+        disposition = activity.disposition,
+        manuallyEdited = activity.manuallyEdited,
+        createdAtEpochMillis = activity.createdAtEpochMillis,
+        updatedAtEpochMillis = activity.updatedAtEpochMillis,
+    )
 
     /**
      * 恢复一场已停接的活动：同时撤销「已跟团 / 本期跳过」这类不再打扰的处置。
@@ -162,6 +294,8 @@ class CaptureLeadRepository(
         imageUri: String? = null,
         merchantId: String? = null,
         candidateMerchantName: String? = null,
+        matchTier: MerchantMatchTier? = null,
+        candidateMerchantIds: List<String> = emptyList(),
         slots: List<LeadSlot> = emptyList(),
     ): CaptureLead {
         val now = clock.nowEpochMillis()
@@ -172,6 +306,8 @@ class CaptureLeadRepository(
             imageUri = imageUri,
             merchantId = merchantId?.takeIf { it.isNotBlank() },
             candidateMerchantName = candidateMerchantName?.trim()?.takeIf { it.isNotEmpty() },
+            matchTier = matchTier,
+            candidateMerchantIds = candidateMerchantIds,
             status = CaptureLeadStatus.PENDING,
             slots = slots,
             createdAtEpochMillis = now,

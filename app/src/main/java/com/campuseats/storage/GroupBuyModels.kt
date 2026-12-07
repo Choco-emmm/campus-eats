@@ -50,6 +50,8 @@ data class GroupBuyActivityDraft(
     val summary: String = "",
     val isClosed: Boolean = false,
     val disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
+    /** 自动捕获写入标记：人工编辑 / 既有处置不被自动捕获覆盖。 */
+    val autoCaptured: Boolean = false,
 )
 
 /**
@@ -100,6 +102,8 @@ data class CaptureLead(
     val imageUri: String?,
     val merchantId: String?,
     val candidateMerchantName: String?,
+    val matchTier: MerchantMatchTier? = null,
+    val candidateMerchantIds: List<String> = emptyList(),
     val status: CaptureLeadStatus,
     val slots: List<LeadSlot>,
     val createdAtEpochMillis: Long,

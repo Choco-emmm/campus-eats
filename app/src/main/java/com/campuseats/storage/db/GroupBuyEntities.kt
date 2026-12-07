@@ -14,6 +14,7 @@ import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.LeadSlot
+import com.campuseats.storage.MerchantMatchTier
 import kotlinx.coroutines.flow.Flow
 
 @Entity(
@@ -75,6 +76,8 @@ data class CaptureLeadEntity(
     val imageUri: String?,
     val merchantId: String?,
     val candidateMerchantName: String?,
+    val matchTier: MerchantMatchTier?,
+    val candidateMerchantIds: List<String>,
     val status: CaptureLeadStatus,
     val slots: List<LeadSlot>,
     val createdAtEpochMillis: Long,
@@ -87,6 +90,8 @@ data class CaptureLeadEntity(
         imageUri = imageUri,
         merchantId = merchantId,
         candidateMerchantName = candidateMerchantName,
+        matchTier = matchTier,
+        candidateMerchantIds = candidateMerchantIds,
         status = status,
         slots = slots,
         createdAtEpochMillis = createdAtEpochMillis,
@@ -99,6 +104,9 @@ interface GroupBuyActivityDao {
 
     @Query("SELECT * FROM group_buy_activities ORDER BY COALESCE(openAtEpochMillis, cutoffAtEpochMillis) ASC")
     fun observeAll(): Flow<List<GroupBuyActivityEntity>>
+
+    @Query("SELECT * FROM group_buy_activities WHERE merchantId = :merchantId")
+    suspend fun listByMerchant(merchantId: String): List<GroupBuyActivityEntity>
 
     @Query("SELECT * FROM group_buy_activities WHERE id = :activityId")
     suspend fun getById(activityId: String): GroupBuyActivityEntity?
