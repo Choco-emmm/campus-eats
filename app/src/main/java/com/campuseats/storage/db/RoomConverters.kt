@@ -2,6 +2,7 @@ package com.campuseats.storage.db
 
 import androidx.room.TypeConverter
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import kotlinx.serialization.encodeToString
@@ -27,6 +28,12 @@ class RoomConverters {
 
     @TypeConverter
     fun toChannelPlatform(raw: String): ChannelPlatform = ChannelPlatform.valueOf(raw)
+
+    @TypeConverter
+    fun fromMealSentiment(value: MealSentiment?): String? = value?.name
+
+    @TypeConverter
+    fun toMealSentiment(raw: String?): MealSentiment? = raw?.let { MealSentiment.valueOf(it) }
 
     @TypeConverter
     fun fromStringList(values: List<String>): String = json.encodeToString(values)
