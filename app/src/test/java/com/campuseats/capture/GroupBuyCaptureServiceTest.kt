@@ -15,8 +15,14 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyRepository
+import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.reminder.GroupBuyReminderPlanner
+import com.campuseats.reminder.GroupBuyReminderScheduler
+import com.campuseats.reminder.GroupBuyReminderSlot
+import com.campuseats.testutil.FakeCalendarPort
 import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.FakeGroupBuyReminderPort
 import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
@@ -211,6 +217,80 @@ class GroupBuyCaptureServiceTest {
 
         assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
         assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun stopAction_closingActivities_cancelsAlarmsAndDeletesCalendarEvents() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val preferences = UserPreferencesRepository.create(context)
+        val reminderPort = FakeGroupBuyReminderPort()
+        val calendarPort = FakeCalendarPort()
+        val scheduler = GroupBuyReminderScheduler(
+            activities = groupBuys,
+            reminderPort = reminderPort,
+            calendarPort = calendarPort,
+            preferences = preferences,
+            clock = clock,
+        )
+        val dismissalPort = object : GroupBuyDismissalPort {
+            override suspend fun dismissActivity(activityId: String) {
+                scheduler.onActivityDismissed(activityId)
+            }
+        }
+        val serviceWithDismissal = GroupBuyCaptureService(
+            ocrEngine = ocrEngine,
+            merchants = merchants,
+            leadRepository = leadRepository,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            dismissalPort = dismissalPort,
+        )
+
+        val merchant = createMerchant("甜品商家A")
+        val existing = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "双拼 13.8 元",
+            )
+        )
+        groupBuys.setCalendarEventId(existing.id, "event-1")
+
+        val outcome = serviceWithDismissal.ingestNotification(
+            "g", "m1", "甜品商家A：以上接龙都有，现在停接", now,
+        )
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
+        assertThat(reminderPort.cancelled)
+            .contains(GroupBuyReminderPlanner.alarmId(existing.id, GroupBuyReminderSlot.OPEN))
+        assertThat(reminderPort.cancelled)
+            .contains(GroupBuyReminderPlanner.alarmId(existing.id, GroupBuyReminderSlot.CUTOFF))
+        assertThat(calendarPort.deleted).contains("event-1")
+        assertThat(groupBuys.getActivity(existing.id)!!.calendarEventId).isNull()
+    }
+
+    @Test
+    fun stopAction_fuzzyMatch_doesNotCloseExistingActivity() = runTest {
+        val merchant = createMerchant("栗子泥面包")
+        val existing = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "栗子泥奶酪球",
+            )
+        )
+
+        val outcome = service.ingestNotification(
+            "g", "m1", "栗子泥面包团：现在停接", now,
+        )
+
+        // ③ 级模糊命中只落捕获线索，绝不自动关单。
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        val lead = (outcome as GroupBuyCaptureOutcome.LeadCreated).lead
+        assertThat(lead.matchTier).isEqualTo(MerchantMatchTier.FUZZY)
+        assertThat(groupBuys.getActivity(existing.id)!!.isClosed).isFalse()
     }
 
     @Test
