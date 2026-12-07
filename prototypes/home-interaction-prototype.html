@@ -1,0 +1,2060 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Campus Eats — 首页核心交互原型 (Throwaway UI Prototype · Issue #7)</title>
+  <!--
+    PROTOTYPE PLAN (Throwaway UI Prototype for Issue #7):
+    Three structurally different variants of the Campus Eats Android home screen,
+    switchable via ?variant=A|B|C and the floating bottom bar:
+      - A: 单页分区总控台 (Single-Page Sectioned Feed + FAB Intake)
+      - B: 双 Tab 场景分舱 (Dual-Tab Split: 吃什么翻牌抽签 vs 开团日程 + 顶部场景化快捷入库)
+      - C: 饭点时间轴混排 (Chronological Meal-Time Timeline + 底部拇指区快捷指令条)
+    All state lives in memory; no persistence. Live State Inspector on the right surfaces every change.
+  -->
+  <style>
+    :root {
+      --bg-stage: #111318;
+      --bg-panel: #1a1d24;
+      --border-panel: #2b303b;
+      --text-panel: #e6e8ee;
+      --text-panel-muted: #9aa2b1;
+
+      /* Material 3 Warm Food Palette (Android Phone Surface) */
+      --m3-bg: #fcf8f5;
+      --m3-surface: #ffffff;
+      --m3-surface-variant: #f4ece6;
+      --m3-surface-container: #f7f1ec;
+      --m3-outline: #e2d5cc;
+      --m3-text: #221a15;
+      --m3-text-sub: #6c5d54;
+      --m3-primary: #c85a2b;
+      --m3-primary-container: #ffdfd2;
+      --m3-on-primary-container: #5c1f06;
+      --m3-secondary: #5e6b4c;
+      --m3-secondary-container: #e2edd2;
+      --m3-on-secondary-container: #243016;
+      --m3-urgent: #c62828;
+      --m3-urgent-bg: #ffebee;
+      --m3-amber: #b25e09;
+      --m3-amber-bg: #fff3e0;
+      --m3-blue: #1565c0;
+      --m3-blue-bg: #e3f2fd;
+      --m3-purple: #6a1b9a;
+      --m3-purple-bg: #f3e5f5;
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --radius-sm: 10px;
+      --shadow-sm: 0 1px 3px rgba(34, 26, 21, 0.06), 0 1px 2px rgba(34, 26, 21, 0.04);
+      --shadow-md: 0 6px 20px rgba(34, 26, 21, 0.08);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg-stage);
+      color: var(--text-panel);
+      min-height: 100vh;
+      padding: 20px 20px 88px;
+    }
+
+    .stage {
+      max-width: 1220px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 410px 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .stage { grid-template-columns: 1fr; justify-items: center; }
+      .inspector { width: 100%; max-width: 520px; }
+    }
+
+    /* Android Phone Frame */
+    .phone-shell {
+      width: 396px;
+      height: 820px;
+      background: #0d0e11;
+      border-radius: 42px;
+      padding: 10px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 0 0 2px #2c313c;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .phone-screen {
+      flex: 1;
+      background: var(--m3-bg);
+      color: var(--m3-text);
+      border-radius: 34px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .status-bar {
+      height: 30px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--m3-text);
+      background: var(--m3-bg);
+      flex-shrink: 0;
+    }
+
+    .app-viewport {
+      flex: 1;
+      overflow-y: auto;
+      position: relative;
+      scroll-behavior: smooth;
+    }
+    .app-viewport::-webkit-scrollbar { width: 4px; }
+    .app-viewport::-webkit-scrollbar-thumb { background: rgba(108, 93, 84, 0.25); border-radius: 4px; }
+
+    /* Shared UI primitives inside phone */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .pill-primary { background: var(--m3-primary-container); color: var(--m3-on-primary-container); }
+    .pill-green { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); }
+    .pill-urgent { background: var(--m3-urgent-bg); color: var(--m3-urgent); }
+    .pill-amber { background: var(--m3-amber-bg); color: var(--m3-amber); }
+    .pill-blue { background: var(--m3-blue-bg); color: var(--m3-blue); }
+    .pill-purple { background: var(--m3-purple-bg); color: var(--m3-purple); }
+    .pill-muted { background: var(--m3-surface-variant); color: var(--m3-text-sub); }
+
+    .btn {
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+      font-weight: 600;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: transform 0.1s ease, filter 0.12s ease, background 0.12s ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary { background: var(--m3-primary); color: #fff; padding: 8px 14px; font-size: 12.5px; }
+    .btn-tonal { background: var(--m3-primary-container); color: var(--m3-on-primary-container); padding: 7px 12px; font-size: 12px; }
+    .btn-outline { background: transparent; color: var(--m3-text); border: 1px solid var(--m3-outline); padding: 6px 11px; font-size: 12px; }
+    .btn-ghost { background: var(--m3-surface-variant); color: var(--m3-text-sub); padding: 6px 10px; font-size: 11.5px; }
+    .btn-sm { padding: 5px 10px; font-size: 11.5px; }
+    .btn-xs { padding: 3px 8px; font-size: 11px; }
+    .btn-active-green { background: var(--m3-secondary); color: #fff; }
+    .btn-active-amber { background: var(--m3-amber); color: #fff; }
+
+    .chip-row {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .chip-row::-webkit-scrollbar { display: none; }
+    .chip {
+      border: 1px solid var(--m3-outline);
+      background: var(--m3-surface);
+      color: var(--m3-text-sub);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .chip.active {
+      background: var(--m3-text);
+      color: #fff;
+      border-color: var(--m3-text);
+    }
+
+    .card {
+      background: var(--m3-surface);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      box-shadow: var(--shadow-sm);
+      border: 1px solid rgba(226, 213, 204, 0.7);
+    }
+
+    .section-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .section-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--m3-text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .section-sub { font-size: 11px; color: var(--m3-text-sub); }
+
+    /* Variant A specific */
+    .va-wrap { padding: 8px 14px 86px; display: flex; flex-direction: column; gap: 12px; }
+    .va-topbar { display: flex; justify-content: space-between; align-items: center; padding: 2px 2px 4px; }
+    .va-greeting h1 { font-size: 19px; font-weight: 800; letter-spacing: -0.3px; }
+    .va-greeting p { font-size: 11.5px; color: var(--m3-text-sub); margin-top: 1px; }
+    .va-alert {
+      background: linear-gradient(135deg, #fff1ec 0%, #ffe6db 100%);
+      border: 1px solid #f5c2ae;
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .va-hero {
+      background: linear-gradient(160deg, #ffffff 0%, #fff7f2 100%);
+      border: 1.5px solid #f0cab8;
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      box-shadow: var(--shadow-md);
+    }
+    .va-fab {
+      position: absolute;
+      right: 16px;
+      bottom: 18px;
+      height: 50px;
+      padding: 0 18px;
+      border-radius: 16px;
+      background: var(--m3-primary);
+      color: #fff;
+      font-size: 13.5px;
+      font-weight: 700;
+      border: none;
+      box-shadow: 0 8px 20px rgba(200, 90, 43, 0.35);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      z-index: 20;
+    }
+
+    /* Variant B specific */
+    .vb-header {
+      background: var(--m3-surface);
+      padding: 8px 14px 10px;
+      border-bottom: 1px solid var(--m3-outline);
+      position: sticky;
+      top: 0;
+      z-index: 15;
+    }
+    .vb-seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--m3-surface-variant);
+      padding: 3px;
+      border-radius: 14px;
+      gap: 3px;
+    }
+    .vb-seg button {
+      border: none;
+      background: transparent;
+      padding: 8px 10px;
+      border-radius: 11px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--m3-text-sub);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .vb-seg button.active {
+      background: var(--m3-surface);
+      color: var(--m3-text);
+      box-shadow: var(--shadow-sm);
+    }
+    .vb-body { padding: 12px 14px 32px; display: flex; flex-direction: column; gap: 12px; }
+    .vb-deck {
+      background: var(--m3-surface);
+      border-radius: 24px;
+      padding: 16px;
+      border: 1.5px solid var(--m3-outline);
+      box-shadow: 0 10px 26px rgba(34, 26, 21, 0.08);
+      position: relative;
+    }
+    .vb-deck-actions {
+      display: grid;
+      grid-template-columns: 1fr 1.4fr;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .vb-intake-bar {
+      background: var(--m3-surface-container);
+      border: 1px dashed #c9b5a8;
+      border-radius: 14px;
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+    }
+
+    /* Variant C specific */
+    .vc-wrap { padding: 8px 14px 78px; display: flex; flex-direction: column; gap: 10px; }
+    .vc-timeline {
+      position: relative;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .vc-timeline::before {
+      content: "";
+      position: absolute;
+      left: 6px;
+      top: 10px;
+      bottom: 10px;
+      width: 2px;
+      background: var(--m3-outline);
+    }
+    .vc-node { position: relative; }
+    .vc-dot {
+      position: absolute;
+      left: -17px;
+      top: 14px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--m3-surface);
+      border: 3px solid var(--m3-primary);
+    }
+    .vc-dot.urgent { border-color: var(--m3-urgent); background: var(--m3-urgent-bg); }
+    .vc-dot.muted { border-color: #9e8e84; }
+    .vc-dot.blue { border-color: var(--m3-blue); }
+    .vc-time-label {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--m3-text-sub);
+      margin-bottom: 5px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .vc-trio {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+    }
+    .vc-mini-pick {
+      background: var(--m3-surface-container);
+      border: 1px solid var(--m3-outline);
+      border-radius: 12px;
+      padding: 9px 8px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .vc-mini-pick.selected {
+      background: #fff6f1;
+      border-color: var(--m3-primary);
+      box-shadow: 0 0 0 1px var(--m3-primary);
+    }
+    .vc-dock {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 10px;
+      background: #231c18;
+      color: #fff;
+      border-radius: 20px;
+      padding: 7px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+      z-index: 20;
+    }
+    .vc-dock button {
+      flex: 1;
+      border: none;
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+      border-radius: 12px;
+      padding: 8px 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+    .vc-dock button.accent { background: var(--m3-primary); }
+
+    /* In-phone Bottom Sheet / Modal */
+    .sheet-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(20, 15, 12, 0.48);
+      z-index: 40;
+      display: flex;
+      align-items: flex-end;
+    }
+    .sheet {
+      width: 100%;
+      max-height: 82%;
+      overflow-y: auto;
+      background: var(--m3-surface);
+      border-radius: 24px 24px 0 0;
+      padding: 16px 16px 22px;
+      color: var(--m3-text);
+      box-shadow: 0 -10px 30px rgba(0,0,0,0.2);
+    }
+    .sheet-handle {
+      width: 36px;
+      height: 4px;
+      background: var(--m3-outline);
+      border-radius: 4px;
+      margin: 0 auto 12px;
+    }
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 11.5px; font-weight: 700; color: var(--m3-text-sub); margin-bottom: 4px; }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      border: 1px solid var(--m3-outline);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: inherit;
+      background: var(--m3-bg);
+      color: var(--m3-text);
+    }
+
+    /* Toast inside phone */
+    .phone-toast {
+      position: absolute;
+      top: 38px;
+      left: 16px;
+      right: 16px;
+      background: #221a15;
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 14px;
+      font-size: 12px;
+      font-weight: 600;
+      z-index: 60;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.28);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Right Panel: Prototype Guide & Live State Inspector */
+    .inspector {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .panel-box {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      border-radius: 16px;
+      padding: 16px 18px;
+    }
+    .panel-box h2 {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .badge-proto {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: #3b2a1e;
+      color: #ffb284;
+      border: 1px solid #6b432a;
+    }
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .compare-card {
+      background: #14171d;
+      border: 1px solid var(--border-panel);
+      border-radius: 10px;
+      padding: 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .compare-card.active {
+      border-color: #f08a5d;
+      background: #221b18;
+    }
+    .compare-card strong { display: block; margin-bottom: 4px; color: #fff; }
+    .compare-card p { color: var(--text-panel-muted); line-height: 1.45; font-size: 11.5px; }
+
+    .sim-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .sim-btn {
+      background: #252a35;
+      color: #e6e8ee;
+      border: 1px solid #394152;
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sim-btn:hover { background: #303746; }
+
+    .state-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .state-pre {
+      background: #101217;
+      border: 1px solid #262b36;
+      border-radius: 10px;
+      padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: #c9d2e3;
+      max-height: 220px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+    .log-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 160px;
+      overflow-y: auto;
+      font-size: 12px;
+    }
+    .log-list li {
+      background: #14171d;
+      padding: 6px 9px;
+      border-radius: 8px;
+      border-left: 3px solid #f08a5d;
+      color: #d6dce8;
+    }
+
+    /* Floating Bottom Variant Switcher (UI.md spec) */
+    .proto-switcher {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #0b0d11;
+      color: #ffffff;
+      border: 1.5px solid #f08a5d;
+      border-radius: 999px;
+      padding: 6px 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      z-index: 100;
+      user-select: none;
+    }
+    .proto-switcher button {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: none;
+      background: #222733;
+      color: #fff;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .proto-switcher button:hover { background: #c85a2b; }
+    .proto-switcher .label {
+      font-size: 13px;
+      font-weight: 700;
+      padding: 0 6px;
+      min-width: 190px;
+      text-align: center;
+    }
+    .proto-switcher .hint {
+      font-size: 11px;
+      color: #9aa2b1;
+      padding-right: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <!-- Left: Interactive Android Phone Prototype -->
+    <div class="phone-shell">
+      <div class="phone-screen" id="phoneScreen">
+        <div class="status-bar">
+          <span>11:18</span>
+          <span>Campus Eats · 原型</span>
+          <span>5G · 86%</span>
+        </div>
+        <div class="app-viewport" id="appViewport"></div>
+        <div id="phoneOverlays"></div>
+      </div>
+    </div>
+
+    <!-- Right: Prototype Guide, Simulated Triggers & Live State Inspector -->
+    <div class="inspector">
+      <div class="panel-box">
+        <h2>
+          <span>Campus Eats 首页核心交互原型（Issue #7）</span>
+          <span class="badge-proto">Throwaway Prototype</span>
+        </h2>
+        <p style="font-size: 12.5px; color: var(--text-panel-muted); line-height: 1.55;">
+          本原型用于验证 3 个核心体验问题：① <strong>首屏信息架构</strong>（单页分区 vs 双 Tab 分舱 vs 饭点时间轴）；② <strong>决策减负交互</strong>（今日精选 / 抽签翻牌 / 快选三连 + 3 天避腻与透明规则）；③ <strong>半自动补录路径</strong>（截屏离线 OCR / 分享口令入库 / 3 秒打卡与店铺立场半自动流转）。使用底部悬浮栏或键盘 <kbd>←</kbd> <kbd>→</kbd> 切换方案。
+        </p>
+        <div class="compare-grid" id="compareGrid"></div>
+      </div>
+
+      <div class="panel-box">
+        <h2>
+          <span>模拟外部事件 & 补录测试（点一下体验完整流）</span>
+          <button class="sim-btn" onclick="resetState()" style="padding:4px 9px;font-size:11px;">重置内存状态</button>
+        </h2>
+        <div class="sim-grid">
+          <button class="sim-btn" onclick="openIntake('ocr_group')">📷 模拟分享：朋友圈面包排期截屏 (OCR)</button>
+          <button class="sim-btn" onclick="openIntake('share_link')">🔗 模拟分享：美团/淘宝闪购店铺口令</button>
+          <button class="sim-btn" onclick="openIntake('ocr_order')">🧾 模拟分享：外卖结算页截屏 (OCR 打卡)</button>
+          <button class="sim-btn" onclick="simulateNotificationCapture()">🔔 模拟后台监听：捕获 1 条新团餐线索</button>
+        </div>
+      </div>
+
+      <div class="panel-box">
+        <h2>
+          <span>实时领域状态（Live State Inspector）</span>
+          <span style="font-size:11px; color:var(--text-panel-muted);" id="stateSummary"></span>
+        </h2>
+        <div class="state-grid">
+          <div>
+            <div style="font-size:11.5px; color:var(--text-panel-muted); margin-bottom:5px;">当前筛选 & 推荐池</div>
+            <div class="state-pre" id="statePool"></div>
+          </div>
+          <div>
+            <div style="font-size:11.5px; color:var(--text-panel-muted); margin-bottom:5px;">开团活动 & 捕获线索状态</div>
+            <div class="state-pre" id="stateEvents"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-box">
+        <h2><span>交互事件日志（验证 1-2 次点击闭环）</span></h2>
+        <ul class="log-list" id="actionLog"></ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Bottom Switcher -->
+  <div class="proto-switcher" role="region" aria-label="原型方案切换栏">
+    <button onclick="cycleVariant(-1)" title="上一个方案 (←)">←</button>
+    <div class="label" id="switcherLabel">A (单页分区总控台)</div>
+    <button onclick="cycleVariant(1)" title="下一个方案 (→)">→</button>
+    <span class="hint">←/→</span>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. In-Memory Domain Data (Strictly following GLOSSARY.md & ADR-0003)
+    // =========================================================================
+    const VARIANTS = [
+      { key: 'A', name: '单页分区总控台', desc: '单页自上而下按紧迫度分区：紧急截单条 → 今日吃什么主卡 → 查价计划 → 开团活动区 + 右下角 FAB 补录。' },
+      { key: 'B', name: '双 Tab 场景分舱', desc: '「今天吃什么」与「开团与线索」彻底分舱；吃什么页主打翻牌抽签减负，顶部仅在临期截单时透传提示；各 Tab 顶置场景化补录入口。' },
+      { key: 'C', name: '饭点时间轴混排', desc: '按当天时间轴串联查价、截单、午/晚饭快选三连、面包开团与捕获线索，底部常驻拇指区 3 键快捷补录条。' }
+    ];
+
+    function createInitialState() {
+      return {
+        variant: 'A',
+        // UI ephemeral state
+        selectedGroup: '全部',
+        avoidRecent3Days: true,
+        vaHeroIdx: 0,
+        vbTab: 'eat', // 'eat' | 'group'
+        vbDeckIdx: 0,
+        vcSelectedPickId: 'm1',
+        vcTrioOffset: 0,
+        activeSheet: null, // { type, payload }
+        toast: null,
+
+        // Domain: 自定义分组
+        groups: ['全部', '午饭快吃', '减脂轻食', '夜宵解馋', '周末面包'],
+
+        // Domain: 商家 (1 商家 -> 1..N 渠道入口)
+        merchants: [
+          {
+            id: 'm1',
+            name: '校门口老刘黄焖鸡',
+            supplyType: '常驻外卖',
+            stance: '收藏', // 待探 | 收藏 | 避雷
+            groups: ['午饭快吃'],
+            daysSinceEaten: 6,
+            lastRating: '👍',
+            lastPrice: 15.8,
+            minPrice: 13.5,
+            couponNote: '美团神券满20-6',
+            goodDishes: ['微辣小份加金针菇', '焖面'],
+            badDishes: ['大份偏咸'],
+            channels: [
+              { id: 'c1', platform: '美团', label: '美团直达' },
+              { id: 'c2', platform: '淘宝闪购', label: '淘宝闪购比价' }
+            ]
+          },
+          {
+            id: 'm2',
+            name: '南区学姐轻食团',
+            supplyType: '校园团餐',
+            stance: '收藏',
+            groups: ['午饭快吃', '减脂轻食'],
+            daysSinceEaten: 5,
+            lastRating: '👍',
+            lastPrice: 17.0,
+            minPrice: 16.0,
+            couponNote: '群接龙满30免配',
+            goodDishes: ['黑椒鸡胸荞麦面', '溏心蛋波奇饭'],
+            badDishes: [],
+            channels: [
+              { id: 'c3', platform: '群接龙', label: '群接龙小程序' },
+              { id: 'c4', platform: '微信群', label: '南区团餐2群' }
+            ]
+          },
+          {
+            id: 'm3',
+            name: '西门现拌麻辣烫',
+            supplyType: '常驻外卖',
+            stance: '待探',
+            groups: ['午饭快吃', '夜宵解馋'],
+            daysSinceEaten: null,
+            lastRating: null,
+            lastPrice: null,
+            minPrice: 14.9,
+            couponNote: '室友推荐·淘宝闪购新人券',
+            goodDishes: ['麻酱干拌'],
+            badDishes: [],
+            channels: [
+              { id: 'c5', platform: '淘宝闪购', label: '淘宝闪购直达' },
+              { id: 'c6', platform: '美团', label: '美团店铺' }
+            ]
+          },
+          {
+            id: 'm4',
+            name: '后街阿婆手作炸鸡',
+            supplyType: '常驻外卖',
+            stance: '收藏',
+            groups: ['夜宵解馋'],
+            daysSinceEaten: 1, // 近3天刚吃过 -> 触发避腻降权
+            lastRating: '👍',
+            lastPrice: 19.5,
+            minPrice: 16.9,
+            couponNote: '昨晚刚吃 · 淘宝闪购券后',
+            goodDishes: ['蜂蜜芥末无骨鸡'],
+            badDishes: ['薯条易软'],
+            channels: [
+              { id: 'c7', platform: '淘宝闪购', label: '淘宝闪购直达' }
+            ]
+          },
+          {
+            id: 'm5',
+            name: '麦田碱水实验室',
+            supplyType: '线上面包',
+            stance: '收藏',
+            groups: ['周末面包'],
+            daysSinceEaten: 12,
+            lastRating: '👍',
+            lastPrice: 48.0,
+            minPrice: 42.0,
+            couponNote: '满88包邮',
+            goodDishes: ['开心果乳酪碱水', '黑芝麻麻薯贝果'],
+            badDishes: ['原味偏硬'],
+            channels: [
+              { id: 'c8', platform: '微店', label: '微店直达(唤端)' },
+              { id: 'c9', platform: '微信群', label: '麦田新品群' }
+            ]
+          },
+          {
+            id: 'm6',
+            name: '奶油吐司研究所',
+            supplyType: '线上面包',
+            stance: '待探',
+            groups: ['周末面包'],
+            daysSinceEaten: null,
+            lastRating: null,
+            lastPrice: null,
+            minPrice: null,
+            couponNote: '朋友圈每周二开团',
+            goodDishes: [],
+            badDishes: [],
+            channels: [
+              { id: 'c10', platform: '快团团', label: '快团团(复制口令)' }
+            ]
+          }
+        ],
+
+        // Domain: 开团活动 (含独立 开团处置: 待定 | 已关注 | 已跟团 | 本期跳过)
+        groupBuys: [
+          {
+            id: 'g1',
+            merchantId: 'm2',
+            supplyType: '校园团餐',
+            title: '今日午市轻食团 · 12:15 校门自提',
+            openTime: '已开团',
+            cutoffTime: '11:30',
+            minutesLeft: 12,
+            disposition: '待定',
+            reminderText: '截单前15分钟提醒中',
+            channelLabel: '群接龙小程序'
+          },
+          {
+            id: 'g2',
+            merchantId: 'm5',
+            supplyType: '线上面包',
+            title: '冬季开心果系列限量返场（顺丰冷链）',
+            openTime: '今天 14:00',
+            cutoffTime: '今天 20:00',
+            minutesLeft: 162,
+            disposition: '已关注',
+            reminderText: '13:50 开团前提醒',
+            channelLabel: '微店直达(唤端)'
+          },
+          {
+            id: 'g3',
+            merchantId: 'm6',
+            supplyType: '线上面包',
+            title: '招牌生吐司 & 栗子泥司康本周团',
+            openTime: '今天 20:00',
+            cutoffTime: '明天 12:00',
+            minutesLeft: 522,
+            disposition: '待定',
+            reminderText: '19:50 开团前提醒',
+            channelLabel: '快团团(复制口令)'
+          }
+        ],
+
+        // Domain: 捕获线索 (缓冲层，待 1 键确认转为 开团活动 或丢弃)
+        leads: [
+          {
+            id: 'l1',
+            source: '微信服务通知 · 快团团',
+            rawText: '【麦田碱水】临时加开今晚 19:00 盲盒秒杀，限量30份',
+            candidateMerchantId: 'm5',
+            candidateMerchantName: '麦田碱水实验室',
+            parsedTime: '今天 19:00 开团',
+            confidence: '中（缺截单时间）'
+          }
+        ],
+
+        // Domain: 查价计划
+        pricePlans: [
+          {
+            id: 'p1',
+            title: '午市神券速核',
+            time: '11:15',
+            scope: '午饭快吃 (3家)',
+            doneToday: false,
+            targets: ['美团神券入口', '淘宝闪购红包', '校门口老刘黄焖鸡']
+          },
+          {
+            id: 'p2',
+            title: '晚饭/夜宵低价核验',
+            time: '17:20',
+            scope: '收藏全部',
+            doneToday: false,
+            targets: ['美团神券入口', '后街阿婆手作炸鸡']
+          }
+        ],
+
+        // Domain: 用餐记录
+        mealLogs: [
+          {
+            id: 'ml1',
+            merchantId: 'm4',
+            merchantName: '后街阿婆手作炸鸡',
+            dish: '蜂蜜芥末无骨鸡',
+            price: 19.5,
+            rating: '👍',
+            note: '昨晚淘宝闪购券后很划算',
+            time: '昨天 20:15'
+          }
+        ],
+
+        logs: [
+          '初始化内存数据：6 家商家、3 个开团活动、1 条待核实捕获线索、2 个查价计划。'
+        ]
+      };
+    }
+
+    let state = createInitialState();
+
+    // =========================================================================
+    // 2. Transparent Recommendation & Helper Logic (ADR-0003)
+    // =========================================================================
+    function getMerchant(id) {
+      return state.merchants.find(m => m.id === id);
+    }
+
+    function getActiveCampusGroupBuyFor(merchantId) {
+      return state.groupBuys.find(g =>
+        g.merchantId === merchantId &&
+        g.supplyType === '校园团餐' &&
+        (g.disposition === '待定' || g.disposition === '已关注')
+      );
+    }
+
+    function getRecommendedMerchants() {
+      // Rule 1: Hard filter out 避雷; include 常驻外卖 + 校园团餐 with active group buy
+      let pool = state.merchants.filter(m => {
+        if (m.stance === '避雷') return false;
+        if (m.supplyType === '线上面包') return false; // default out of daily meal pool
+        if (m.supplyType === '校园团餐' && !getActiveCampusGroupBuyFor(m.id)) return false;
+        if (state.selectedGroup !== '全部' && !m.groups.includes(state.selectedGroup)) return false;
+        return true;
+      });
+
+      // Score transparently
+      return pool.map(m => {
+        const urgentGb = getActiveCampusGroupBuyFor(m.id);
+        const isRecent = m.daysSinceEaten !== null && m.daysSinceEaten <= 3;
+        let score = 50;
+        const reasons = [];
+
+        if (urgentGb && urgentGb.minutesLeft <= 30) {
+          score += 40;
+          reasons.push(`⏰ ${urgentGb.minutesLeft}分钟后截单置顶`);
+        }
+        if (m.lastRating === '👍') {
+          score += 20;
+          reasons.push('👍 历史好评');
+        } else if (m.stance === '待探') {
+          score += 12;
+          reasons.push('✨ 待探新店');
+        }
+        if (m.daysSinceEaten === null) {
+          reasons.push('还没吃过');
+        } else if (isRecent) {
+          if (state.avoidRecent3Days) {
+            score -= 35;
+            reasons.push(`近3天刚吃(${m.daysSinceEaten}天前)·已降权`);
+          } else {
+            reasons.push(`${m.daysSinceEaten}天前吃过`);
+          }
+        } else {
+          score += 10;
+          reasons.push(`${m.daysSinceEaten}天未吃`);
+        }
+        if (m.minPrice) {
+          reasons.push(`历史低价 ¥${m.minPrice}`);
+        }
+        return { ...m, score, reasons, urgentGb, isRecent };
+      }).sort((a, b) => b.score - a.score);
+    }
+
+    function getUrgentGroupBuys() {
+      return state.groupBuys.filter(g => (g.disposition === '待定' || g.disposition === '已关注') && g.minutesLeft <= 30);
+    }
+
+    function logAction(msg) {
+      const t = new Date().toTimeString().slice(0, 8);
+      state.logs.unshift(`[${t}] ${msg}`);
+      if (state.logs.length > 14) state.logs.pop();
+    }
+
+    function showToast(msg, actionLabel, actionFn) {
+      state.toast = { msg, actionLabel, actionFn };
+      renderAll();
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => {
+        state.toast = null;
+        renderAll();
+      }, 4200);
+    }
+
+    // =========================================================================
+    // 3. Domain Actions (All in-memory, updating UI + Live Inspector)
+    // =========================================================================
+    function setGroupFilter(group) {
+      state.selectedGroup = group;
+      state.vaHeroIdx = 0;
+      state.vbDeckIdx = 0;
+      logAction(`按自定义分组筛选：「${group}」`);
+      renderAll();
+    }
+
+    function toggleAvoidRecent() {
+      state.avoidRecent3Days = !state.avoidRecent3Days;
+      logAction(`近3天避腻开关 → ${state.avoidRecent3Days ? '开启（近期吃过降权）' : '关闭（全量平权）'}`);
+      renderAll();
+    }
+
+    function cycleHero() {
+      const list = getRecommendedMerchants();
+      if (!list.length) return;
+      state.vaHeroIdx = (state.vaHeroIdx + 1) % list.length;
+      const cur = list[state.vaHeroIdx];
+      logAction(`方案A「换一家」→ 切换至 ${cur.name}`);
+      renderAll();
+    }
+
+    function nextDeckCard() {
+      const list = getRecommendedMerchants();
+      if (!list.length) return;
+      state.vbDeckIdx = (state.vbDeckIdx + 1) % list.length;
+      const cur = list[state.vbDeckIdx];
+      logAction(`方案B「跳过换一张」→ 翻到 ${cur.name}`);
+      renderAll();
+    }
+
+    function shuffleTrio() {
+      const list = getRecommendedMerchants();
+      if (!list.length) return;
+      state.vcTrioOffset = (state.vcTrioOffset + 1) % list.length;
+      state.vcSelectedPickId = list[state.vcTrioOffset].id;
+      logAction(`方案C「换一批」→ 刷新午饭快选三连`);
+      renderAll();
+    }
+
+    function jumpToChannel(merchantId, channelLabel) {
+      const m = getMerchant(merchantId);
+      logAction(`一键外跳：${m ? m.name : ''} → [${channelLabel}]（1次点击直达）`);
+      showToast(`已唤起 ${channelLabel}（${m ? m.name : ''}）`, '顺手打卡', () => openCheckinSheet(merchantId));
+    }
+
+    function setDisposition(gbId, newDisp) {
+      const gb = state.groupBuys.find(g => g.id === gbId);
+      if (!gb) return;
+      gb.disposition = newDisp;
+      if (newDisp === '已跟团' || newDisp === '本期跳过') {
+        gb.reminderText = `已${newDisp} · 自动取消后续提醒`;
+      } else if (newDisp === '已关注') {
+        gb.reminderText = '已关注 · 到点准时提醒';
+      } else {
+        gb.reminderText = '待定 · 默认提醒开启';
+      }
+      logAction(`开团处置变更：「${gb.title.slice(0, 12)}…」→ ${newDisp}（${gb.reminderText}）`);
+      showToast(`已标记「${newDisp}」${(newDisp === '已跟团' || newDisp === '本期跳过') ? '，已停止重复提醒' : ''}`);
+    }
+
+    function confirmLead(leadId) {
+      const idx = state.leads.findIndex(l => l.id === leadId);
+      if (idx === -1) return;
+      const lead = state.leads[idx];
+      state.leads.splice(idx, 1);
+      const m = getMerchant(lead.candidateMerchantId);
+      state.groupBuys.push({
+        id: 'g_' + Date.now(),
+        merchantId: lead.candidateMerchantId,
+        supplyType: m ? m.supplyType : '线上面包',
+        title: lead.rawText.replace(/^【.*?】/, '').trim(),
+        openTime: lead.parsedTime,
+        cutoffTime: '待补/售完即止',
+        minutesLeft: 460,
+        disposition: '已关注',
+        reminderText: '开团前10分钟提醒',
+        channelLabel: m && m.channels[0] ? m.channels[0].label : '微信群'
+      });
+      logAction(`捕获线索 1 键确认 → 转为正式开团活动（${lead.candidateMerchantName}）`);
+      showToast(`已转入开团日程并开启开团前提醒`);
+    }
+
+    function discardLead(leadId) {
+      const idx = state.leads.findIndex(l => l.id === leadId);
+      if (idx === -1) return;
+      const lead = state.leads[idx];
+      state.leads.splice(idx, 1);
+      logAction(`丢弃捕获线索：${lead.candidateMerchantName}`);
+      showToast('已丢弃该条捕获线索');
+    }
+
+    function simulateNotificationCapture() {
+      const id = 'l_' + Date.now();
+      state.leads.unshift({
+        id,
+        source: '微信群通知 · 南区团餐2群 (@所有人)',
+        rawText: '【南区学姐轻食团】今晚18:00加开热卤牛肉饭团，17:30截单',
+        candidateMerchantId: 'm2',
+        candidateMerchantName: '南区学姐轻食团',
+        parsedTime: '今天 17:30 截单',
+        confidence: '高（待确认入日程）'
+      });
+      logAction('后台 NotificationListenerService 捕获新线索并自动清除通知栏');
+      showToast('捕获到 1 条新团餐线索，已入待核实缓冲层');
+    }
+
+    function openPriceCheckSheet(planId) {
+      const plan = state.pricePlans.find(p => p.id === planId);
+      if (!plan) return;
+      state.activeSheet = { type: 'priceCheck', planId };
+      logAction(`打开查价计划「${plan.title}」3秒连跳核验队列`);
+      renderAll();
+    }
+
+    function finishPricePlan(planId) {
+      const plan = state.pricePlans.find(p => p.id === planId);
+      if (plan) plan.doneToday = true;
+      state.activeSheet = null;
+      logAction(`完成查价计划「${plan.title}」核验`);
+      showToast(`今日「${plan.title}」核验完成`);
+    }
+
+    function openCheckinSheet(merchantId, prefill) {
+      const m = getMerchant(merchantId) || state.merchants[0];
+      state.activeSheet = {
+        type: 'checkin',
+        merchantId: m.id,
+        dish: prefill ? prefill.dish : (m.goodDishes[0] || ''),
+        price: prefill ? prefill.price : (m.lastPrice || ''),
+        note: prefill ? prefill.note : (m.couponNote || ''),
+        rating: prefill ? prefill.rating : '👍',
+        fromOcr: Boolean(prefill)
+      };
+      logAction(`打开极简用餐记录打卡（${m.name}${prefill ? ' · 结算截屏OCR预填' : ''}）`);
+      renderAll();
+    }
+
+    function submitCheckin(ev) {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const merchantId = fd.get('merchantId');
+      const dish = (fd.get('dish') || '').trim();
+      const price = parseFloat(fd.get('price')) || null;
+      const rating = fd.get('rating') || null;
+      const note = (fd.get('note') || '').trim();
+      const m = getMerchant(merchantId);
+      if (!m) return;
+
+      state.mealLogs.unshift({
+        id: 'ml_' + Date.now(),
+        merchantId: m.id,
+        merchantName: m.name,
+        dish: dish || '未填品名',
+        price,
+        rating: rating || '待补录',
+        note,
+        time: '刚刚'
+      });
+      m.daysSinceEaten = 0;
+      if (price) {
+        m.lastPrice = price;
+        if (!m.minPrice || price < m.minPrice) m.minPrice = price;
+      }
+      if (rating) m.lastRating = rating;
+      if (dish && rating === '👍' && !m.goodDishes.includes(dish)) m.goodDishes.unshift(dish);
+      if (dish && rating === '👎' && !m.badDishes.includes(dish)) m.badDishes.unshift(dish);
+
+      state.activeSheet = null;
+      logAction(`新增用餐记录：${m.name} · ${dish || '快捷打卡'} · ¥${price ?? '-'} · ${rating || '餐后补体感'}`);
+
+      // Semi-auto stance transition prompt (ADR-0003)
+      if (rating === '👎' && m.stance !== '避雷') {
+        showToast(`打卡已存！给 ${m.name} 打了 👎，要顺手标为「避雷」吗？`, '标为避雷', () => {
+          m.stance = '避雷';
+          logAction(`半自动流转：${m.name} 店铺立场 → 避雷（已从每日推荐硬过滤）`);
+          state.toast = null;
+          renderAll();
+        });
+      } else if (rating === '👍' && m.stance === '待探') {
+        showToast(`打卡已存！${m.name} 探店满意，要一键加入「收藏」吗？`, '加入收藏', () => {
+          m.stance = '收藏';
+          logAction(`半自动流转：${m.name} 店铺立场 待探 → 收藏`);
+          state.toast = null;
+          renderAll();
+        });
+      } else {
+        showToast(`已记录 ${m.name} 用餐记录（已更新近期避腻与参考价）`);
+      }
+    }
+
+    function openIntake(mode) {
+      if (mode === 'ocr_order') {
+        openCheckinSheet('m3', {
+          dish: '招牌麻酱干拌麻辣烫',
+          price: 14.2,
+          note: '淘宝闪购结算页 OCR：满22减8实付14.2',
+          rating: '👍'
+        });
+        return;
+      }
+      state.activeSheet = { type: 'intake', mode: mode || 'menu' };
+      logAction(`打开半自动补录入口（模式：${mode || '选择方式'}）`);
+      renderAll();
+    }
+
+    function submitIntakeGroupBuy(ev) {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const merchantName = (fd.get('merchantName') || '').trim();
+      const title = (fd.get('title') || '').trim();
+      const openTime = (fd.get('openTime') || '').trim();
+      const cutoffTime = (fd.get('cutoffTime') || '').trim();
+      const platform = fd.get('platform') || '微店';
+
+      let m = state.merchants.find(x => x.name === merchantName);
+      if (!m) {
+        m = {
+          id: 'm_' + Date.now(),
+          name: merchantName || '新开团面包店',
+          supplyType: '线上面包',
+          stance: '待探',
+          groups: ['周末面包'],
+          daysSinceEaten: null,
+          lastRating: null,
+          lastPrice: null,
+          minPrice: null,
+          couponNote: '截屏 OCR 新建',
+          goodDishes: [],
+          badDishes: [],
+          channels: [{ id: 'c_' + Date.now(), platform, label: `${platform}入口` }]
+        };
+        state.merchants.push(m);
+      }
+      state.groupBuys.push({
+        id: 'g_' + Date.now(),
+        merchantId: m.id,
+        supplyType: m.supplyType,
+        title: title || '新开团活动',
+        openTime: openTime || '明天 12:00',
+        cutoffTime: cutoffTime || '售完即止',
+        minutesLeft: 1450,
+        disposition: '已关注',
+        reminderText: '开团前10分钟提醒',
+        channelLabel: m.channels[0].label
+      });
+      state.activeSheet = null;
+      logAction(`OCR 补录完成：1 步生成「${m.name}」开团活动并开启提醒`);
+      showToast(`已入库「${m.name}」开团日程`);
+    }
+
+    function submitIntakeLink(ev) {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const name = (fd.get('name') || '').trim();
+      const platform = fd.get('platform') || '美团';
+      const group = fd.get('group') || '午饭快吃';
+      const m = {
+        id: 'm_' + Date.now(),
+        name: name || '新分享外卖店',
+        supplyType: '常驻外卖',
+        stance: '待探',
+        groups: [group],
+        daysSinceEaten: null,
+        lastRating: null,
+        lastPrice: null,
+        minPrice: 16.5,
+        couponNote: `${platform}口令导入`,
+        goodDishes: [],
+        badDishes: [],
+        channels: [{ id: 'c_' + Date.now(), platform, label: `${platform}直达` }]
+      };
+      state.merchants.unshift(m);
+      state.activeSheet = null;
+      logAction(`分享口令补录完成：新建商家「${m.name}」(${platform}) 并归入「${group}」`);
+      showToast(`已收录「${m.name}」到待探清单`);
+    }
+
+    function closeSheet() {
+      state.activeSheet = null;
+      renderAll();
+    }
+
+    function resetState() {
+      const curVar = state.variant;
+      state = createInitialState();
+      state.variant = curVar;
+      renderAll();
+    }
+
+    // =========================================================================
+    // 4. Variant Renderers (Structurally Distinct Layouts)
+    // =========================================================================
+
+    // --- VARIANT A: 单页分区总控台 ---
+    function renderVariantA() {
+      const recs = getRecommendedMerchants();
+      const hero = recs[state.vaHeroIdx % Math.max(recs.length, 1)];
+      const urgentList = getUrgentGroupBuys();
+      const plan = state.pricePlans[0];
+
+      return `
+        <div class="va-wrap">
+          <div class="va-topbar">
+            <div class="va-greeting">
+              <h1>中午吃什么</h1>
+              <p>周三 · 11:18 · 透明规则推荐</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" onclick="toggleAvoidRecent()">
+              ${state.avoidRecent3Days ? '🛡️ 3天避腻:开' : '⚪ 3天避腻:关'}
+            </button>
+          </div>
+
+          ${urgentList.length ? urgentList.map(g => {
+            const m = getMerchant(g.merchantId);
+            return `
+              <div class="va-alert">
+                <div style="min-width:0;">
+                  <div style="display:flex;align-items:center;gap:5px;margin-bottom:2px;">
+                    <span class="pill pill-urgent">⏰ ${g.minutesLeft}分钟后截单</span>
+                    <span style="font-size:12px;font-weight:700;color:#6d1b1b;">${m.name}</span>
+                  </div>
+                  <div style="font-size:11.5px;color:#7a3d24;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${g.title}</div>
+                </div>
+                <div style="display:flex;gap:4px;flex-shrink:0;">
+                  <button class="btn btn-primary btn-xs" onclick="jumpToChannel('${m.id}','${g.channelLabel}')">去跟团</button>
+                  <button class="btn btn-outline btn-xs" onclick="setDisposition('${g.id}','本期跳过')">跳过</button>
+                </div>
+              </div>
+            `;
+          }).join('') : ''}
+
+          ${state.leads.length ? `
+            <div class="card" style="padding:10px 12px;background:#f7f2fc;border-color:#dec7f0;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
+                <span class="pill pill-purple">📥 待核实捕获线索 (${state.leads.length})</span>
+                <span style="font-size:11px;color:var(--m3-text-sub);">${state.leads[0].source}</span>
+              </div>
+              <div style="font-size:12px;font-weight:600;margin-bottom:6px;">${state.leads[0].rawText}</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-size:11px;color:var(--m3-purple);">解析：${state.leads[0].parsedTime}</span>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-ghost btn-xs" onclick="discardLead('${state.leads[0].id}')">丢弃</button>
+                  <button class="btn btn-primary btn-xs" style="background:var(--m3-purple);" onclick="confirmLead('${state.leads[0].id}')">1键入日程</button>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- 分区 1：今日精选主卡 -->
+          <div>
+            <div class="chip-row" style="margin-bottom:8px;">
+              ${state.groups.filter(g => g !== '周末面包').map(g => `
+                <button class="chip ${state.selectedGroup === g ? 'active' : ''}" onclick="setGroupFilter('${g}')">${g}</button>
+              `).join('')}
+            </div>
+
+            ${hero ? `
+              <div class="va-hero">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                  <div>
+                    <div style="display:flex;align-items:center;gap:5px;margin-bottom:4px;">
+                      <span class="pill pill-primary">${hero.supplyType}</span>
+                      <span class="pill pill-green">${hero.stance}</span>
+                    </div>
+                    <div style="font-size:17px;font-weight:800;">${hero.name}</div>
+                  </div>
+                  <button class="btn btn-outline btn-sm" onclick="cycleHero()">🎲 换一家 (${(state.vaHeroIdx % recs.length) + 1}/${recs.length})</button>
+                </div>
+
+                <div style="display:flex;flex-wrap:wrap;gap:5px;margin:8px 0;">
+                  ${hero.reasons.map(r => `<span class="pill pill-muted">${r}</span>`).join('')}
+                </div>
+
+                <div style="font-size:12px;color:var(--m3-text-sub);background:rgba(255,255,255,0.75);padding:7px 9px;border-radius:10px;margin-bottom:10px;">
+                  <div>💰 上次实付：<strong>${hero.lastPrice ? '¥' + hero.lastPrice : '未吃过'}</strong> ${hero.couponNote ? '· ' + hero.couponNote : ''}</div>
+                  ${hero.goodDishes.length ? `<div style="margin-top:3px;">👍 好评常点：${hero.goodDishes.join('、')}</div>` : ''}
+                </div>
+
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  ${hero.channels.map((ch, i) => `
+                    <button class="btn ${i === 0 ? 'btn-primary' : 'btn-tonal'} btn-sm" style="flex:1;" onclick="jumpToChannel('${hero.id}','${ch.label}')">
+                      ↗ ${ch.label}
+                    </button>
+                  `).join('')}
+                  <button class="btn btn-outline btn-sm" onclick="openCheckinSheet('${hero.id}')">✍ 打卡</button>
+                </div>
+              </div>
+            ` : `<div class="card">当前分组暂无可推荐商家，试试切换分组或关闭避腻。</div>`}
+          </div>
+
+          <!-- 分区 2：查价计划速核条 -->
+          <div class="card" style="padding:11px 13px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="pill pill-blue">⚡ 查价计划 · ${plan.time}</span>
+                ${plan.doneToday ? '<span class="pill pill-green">今日已核</span>' : ''}
+              </div>
+              <div style="font-size:12.5px;font-weight:700;margin-top:4px;">${plan.title} · <span style="font-weight:500;color:var(--m3-text-sub);">${plan.scope}</span></div>
+            </div>
+            <button class="btn btn-tonal btn-sm" onclick="openPriceCheckSheet('${plan.id}')">3秒连跳</button>
+          </div>
+
+          <!-- 分区 3：开团活动日程区 -->
+          <div>
+            <div class="section-hdr">
+              <span class="section-title">🥐 团餐与面包开团日程</span>
+              <span class="section-sub">标记处置即停提醒</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              ${state.groupBuys.map(g => {
+                const m = getMerchant(g.merchantId);
+                return `
+                  <div class="card" style="padding:11px 12px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                      <span style="font-size:13px;font-weight:700;">${m.name}</span>
+                      <span class="pill ${g.supplyType === '校园团餐' ? 'pill-amber' : 'pill-primary'}">${g.openTime} · 截 ${g.cutoffTime}</span>
+                    </div>
+                    <div style="font-size:12px;color:var(--m3-text-sub);margin-bottom:7px;">${g.title}</div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                      <span style="font-size:11px;color:var(--m3-text-sub);">${g.reminderText}</span>
+                      <div style="display:flex;gap:4px;">
+                        <button class="btn btn-xs ${g.disposition === '已关注' ? 'btn-active-amber' : 'btn-ghost'}" onclick="setDisposition('${g.id}','已关注')">关注</button>
+                        <button class="btn btn-xs ${g.disposition === '已跟团' ? 'btn-active-green' : 'btn-ghost'}" onclick="setDisposition('${g.id}','已跟团')">已跟团</button>
+                        <button class="btn btn-xs ${g.disposition === '本期跳过' ? 'btn-outline' : 'btn-ghost'}" onclick="setDisposition('${g.id}','本期跳过')">跳过</button>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+        <button class="va-fab" onclick="openIntake('menu')">＋ 补录 / OCR</button>
+      `;
+    }
+
+    // --- VARIANT B: 双 Tab 场景分舱 ---
+    function renderVariantB() {
+      const recs = getRecommendedMerchants();
+      const card = recs[state.vbDeckIdx % Math.max(recs.length, 1)];
+      const urgentList = getUrgentGroupBuys();
+      const pendingCount = state.leads.length + state.groupBuys.filter(g => g.disposition === '待定' || g.disposition === '已关注').length;
+
+      return `
+        <div class="vb-header">
+          <div class="vb-seg">
+            <button class="${state.vbTab === 'eat' ? 'active' : ''}" onclick="state.vbTab='eat';logAction('方案B切至「今天吃什么」分舱');renderAll();">
+              🍜 今天吃什么
+            </button>
+            <button class="${state.vbTab === 'group' ? 'active' : ''}" onclick="state.vbTab='group';logAction('方案B切至「开团与线索」分舱');renderAll();">
+              🥐 开团与线索 <span class="pill pill-primary" style="padding:1px 6px;">${pendingCount}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="vb-body">
+          ${state.vbTab === 'eat' ? `
+            <!-- 场景化顶置快捷补录条 -->
+            <div class="vb-intake-bar" onclick="openIntake('ocr_order')">
+              <div>
+                <div style="font-size:12.5px;font-weight:700;">🧾 结算截屏 OCR 打卡 / 粘贴外链新店</div>
+                <div style="font-size:11px;color:var(--m3-text-sub);">自动识别商家与实付价，1步入库</div>
+              </div>
+              <span class="pill pill-primary">去导入 →</span>
+            </div>
+
+            <!-- 仅当校园团餐30分钟内截单时透传一条极简条 -->
+            ${urgentList.length ? `
+              <div class="va-alert" style="padding:8px 11px;">
+                <span style="font-size:12px;font-weight:700;color:#8e1b1b;">⏰ ${getMerchant(urgentList[0].merchantId).name} ${urgentList[0].minutesLeft}分钟后截单</span>
+                <button class="btn btn-primary btn-xs" onclick="state.vbTab='group';renderAll();">去查看</button>
+              </div>
+            ` : ''}
+
+            <!-- 筛选 + 避腻 -->
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <div class="chip-row">
+                ${state.groups.filter(g => g !== '周末面包').map(g => `
+                  <button class="chip ${state.selectedGroup === g ? 'active' : ''}" onclick="setGroupFilter('${g}')">${g}</button>
+                `).join('')}
+              </div>
+              <button class="btn btn-ghost btn-xs" style="flex-shrink:0;" onclick="toggleAvoidRecent()">
+                ${state.avoidRecent3Days ? '避腻开' : '避腻关'}
+              </button>
+            </div>
+
+            <!-- 核心决策减负：大翻牌抽签卡 -->
+            ${card ? `
+              <div class="vb-deck">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <span class="pill pill-primary">抽签卡片 ${(state.vbDeckIdx % recs.length) + 1} / ${recs.length}</span>
+                  <span class="pill pill-green">${card.supplyType} · ${card.stance}</span>
+                </div>
+                <div style="font-size:21px;font-weight:800;margin-bottom:6px;">${card.name}</div>
+                <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;">
+                  ${card.reasons.map(r => `<span class="pill pill-muted">${r}</span>`).join('')}
+                </div>
+                <div style="background:var(--m3-surface-container);border-radius:14px;padding:10px 12px;font-size:12.5px;display:flex;flex-direction:column;gap:5px;">
+                  <div>💰 实付参考：<strong>${card.lastPrice ? '¥' + card.lastPrice : '暂无'}</strong>（历史最低 ${card.minPrice ? '¥' + card.minPrice : '-'}）</div>
+                  <div style="color:var(--m3-text-sub);font-size:12px;">🏷️ ${card.couponNote || '暂无用券备注'}</div>
+                  ${card.goodDishes.length ? `<div>👍 常点：${card.goodDishes.join(' · ')}</div>` : ''}
+                  ${card.badDishes.length ? `<div style="color:var(--m3-urgent);">👎 慎点：${card.badDishes.join(' · ')}</div>` : ''}
+                </div>
+
+                <div class="vb-deck-actions">
+                  <button class="btn btn-outline" style="padding:11px;" onclick="nextDeckCard()">✕ 换下一家</button>
+                  <button class="btn btn-primary" style="padding:11px;" onclick="jumpToChannel('${card.id}','${card.channels[0].label}')">✓ 就吃它 · ${card.channels[0].platform}</button>
+                </div>
+                <div style="display:flex;justify-content:space-between;margin-top:9px;padding-top:9px;border-top:1px solid var(--m3-surface-variant);">
+                  ${card.channels.length > 1
+                    ? `<button class="btn btn-ghost btn-xs" onclick="jumpToChannel('${card.id}','${card.channels[1].label}')">↗ 切到 ${card.channels[1].label}</button>`
+                    : `<span></span>`}
+                  <button class="btn btn-ghost btn-xs" onclick="openCheckinSheet('${card.id}')">✍ 吃过了 · 3秒打卡</button>
+                </div>
+              </div>
+            ` : `<div class="card">当前筛选条件下没有候选商家。</div>`}
+
+            <!-- 查价计划折叠条 -->
+            <div class="card" style="padding:11px 13px;">
+              <div class="section-hdr" style="margin-bottom:6px;">
+                <span class="section-title">⚡ 今日查价计划</span>
+                <span class="section-sub">到点提醒 · 连跳速核</span>
+              </div>
+              ${state.pricePlans.map(p => `
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid var(--m3-surface-variant);">
+                  <div style="font-size:12.5px;"><strong>${p.time}</strong> ${p.title} <span style="color:var(--m3-text-sub);">(${p.scope})</span></div>
+                  <button class="btn btn-tonal btn-xs" onclick="openPriceCheckSheet('${p.id}')">${p.doneToday ? '已核' : '去查价'}</button>
+                </div>
+              `).join('')}
+            </div>
+          ` : `
+            <!-- TAB 2: 开团与线索分舱 -->
+            <div class="vb-intake-bar" onclick="openIntake('ocr_group')">
+              <div>
+                <div style="font-size:12.5px;font-weight:700;">📷 导入朋友圈/群排期截屏 (离线 OCR)</div>
+                <div style="font-size:11px;color:var(--m3-text-sub);">自动提取面包店名与开团/截单时间</div>
+              </div>
+              <span class="pill pill-primary">识图入库 →</span>
+            </div>
+
+            ${state.leads.length ? `
+              <div>
+                <div class="section-hdr">
+                  <span class="section-title">📥 捕获线索收件箱 (${state.leads.length})</span>
+                  <span class="section-sub">确认后才入正式日程</span>
+                </div>
+                ${state.leads.map(l => `
+                  <div class="card" style="background:#f7f2fc;border-color:#dec7f0;margin-bottom:8px;">
+                    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--m3-purple);margin-bottom:4px;">
+                      <span>${l.source}</span>
+                      <span>置信度：${l.confidence}</span>
+                    </div>
+                    <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;">${l.rawText}</div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <span class="pill pill-muted">候选：${l.candidateMerchantName}</span>
+                      <div style="display:flex;gap:6px;">
+                        <button class="btn btn-ghost btn-xs" onclick="discardLead('${l.id}')">丢弃</button>
+                        <button class="btn btn-primary btn-xs" style="background:var(--m3-purple);" onclick="confirmLead('${l.id}')">1键转开团</button>
+                      </div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+
+            <div>
+              <div class="section-hdr">
+                <span class="section-title">📅 正式开团活动日程</span>
+                <span class="section-sub">按时间排序</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                ${state.groupBuys.map(g => {
+                  const m = getMerchant(g.merchantId);
+                  return `
+                    <div class="card">
+                      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                        <div style="display:flex;align-items:center;gap:5px;">
+                          <span class="pill ${g.supplyType === '校园团餐' ? 'pill-urgent' : 'pill-primary'}">${g.supplyType}</span>
+                          <strong style="font-size:13.5px;">${m.name}</strong>
+                        </div>
+                        <button class="btn btn-tonal btn-xs" onclick="jumpToChannel('${m.id}','${g.channelLabel}')">↗ ${g.channelLabel}</button>
+                      </div>
+                      <div style="font-size:12px;color:var(--m3-text-sub);margin-bottom:6px;">${g.title}</div>
+                      <div style="font-size:11.5px;margin-bottom:8px;">⏰ 开团：<strong>${g.openTime}</strong> · 截单：<strong>${g.cutoffTime}</strong></div>
+                      <div style="display:flex;align-items:center;justify-content:space-between;">
+                        <span style="font-size:11px;color:var(--m3-text-sub);">${g.reminderText}</span>
+                        <div style="display:flex;gap:4px;">
+                          <button class="btn btn-xs ${g.disposition === '已关注' ? 'btn-active-amber' : 'btn-ghost'}" onclick="setDisposition('${g.id}','已关注')">已关注</button>
+                          <button class="btn btn-xs ${g.disposition === '已跟团' ? 'btn-active-green' : 'btn-ghost'}" onclick="setDisposition('${g.id}','已跟团')">已跟团</button>
+                          <button class="btn btn-xs ${g.disposition === '本期跳过' ? 'btn-outline' : 'btn-ghost'}" onclick="setDisposition('${g.id}','本期跳过')">跳过</button>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    // --- VARIANT C: 饭点时间轴混排 ---
+    function renderVariantC() {
+      const recs = getRecommendedMerchants();
+      const trio = [];
+      for (let i = 0; i < Math.min(3, recs.length); i++) {
+        trio.push(recs[(state.vcTrioOffset + i) % recs.length]);
+      }
+      const selectedPick = trio.find(x => x.id === state.vcSelectedPickId) || trio[0];
+      const urgentGb = state.groupBuys.find(g => g.supplyType === '校园团餐');
+      const bakeryGbs = state.groupBuys.filter(g => g.supplyType === '线上面包');
+      const plan = state.pricePlans[0];
+
+      return `
+        <div class="vc-wrap">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:2px 2px 4px;">
+            <div>
+              <div style="font-size:17px;font-weight:800;">今日饭点时间轴</div>
+              <div style="font-size:11px;color:var(--m3-text-sub);">按时间顺流决策 · 拇指区随时补录</div>
+            </div>
+            <button class="btn btn-ghost btn-xs" onclick="toggleAvoidRecent()">
+              ${state.avoidRecent3Days ? '🛡️ 避腻开' : '⚪ 避腻关'}
+            </button>
+          </div>
+
+          <div class="vc-timeline">
+            <!-- 节点 1: 11:15 查价计划 -->
+            <div class="vc-node">
+              <div class="vc-dot blue"></div>
+              <div class="vc-time-label">
+                <span>11:15 · 查价计划</span>
+                ${plan.doneToday ? '<span class="pill pill-green">已完成</span>' : '<span class="pill pill-blue">待核验</span>'}
+              </div>
+              <div class="card" style="padding:10px 12px;display:flex;align-items:center;justify-content:space-between;">
+                <div style="font-size:12.5px;"><strong>${plan.title}</strong> · ${plan.scope}</div>
+                <button class="btn btn-tonal btn-xs" onclick="openPriceCheckSheet('${plan.id}')">连跳核验</button>
+              </div>
+            </div>
+
+            <!-- 节点 2: 11:30 校园团餐截单 -->
+            ${urgentGb ? `
+              <div class="vc-node">
+                <div class="vc-dot urgent"></div>
+                <div class="vc-time-label">
+                  <span style="color:var(--m3-urgent);">11:30 · 即将截单 (${urgentGb.minutesLeft}分钟)</span>
+                  <span class="pill pill-urgent">${urgentGb.disposition}</span>
+                </div>
+                <div class="card" style="padding:10px 12px;border-color:#f2b8b5;background:#fffafa;">
+                  <div style="font-size:13px;font-weight:700;">${getMerchant(urgentGb.merchantId).name}</div>
+                  <div style="font-size:11.5px;color:var(--m3-text-sub);margin:3px 0 7px;">${urgentGb.title}</div>
+                  <div style="display:flex;gap:5px;">
+                    <button class="btn btn-primary btn-xs" onclick="jumpToChannel('${urgentGb.merchantId}','${urgentGb.channelLabel}')">↗ ${urgentGb.channelLabel}</button>
+                    <button class="btn btn-xs ${urgentGb.disposition === '已跟团' ? 'btn-active-green' : 'btn-outline'}" onclick="setDisposition('${urgentGb.id}','已跟团')">已跟团</button>
+                    <button class="btn btn-xs ${urgentGb.disposition === '本期跳过' ? 'btn-outline' : 'btn-ghost'}" onclick="setDisposition('${urgentGb.id}','本期跳过')">跳过</button>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- 节点 3: 11:45 午饭快选三连 -->
+            <div class="vc-node">
+              <div class="vc-dot"></div>
+              <div class="vc-time-label" style="justify-content:space-between;">
+                <span>11:45 · 午饭快选三连</span>
+                <button class="btn btn-ghost btn-xs" onclick="shuffleTrio()">🎲 换一批</button>
+              </div>
+              <div class="card" style="padding:10px;">
+                <div class="vc-trio">
+                  ${trio.map(m => `
+                    <div class="vc-mini-pick ${selectedPick && selectedPick.id === m.id ? 'selected' : ''}" onclick="state.vcSelectedPickId='${m.id}';renderAll();">
+                      <div style="font-size:12px;font-weight:700;line-height:1.25;">${m.name}</div>
+                      <div>
+                        <div style="font-size:11px;font-weight:700;color:var(--m3-primary);">${m.minPrice ? '低至 ¥' + m.minPrice : '待探新店'}</div>
+                        <div style="font-size:10px;color:var(--m3-text-sub);">${m.lastRating || '✨'} ${m.daysSinceEaten !== null ? m.daysSinceEaten + '天前' : '未吃'}</div>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+                ${selectedPick ? `
+                  <div style="margin-top:9px;padding-top:8px;border-top:1px solid var(--m3-surface-variant);display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                    <div style="font-size:11.5px;color:var(--m3-text-sub);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                      ${selectedPick.reasons.slice(0,2).join(' · ')}
+                    </div>
+                    <div style="display:flex;gap:5px;flex-shrink:0;">
+                      <button class="btn btn-primary btn-xs" onclick="jumpToChannel('${selectedPick.id}','${selectedPick.channels[0].label}')">↗ ${selectedPick.channels[0].platform}</button>
+                      <button class="btn btn-outline btn-xs" onclick="openCheckinSheet('${selectedPick.id}')">打卡</button>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+
+            <!-- 节点 4: 下午/晚间 线上面包开团 + 嵌入捕获线索 -->
+            ${bakeryGbs.map(g => {
+              const m = getMerchant(g.merchantId);
+              return `
+                <div class="vc-node">
+                  <div class="vc-dot muted"></div>
+                  <div class="vc-time-label">
+                    <span>${g.openTime} · 线上面包开团</span>
+                    <span class="pill pill-muted">${g.disposition}</span>
+                  </div>
+                  <div class="card" style="padding:10px 12px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong style="font-size:13px;">${m.name}</strong>
+                      <button class="btn btn-tonal btn-xs" onclick="jumpToChannel('${m.id}','${g.channelLabel}')">↗ ${g.channelLabel}</button>
+                    </div>
+                    <div style="font-size:11.5px;color:var(--m3-text-sub);margin:3px 0 7px;">${g.title} · 截单 ${g.cutoffTime}</div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <span style="font-size:11px;color:var(--m3-text-sub);">${g.reminderText}</span>
+                      <div style="display:flex;gap:4px;">
+                        <button class="btn btn-xs ${g.disposition === '已关注' ? 'btn-active-amber' : 'btn-ghost'}" onclick="setDisposition('${g.id}','已关注')">关注</button>
+                        <button class="btn btn-xs ${g.disposition === '已跟团' ? 'btn-active-green' : 'btn-ghost'}" onclick="setDisposition('${g.id}','已跟团')">已跟团</button>
+                        <button class="btn btn-xs ${g.disposition === '本期跳过' ? 'btn-outline' : 'btn-ghost'}" onclick="setDisposition('${g.id}','本期跳过')">跳过</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+
+            ${state.leads.map(l => `
+              <div class="vc-node">
+                <div class="vc-dot" style="border-color:var(--m3-purple);"></div>
+                <div class="vc-time-label" style="color:var(--m3-purple);">
+                  <span>${l.parsedTime} · 待核实捕获线索</span>
+                </div>
+                <div class="card" style="padding:10px 12px;background:#f7f2fc;border-color:#dec7f0;">
+                  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">${l.rawText}</div>
+                  <div style="display:flex;justify-content:flex-end;gap:6px;">
+                    <button class="btn btn-ghost btn-xs" onclick="discardLead('${l.id}')">丢弃</button>
+                    <button class="btn btn-primary btn-xs" style="background:var(--m3-purple);" onclick="confirmLead('${l.id}')">1键入时间轴</button>
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- 底部拇指区快捷指令条 -->
+        <div class="vc-dock">
+          <button onclick="openIntake('ocr_group')">📷 识图开团</button>
+          <button onclick="openIntake('share_link')">🔗 粘口令</button>
+          <button class="accent" onclick="openCheckinSheet('${selectedPick ? selectedPick.id : 'm1'}')">⚡ 3秒打卡</button>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 5. Shared In-Phone Sheets (Intake OCR / Check-in / 3s Price Check)
+    // =========================================================================
+    function renderOverlays() {
+      let html = '';
+
+      if (state.toast) {
+        html += `
+          <div class="phone-toast">
+            <span>${state.toast.msg}</span>
+            ${state.toast.actionLabel ? `<button class="btn btn-primary btn-xs" onclick="state.toast.actionFn()">${state.toast.actionLabel}</button>` : ''}
+          </div>
+        `;
+      }
+
+      const sh = state.activeSheet;
+      if (!sh) return html;
+
+      if (sh.type === 'priceCheck') {
+        const plan = state.pricePlans.find(p => p.id === sh.planId);
+        html += `
+          <div class="sheet-backdrop" onclick="if(event.target===this)closeSheet()">
+            <div class="sheet">
+              <div class="sheet-handle"></div>
+              <div style="font-size:15px;font-weight:800;margin-bottom:4px;">⚡ ${plan.title} · 3秒连跳速核</div>
+              <div style="font-size:12px;color:var(--m3-text-sub);margin-bottom:12px;">不爬价、不触发风控：顺次点开神券与常吃商家渠道入口人工速核</div>
+              <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+                ${plan.targets.map((t, idx) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;background:var(--m3-surface-container);padding:10px 12px;border-radius:12px;">
+                    <span style="font-size:13px;font-weight:600;">${idx + 1}. ${t}</span>
+                    <button class="btn btn-tonal btn-xs" onclick="logAction('连跳核验：打开「${t}」');showToast('已跳转「${t}」');">↗ 跳转</button>
+                  </div>
+                `).join('')}
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-outline" style="flex:1;" onclick="closeSheet()">稍后</button>
+                <button class="btn btn-primary" style="flex:1;" onclick="finishPricePlan('${plan.id}')">核验完成</button>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (sh.type === 'checkin') {
+        html += `
+          <div class="sheet-backdrop" onclick="if(event.target===this)closeSheet()">
+            <div class="sheet">
+              <div class="sheet-handle"></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <span style="font-size:15px;font-weight:800;">✍ 极简用餐记录打卡</span>
+                ${sh.fromOcr ? '<span class="pill pill-green">✨ 结算截屏 OCR 已预填</span>' : ''}
+              </div>
+              <form onsubmit="submitCheckin(event)">
+                <div class="field">
+                  <label>归属商家（强制归属，杜绝孤儿记录）</label>
+                  <select name="merchantId">
+                    ${state.merchants.map(m => `<option value="${m.id}" ${m.id === sh.merchantId ? 'selected' : ''}>${m.name} (${m.stance})</option>`).join('')}
+                  </select>
+                </div>
+                <div style="display:grid;grid-template-columns:1.3fr 0.7fr;gap:8px;">
+                  <div class="field">
+                    <label>品名（可选，自动汇总常点/慎点）</label>
+                    <input name="dish" value="${sh.dish || ''}" placeholder="如：微辣小份加金针菇" />
+                  </div>
+                  <div class="field">
+                    <label>实付参考价 ¥</label>
+                    <input name="price" type="number" step="0.1" value="${sh.price || ''}" placeholder="15.8" />
+                  </div>
+                </div>
+                <div class="field">
+                  <label>三档体感（可留空餐后补录；👍/👎 触发立场建议）</label>
+                  <select name="rating">
+                    <option value="👍" ${sh.rating === '👍' ? 'selected' : ''}>👍 好吃常回购</option>
+                    <option value="😐" ${sh.rating === '😐' ? 'selected' : ''}>😐 中规中矩</option>
+                    <option value="👎" ${sh.rating === '👎' ? 'selected' : ''}>👎 踩雷了</option>
+                    <option value="" ${!sh.rating ? 'selected' : ''}>⏳ 先存订单，餐后补录体感</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>用券备注 / 一句话短评（支持最多3张纯本地图）</label>
+                  <input name="note" value="${sh.note || ''}" placeholder="如：美团神券满20-6，分量足" />
+                </div>
+                <div style="display:flex;gap:8px;margin-top:12px;">
+                  <button type="button" class="btn btn-outline" style="flex:1;" onclick="closeSheet()">取消</button>
+                  <button type="submit" class="btn btn-primary" style="flex:1.4;">1键保存打卡</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        `;
+      } else if (sh.type === 'intake') {
+        if (sh.mode === 'menu') {
+          html += `
+            <div class="sheet-backdrop" onclick="if(event.target===this)closeSheet()">
+              <div class="sheet">
+                <div class="sheet-handle"></div>
+                <div style="font-size:15px;font-weight:800;margin-bottom:10px;">＋ 半自动快捷补录（1-2步完成）</div>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <button class="btn btn-tonal" style="justify-content:flex-start;padding:12px 14px;border-radius:14px;" onclick="openIntake('ocr_group')">
+                    📷 排期截屏离线 OCR → 预填开团活动
+                  </button>
+                  <button class="btn btn-tonal" style="justify-content:flex-start;padding:12px 14px;border-radius:14px;" onclick="openIntake('share_link')">
+                    🔗 粘贴微信/美团/淘宝闪购口令 → 收录商家渠道入口
+                  </button>
+                  <button class="btn btn-tonal" style="justify-content:flex-start;padding:12px 14px;border-radius:14px;" onclick="openIntake('ocr_order')">
+                    🧾 结算/订单截屏 OCR → 预填用餐记录
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (sh.mode === 'ocr_group') {
+          html += `
+            <div class="sheet-backdrop" onclick="if(event.target===this)closeSheet()">
+              <div class="sheet">
+                <div class="sheet-handle"></div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <span style="font-size:15px;font-weight:800;">📷 离线 OCR 解析预填（开团活动）</span>
+                  <span class="pill pill-green">ML Kit L1 离线</span>
+                </div>
+                <div style="font-size:11.5px;background:var(--m3-surface-container);padding:8px 10px;border-radius:10px;color:var(--m3-text-sub);margin-bottom:10px;">
+                  原文提取：「奶油吐司研究所 12月新品排期 明晚20:00快团团开团 周五12:00截单」
+                </div>
+                <form onsubmit="submitIntakeGroupBuy(event)">
+                  <div class="field">
+                    <label>匹配商家（自动命中已有或一键新建）</label>
+                    <input name="merchantName" value="奶油吐司研究所" />
+                  </div>
+                  <div class="field">
+                    <label>活动摘要</label>
+                    <input name="title" value="12月新品排期（生吐司/司康）" />
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div class="field"><label>开团时间</label><input name="openTime" value="明天 20:00" /></div>
+                    <div class="field"><label>截单时间</label><input name="cutoffTime" value="周五 12:00" /></div>
+                  </div>
+                  <div class="field">
+                    <label>渠道入口平台</label>
+                    <select name="platform">
+                      <option value="快团团" selected>快团团</option>
+                      <option value="微店">微店</option>
+                      <option value="群接龙">群接龙</option>
+                    </select>
+                  </div>
+                  <div style="display:flex;gap:8px;">
+                    <button type="button" class="btn btn-outline" style="flex:1;" onclick="closeSheet()">取消</button>
+                    <button type="submit" class="btn btn-primary" style="flex:1.4;">确认入日程并设提醒</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          `;
+        } else if (sh.mode === 'share_link') {
+          html += `
+            <div class="sheet-backdrop" onclick="if(event.target===this)closeSheet()">
+              <div class="sheet">
+                <div class="sheet-handle"></div>
+                <div style="font-size:15px;font-weight:800;margin-bottom:8px;">🔗 分享口令/链接极速收录商家</div>
+                <div style="font-size:11.5px;background:var(--m3-surface-container);padding:8px 10px;border-radius:10px;color:var(--m3-text-sub);margin-bottom:10px;">
+                  已通过系统分享接收：「【淘宝闪购】东门牛肉滑蛋饭 满25减8 复制打开…」
+                </div>
+                <form onsubmit="submitIntakeLink(event)">
+                  <div class="field"><label>识别商家名</label><input name="name" value="东门牛肉滑蛋饭" /></div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div class="field">
+                      <label>平台渠道入口</label>
+                      <select name="platform">
+                        <option value="淘宝闪购" selected>淘宝闪购</option>
+                        <option value="美团">美团</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label>自定义分组</label>
+                      <select name="group">
+                        <option value="午饭快吃" selected>午饭快吃</option>
+                        <option value="减脂轻食">减脂轻食</option>
+                        <option value="夜宵解馋">夜宵解馋</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:8px;">
+                    <button type="button" class="btn btn-outline" style="flex:1;" onclick="closeSheet()">取消</button>
+                    <button type="submit" class="btn btn-primary" style="flex:1.4;">1键收入待探清单</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          `;
+        } else if (sh.mode === 'ocr_order') {
+          // Immediately jump to prefilled checkin sheet
+          setTimeout(() => {
+            openCheckinSheet('m3', {
+              dish: '招牌麻酱干拌麻辣烫',
+              price: 14.2,
+              note: '淘宝闪购结算页 OCR：满22减8实付14.2',
+              rating: '👍'
+            });
+          }, 0);
+        }
+      }
+
+      return html;
+    }
+
+    // =========================================================================
+    // 6. Render Loop & Variant Switcher (URL ?variant= + Keyboard ← / →)
+    // =========================================================================
+    function renderInspector() {
+      const curMeta = VARIANTS.find(v => v.key === state.variant);
+      document.getElementById('switcherLabel').textContent = `${curMeta.key} (${curMeta.name})`;
+
+      document.getElementById('compareGrid').innerHTML = VARIANTS.map(v => `
+        <div class="compare-card ${v.key === state.variant ? 'active' : ''}" onclick="setVariant('${v.key}')">
+          <strong>方案 ${v.key} · ${v.name}</strong>
+          <p>${v.desc}</p>
+        </div>
+      `).join('');
+
+      const recs = getRecommendedMerchants();
+      document.getElementById('stateSummary').textContent =
+        `方案 ${state.variant} · 推荐池 ${recs.length} 家 · 待核实线索 ${state.leads.length} 条 · 用餐记录 ${state.mealLogs.length} 条`;
+
+      document.getElementById('statePool').textContent = JSON.stringify({
+        variant: state.variant,
+        selectedGroup: state.selectedGroup,
+        avoidRecent3Days: state.avoidRecent3Days,
+        rankedRecommendations: recs.map(r => ({
+          商家: r.name,
+          立场: r.stance,
+          得分: r.score,
+          规则依据: r.reasons
+        }))
+      }, null, 2);
+
+      document.getElementById('stateEvents').textContent = JSON.stringify({
+        开团活动: state.groupBuys.map(g => ({
+          商家: getMerchant(g.merchantId)?.name,
+          开团处置: g.disposition,
+          提醒状态: g.reminderText
+        })),
+        捕获线索数: state.leads.length,
+        最近用餐记录: state.mealLogs.slice(0, 2).map(l => `${l.merchantName} ¥${l.price ?? '-'} ${l.rating}`)
+      }, null, 2);
+
+      document.getElementById('actionLog').innerHTML = state.logs.map(l => `<li>${l}</li>`).join('');
+    }
+
+    function renderAll() {
+      const vp = document.getElementById('appViewport');
+      if (state.variant === 'A') vp.innerHTML = renderVariantA();
+      else if (state.variant === 'B') vp.innerHTML = renderVariantB();
+      else vp.innerHTML = renderVariantC();
+
+      document.getElementById('phoneOverlays').innerHTML = renderOverlays();
+      renderInspector();
+    }
+
+    function setVariant(key) {
+      if (!VARIANTS.some(v => v.key === key)) key = 'A';
+      state.variant = key;
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('variant', key);
+        window.history.replaceState({}, '', url.toString());
+      } catch (_) {}
+      logAction(`切换交互方案 → 方案 ${key} (${VARIANTS.find(v => v.key === key).name})`);
+      renderAll();
+    }
+
+    function cycleVariant(delta) {
+      const idx = VARIANTS.findIndex(v => v.key === state.variant);
+      const next = VARIANTS[(idx + delta + VARIANTS.length) % VARIANTS.length];
+      setVariant(next.key);
+    }
+
+    // Keyboard ← / → support (ignoring inputs)
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target && e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); cycleVariant(-1); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); cycleVariant(1); }
+    });
+
+    // Boot from ?variant=
+    (function init() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const v = (params.get('variant') || 'A').toUpperCase();
+        state.variant = VARIANTS.some(x => x.key === v) ? v : 'A';
+      } catch (_) {
+        state.variant = 'A';
+      }
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
