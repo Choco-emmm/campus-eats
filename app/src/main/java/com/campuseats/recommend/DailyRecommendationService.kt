@@ -1,10 +1,11 @@
 package com.campuseats.recommend
 
+import com.campuseats.core.ByokConfigResolver
 import com.campuseats.core.Clock
-import com.campuseats.parser.ByokConfig
+import com.campuseats.core.DAY_MILLIS
 import com.campuseats.parser.L2ChatRequest
 import com.campuseats.parser.L2Transport
-import com.campuseats.parser.SecretStore
+import com.campuseats.parser.ModelResponseCleaner
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MealSlot
@@ -13,6 +14,7 @@ import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.parser.SecretStore
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 
@@ -35,7 +37,11 @@ class DailyRecommendationService(
     private val parser: AiRecommendationParser = AiRecommendationParser(),
     private val cache: RecommendationCache = RecommendationCache(clock),
 ) {
-    private val excludedIds = mutableListOf<String>()
+    private val configResolver = ByokConfigResolver(preferencesRepository, secretStore)
+
+    /** 换一批排除队列按餐段分桶；切餐段不误排除。回调可能并发进入，加锁保护。 */
+    private val exclusionLock = Any()
+    private val excludedBySlot = mutableMapOf<MealSlot?, MutableList<String>>()
     private var refreshCount = 0
 
     suspend fun recommend(
@@ -55,19 +61,20 @@ class DailyRecommendationService(
         val urgent = urgentProvider.observeUrgentCutoffs().first()
         val profile = tasteProfileRepository.profile()
 
+        val excluded = excludedFor(slot).toSet()
         val candidates = recall.recall(
             profiles = profiles,
             records = records,
             urgentCutoffs = urgent,
-            excludedMerchantIds = excludedIds.toSet(),
+            excludedMerchantIds = excluded,
             oneShotDemand = demand,
             slot = slot,
             now = clock.nowEpochMillis(),
         )
 
-        val config = resolveConfig()
+        val config = configResolver.resolve()
         if (!config.isConfigured) {
-            return localFallback(profiles, records, urgent, slot)
+            return localFallback(profiles, records, urgent, slot, demand)
         }
 
         return runCatching {
@@ -97,12 +104,12 @@ class DailyRecommendationService(
 
             if (items.isEmpty()) throw IllegalStateException("大模型未返回有效候选")
 
-            noteShownBatch(items.map { it.profile.merchant.id })
+            noteShownBatch(slot, items.map { it.profile.merchant.id })
             val result = DailyRecommendationResult(items, RecommendationSource.AI, null)
             persistCache(slot, demand, result)
             result
         }.getOrElse {
-            localFallback(profiles, records, urgent, slot)
+            localFallback(profiles, records, urgent, slot, demand)
         }
     }
 
@@ -110,14 +117,21 @@ class DailyRecommendationService(
     fun markCacheDirty() = cache.markDirty()
 
     /** 换一批后温和释放：滑动窗口保留最近两批，多次刷新后逐步放出旧排除项。 */
-    private fun noteShownBatch(merchantIds: List<String>) {
-        refreshCount++
-        excludedIds += merchantIds
-        if (refreshCount > RELEASE_AFTER_REFRESHES) {
-            val releaseCount = (excludedIds.size / 2).coerceAtMost(RELEASE_PER_REFRESH)
-            repeat(releaseCount) { excludedIds.removeFirstOrNull() }
+    private fun noteShownBatch(slot: MealSlot?, merchantIds: List<String>) {
+        synchronized(exclusionLock) {
+            refreshCount++
+            val excluded = excludedFor(slot)
+            excluded += merchantIds
+            if (refreshCount > RELEASE_AFTER_REFRESHES) {
+                val releaseCount = (excluded.size / 2).coerceAtMost(RELEASE_PER_REFRESH)
+                repeat(releaseCount) { excluded.removeFirstOrNull() }
+            }
+            while (excluded.size > MAX_EXCLUDED) excluded.removeFirstOrNull()
         }
-        while (excludedIds.size > MAX_EXCLUDED) excludedIds.removeFirstOrNull()
+    }
+
+    private fun excludedFor(slot: MealSlot?): MutableList<String> = synchronized(exclusionLock) {
+        excludedBySlot.getOrPut(slot) { mutableListOf() }
     }
 
     private fun reconcile(
@@ -127,13 +141,22 @@ class DailyRecommendationService(
     ): List<RecommendedMerchant> {
         val byId = candidates.associateBy { it.profile.merchant.id }
         val items = mutableListOf<RecommendedMerchant>()
+        var safeUsed = 0
         var exploreUsed = 0
         for (pick in picks) {
             val candidate = byId[pick.merchantId] ?: continue
-            var slot = pick.slot ?: defaultSlot(candidate)
-            if (slot == RecommendSlot.EXPLORE) {
-                if (exploreUsed >= ratio.explore) slot = RecommendSlot.SAFE
-                else exploreUsed++
+            var slot = pick.slot ?: SlotContract.defaultSlot(candidate.bucket)
+            when (slot) {
+                RecommendSlot.EXPLORE -> {
+                    if (exploreUsed >= ratio.explore) slot = RecommendSlot.SAFE else exploreUsed++
+                }
+                RecommendSlot.SAFE, RecommendSlot.FIT -> {
+                    // 稳妥 / 贴合位受 ratio.safe 封顶；超额时若尝鲜位尚有配额则让位尝鲜，否则回落稳妥。
+                    if (safeUsed >= ratio.safe) {
+                        slot = if (exploreUsed < ratio.explore) RecommendSlot.EXPLORE else RecommendSlot.SAFE
+                    }
+                    if (slot == RecommendSlot.EXPLORE) exploreUsed++ else safeUsed++
+                }
             }
             val isCampus = candidate.profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
             val badge = SlotContract.badge(slot, candidate.bucket, isCampus)
@@ -148,12 +171,6 @@ class DailyRecommendationService(
             if (items.size >= FINAL_PICK_COUNT) break
         }
         return items
-    }
-
-    private fun defaultSlot(candidate: RecalledCandidate): RecommendSlot = when (candidate.bucket) {
-        CandidateBucket.CAMPUS, CandidateBucket.ONESHOT -> RecommendSlot.FIT
-        CandidateBucket.SAFE -> RecommendSlot.SAFE
-        CandidateBucket.EXPLORE -> RecommendSlot.EXPLORE
     }
 
     private fun localReason(candidate: RecalledCandidate): String {
@@ -172,6 +189,7 @@ class DailyRecommendationService(
         records: List<MealRecord>,
         urgent: Map<String, Long>,
         slot: MealSlot?,
+        demand: String?,
     ): DailyRecommendationResult {
         val ranked = engine.rank(
             candidates = profiles,
@@ -201,7 +219,8 @@ class DailyRecommendationService(
             source = RecommendationSource.LOCAL_FALLBACK,
             fallbackNotice = "当前为本地离线推荐，配置 AI 助手后可获得个性化建议",
         )
-        persistCache(slot, demand = null, result)
+        // 单次需求兜底只写临时槽位，不覆盖同餐段常规缓存。
+        persistCache(slot, demand, result)
         return result
     }
 
@@ -216,19 +235,10 @@ class DailyRecommendationService(
     private fun recentRecords(records: List<MealRecord>): List<MealRecord> {
         val valid = records.filter { !it.excludeFromTasteProfile }
         if (valid.size <= RecommendationPromptBuilder.COLD_START_INLINE_MAX) return valid
-        val windowFrom = clock.nowEpochMillis() - CandidateRecall.RECENT_WINDOW_DAYS * MILLIS_PER_DAY
+        val windowFrom = clock.nowEpochMillis() - CandidateRecall.RECENT_WINDOW_DAYS * DAY_MILLIS
         return valid.filter { it.eatenAtEpochMillis != null && it.eatenAtEpochMillis!! >= windowFrom }
             .sortedByDescending { it.eatenAtEpochMillis }
             .take(RecommendationPromptBuilder.WINDOW_RECORDS_MAX)
-    }
-
-    private suspend fun resolveConfig(): ByokConfig {
-        val prefs = preferencesRepository.observePreferences().first()
-        return ByokConfig(
-            baseUrl = prefs.l2BaseUrl.trim(),
-            modelName = prefs.l2ModelName.trim(),
-            apiKey = secretStore.read(),
-        )
     }
 
     private fun extractContent(body: String): String {
@@ -258,8 +268,7 @@ class DailyRecommendationService(
         const val MAX_EXCLUDED = 6
         const val RELEASE_AFTER_REFRESHES = 3
         const val RELEASE_PER_REFRESH = 2
-        const val MILLIS_PER_DAY = 86_400_000L
-        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+        val json = ModelResponseCleaner.LenientJson
         val contentRegex = Regex("""\"content\"\s*:\s*\"((?:[^\"\\]|\\.)*)\"""")
     }
 }

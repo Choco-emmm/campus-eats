@@ -12,6 +12,7 @@ import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.ExplorationLevel
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MealRecordDraft
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
@@ -319,5 +320,74 @@ class DailyRecommendationServiceTest {
         svc.markCacheDirty()
         svc.recommend(slot = null, oneShotDemand = null)
         assertThat(transport.callCount).isEqualTo(3)
+    }
+
+    @Test
+    fun oneShotFallbackDoesNotOverwriteRegularCache() = runTest {
+        configureByok()
+        merchant("一号店")
+        transport.response = aiResponse("M1", "SAFE", "回购")
+        svc.recommend(slot = null, oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(1)
+
+        // 单次需求兜底（传输异常），只写临时槽位，不覆盖常规缓存。
+        transport.response = Result.failure(IllegalStateException("网关 500"))
+        val oneShot = svc.recommend(slot = null, oneShotDemand = "想吃麻辣香锅", forceRefresh = true)
+        assertThat(oneShot.source).isEqualTo(RecommendationSource.LOCAL_FALLBACK)
+
+        // 常规缓存仍是此前 AI 结果，不被兜底结果覆盖；单次需求那次失败尝试已计入调用数。
+        val regular = svc.recommend(slot = null, oneShotDemand = null)
+        assertThat(regular.source).isEqualTo(RecommendationSource.AI)
+        assertThat(transport.callCount).isEqualTo(2)
+    }
+
+    @Test
+    fun excludedBatchIsIsolatedByMealSlot() = runTest {
+        configureByok()
+        val a = merchant("一号店")
+        merchant("二号店")
+        merchant("三号店")
+        transport.response = aiResponse("M1", "SAFE", "回购")
+
+        svc.recommend(slot = MealSlot.LUNCH, oneShotDemand = null, forceRefresh = true)
+
+        val dinner = svc.recommend(slot = MealSlot.DINNER, oneShotDemand = null, forceRefresh = true)
+
+        assertThat(dinner.source).isEqualTo(RecommendationSource.AI)
+        assertThat(dinner.items.first().profile.merchant.id).isEqualTo(a.merchant.id)
+    }
+
+    @Test
+    fun balancedLevelCapsSafeFitAndDowngradesOverflowToExplore() = runTest {
+        configureByok()
+        repeat(3) { merchant("稳妥店$it") }
+        taste.updateUserLocked(UserLockedProfile(explorationLevel = ExplorationLevel.BALANCED))
+        transport.response = aiResponse(
+            "M1", "SAFE", "回购",
+            "M2", "SAFE", "回购二",
+            "M3", "SAFE", "回购三",
+        )
+
+        val result = svc.recommend(slot = null, oneShotDemand = null)
+
+        assertThat(result.items.count { it.slot == RecommendSlot.SAFE }).isEqualTo(2)
+        assertThat(result.items.count { it.slot == RecommendSlot.EXPLORE }).isEqualTo(1)
+    }
+
+    @Test
+    fun cautiousLevelKeepsAllPicksSafe() = runTest {
+        configureByok()
+        repeat(3) { merchant("稳妥店$it") }
+        taste.updateUserLocked(UserLockedProfile(explorationLevel = ExplorationLevel.CAUTIOUS))
+        transport.response = aiResponse(
+            "M1", "SAFE", "回购",
+            "M2", "SAFE", "回购二",
+            "M3", "SAFE", "回购三",
+        )
+
+        val result = svc.recommend(slot = null, oneShotDemand = null)
+
+        assertThat(result.items).hasSize(3)
+        assertThat(result.items.none { it.slot == RecommendSlot.EXPLORE }).isTrue()
     }
 }
