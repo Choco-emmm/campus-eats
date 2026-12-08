@@ -21,6 +21,9 @@ captures/
 *.p12
 *.pem
 signing.properties
+keystore.properties
+app/secrets/
+secrets/
 
 # OS / misc
 .DS_Store

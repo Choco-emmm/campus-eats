@@ -100,6 +100,9 @@ interface GroupBuyActivityDao {
     @Query("SELECT * FROM group_buy_activities ORDER BY COALESCE(openAtEpochMillis, cutoffAtEpochMillis) ASC")
     fun observeAll(): Flow<List<GroupBuyActivityEntity>>
 
+    @Query("SELECT * FROM group_buy_activities")
+    suspend fun getAllActivities(): List<GroupBuyActivityEntity>
+
     @Query("SELECT * FROM group_buy_activities WHERE id = :activityId")
     suspend fun getById(activityId: String): GroupBuyActivityEntity?
 

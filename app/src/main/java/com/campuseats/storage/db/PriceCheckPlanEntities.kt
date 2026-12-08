@@ -57,6 +57,9 @@ interface PriceCheckPlanDao {
     @Query("SELECT * FROM price_check_plans ORDER BY triggerMinuteOfDay ASC, name ASC")
     fun observeAll(): Flow<List<PriceCheckPlanEntity>>
 
+    @Query("SELECT * FROM price_check_plans")
+    suspend fun getAllPlans(): List<PriceCheckPlanEntity>
+
     @Query("SELECT * FROM price_check_plans WHERE enabled = 1 ORDER BY triggerMinuteOfDay ASC")
     fun observeEnabled(): Flow<List<PriceCheckPlanEntity>>
 
