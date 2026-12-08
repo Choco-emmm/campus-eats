@@ -146,7 +146,7 @@ fun ByokL2SettingsScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "开启后，在跟团订单里手动点「从截图识别订单」会直接把压缩后的截图发给所配模型，不再每次弹脱敏确认；关闭时默认先本地 OCR、脱敏并由你确认文案后才会外发。任何模式都不会后台静默请求。",
+                        "开启后，在跟团订单里手动点「从截图识别订单」会直接把压缩后的截图发给所配模型，不再每次弹脱敏确认；关闭时默认先本地 OCR、脱敏并由你确认文案后才会外发。任何模式都不会后台静默请求。需要模型支持图片输入（如 glm-4v 系列）；不支持时请求会报错，可改用手填或脱敏文本模式。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

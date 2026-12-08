@@ -39,7 +39,9 @@ class OrderRecognitionService(
     /** 用户确认脱敏文案后，按纯文本请求 AI 解析。 */
     suspend fun parseRedactedText(redactedText: String): Result<OrderPrefill> {
         if (!aiConfigured()) return Result.failure(IllegalStateException("尚未配置 AI 辅助解析"))
-        val raw = l2Client.parse(ParseInput(text = redactedText, imageUri = null))
+        val raw = l2Client.parse(
+            ParseInput(text = redactedText, imageUri = null, systemPrompt = ORDER_SYSTEM_PROMPT)
+        )
             .getOrElse { return Result.failure(it) }
         val parsed = OrderAiResultParser.parse(raw, clock.today())
             ?: return Result.failure(IllegalStateException("AI 没有返回可识别的订单字段"))
@@ -53,7 +55,7 @@ class OrderRecognitionService(
         val dataUrl = imageDataUrlProvider(imagePath)
             ?: return Result.failure(IllegalStateException("图片读取失败"))
         val raw = l2Client.parse(
-            ParseInput(text = VISION_PROMPT, imageUri = dataUrl)
+            ParseInput(text = VISION_PROMPT, imageUri = dataUrl, systemPrompt = ORDER_SYSTEM_PROMPT)
         ).getOrElse { return Result.failure(it) }
         val parsed = OrderAiResultParser.parse(raw, clock.today())
             ?: return Result.failure(IllegalStateException("AI 没有返回可识别的订单字段"))
@@ -61,6 +63,15 @@ class OrderRecognitionService(
     }
 
     companion object {
+        /** 订单识别专用系统提示：必须压过客户端的通用标签行提示，避免输出非 JSON。 */
+        const val ORDER_SYSTEM_PROMPT =
+            "你是团购订单截图解析器。只输出一个 JSON 对象，不要 Markdown、不要解释。" +
+                "字段：items 数组（每项 name、quantity、unitPriceCents 整数分）、totalPaidCents（整数分）、" +
+                "shipDate（yyyy-MM-dd）、courier（顺丰特快/冷链、中通、圆通、韵达、京东、普通快递之一）、origin。" +
+                "shipDate 只填发货/发出/寄出日期；截单、开团、取餐时间不要填进 shipDate。" +
+                "文本或截图里出现快递公司名（中通、圆通、韵达、顺丰、京东等）时填 courier，只写公司名也要填。" +
+                "只使用截图中明确出现的商品、单价、金额和日期；看不清或没有的字段直接省略，严禁猜测或编造。"
+
         const val VISION_PROMPT =
             "请识别这张团购订单截图，只输出 JSON：{\"items\":[{\"name\":\"品名\",\"quantity\":1," +
                 "\"unitPriceCents\":1800}],\"totalPaidCents\":3600,\"shipDate\":\"2025-10-10\"," +

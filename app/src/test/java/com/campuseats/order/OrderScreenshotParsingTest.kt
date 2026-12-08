@@ -78,6 +78,16 @@ class OrderScreenshotParsingTest {
     }
 
     @Test
+    fun aiParserMapsBareCourierCompanyNames() {
+        val raw = """{"items":[{"name":"盐可颂","quantity":1,"unitPriceCents":1200}],"courier":"中通"}"""
+
+        val prefill = OrderAiResultParser.parse(raw, today)
+
+        assertThat(prefill).isNotNull()
+        assertThat(requireNotNull(prefill).courier).isEqualTo(CourierType.STANDARD)
+    }
+
+    @Test
     fun aiParserRejectsJsonWithoutItemsOrTotal() {
         assertThat(OrderAiResultParser.parse("""{"courier":"顺丰"}""", today)).isNull()
         assertThat(OrderAiResultParser.parse("抱歉我不确定这张图", today)).isNull()

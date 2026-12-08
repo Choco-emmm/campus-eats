@@ -28,7 +28,7 @@ class OpenAiCompatibleL2Client(
             endpoint = endpoint,
             apiKey = config.apiKey!!,
             model = config.modelName.trim(),
-            systemPrompt = SYSTEM_PROMPT,
+            systemPrompt = input.systemPrompt ?: SYSTEM_PROMPT,
             userText = input.text,
             imageDataUrl = input.imageUri,
         )

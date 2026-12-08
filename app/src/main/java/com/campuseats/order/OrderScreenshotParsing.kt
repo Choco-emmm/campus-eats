@@ -154,7 +154,9 @@ object OrderAiResultParser {
                 ?: when {
                     raw.contains("冷链") || raw.contains("特快") -> CourierType.SF_EXPRESS_COLD
                     raw.contains("顺丰") || raw.contains("京东") -> CourierType.SF_STANDARD_JD
-                    raw.contains("快递") -> CourierType.STANDARD
+                    raw.contains("中通") || raw.contains("圆通") || raw.contains("韵达") ||
+                        raw.contains("申通") || raw.contains("极兔") || raw.contains("快递") ->
+                        CourierType.STANDARD
                     else -> null
                 }
         }
