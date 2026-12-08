@@ -21,6 +21,7 @@ interface ExternalLaunchPort {
     fun openUri(uri: String, targetPackage: String? = null): LaunchAttemptResult
     fun copyToClipboard(label: String, text: String)
     fun launchApp(packageName: String): LaunchAttemptResult
+    fun isAppInstalled(packageName: String): Boolean
 }
 
 class AndroidExternalLaunchPort(
@@ -64,4 +65,7 @@ class AndroidExternalLaunchPort(
             LaunchAttemptResult.FAILED
         }
     }
+
+    override fun isAppInstalled(packageName: String): Boolean =
+        context.packageManager.getLaunchIntentForPackage(packageName) != null
 }

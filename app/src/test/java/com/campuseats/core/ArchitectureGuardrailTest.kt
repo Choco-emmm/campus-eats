@@ -1,5 +1,6 @@
 package com.campuseats.core
 
+import com.campuseats.storage.ChannelPlatform
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Test
@@ -135,12 +136,40 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
+    fun androidManifest_declaresQueryVisibilityForEveryLaunchTarget() {
+        val appDir = resolveAppDir()
+        val manifest = File(appDir, "src/main/AndroidManifest.xml")
+        assertWithMessage("AndroidManifest.xml not found at ${manifest.path}").that(manifest.isFile).isTrue()
+
+        val source = manifest.readText()
+
+        val declaredSchemes = Regex("""android:scheme="([^"]+)"""")
+            .findAll(source)
+            .map { it.groupValues[1].lowercase() }
+            .toSet()
+        assertWithMessage(
+            "Android 11+ <queries> must declare schemes ${PlatformSchemes.QUERY_SCHEMES} so " +
+                "resolveActivity can detect installed checkout apps; declared: $declaredSchemes",
+        ).that(declaredSchemes).containsAtLeastElementsIn(PlatformSchemes.QUERY_SCHEMES)
+
+        val declaredPackages = Regex("""<package\s+android:name="([^"]+)"""")
+            .findAll(source)
+            .map { it.groupValues[1] }
+            .toSet()
+        val launchPackages = ChannelPlatform.entries.mapNotNull { it.targetPackage }.toSet()
+        assertWithMessage(
+            "Every 渠道入口 platform target package must be visible in <queries>; missing: " +
+                (launchPackages - declaredPackages),
+        ).that(declaredPackages).containsAtLeastElementsIn(launchPackages)
+    }
+
+    @Test
     fun productionCode_centralizesPlatformPackagesAndSchemes() {
         val appDir = resolveAppDir()
         val mainJavaDir = File(appDir, "src/main/java")
         val allowedOwner = "com/campuseats/core/PlatformLaunchSpecs.kt"
         val forbidden = Regex(
-            """(?i)"(?:com\.tencent\.mm|com\.tencent\.wework|com\.sankuai\.meituan|com\.taobao\.taobao|com\.koudai\.weidian\.buyer|(?:imeituan|meituanwaimai|tbopen|weidian)://[^"]*)"""",
+            """(?i)"(?:com\.tencent\.mm|com\.tencent\.wework|com\.sankuai\.meituan|com\.taobao\.taobao|com\.koudai\.weidian\.buyer|(?:imeituan|meituanwaimai|tbopen|taobao|weidian|weixin)://[^"]*)"""",
         )
 
         val violations = mutableListOf<String>()

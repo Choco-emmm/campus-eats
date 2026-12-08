@@ -6,6 +6,8 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.google.common.truth.Truth.assertThat
 import org.junit.Before
 import org.junit.Test
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 class ChannelLauncherTest {
 
@@ -19,23 +21,92 @@ class ChannelLauncherTest {
     }
 
     @Test
-    fun meituanUrl_opensDirectlyInMeituanAndFallsBackToBrowserWhenNotInstalled() {
+    fun meituanHttpsLink_opensThroughMeituanInAppContainerBridge() {
         val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
 
         val outcome = launcher.launch(entry)
-        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
-        assertThat(port.openedUris).containsExactly(
-            FakeExternalLaunchPort.OpenedUri("https://dpurl.cn/demo123", "com.sankuai.meituan")
-        )
 
-        port.openedUris.clear()
-        port.installedPackages.remove("com.sankuai.meituan")
-        val fallback = launcher.launch(entry)
-        assertThat(fallback.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(outcome.message).isEqualTo("正在打开美团")
         assertThat(port.openedUris).containsExactly(
-            FakeExternalLaunchPort.OpenedUri("https://dpurl.cn/demo123", "com.sankuai.meituan"),
-            FakeExternalLaunchPort.OpenedUri("https://dpurl.cn/demo123", null),
-        ).inOrder()
+            FakeExternalLaunchPort.OpenedUri(
+                PlatformSchemes.buildMeituanH5BridgeUri(encoded("https://dpurl.cn/demo123")),
+                null,
+            )
+        )
+    }
+
+    @Test
+    fun meituanBridgeUnavailable_whileAppInstalled_copiesLinkAndLaunchesApp() {
+        port.unhandledSchemes.add("imeituan")
+        val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo("已复制美团链接，正在打开美团")
+        assertThat(port.clipboardCopies.map { it.text }).containsExactly("https://dpurl.cn/demo123")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.MEITUAN)
+    }
+
+    @Test
+    fun meituanAppMissing_fallsBackToSystemBrowser() {
+        port.installedPackages.remove(PlatformPackages.MEITUAN)
+        val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(port.openedUris.last())
+            .isEqualTo(FakeExternalLaunchPort.OpenedUri("https://dpurl.cn/demo123", null))
+    }
+
+    @Test
+    fun meituanShareCode_copiesCodeAndLaunchesMeituanApp() {
+        val entry = sampleEntry(ChannelPlatform.MEITUAN, "【美团】甜品商家A 双拼套餐")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(port.clipboardCopies.first().text).isEqualTo("【美团】甜品商家A 双拼套餐")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.MEITUAN)
+    }
+
+    @Test
+    fun taobaoHttpsUrl_opensThroughTbopenBridge() {
+        val entry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "https://m.tb.cn/h.demo1")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(port.openedUris.first().uri)
+            .isEqualTo(PlatformSchemes.buildTaobaoH5BridgeUri(encoded("https://m.tb.cn/h.demo1")))
+        assertThat(port.openedUris.first().targetPackage).isNull()
+    }
+
+    @Test
+    fun taobaoBridgeUnavailable_whileAppInstalled_copiesLinkAndLaunchesApp() {
+        port.unhandledSchemes.add("tbopen")
+        val entry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "https://m.tb.cn/h.demo1")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo("已复制淘宝链接，正在打开淘宝")
+        assertThat(port.clipboardCopies.map { it.text }).containsExactly("https://m.tb.cn/h.demo1")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
+    }
+
+    @Test
+    fun taobaoAppMissing_fallsBackToSystemBrowser() {
+        port.installedPackages.remove(PlatformPackages.TAOBAO)
+        val entry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "https://m.tb.cn/h.demo1")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(port.openedUris.last())
+            .isEqualTo(FakeExternalLaunchPort.OpenedUri("https://m.tb.cn/h.demo1", null))
     }
 
     @Test
@@ -45,74 +116,106 @@ class ChannelLauncherTest {
         val outcome = launcher.launch(entry)
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
-        assertThat(port.clipboardCopies).hasSize(1)
         assertThat(port.clipboardCopies.first().text).isEqualTo("￥DEMO_TB_CODE￥")
-        assertThat(port.launchedPackages).containsExactly("com.taobao.taobao")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
     }
 
     @Test
-    fun taobaoHttpsUrl_usesTbopenBridgeWithFallbackToHttps() {
-        val entry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "https://m.tb.cn/h.demo1")
-
-        val outcome = launcher.launch(entry)
-
-        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
-        assertThat(port.openedUris.first().uri).startsWith(
-            "tbopen://m.taobao.com/tbopen/index.html?action=ali.open.nav&module=h5&url="
-        )
-        assertThat(port.openedUris.first().uri).contains("https%3A%2F%2Fm.tb.cn%2Fh.demo1")
-
-        port.openedUris.clear()
-        port.installedPackages.remove("com.taobao.taobao")
-        val fallback = launcher.launch(entry)
-        assertThat(fallback.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
-        assertThat(port.openedUris.last()).isEqualTo(
-            FakeExternalLaunchPort.OpenedUri("https://m.tb.cn/h.demo1", null)
-        )
-    }
-
-    @Test
-    fun weidianPermanentUrl_opensDirectlyViaActionView() {
+    fun weidianHttpsUrl_opensDirectlyInsideWeidianApp() {
         val entry = sampleEntry(ChannelPlatform.WEIDIAN, "https://weidian.com/?userid=10001")
 
         val outcome = launcher.launch(entry)
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(outcome.message).isEqualTo("正在打开微店")
         assertThat(port.openedUris).containsExactly(
-            FakeExternalLaunchPort.OpenedUri("https://weidian.com/?userid=10001", null)
+            FakeExternalLaunchPort.OpenedUri("https://weidian.com/?userid=10001", PlatformPackages.WEIDIAN)
         )
     }
 
     @Test
-    fun miniProgramShortLinkCopiesAndOpensWeChat_whileH5BridgeOpensDirectly() {
-        val shortLink = sampleEntry(ChannelPlatform.KUAITUANTUAN, "#小程序://快团团/demo")
-        val shortOutcome = launcher.launch(shortLink)
+    fun weidianAppInstalledButCannotHandleLink_copiesLinkAndLaunchesApp() {
+        port.packagesMissingUriHandler.add(PlatformPackages.WEIDIAN)
+        val entry = sampleEntry(ChannelPlatform.WEIDIAN, "https://weidian.com/?userid=10001")
 
-        assertThat(shortOutcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
-        assertThat(port.clipboardCopies.last().text).isEqualTo("#小程序://快团团/demo")
-        assertThat(port.launchedPackages).containsExactly("com.tencent.mm")
+        val outcome = launcher.launch(entry)
 
-        val h5Bridge = sampleEntry(ChannelPlatform.QUNJIELONG, "https://wxaurl.cn/demoBridge")
-        val h5Outcome = launcher.launch(h5Bridge)
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo("已复制微店入口，正在打开微店")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.WEIDIAN)
+    }
 
-        assertThat(h5Outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+    @Test
+    fun weidianAppMissing_fallsBackToSystemBrowser() {
+        port.installedPackages.remove(PlatformPackages.WEIDIAN)
+        val entry = sampleEntry(ChannelPlatform.WEIDIAN, "https://weidian.com/?userid=10001")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(port.openedUris.last())
+            .isEqualTo(FakeExternalLaunchPort.OpenedUri("https://weidian.com/?userid=10001", null))
+    }
+
+    @Test
+    fun weixinScheme_opensMiniProgramDirectlyInWeChat() {
+        val entry = sampleEntry(ChannelPlatform.WECHAT_MINI_PROGRAM, "weixin://dl/business/?t=DemoT")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(outcome.message).isEqualTo("正在打开微信")
+        assertThat(port.openedUris).containsExactly(
+            FakeExternalLaunchPort.OpenedUri("weixin://dl/business/?t=DemoT", PlatformPackages.WECHAT)
+        )
+    }
+
+    @Test
+    fun wechatBridgeUrl_opensThroughBrowserSoTencentLandingPageHandsOff() {
+        val entry = sampleEntry(ChannelPlatform.WECHAT_MINI_PROGRAM, "https://wxaurl.cn/demoBridge")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
         assertThat(port.openedUris).containsExactly(
             FakeExternalLaunchPort.OpenedUri("https://wxaurl.cn/demoBridge", null)
         )
+        assertThat(port.clipboardCopies).isEmpty()
     }
 
     @Test
-    fun wechatGroup_copiesGroupNameAndLaunchesWeChat_andReportsCopiedOnlyWhenWeChatMissing() {
+    fun miniProgramToken_copiesTokenAndLaunchesWeChatWithPasteHint() {
+        val entry = sampleEntry(ChannelPlatform.WECHAT_MINI_PROGRAM, "#小程序://快团团/demo")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo("已复制小程序口令，在微信聊天框粘贴发送即可点击进入")
+        assertThat(port.clipboardCopies.last().text).isEqualTo("#小程序://快团团/demo")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.WECHAT)
+    }
+
+    @Test
+    fun wechatGroupName_copiesNameAndLaunchesWeChatWithSearchHint() {
         val entry = sampleEntry(ChannelPlatform.WECHAT_GROUP, "校园团餐群A")
 
         val outcome = launcher.launch(entry)
-        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
-        assertThat(port.clipboardCopies.last().text).isEqualTo("校园团餐群A")
-        assertThat(port.launchedPackages).containsExactly("com.tencent.mm")
 
-        port.installedPackages.remove("com.tencent.mm")
-        val missingAppOutcome = launcher.launch(entry)
-        assertThat(missingAppOutcome.status).isEqualTo(ChannelLaunchStatus.COPIED_APP_NOT_INSTALLED)
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo("已复制「校园团餐群A」，请在微信顶部搜索粘贴")
+        assertThat(port.clipboardCopies.last().text).isEqualTo("校园团餐群A")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.WECHAT)
+    }
+
+    @Test
+    fun wechatMissing_reportsCopiedAppNotInstalled() {
+        port.installedPackages.remove(PlatformPackages.WECHAT)
+        val entry = sampleEntry(ChannelPlatform.WECHAT_MINI_PROGRAM, "#小程序://快团团/demo")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_APP_NOT_INSTALLED)
+        assertThat(outcome.message).isEqualTo("已复制小程序口令，未检测到微信")
     }
 
     @Test
@@ -125,6 +228,8 @@ class ChannelLauncherTest {
         assertThat(textOutcome.status).isEqualTo(ChannelLaunchStatus.COPIED_ONLY)
         assertThat(port.clipboardCopies.last().text).isEqualTo("二食堂北门取餐")
     }
+
+    private fun encoded(url: String): String = URLEncoder.encode(url, StandardCharsets.UTF_8.name())
 
     private fun sampleEntry(platform: ChannelPlatform, rawTarget: String): ChannelEntry =
         ChannelEntry(
