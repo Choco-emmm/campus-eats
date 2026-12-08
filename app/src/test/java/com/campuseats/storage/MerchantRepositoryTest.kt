@@ -3,7 +3,9 @@ package com.campuseats.storage
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.storage.db.WatchSourceEntity
 import com.campuseats.testutil.FakeClock
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
@@ -377,5 +379,76 @@ class MerchantRepositoryTest {
 
         val fetched = repository.observeMerchant(created.merchant.id).first()
         assertThat(fetched?.merchant?.name).isEqualTo("快建小馆")
+    }
+
+    @Test
+    fun createMerchant_onExistingMerchant_keepsChildRowsAndUpdatesMainFields() = runTest {
+        val merchant = repository.createMerchant(
+            MerchantDraft(
+                id = "m-keep",
+                name = "旧店名",
+                supplyMode = SupplyMode.DELIVERY,
+                stance = MerchantStance.TO_EXPLORE,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        label = "美团店",
+                        rawTarget = "https://dpurl.cn/keep",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+
+        // 发团来源
+        database.watchSourceDao().upsert(
+            WatchSourceEntity(
+                id = "ws-keep",
+                merchantId = merchant.merchant.id,
+                sourceName = "午团群",
+                sourceType = WatchSourceType.GROUP_CHAT,
+                enabled = true,
+                ignoredKeywords = emptyList(),
+                createdAtEpochMillis = clock.nowEpochMillis(),
+            )
+        )
+
+        // 开团活动 + 跟团订单
+        val activities = GroupBuyRepository(database, clock)
+        val activity = activities.upsert(
+            GroupBuyActivityDraft(merchantId = merchant.merchant.id, summary = "周五团")
+        )
+        val orders = GroupBuyOrderRepository(database, clock)
+        orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("贝果", 1, 900)),
+            )
+        )
+
+        // 对已存在商家再次走 createMerchant（带显式 id）：主表字段被更新，子表数据不得被清空。
+        val updated = repository.createMerchant(
+            MerchantDraft(
+                id = "m-keep",
+                name = "新店名",
+                supplyMode = SupplyMode.DELIVERY,
+                stance = MerchantStance.FAVORITE,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        label = "美团店",
+                        rawTarget = "https://dpurl.cn/keep",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+
+        assertThat(updated.merchant.name).isEqualTo("新店名")
+        assertThat(updated.merchant.stance).isEqualTo(MerchantStance.FAVORITE)
+        assertThat(updated.channels).hasSize(1)
+        assertThat(database.watchSourceDao().getAll()).hasSize(1)
+        assertThat(activities.listActivitiesForMerchant(merchant.merchant.id)).hasSize(1)
+        assertThat(orders.observeOrders().first()).hasSize(1)
     }
 }

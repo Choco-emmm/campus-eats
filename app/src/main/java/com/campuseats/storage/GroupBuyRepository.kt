@@ -23,6 +23,18 @@ class GroupBuyRepository(
     private val activityDao: GroupBuyActivityDao = database.groupBuyActivityDao()
     private val merchantDao = database.merchantDao()
 
+    /**
+     * 存在即更新、否则插入：活动是跟团订单的级联父表，不能用 REPLACE 先删父行，
+     * 否则会级联清空该活动下的跟团订单。
+     */
+    private suspend fun upsertActivity(entity: GroupBuyActivityEntity) {
+        if (activityDao.activityExists(entity.id)) {
+            activityDao.updateActivity(entity)
+        } else {
+            activityDao.insertActivity(entity)
+        }
+    }
+
     companion object {
         const val URGENT_WINDOW_MILLIS = 30 * 60 * 1000L
     }
@@ -93,7 +105,7 @@ class GroupBuyRepository(
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
-        activityDao.upsert(entity)
+        upsertActivity(entity)
         return entity.toDomain()
     }
 
@@ -120,7 +132,7 @@ class GroupBuyRepository(
             manuallyEdited = true,
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
-        activityDao.upsert(updated)
+        upsertActivity(updated)
         return updated.toDomain()
     }
 
@@ -131,7 +143,7 @@ class GroupBuyRepository(
     /** 持久化系统日历事件 id（同步成功写入；移除事件时传 null）。 */
     suspend fun setCalendarEventId(activityId: String, eventId: String?) {
         val existing = activityDao.getById(activityId) ?: return
-        activityDao.upsert(existing.copy(calendarEventId = eventId, updatedAtEpochMillis = clock.nowEpochMillis()))
+        upsertActivity(existing.copy(calendarEventId = eventId, updatedAtEpochMillis = clock.nowEpochMillis()))
     }
 
     suspend fun listActivitiesForMerchant(merchantId: String): List<GroupBuyActivity> =
@@ -175,7 +187,7 @@ class GroupBuyRepository(
                 isClosed = true,
                 updatedAtEpochMillis = clock.nowEpochMillis(),
             )
-            activityDao.upsert(updated.let { entityOf(it) })
+            upsertActivity(updated.let { entityOf(it) })
             updated
         }
     }
@@ -239,7 +251,7 @@ class GroupBuyRepository(
             summary = existing.summary.ifBlank { draft.summary },
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
-        activityDao.upsert(entityOf(merged))
+        upsertActivity(entityOf(merged))
         return merged
     }
 
@@ -339,7 +351,7 @@ class GroupBuyRepository(
             manuallyEdited = true,
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
-        activityDao.upsert(updated)
+        upsertActivity(updated)
         return updated.toDomain()
     }
 }

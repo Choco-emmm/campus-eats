@@ -257,7 +257,7 @@ open class AppContainer(
     val backupDocumentStore: AndroidBackupDocumentStore? = backupDocumentStoreOverride
 
     val backupService: BackupService by lazy {
-        BackupService(database, clock, keywords = preferencesRepository)
+        BackupService(database, clock, merchants = merchantRepository, keywords = preferencesRepository)
     }
 
     /** L2 BYOK 密钥端口：真机走 Android Keystore；测试可注入内存实现。 */

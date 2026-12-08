@@ -60,7 +60,7 @@ class BackupServiceTest {
         meals = MealRecordRepository(database, clock)
         plans = PriceCheckPlanRepository(database, clock)
         groupBuys = GroupBuyRepository(database, clock)
-        service = BackupService(database, clock, keywords = keywordStore)
+        service = BackupService(database, clock, merchants = merchants, keywords = keywordStore)
         store = DirectoryBackupFileStore(File(tempFolder.root, "snapshots"))
     }
 
@@ -210,7 +210,7 @@ class BackupServiceTest {
 
         val targetDb = newInMemoryDb()
         val targetKeywords = InMemoryLocalKeywordStore()
-        val targetService = BackupService(targetDb, clock, keywords = targetKeywords)
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock), keywords = targetKeywords)
         val targetStore = DirectoryBackupFileStore(File(tempFolder.root, "target-snapshots"))
 
         targetService.importFull(
@@ -425,7 +425,7 @@ class BackupServiceTest {
         val template = service.encode(service.exportTemplate())
 
         val targetDb = newInMemoryDb()
-        val targetService = BackupService(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
         val targetMerchants = MerchantRepository(targetDb, clock)
 
         // 目标库已有同 UUID 商家，但立场 / 备注是本地编辑，导入不得覆盖。
@@ -481,7 +481,7 @@ class BackupServiceTest {
         )
 
         val targetDb = newInMemoryDb()
-        val targetService = BackupService(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
         val targetMerchants = MerchantRepository(targetDb, clock)
         targetMerchants.createMerchant(
             MerchantDraft(
@@ -514,7 +514,7 @@ class BackupServiceTest {
         val backup = service.encode(service.exportFull())
 
         val targetDb = newInMemoryDb()
-        val targetService = BackupService(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
         val targetMerchants = MerchantRepository(targetDb, clock)
         targetMerchants.createMerchant(
             MerchantDraft(
@@ -565,7 +565,7 @@ class BackupServiceTest {
 
         // 目标库先放一批「本地」数据，清空恢复后应被备份内容替换
         val targetDb = newInMemoryDb()
-        val targetService = BackupService(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
         val targetMerchants = MerchantRepository(targetDb, clock)
         targetMerchants.createMerchant(
             MerchantDraft(
@@ -611,7 +611,7 @@ class BackupServiceTest {
         val backup = service.exportFull()
 
         val targetDb = newInMemoryDb()
-        val targetService = BackupService(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
         val targetMerchants = MerchantRepository(targetDb, clock)
         targetMerchants.createMerchant(
             MerchantDraft(
@@ -689,7 +689,7 @@ class BackupServiceTest {
         assertThat(text).doesNotContain("photoPaths")
 
         val targetDb = newInMemoryDb()
-        val targetService = BackupService(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
         val summary = targetService.importFull(
             targetService.decode(text),
             FullImportMode.RESTORE,
@@ -745,7 +745,7 @@ class BackupServiceTest {
         assertThat(text).doesNotContain("/data/private")
 
         val targetDb = newInMemoryDb()
-        val targetService = BackupService(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
         targetService.importFull(
             targetService.decode(text),
             FullImportMode.RESTORE,

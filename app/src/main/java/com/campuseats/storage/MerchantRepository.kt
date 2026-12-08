@@ -18,6 +18,18 @@ class MerchantRepository(
     private val merchantDao = database.merchantDao()
     private val groupDao = database.customGroupDao()
 
+    /**
+     * 存在即更新、否则插入：商家是渠道入口 / 发团来源 / 开团活动 / 跟团订单等子表的
+     * 级联父表，不能用 REPLACE 先删父行，否则会级联清空这些子表。
+     */
+    suspend fun upsertMerchantEntity(entity: MerchantEntity) {
+        if (merchantDao.merchantExists(entity.id)) {
+            merchantDao.updateMerchant(entity)
+        } else {
+            merchantDao.insertMerchant(entity)
+        }
+    }
+
     fun observeMerchant(merchantId: String): Flow<MerchantProfile?> {
         return merchantDao.observeMerchantById(merchantId).map { it?.toDomain() }
     }
@@ -198,7 +210,7 @@ class MerchantRepository(
         }
 
         database.withTransaction {
-            merchantDao.upsertMerchant(merchantEntity)
+            upsertMerchantEntity(merchantEntity)
             merchantDao.deleteChannelsForMerchant(merchantId)
             merchantDao.insertChannels(channelEntities)
             merchantDao.deleteGroupCrossRefsForMerchant(merchantId)
@@ -239,7 +251,7 @@ class MerchantRepository(
             updatedAtEpochMillis = now,
         )
         database.withTransaction {
-            merchantDao.upsertMerchant(entity)
+            upsertMerchantEntity(entity)
         }
         return requireNotNull(merchantDao.getMerchantWithRelations(merchantId)?.toDomain())
     }

@@ -9,6 +9,7 @@ import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
+import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -62,6 +63,7 @@ internal fun normalizeName(raw: String): String =
 class BackupService(
     private val database: CampusEatsDatabase,
     private val clock: Clock,
+    private val merchants: MerchantRepository,
     /** 「本地识别词表」定制读写；为 null 时备份文件不携带也不写入词表。 */
     private val keywords: LocalKeywordStore? = null,
 ) {
@@ -196,7 +198,7 @@ class BackupService(
                 createdAtEpochMillis = now,
                 updatedAtEpochMillis = now,
             )
-            merchantDao.upsertMerchant(entity)
+            merchants.upsertMerchantEntity(entity)
             existingMerchants.add(entity)
             merchantIdMap[dto.id] = dto.id
             summary.merchantsAdded++
@@ -273,7 +275,7 @@ class BackupService(
                 createdAtEpochMillis = now,
                 updatedAtEpochMillis = now,
             )
-            merchantDao.upsertMerchant(entity)
+            merchants.upsertMerchantEntity(entity)
             existingMerchants.add(entity)
             merchantIdMap[dto.id] = entity.id
             summary.merchantsAdded++
@@ -471,7 +473,7 @@ class BackupService(
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
             )
-            activityDao.upsert(entity)
+            activityDao.insertActivity(entity)
             summary.activitiesAdded++
         }
         return activityIdMap
@@ -517,7 +519,7 @@ class BackupService(
             )
         }
         file.merchants.forEach { dto ->
-            merchantDao.upsertMerchant(
+            merchants.upsertMerchantEntity(
                 MerchantEntity(
                     id = dto.id,
                     name = dto.name.trim(),
@@ -592,7 +594,7 @@ class BackupService(
             )
         }
         file.groupBuyActivities.forEach { dto ->
-            activityDao.upsert(
+            activityDao.insertActivity(
                 GroupBuyActivityEntity(
                     id = dto.id,
                     merchantId = dto.merchantId,

@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Update
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivityMode
@@ -217,8 +218,16 @@ interface GroupBuyActivityDao {
     @Query("SELECT * FROM group_buy_activities WHERE id = :activityId")
     fun observeById(activityId: String): Flow<GroupBuyActivityEntity?>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(entity: GroupBuyActivityEntity)
+    // 开团活动是跟团订单的级联父表：新增走 ABORT 插入，既有记录走 @Update，
+    // 由仓库层判断存在性，避免 REPLACE 先删父行级联清空活动下的跟团订单。
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertActivity(entity: GroupBuyActivityEntity)
+
+    @Update
+    suspend fun updateActivity(entity: GroupBuyActivityEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM group_buy_activities WHERE id = :id)")
+    suspend fun activityExists(id: String): Boolean
 
     /**
      * 局部字段更新：不走 REPLACE 先删后插，避免外键级联误删该活动下的跟团订单。

@@ -171,6 +171,25 @@ class GroupBuyRepositoryTest {
     }
 
     @Test
+    fun setDisposition_doesNotCascadeDeleteGroupBuyOrders() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val target = activity(merchantId = merchant.merchant.id)
+        val orders = GroupBuyOrderRepository(database, clock)
+        orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = target.id,
+                items = listOf(GroupBuyOrderItem("贝果", 1, 900)),
+            )
+        )
+        assertThat(orders.observeOrdersForActivity(target.id).first()).hasSize(1)
+
+        // 处置流转不得走 REPLACE 先删后插：活动下的跟团订单必须原样保留。
+        repository.setDisposition(target.id, GroupBuyDisposition.JOINED)
+
+        assertThat(orders.observeOrdersForActivity(target.id).first()).hasSize(1)
+    }
+
+    @Test
     fun urgentActivities_requireCampusGroupMealWithinWindowAndStillAccepting() = runTest {
         val campus = createMerchant("甜品商家A")
         val otherCampus = createMerchant("甜品商家B")

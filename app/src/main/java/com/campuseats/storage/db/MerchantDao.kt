@@ -32,11 +32,17 @@ interface MerchantDao {
     @Query("SELECT * FROM merchant_group_cross_ref")
     suspend fun getAllCrossRefs(): List<MerchantGroupCrossRef>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertMerchant(entity: MerchantEntity)
+    // 商家是渠道入口 / 发团来源 / 开团活动 / 跟团订单等子表的级联父表；
+    // 不能用 REPLACE 先删父行再插入，否则会级联清空这些子表。新增走 ABORT 插入，
+    // 既有记录走 @Update，由仓库层统一做存在性判断。
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertMerchant(entity: MerchantEntity)
 
     @Update
     suspend fun updateMerchant(entity: MerchantEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM merchants WHERE id = :id)")
+    suspend fun merchantExists(id: String): Boolean
 
     @Query("DELETE FROM merchants WHERE id = :merchantId")
     suspend fun hardDeleteMerchant(merchantId: String)

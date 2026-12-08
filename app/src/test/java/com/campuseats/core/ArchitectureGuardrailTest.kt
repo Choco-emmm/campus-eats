@@ -427,4 +427,96 @@ class ArchitectureGuardrailTest {
                 shadowed.joinToString("\n"),
         ).that(shadowed).isEmpty()
     }
+
+    @Test
+    fun daoUpserts_doNotReplaceForeignKeyParents() {
+        val appDir = resolveAppDir()
+        val dbDir = File(appDir, "src/main/java/com/campuseats/storage/db")
+        assertWithMessage("DB DAO source dir missing: ${dbDir.path}").that(dbDir.isDirectory).isTrue()
+
+        val fkPattern = Regex("""entity\s*=\s*([A-Za-z0-9_]+)::class""")
+        val parentEntities = mutableSetOf<String>()
+
+        data class AnnotationBlock(val line: Int, val text: String)
+
+        // Ratchet 白名单：仅当某条 REPLACE 路径确实无法安全改造时在此登记；只减不增，每条必须注明原因。
+        // 目前父表写入全部走「ABORT 插入 + @Update」或 @Upsert，无遗留豁免。
+        val grandfathered = emptySet<String>()
+
+        val violations = mutableListOf<String>()
+        val files = dbDir.listFiles { it: File -> it.isFile && it.extension == "kt" }.orEmpty()
+
+        for (file in files) {
+            val rel = file.relativeTo(appDir).invariantSeparatorsPath
+            val lines = file.readLines()
+
+            // ForeignKey 常跨行书写，按整段文本提取被引用为父表的实体类名。
+            fkPattern.findAll(file.readText()).forEach { parentEntities += it.groupValues[1] }
+
+            val blocks = mutableListOf<AnnotationBlock>()
+            var i = 0
+            while (i < lines.size) {
+                val code = lines[i].substringBefore("//").trim()
+                if (code.startsWith("@")) {
+                    var text = code
+                    var balance = code.count { it == '(' } - code.count { it == ')' }
+                    var j = i + 1
+                    while (balance > 0 && j < lines.size) {
+                        val next = lines[j].substringBefore("//").trim()
+                        text += " " + next
+                        balance += next.count { it == '(' } - next.count { it == ')' }
+                        j++
+                    }
+                    blocks += AnnotationBlock(i, text)
+                    i = j
+                } else {
+                    i++
+                }
+            }
+
+            val pending = mutableListOf<String>()
+            lines.forEachIndexed { idx, raw ->
+                val code = raw.substringBefore("//").trim()
+                blocks.firstOrNull { it.line == idx }?.let { pending += it.text }
+
+                val funMatch = Regex("""\bfun\s+[A-Za-z0-9_]+""").find(code)
+                if (funMatch != null) {
+                    val methodName = Regex("""fun\s+([A-Za-z0-9_]+)""").find(code)!!.groupValues[1]
+                    val insertBlock = pending.firstOrNull { it.startsWith("@Insert") }
+                    if (insertBlock != null) {
+                        val usesReplace = insertBlock.contains("OnConflictStrategy.REPLACE")
+                        val safeStrategy = insertBlock.contains("ABORT") || insertBlock.contains("IGNORE")
+                        if (usesReplace && !safeStrategy) {
+                            val paramMatch = Regex("""fun\s+[A-Za-z0-9_]+\s*\(([^)]*)""").find(code)
+                            val typeNames = paramMatch?.groupValues?.get(1).orEmpty()
+                                .split(",")
+                                .map { it.trim() }
+                                .filter { it.contains(":") }
+                                .map { entry ->
+                                    val rawType = entry.substringAfter(":").trim()
+                                    Regex("""List<(.+)>""").matchEntire(rawType)?.groupValues?.get(1) ?: rawType
+                                }
+                            if (typeNames.any { it in parentEntities }) {
+                                violations += "$rel:$methodName"
+                            }
+                        }
+                    }
+                    pending.clear()
+                } else if (code.isNotEmpty() && !code.startsWith("@") && !code.startsWith("*") && !code.startsWith("//")) {
+                    pending.clear()
+                }
+            }
+        }
+
+        val unresolved = violations.filter { it !in grandfathered }
+        assertWithMessage(
+            "DAO @Insert(REPLACE) 不得写入外键父表（会先删父行触发级联清空子表）；" +
+                "父表写入请用 ABORT 插入 + @Update 或 @Upsert:\n" +
+                unresolved.joinToString("\n"),
+        ).that(unresolved).isEmpty()
+
+        val staleGrandfathered = grandfathered.filter { it !in violations }
+        assertWithMessage("移除已不存在或已改造完成的护栏白名单条目:\n" + staleGrandfathered.joinToString("\n"))
+            .that(staleGrandfathered).isEmpty()
+    }
 }
