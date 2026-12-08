@@ -163,6 +163,58 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 临时迁移（集成分支统一分配最终版本号并导出 schema）：用餐记录用餐时间放宽为可空，
+         * 新增可空餐段列；旧三档商家印象值仍是四档枚举的合法取值，无需回填。
+         * 集成分支合并时按最终版本号重编号并接入 [androidx.room.RoomDatabase.Builder.addMigrations]。
+         */
+        internal val MIGRATION_PROVISIONAL_MEAL_SLOT = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `meal_records_new` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `channelEntryId` TEXT,
+                        `eatenAtEpochMillis` INTEGER,
+                        `mealSlot` TEXT,
+                        `itemNames` TEXT NOT NULL,
+                        `paidPriceCents` INTEGER,
+                        `couponNote` TEXT,
+                        `sentiment` TEXT,
+                        `reviewNote` TEXT,
+                        `photoPaths` TEXT NOT NULL,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `meal_records_new`
+                        (id, merchantId, channelEntryId, eatenAtEpochMillis, itemNames, paidPriceCents,
+                         couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis)
+                    SELECT id, merchantId, channelEntryId, eatenAtEpochMillis, itemNames, paidPriceCents,
+                         couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis
+                    FROM `meal_records`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `meal_records`")
+                db.execSQL("ALTER TABLE `meal_records_new` RENAME TO `meal_records`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_meal_records_merchantId` " +
+                        "ON `meal_records` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_meal_records_eatenAtEpochMillis` " +
+                        "ON `meal_records` (`eatenAtEpochMillis`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,

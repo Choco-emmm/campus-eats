@@ -12,6 +12,7 @@ import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CustomGroup
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
@@ -75,7 +76,8 @@ object TestFixtures {
         id: String = "r-1",
         merchantId: String = "m-1",
         channelEntryId: String? = "c-$merchantId",
-        eatenAtEpochMillis: Long = DEFAULT_NOW_EPOCH_MILLIS,
+        eatenAtEpochMillis: Long? = DEFAULT_NOW_EPOCH_MILLIS,
+        mealSlot: MealSlot? = null,
         itemNames: List<String> = listOf("招牌套餐"),
         paidPriceCents: Long? = 1850L,
         couponNote: String? = null,
@@ -88,6 +90,7 @@ object TestFixtures {
         merchantId = merchantId,
         channelEntryId = channelEntryId,
         eatenAtEpochMillis = eatenAtEpochMillis,
+        mealSlot = mealSlot,
         itemNames = itemNames,
         paidPriceCents = paidPriceCents,
         couponNote = couponNote,

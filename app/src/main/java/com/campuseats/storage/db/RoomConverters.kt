@@ -11,6 +11,7 @@ import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
@@ -30,7 +31,14 @@ class RoomConverters {
     fun fromMerchantStance(value: MerchantStance): String = value.name
 
     @TypeConverter
-    fun toMerchantStance(raw: String): MerchantStance = MerchantStance.valueOf(raw)
+    fun toMerchantStance(raw: String): MerchantStance =
+        runCatching { MerchantStance.valueOf(raw) }.getOrDefault(MerchantStance.TO_EXPLORE)
+
+    @TypeConverter
+    fun fromMealSlot(value: MealSlot?): String? = value?.name
+
+    @TypeConverter
+    fun toMealSlot(raw: String?): MealSlot? = MealSlot.fromRaw(raw)
 
     @TypeConverter
     fun fromChannelPlatform(value: ChannelPlatform): String = value.name

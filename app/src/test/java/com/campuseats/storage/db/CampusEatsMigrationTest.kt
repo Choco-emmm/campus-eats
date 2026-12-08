@@ -234,6 +234,42 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun provisionalMealSlotMigration_keepsLegacyTimedRowAndAllowsUntimedRecord() {
+        val db = helper.createDatabase(DB_NAME_PROVISIONAL_MEAL, 13)
+        db.execSQL(
+            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('m-1', '旧小馆', '[]', 'DELIVERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, itemNames, " +
+                "paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('r-1', 'm-1', NULL, 1760000000000, '[\"双拼\"]', 1800, NULL, 'GOOD', NULL, '[]', 1, 1)"
+        )
+
+        CampusEatsDatabase.MIGRATION_PROVISIONAL_MEAL_SLOT.migrate(db)
+
+        // 旧的非空时间戳记录原样保留，旧三档印象值仍是合法枚举。
+        db.query("SELECT eatenAtEpochMillis, mealSlot FROM meal_records WHERE id = 'r-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getLong(0)).isEqualTo(1760000000000L)
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        // 迁移后允许插入不记时间、带餐段的新记录。
+        db.execSQL(
+            "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, itemNames, " +
+                "paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('r-2', 'm-1', NULL, NULL, 'DINNER', '[\"串\"]', NULL, NULL, NULL, NULL, '[]', 2, 2)"
+        )
+        db.query("SELECT eatenAtEpochMillis, mealSlot FROM meal_records WHERE id = 'r-2'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.isNull(0)).isTrue()
+            assertThat(cursor.getString(1)).isEqualTo("DINNER")
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -242,5 +278,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_11_12 = "migration-11-12-test"
         const val DB_NAME_12_13 = "migration-12-13-test"
         const val DB_NAME_PROVISIONAL = "migration-provisional-mini-program-test"
+        const val DB_NAME_PROVISIONAL_MEAL = "migration-provisional-meal-slot-test"
     }
 }

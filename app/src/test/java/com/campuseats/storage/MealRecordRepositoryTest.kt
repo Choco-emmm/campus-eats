@@ -69,6 +69,8 @@ class MealRecordRepositoryTest {
             MealRecordDraft(
                 merchantId = merchant.merchant.id,
                 channelEntryId = channelId,
+                eatenAtEpochMillis = clock.nowEpochMillis(),
+                mealSlot = MealSlot.LUNCH,
                 itemNames = listOf(" 招牌菜A ", "甜品B", "甜品B", ""),
                 paidPriceCents = 1250,
                 couponNote = "神券¥5",
@@ -84,8 +86,24 @@ class MealRecordRepositoryTest {
         assertThat(saved.paidPriceCents).isEqualTo(1250L)
         assertThat(saved.paidPriceText).isEqualTo("¥12.50")
         assertThat(saved.eatenAtEpochMillis).isEqualTo(clock.nowEpochMillis())
+        assertThat(saved.mealSlot).isEqualTo(MealSlot.LUNCH)
         assertThat(saved.createdAtEpochMillis).isEqualTo(clock.nowEpochMillis())
         assertThat(repository.observeRecords(merchant.merchant.id).first()).hasSize(1)
+    }
+
+    @Test
+    fun upsert_persistsExplicitlyUntimedRecordWithRetainedSlot() = runTest {
+        val saved = repository.upsert(
+            MealRecordDraft(
+                merchantId = merchant.merchant.id,
+                eatenAtEpochMillis = null,
+                mealSlot = MealSlot.DINNER,
+                itemNames = listOf("夜宵串"),
+            )
+        )
+
+        assertThat(saved.eatenAtEpochMillis).isNull()
+        assertThat(saved.mealSlot).isEqualTo(MealSlot.DINNER)
     }
 
     @Test

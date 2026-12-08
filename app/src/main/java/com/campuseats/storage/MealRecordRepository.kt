@@ -33,8 +33,15 @@ class MealRecordRepository(
     fun observeStanceSuggestion(merchantId: String): Flow<StanceSuggestion?> =
         combine(merchantDao.observeMerchantById(merchantId), observeRecords(merchantId)) { merchantRow, records ->
             val stance = merchantRow?.merchant?.stance ?: return@combine null
-            StanceSuggestion.from(stance, records.maxByOrNull { it.eatenAtEpochMillis })
+            StanceSuggestion.from(stance, latestRecord(records))
         }
+
+    /** 带时间的记录按用餐时间倒序在前，不记时间的按录入时间倒序补在后。 */
+    private fun latestRecord(records: List<MealRecord>): MealRecord? {
+        val timed = records.filter { it.eatenAtEpochMillis != null }.sortedByDescending { it.eatenAtEpochMillis!! }
+        val untimed = records.filter { it.eatenAtEpochMillis == null }.sortedByDescending { it.createdAtEpochMillis }
+        return (timed + untimed).firstOrNull()
+    }
 
     suspend fun latestRecord(merchantId: String): MealRecord? =
         mealDao.getLatestForMerchant(merchantId)?.toDomain()
@@ -66,7 +73,8 @@ class MealRecordRepository(
             id = existing?.id ?: draft.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
             merchantId = merchantId,
             channelEntryId = draft.channelEntryId?.takeIf { it.isNotBlank() },
-            eatenAtEpochMillis = draft.eatenAtEpochMillis ?: existing?.eatenAtEpochMillis ?: now,
+            eatenAtEpochMillis = draft.eatenAtEpochMillis ?: existing?.eatenAtEpochMillis,
+            mealSlot = draft.mealSlot ?: existing?.mealSlot,
             itemNames = normalizeItems(draft.itemNames),
             paidPriceCents = draft.paidPriceCents,
             couponNote = draft.couponNote?.trim()?.takeIf { it.isNotEmpty() },

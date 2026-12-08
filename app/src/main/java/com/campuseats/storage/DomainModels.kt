@@ -8,8 +8,12 @@ enum class SupplyMode(val displayName: String) {
     ONLINE_BAKERY("线上团购"),
 }
 
+/**
+ * 商家印象（GLOSSARY.md「商家印象」）：互斥四档，仅「避雷」排除出日常推荐，「收藏」加权。
+ */
 enum class MerchantStance(val displayName: String) {
     TO_EXPLORE("待探"),
+    NEUTRAL("一般"),
     FAVORITE("收藏"),
     AVOID("避雷"),
 }
@@ -82,7 +86,7 @@ fun ChannelEntry.displayTitle(): String {
 }
 
 /**
- * 自定义分组领域模型（与店铺立场正交，可多选）。
+ * 自定义分组领域模型（与商家印象正交，可多选）。
  */
 data class CustomGroup(
     val id: String,
