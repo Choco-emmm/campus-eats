@@ -18,25 +18,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Restaurant
-import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -56,9 +51,10 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.SupplyModePill
 
-enum class HomeTab(val label: String) {
-    WHAT_TO_EAT("今天吃什么"),
-    GROUP_BUYS_AND_LEADS("开团与线索"),
+enum class HomeTab(val label: String, val subtitle: String) {
+    WHAT_TO_EAT("今天吃什么", "本地优先 · 今天吃点什么好"),
+    GROUP_BUYS_AND_LEADS("开团与线索", "群消息与截屏捕获 · 待核实后转开团"),
+    PROFILE("我的", "商家、备份与解析设置"),
 }
 
 data class HomeScreenSlots(
@@ -111,53 +107,11 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "本地优先 · 已收录 ${merchants.size} 家商家",
+                            text = selectedTab.subtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = onOpenNotifySettings,
-                        modifier = Modifier.testTag("open_notify_settings_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Notifications,
-                            contentDescription = "通知监听设置",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenByokSettings,
-                        modifier = Modifier.testTag("open_byok_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = "L2 智能解析设置",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenBackup,
-                        modifier = Modifier.testTag("open_backup_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Backup,
-                            contentDescription = "数据备份与恢复",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenMerchants,
-                        modifier = Modifier.testTag("open_merchants_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Storefront,
-                            contentDescription = "商家管理",
-                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                 },
@@ -178,6 +132,13 @@ fun HomeScreen(
                     icon = { Icon(Icons.AutoMirrored.Filled.EventNote, contentDescription = null) },
                     label = { Text(HomeTab.GROUP_BUYS_AND_LEADS.label) },
                     modifier = Modifier.testTag("tab_GROUP_BUYS_AND_LEADS"),
+                )
+                NavigationBarItem(
+                    selected = selectedTab == HomeTab.PROFILE,
+                    onClick = { selectedTab = HomeTab.PROFILE },
+                    icon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    label = { Text(HomeTab.PROFILE.label) },
+                    modifier = Modifier.testTag("tab_PROFILE"),
                 )
             }
         },
@@ -200,6 +161,13 @@ fun HomeScreen(
                 onOpenMerchants = onOpenMerchants,
                 onOpenMerchantDetail = onOpenMerchantDetail,
                 onLaunchPreferred = onLaunchPreferred,
+            )
+            HomeTab.PROFILE -> ProfileTabBody(
+                contentPadding = innerPadding,
+                onOpenMerchants = onOpenMerchants,
+                onOpenBackup = onOpenBackup,
+                onOpenNotifySettings = onOpenNotifySettings,
+                onOpenByokSettings = onOpenByokSettings,
             )
         }
     }

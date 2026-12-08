@@ -439,7 +439,7 @@ private fun L2AssistantSection(
             ) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("用 L2 辅助解析")
+                Text("用 AI 辅助解析")
             }
             Text(
                 text = "仅发送本机脱敏后的文本，发送前可展开预览；草稿需你确认后才会保存。",
@@ -457,7 +457,7 @@ private fun L2AssistantSection(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("尚未配置 BYOK L2 端点或 API Key", style = MaterialTheme.typography.titleSmall)
+                    Text("尚未配置 AI 辅助解析端点或 API Key", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "配置后才可手动触发智能兜底解析；未配置时 App 不发起外网请求。",
                         style = MaterialTheme.typography.bodySmall,
@@ -481,7 +481,7 @@ private fun L2AssistantSection(
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp))
                 Text(
-                    text = "正在调用 L2 解析…",
+                    text = "正在调用 AI 辅助解析…",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("capture_l2_running"),
                 )
@@ -497,7 +497,7 @@ private fun L2AssistantSection(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("L2 解析失败", style = MaterialTheme.typography.titleSmall)
+                    Text("AI 辅助解析失败", style = MaterialTheme.typography.titleSmall)
                     Text(
                         text = state.message,
                         style = MaterialTheme.typography.bodySmall,
@@ -532,7 +532,7 @@ private fun L2DraftCard(outcome: L2AssistOutcome, onApplyDraft: (L2Draft) -> Uni
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "L2 草稿 · 待确认，不会自动保存",
+                text = "AI 草稿 · 待确认，不会自动保存",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
