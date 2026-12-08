@@ -15,7 +15,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
@@ -101,32 +103,39 @@ class CampusEatsUiTest {
     }
 
     @Test
-    fun homeShell_showsThreeTabsAndProfileEntries() {
+    fun homeShell_showsFourTabsAndProfileEntries() {
         composeRule.setContent {
             CampusEatsApp(container = container)
         }
 
-        // Three tabs are visible in navigation bar
-        composeRule.onNodeWithTag("tab_WHAT_TO_EAT").assertIsDisplayed()
-        composeRule.onNodeWithTag("tab_GROUP_BUYS_AND_LEADS").assertIsDisplayed()
+        // 四 Tab：首页 / 开团 / 用餐记录 / 我的
+        composeRule.onNodeWithTag("tab_HOME").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_MEALS").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_PROFILE").assertIsDisplayed()
 
-        // Default tab is 今天吃什么 with empty guidance
+        // 默认首页：今日校园团餐卡 + 空态引导
+        composeRule.onNodeWithTag("today_campus_meals").assertIsDisplayed()
         composeRule.onNodeWithText("还没有常吃或团餐商家").assertIsDisplayed()
 
-        // Switch to 开团与线索 tab
-        composeRule.onNodeWithTag("tab_GROUP_BUYS_AND_LEADS").performClick()
+        // 开团 Tab
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
         composeRule.onNodeWithText("捕获线索收件箱").assertIsDisplayed()
 
-        // Switch to 我的 tab: all management entries are grouped there
+        // 用餐记录 Tab：空账本 + 记一餐入口
+        composeRule.onNodeWithTag("tab_MEALS").performClick()
+        composeRule.onNodeWithTag("meal_tab_summary").assertIsDisplayed()
+        composeRule.onNodeWithTag("meal_tab_add").assertIsDisplayed()
+
+        // 我的 Tab：只保留设置类入口，不再有商家管理
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
-        composeRule.onNodeWithTag("profile_merchants").assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_merchants").assertDoesNotExist()
         composeRule.onNodeWithTag("profile_backup").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("profile_notify").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("profile_byok").performScrollTo().assertIsDisplayed()
 
-        // Switch back to 今天吃什么
-        composeRule.onNodeWithTag("tab_WHAT_TO_EAT").performClick()
+        // 回到首页
+        composeRule.onNodeWithTag("tab_HOME").performClick()
         composeRule.onNodeWithText("还没有常吃或团餐商家").assertIsDisplayed()
     }
 
@@ -165,16 +174,16 @@ class CampusEatsUiTest {
         composeRule.mainClock.advanceTimeBy(5_000L)
         composeRule.waitForIdle()
 
-        // Open 商家管理 from 我的
-        composeRule.onNodeWithTag("tab_PROFILE").performClick()
-        composeRule.onNodeWithTag("profile_merchants").performClick()
+        // 从「用餐记录」Tab 进入商家库与账本
+        composeRule.onNodeWithTag("tab_MEALS").performClick()
+        composeRule.onNodeWithTag("meal_tab_merchants").performClick()
 
         // Wait for Room Flow emission and verify merchant is displayed
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("测试餐馆A").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("测试餐馆A").assertIsDisplayed()
-        composeRule.onNodeWithTag("launch_preferred_button").performClick()
+        composeRule.onNodeWithTag("launch_preferred_button").performSemanticsAction(SemanticsActions.OnClick)
 
         // Assert thin ExternalLaunchPort received clipboard copy + Taobao launch
         assertThat(launchPort.clipboardCopies.map { it.text }).contains("￥DEMO_UI_CODE￥")
@@ -187,7 +196,7 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
-        composeRule.onNodeWithText("添加第一家商家").performClick()
+        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
         composeRule.onNodeWithTag("merchant_name_input").performTextInput("小程序面包C")
         composeRule.onNodeWithTag("channel_0_platform_WECHAT_MINI_PROGRAM").performScrollTo().performClick()
         composeRule.onNodeWithTag("channel_0_target_input").performScrollTo()
@@ -207,19 +216,19 @@ class CampusEatsUiTest {
         assertThat(stored.single().channels.single().rawTarget)
             .isEqualTo("#小程序://面包店/demoC")
 
-        composeRule.onNodeWithTag("tab_PROFILE").performClick()
-        composeRule.onNodeWithTag("profile_merchants").performClick()
+        composeRule.onNodeWithTag("tab_MEALS").performClick()
+        composeRule.onNodeWithTag("meal_tab_merchants").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("小程序面包C").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("launch_preferred_button").performClick()
+        composeRule.onNodeWithTag("launch_preferred_button").performSemanticsAction(SemanticsActions.OnClick)
 
         assertThat(launchPort.clipboardCopies.map { it.text }).contains("#小程序://面包店/demoC")
         assertThat(launchPort.launchedPackages).contains("com.tencent.mm")
     }
 
     @Test
-    fun sharedImage_routesStraightToMealRecordOcrWithoutChooser() {
+    fun sharedImage_opensFourWayChooserAndRoutesToMealRecordOcr() {
         val ocr = FakeOcrEngine(text = "")
         val imageContainer = AppContainer(
             clock = clock,
@@ -228,20 +237,91 @@ class CampusEatsUiTest {
             externalLaunchPort = launchPort,
             ocrEngine = ocr,
         )
-        var sharedImage by mutableStateOf<String?>(null)
+        var sharedImages by mutableStateOf<List<String>>(emptyList())
 
         composeRule.setContent {
-            CampusEatsApp(container = imageContainer, sharedImageUri = sharedImage)
+            CampusEatsApp(container = imageContainer, sharedImageUris = sharedImages)
         }
         composeRule.waitForIdle()
 
-        sharedImage = "content://demo/meal-order.png"
+        sharedImages = listOf("content://demo/meal-order.png")
+
+        // 分享图片不再直连记一餐，而是先给四选一分流。
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("这 1 张图用来做什么？").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_intent_MEAL").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodes(hasTestTag("capture_no_orders")).fetchSemanticsNodes().isNotEmpty()
         }
         assertThat(ocr.requestedUris).containsExactly("content://demo/meal-order.png")
         assertThat(composeRule.onAllNodesWithText("导入分享的商家").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    fun sharedMultipleImages_routeToFavoritesImportTogether() {
+        val ocr = FakeOcrEngine(text = "美团\n甜品商家A\n收藏\n月售 100")
+        val imageContainer = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = container.preferencesRepository,
+            externalLaunchPort = launchPort,
+            ocrEngine = ocr,
+        )
+        var sharedImages by mutableStateOf<List<String>>(emptyList())
+
+        composeRule.setContent {
+            CampusEatsApp(container = imageContainer, sharedImageUris = sharedImages)
+        }
+        composeRule.waitForIdle()
+
+        sharedImages = listOf("content://demo/fav-1.png", "content://demo/fav-2.png")
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("这 2 张图用来做什么？").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_intent_FAVORITES").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule.onAllNodes(hasTestTag("favorites_summary")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("导入收藏商家").assertIsDisplayed()
+        composeRule.onNodeWithText("识别到 1 家候选商家，默认按「常驻外卖 + 收藏」入库。").assertExists()
+        composeRule.onNodeWithTag("favorites_save").assertExists()
+        assertThat(ocr.requestedUris).containsExactly("content://demo/fav-1.png", "content://demo/fav-2.png")
+    }
+
+    @Test
+    fun sharedImageOrderIntent_opensActivityPickerWithoutOcr() {
+        val ocr = FakeOcrEngine(text = "")
+        val imageContainer = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = container.preferencesRepository,
+            externalLaunchPort = launchPort,
+            ocrEngine = ocr,
+        )
+        var sharedImages by mutableStateOf<List<String>>(emptyList())
+
+        composeRule.setContent {
+            CampusEatsApp(container = imageContainer, sharedImageUris = sharedImages)
+        }
+        composeRule.waitForIdle()
+
+        sharedImages = listOf("content://demo/paid-order.png")
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("share_intent_ORDER").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("还没有进行中的开团活动").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertThat(ocr.requestedUris).isEmpty()
     }
 
     @Test
@@ -276,9 +356,9 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
-        // Open 商家管理 from 我的 and click into merchant detail
-        composeRule.onNodeWithTag("tab_PROFILE").performClick()
-        composeRule.onNodeWithTag("profile_merchants").performClick()
+        // 从「用餐记录」Tab 进入商家库与账本后点击商家详情
+        composeRule.onNodeWithTag("tab_MEALS").performClick()
+        composeRule.onNodeWithTag("meal_tab_merchants").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes().isNotEmpty()
         }

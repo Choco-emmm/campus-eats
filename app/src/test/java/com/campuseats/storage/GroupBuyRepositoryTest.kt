@@ -43,6 +43,47 @@ class GroupBuyRepositoryTest {
         database.close()
     }
 
+    @Test
+    fun newActivity_defaultsModeFromMerchantSupplyAndKeepsExplicitMode() = runTest {
+        val campus = createMerchant("校园小馆", SupplyMode.CAMPUS_GROUP_MEAL)
+        val online = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
+
+        val campusActivity = repository.upsert(
+            GroupBuyActivityDraft(merchantId = campus.merchant.id)
+        )
+        val onlineActivity = repository.upsert(
+            GroupBuyActivityDraft(merchantId = online.merchant.id)
+        )
+        assertThat(campusActivity.activityMode).isEqualTo(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
+        assertThat(onlineActivity.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+
+        val overridden = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = campus.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            )
+        )
+        assertThat(overridden.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+    }
+
+    @Test
+    fun editingActivity_withoutMode_keepsItsOwnModeEvenIfMerchantChanges() = runTest {
+        val campus = createMerchant("校园小馆", SupplyMode.CAMPUS_GROUP_MEAL)
+        val online = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
+        val created = repository.upsert(GroupBuyActivityDraft(merchantId = campus.merchant.id))
+
+        val updated = repository.upsert(
+            GroupBuyActivityDraft(
+                id = created.id,
+                merchantId = online.merchant.id,
+                summary = "换商家改摘要",
+            )
+        )
+
+        assertThat(updated.activityMode).isEqualTo(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
+        assertThat(updated.summary).isEqualTo("换商家改摘要")
+    }
+
     private suspend fun createMerchant(
         name: String,
         supplyMode: SupplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
@@ -157,8 +198,21 @@ class GroupBuyRepositoryTest {
     }
 
     @Test
-    fun upsert_rejectsUnknownMerchantAndMissingDraftId() = runTest {
-        assertThrows(IllegalArgumentException::class.java) {
+    fun urgentList_onlyIncludesCampusModeActivities() = runTest {
+        val campus = createMerchant("校园小馆", SupplyMode.CAMPUS_GROUP_MEAL)
+        val online = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
+        val campusSoon = activity(merchantId = campus.merchant.id, cutoffAt = now + 5 * 60_000L)
+        // 线上团购即便 5 分钟内截单，也不能进首页校园团餐紧急条。
+        val onlineSoon = activity(merchantId = online.merchant.id, cutoffAt = now + 5 * 60_000L)
+
+        val urgent = repository.observeUrgentActivities().first()
+
+        assertThat(urgent.map { it.id }).containsExactly(campusSoon.id)
+        assertThat(urgent.map { it.id }).doesNotContain(onlineSoon.id)
+    }
+
+    @Test
+    fun upsert_rejectsUnknownMerchantAndMissingDraftId() = runTest {        assertThrows(IllegalArgumentException::class.java) {
             kotlinx.coroutines.runBlocking {
                 repository.upsert(GroupBuyActivityDraft(merchantId = " ", cutoffAtEpochMillis = now))
             }

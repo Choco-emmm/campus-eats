@@ -18,6 +18,7 @@ Consulted during `/code-review`. Mechanical rules (wall-clock calls, Room schema
 ## 3. Port boundaries & deterministic testability
 
 - Any Android framework or I/O side effect (intents, alarms, calendar, notifications, OCR, network, filesystem, Keystore) must cross an explicit port injected via `AppContainer`, with a corresponding fake in `testutil/`.
+- User-initiated port operations (such as launching the APK installer, opening external channels, or importing/exporting data) must not silently swallow exceptions; map failure branches to explicit outcomes and surface them to the user.
 - Pure parsing, scoring, deduplication, and planning logic under `parser/` and `recommend/` stays free of Android framework dependencies.
 
 ## 4. Privacy, offline-first & safety invariants (ADR-0002)

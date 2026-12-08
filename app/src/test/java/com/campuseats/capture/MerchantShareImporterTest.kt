@@ -96,6 +96,31 @@ class MerchantShareImporterTest {
     }
 
     @Test
+    fun attachToExisting_completesNameOnlyChannelInsteadOfAddingDuplicate() = runTest {
+        val existing = merchants.createMerchant(
+            MerchantDraft(
+                name = "甜品商家A",
+                supplyMode = SupplyMode.DELIVERY,
+                stance = MerchantStance.FAVORITE,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        label = "甜品商家A",
+                        rawTarget = "甜品商家A",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+
+        val updated = importer.attachToExisting(meituanCandidate, existing.merchant.id)
+
+        assertThat(updated.channels).hasSize(1)
+        assertThat(updated.channels.single().rawTarget).isEqualTo("https://dpurl.cn/AbCdEf")
+        assertThat(updated.channels.single().isPreferred).isTrue()
+    }
+
+    @Test
     fun createMerchant_usesCandidateNameWhenBlankAndRejectsEmptyName() = runTest {
         val created = importer.createMerchant(meituanCandidate, "  ")
 

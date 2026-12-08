@@ -105,6 +105,8 @@ data class PriceCheckPlanDto(
 data class GroupBuyActivityDto(
     val id: String,
     val merchantId: String,
+    /** 旧备份没有该字段时按校园团餐处理，恢复后可手动改。 */
+    val activityMode: String = "CAMPUS_GROUP_MEAL",
     val channelEntryId: String? = null,
     val openAtEpochMillis: Long? = null,
     val cutoffAtEpochMillis: Long? = null,

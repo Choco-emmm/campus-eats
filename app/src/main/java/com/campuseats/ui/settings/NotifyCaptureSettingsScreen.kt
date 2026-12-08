@@ -17,8 +17,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
@@ -30,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -64,9 +67,10 @@ fun NotifyCaptureSettingsScreen(
     merchants: List<MerchantProfile> = emptyList(),
     captureAlertsEnabled: Boolean = true,
     onToggleCaptureAlerts: (Boolean) -> Unit = {},
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType) -> Unit = { _, _, _ -> },
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>) -> Unit = { _, _, _, _ -> },
     onRemoveWatchSource: (String) -> Unit = {},
     onToggleWatchSource: (String, Boolean) -> Unit = { _, _ -> },
+    onUpdateWatchKeywords: (String, List<String>) -> Unit = { _, _ -> },
     captureRules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
@@ -129,6 +133,7 @@ fun NotifyCaptureSettingsScreen(
                 onAddWatchSource = onAddWatchSource,
                 onRemoveWatchSource = onRemoveWatchSource,
                 onToggleWatchSource = onToggleWatchSource,
+                onUpdateWatchKeywords = onUpdateWatchKeywords,
             )
 
             KeywordLexiconEntryCard(
@@ -260,13 +265,16 @@ private fun WatchSourceCard(
     merchants: List<MerchantProfile>,
     captureAlertsEnabled: Boolean,
     onToggleCaptureAlerts: (Boolean) -> Unit,
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType) -> Unit,
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>) -> Unit,
     onRemoveWatchSource: (String) -> Unit,
     onToggleWatchSource: (String, Boolean) -> Unit,
+    onUpdateWatchKeywords: (String, List<String>) -> Unit,
 ) {
     var sourceName by remember { mutableStateOf("") }
     var merchantId by remember { mutableStateOf<String?>(null) }
     var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
+    var ignoredKeywordsText by remember { mutableStateOf("") }
+    var editingKeywordsFor by remember { mutableStateOf<WatchSource?>(null) }
 
     SettingsCard(title = "特别关注") {
         Text(
@@ -303,12 +311,30 @@ private fun WatchSourceCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        if (source.ignoredKeywords.isEmpty()) {
+                            "屏蔽词：未设置"
+                        } else {
+                            "屏蔽词：${source.ignoredKeywords.joinToString("、")}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Switch(
-                    checked = source.enabled,
-                    onCheckedChange = { onToggleWatchSource(source.id, it) },
-                    modifier = Modifier.testTag("watch_toggle_${source.id.hashCode()}"),
-                )
+                TextButton(
+                    onClick = { editingKeywordsFor = source },
+                    modifier = Modifier.testTag("watch_keywords_${source.id.hashCode()}"),
+                ) {
+                    Text("屏蔽词")
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Checkbox(
+                        checked = source.enabled,
+                        onCheckedChange = { onToggleWatchSource(source.id, it) },
+                        modifier = Modifier.testTag("watch_toggle_${source.id.hashCode()}"),
+                    )
+                    Text("特别关注", style = MaterialTheme.typography.labelSmall)
+                }
                 IconButton(
                     onClick = { onRemoveWatchSource(source.id) },
                     modifier = Modifier.testTag("watch_remove_${source.id.hashCode()}"),
@@ -334,6 +360,14 @@ private fun WatchSourceCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("watch_source_name"),
+        )
+        OutlinedTextField(
+            value = ignoredKeywordsText,
+            onValueChange = { ignoredKeywordsText = it },
+            label = { Text("该来源的屏蔽词（用逗号 / 空格分隔，可留空）") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("watch_ignored_keywords"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WatchSourceType.entries.forEach { option ->
@@ -372,8 +406,9 @@ private fun WatchSourceCard(
                 val name = sourceName.trim()
                 val target = merchantId
                 if (name.isNotEmpty() && target != null) {
-                    onAddWatchSource(target, name, type)
+                    onAddWatchSource(target, name, type, parseKeywordText(ignoredKeywordsText))
                     sourceName = ""
+                    ignoredKeywordsText = ""
                 }
             },
             modifier = Modifier.testTag("watch_add"),
@@ -381,7 +416,55 @@ private fun WatchSourceCard(
             Text("添加特别关注")
         }
     }
+
+    editingKeywordsFor?.let { source ->
+        var draft by remember(source.id) {
+            mutableStateOf(source.ignoredKeywords.joinToString("，"))
+        }
+        AlertDialog(
+            onDismissRequest = { editingKeywordsFor = null },
+            title = { Text("「${source.sourceName}」的屏蔽词") },
+            text = {
+                Column {
+                    Text(
+                        "命中这些词的通知直接丢弃，不再识别为线索。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        label = { Text("用逗号 / 空格分隔") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("watch_keywords_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateWatchKeywords(source.id, parseKeywordText(draft))
+                        editingKeywordsFor = null
+                    },
+                    modifier = Modifier.testTag("watch_keywords_save"),
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingKeywordsFor = null }) { Text("取消") }
+            },
+        )
+    }
 }
+
+/** 把「甲,乙 丙、丁」这类输入切成去重词表。 */
+private fun parseKeywordText(raw: String): List<String> =
+    raw.split(',', '，', '、', ' ', '\n', ';', '；')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
 
 @Composable
 private fun KeywordLexiconEntryCard(

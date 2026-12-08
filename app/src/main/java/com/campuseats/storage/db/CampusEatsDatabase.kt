@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WatchSourceEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
-    version = 11,
+    version = 13,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -121,13 +121,48 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /** 11 → 12：开团活动显式形态；旧数据按所属商家供给形态回填。 */
+        internal val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `activityMode` TEXT NOT NULL " +
+                        "DEFAULT 'CAMPUS_GROUP_MEAL'"
+                )
+                db.execSQL(
+                    """
+                    UPDATE `group_buy_activities`
+                    SET `activityMode` = 'ONLINE_GROUP_BUY'
+                    WHERE `merchantId` IN (
+                        SELECT `id` FROM `merchants` WHERE `supplyMode` = 'ONLINE_BAKERY'
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        /** 12 → 13：特别关注来源可配置本地屏蔽词，命中即静默丢弃。 */
+        internal val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `ignoredKeywords` TEXT NOT NULL DEFAULT '[]'"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 CampusEatsDatabase::class.java,
                 DB_NAME,
             )
-                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
+                    MIGRATION_11_12,
+                    MIGRATION_12_13,
+                )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

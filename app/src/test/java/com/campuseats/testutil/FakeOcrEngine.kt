@@ -11,9 +11,19 @@ class FakeOcrEngine(
 ) : OcrEngine {
     val requestedUris = mutableListOf<String>()
 
+    /** 多图场景按 URI 注入不同文本；未命中时回退到 [text]。 */
+    val texts: MutableMap<String, String> = mutableMapOf()
+
+    /** 指定 URI 单独失败，用于部分截图识别失败的降级路径。 */
+    val failUris: MutableSet<String> = mutableSetOf()
+
     override suspend fun recognizeText(imageUri: String): Result<String> {
         requestedUris += imageUri
         val failure = failWith
-        return if (failure != null) Result.failure(failure) else Result.success(text)
+        return when {
+            failure != null -> Result.failure(failure)
+            imageUri in failUris -> Result.failure(IllegalStateException("模拟 OCR 失败：$imageUri"))
+            else -> Result.success(texts[imageUri] ?: text)
+        }
     }
 }

@@ -287,4 +287,66 @@ class ArchitectureGuardrailTest {
                 dangling.joinToString("\n"),
         ).that(dangling).isEmpty()
     }
+
+    @Test
+    fun androidPortImplementations_haveDedicatedTestsUnlessGrandfathered() {
+        val appDir = resolveAppDir()
+        val mainJavaDir = File(appDir, "src/main/java")
+        val testJavaDir = File(appDir, "src/test/java")
+        val classPattern = Regex("""\bclass\s+(Android[A-Za-z0-9_]*Port)\b""")
+
+        // Ratchet list for legacy Android*Port implementations without dedicated tests yet.
+        // Only remove entries as tests are added; never add new Android*Port classes here.
+        val grandfathered = setOf(
+            "com/campuseats/capture/AndroidCaptureAlertPort",
+            "com/campuseats/capture/AndroidMealPhotoPort",
+            "com/campuseats/core/AndroidBatteryOptimizationPort",
+            "com/campuseats/core/AndroidExternalLaunchPort",
+            "com/campuseats/core/AndroidProvinceLocatorPort",
+            "com/campuseats/reminder/AndroidCalendarPort",
+            "com/campuseats/reminder/AndroidGroupBuyReminderPort",
+            "com/campuseats/reminder/AndroidReminderPort",
+        )
+
+        val discovered = mutableSetOf<String>()
+        mainJavaDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val packageDir = requireNotNull(file.parentFile).relativeTo(mainJavaDir).invariantSeparatorsPath
+                file.readLines().forEach { line ->
+                    val code = line.substringBefore("//")
+                    classPattern.findAll(code).forEach { match ->
+                        discovered += "$packageDir/${match.groupValues[1]}"
+                    }
+                }
+            }
+
+        val missingTests = mutableListOf<String>()
+        val staleGrandfathered = mutableListOf<String>()
+
+        discovered.sorted().forEach { portKey ->
+            val testFile = File(testJavaDir, "${portKey}Test.kt")
+            if (testFile.isFile) {
+                if (portKey in grandfathered) {
+                    staleGrandfathered += "$portKey (test now exists at ${portKey}Test.kt)"
+                }
+            } else if (portKey !in grandfathered) {
+                missingTests += "$portKey -> expected app/src/test/java/${portKey}Test.kt"
+            }
+        }
+
+        grandfathered.filter { it !in discovered }.sorted().forEach { removed ->
+            staleGrandfathered += "$removed (class no longer exists)"
+        }
+
+        assertWithMessage(
+            "New Android*Port implementations must have a dedicated Robolectric/JVM test file:\n" +
+                missingTests.joinToString("\n"),
+        ).that(missingTests).isEmpty()
+
+        assertWithMessage(
+            "Remove resolved or deleted entries from the Android*Port guardrail grandfather list:\n" +
+                staleGrandfathered.joinToString("\n"),
+        ).that(staleGrandfathered).isEmpty()
+    }
 }

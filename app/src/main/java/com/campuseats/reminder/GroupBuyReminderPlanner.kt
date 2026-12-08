@@ -39,14 +39,18 @@ object GroupBuyReminderPlanner {
         activity: GroupBuyActivity,
         defaultLeadMinutes: Int,
         nowMillis: Long,
+        pastGraceMillis: Long = 0L,
     ): List<GroupBuyAlarm> {
         if (!activity.acceptsReminders) return emptyList()
+        // 闹钟到点触发时 triggerAt 刚刚过去，若仍按 triggerAt > now 过滤会把自己的提醒丢掉
+        // （截单 / 开团提醒窗口错位），触发侧因此传入一个宽限窗口。
+        val earliest = nowMillis - pastGraceMillis
         val result = mutableListOf<GroupBuyAlarm>()
 
         activity.openAtEpochMillis?.let { openAt ->
             val lead = openLeadMinutes(activity, defaultLeadMinutes)
             val triggerAt = openAt - lead * 60_000L
-            if (triggerAt > nowMillis) {
+            if (triggerAt > earliest) {
                 result += GroupBuyAlarm(activity.id, GroupBuyReminderSlot.OPEN, triggerAt, openAt)
             }
         }
@@ -54,7 +58,7 @@ object GroupBuyReminderPlanner {
         activity.cutoffAtEpochMillis?.let { cutoffAt ->
             val lead = cutoffLeadMinutes(activity, defaultLeadMinutes)
             val triggerAt = cutoffAt - lead * 60_000L
-            if (triggerAt > nowMillis) {
+            if (triggerAt > earliest) {
                 result += GroupBuyAlarm(activity.id, GroupBuyReminderSlot.CUTOFF, triggerAt, cutoffAt)
             }
         }

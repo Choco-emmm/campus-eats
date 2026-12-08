@@ -145,7 +145,12 @@ class GroupBuyReminderTrigger(
         val all = activities.getAllActivities()
         val now = clock.nowEpochMillis()
         val triggers = all.flatMap {
-            GroupBuyReminderPlanner.triggers(it, prefs.defaultReminderLeadMinutes, now)
+            GroupBuyReminderPlanner.triggers(
+                it,
+                prefs.defaultReminderLeadMinutes,
+                now,
+                pastGraceMillis = TRIGGER_GRACE_MILLIS,
+            )
         }
         val own = triggers.firstOrNull {
             it.activityId == parsed.activityId && it.slot == parsed.slot
@@ -162,6 +167,11 @@ class GroupBuyReminderTrigger(
     }
 
     private data class ParsedAlarm(val activityId: String, val slot: GroupBuyReminderSlot)
+
+    companion object {
+        /** 触发侧宽限：闹钟到点时 triggerAt 已过去几秒，需要仍能被汇总到本窗口。 */
+        const val TRIGGER_GRACE_MILLIS: Long = 5 * 60_000L
+    }
 
     private fun parseAlarmId(alarmId: String): ParsedAlarm? {
         val separator = alarmId.lastIndexOf(':')

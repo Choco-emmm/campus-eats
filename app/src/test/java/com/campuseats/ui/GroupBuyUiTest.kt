@@ -27,6 +27,7 @@ import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
@@ -99,7 +100,9 @@ class GroupBuyUiTest {
         summary: String = "双拼 13.8 元",
         disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
         isClosed: Boolean = false,
+        activityMode: GroupBuyActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
     ) = GroupBuyActivity(
+        activityMode = activityMode,
         id = id,
         merchantId = merchantId,
         channelEntryId = null,
@@ -192,7 +195,7 @@ class GroupBuyUiTest {
         composeRule.onNodeWithText("未匹配到商家").assertIsDisplayed()
         composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
         composeRule.onNodeWithText("绑定到哪个商家？").assertIsDisplayed()
-        composeRule.onNodeWithTag("lead_pick_merchant_m-a").performClick()
+        composeRule.onNodeWithTag("lead_merchant_picker_row_m-a").performClick()
 
         assertThat(converted?.first).isEqualTo("m-a")
         assertThat(converted?.second).hasSize(1)
@@ -278,8 +281,13 @@ class GroupBuyUiTest {
 
         composeRule.onNodeWithTag("activity_card_0").assertIsDisplayed()
         composeRule.onNodeWithText("甜品商家A").assertIsDisplayed()
+        composeRule.onNodeWithText("校园团餐·到点自提").assertIsDisplayed()
         composeRule.onNodeWithText("12 分钟后截单").assertIsDisplayed()
         composeRule.onNodeWithText("双拼 13.8 元").assertIsDisplayed()
+        // 四个处置文案统一，当前「未处理」常驻展示。
+        listOf("未处理", "关注中", "已跟团", "已跳过").forEach { label ->
+            composeRule.onAllNodesWithText(label).onFirst().performScrollTo().assertIsDisplayed()
+        }
 
         composeRule.onNodeWithTag("disposition_a-1_JOINED").performScrollTo().performClick()
         assertThat(pickedDisposition?.first?.id).isEqualTo("a-1")
@@ -356,6 +364,92 @@ class GroupBuyUiTest {
     }
 
     @Test
+    fun onlineCardShowsShippingBranchAndNoCampusCountdown() {
+        val merchant = profile("m-online", "线上吐司", SupplyMode.ONLINE_BAKERY)
+        val online = activity(
+            id = "a-online",
+            merchantId = merchant.merchant.id,
+            cutoffAt = now + 5 * 60_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(online),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("线上团购·派送到寝").assertIsDisplayed()
+        assertThat(
+            composeRule.onAllNodesWithText("分钟后截单", substring = true).fetchSemanticsNodes()
+        ).isEmpty()
+    }
+
+    @Test
+    fun editorSwitchingToOnlineModeHidesPickupAndSavesExplicitMode() {
+        val merchant = profile("m-a", "甜品商家A")
+        var saved: GroupBuyActivityDraft? = null
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = null,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        composeRule.onNodeWithTag("activity_pickup_time").assertExists()
+        composeRule.onNodeWithTag("activity_mode_ONLINE_GROUP_BUY").performScrollTo().performClick()
+        composeRule.onAllNodesWithTag("activity_pickup_time").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("save_activity_button").performClick()
+        val draft = requireNotNull(saved)
+        assertThat(draft.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+        assertThat(draft.pickupAtEpochMillis).isNull()
+    }
+
+    @Test
+    fun editorKeepsExistingModeWhenMerchantChanges() {
+        val campus = profile("m-a", "甜品商家A")
+        val online = profile("m-online", "线上吐司", SupplyMode.ONLINE_BAKERY)
+        val existing = activity("a-1", campus.merchant.id, cutoffAt = now + 3_600_000L)
+        var saved: GroupBuyActivityDraft? = null
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(campus, online),
+                existing = existing,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        composeRule.onNodeWithTag("activity_merchant_picker_chip_m-online").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_activity_button").performClick()
+
+        val draft = requireNotNull(saved)
+        assertThat(draft.merchantId).isEqualTo("m-online")
+        assertThat(draft.activityMode).isEqualTo(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
+    }
+
+    @Test
     fun editorHidesPickupForOnlineGroupBuyAndKeepsEstimateAfterManualCutoff() {
         val online = profile("m-online", "线上团购店", SupplyMode.ONLINE_BAKERY)
         var saved: GroupBuyActivityDraft? = null
@@ -372,11 +466,11 @@ class GroupBuyUiTest {
         }
 
         composeRule.onAllNodesWithTag("activity_pickup_time").assertCountEquals(0)
-        composeRule.onNodeWithText("线上团购不设取餐时刻；未填截单时刻时会标注「待补截单」。")
+        composeRule.onNodeWithText("派送到寝：不设取餐时刻，也不会进入首页校园团餐临期提醒。")
             .performScrollTo()
             .assertIsDisplayed()
 
-        composeRule.onNodeWithTag("activity_cutoff_time").performClick()
+        composeRule.onNodeWithTag("activity_cutoff_time").performScrollTo().performClick()
         composeRule.onNodeWithTag("activity_time_quick_1200").performClick()
         composeRule.onNodeWithTag("save_activity_button").performClick()
 
@@ -639,7 +733,7 @@ class GroupBuyUiTest {
             )
         }
 
-        composeRule.onNodeWithTag("activity_date_other").performClick()
+        composeRule.onNodeWithTag("activity_date_other").performScrollTo().performClick()
         composeRule.onNodeWithTag("activity_date_picker_confirm").assertExists()
         composeRule.onNodeWithText("取消").performClick()
         composeRule.onNodeWithTag("activity_date_picker_confirm").assertDoesNotExist()

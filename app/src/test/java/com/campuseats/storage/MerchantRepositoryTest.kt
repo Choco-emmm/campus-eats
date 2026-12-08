@@ -338,4 +338,16 @@ class MerchantRepositoryTest {
         assertThat(fetched?.channels?.single()?.rawTarget).isEqualTo("#小程序://面包店/demoC")
         assertThat(fetched?.preferredChannel?.platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
     }
+
+    @Test
+    fun createQuickMerchant_needsOnlyNameAndSupplyMode_andStaysEditable() = runTest {
+        val created = repository.createQuickMerchant("快建小馆", SupplyMode.CAMPUS_GROUP_MEAL)
+
+        assertThat(created.merchant.name).isEqualTo("快建小馆")
+        assertThat(created.merchant.supplyMode).isEqualTo(SupplyMode.CAMPUS_GROUP_MEAL)
+        assertThat(created.channels).isEmpty()
+
+        val fetched = repository.observeMerchant(created.merchant.id).first()
+        assertThat(fetched?.merchant?.name).isEqualTo("快建小馆")
+    }
 }

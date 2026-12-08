@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private var sharedText by mutableStateOf<String?>(null)
-    private var sharedImageUri by mutableStateOf<String?>(null)
+    private var sharedImageUris by mutableStateOf<List<String>>(emptyList())
     private var openActivityId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,14 +31,14 @@ class MainActivity : ComponentActivity() {
         // 升级清理：旧版本把被拒绝的普通私聊也写进了捕获日志，启动时抹掉。
         lifecycleScope.launch { runCatching { container.captureAuditLogRepository.purgeLegacyRejections() } }
         sharedText = extractSharedText(intent)
-        sharedImageUri = extractSharedImage(intent)
+        sharedImageUris = extractSharedImages(intent)
         openActivityId = extractCaptureActivityId(intent)
         requestNotificationPermissionIfNeeded()
         setContent {
             CampusEatsApp(
                 container = container,
                 sharedText = sharedText,
-                sharedImageUri = sharedImageUri,
+                sharedImageUris = sharedImageUris,
                 openGroupActivityId = openActivityId,
             )
         }
@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractSharedText(intent)?.let { sharedText = it }
-        extractSharedImage(intent)?.let { sharedImageUri = it }
+        extractSharedImages(intent).takeIf { it.isNotEmpty() }?.let { sharedImageUris = it }
         extractCaptureActivityId(intent)?.let { openActivityId = it }
     }
 
@@ -62,11 +62,20 @@ class MainActivity : ComponentActivity() {
         return intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    private fun extractSharedImage(intent: Intent?): String? {
-        if (intent?.action != Intent.ACTION_SEND) return null
-        if (intent.type?.startsWith("image/") != true) return null
-        val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-        return uri?.toString()
+    /** 系统分享图片：支持单图 ACTION_SEND 与多图 ACTION_SEND_MULTIPLE，按选择顺序去重。 */
+    private fun extractSharedImages(intent: Intent?): List<String> {
+        if (intent == null || intent.type?.startsWith("image/") != true) return emptyList()
+        return when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.toString()
+            )
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat
+                .getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                .orEmpty()
+                .mapNotNull { it?.toString() }
+                .distinct()
+            else -> emptyList()
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {

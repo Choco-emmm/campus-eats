@@ -169,7 +169,8 @@ class MealCaptureUiTest {
         // 勾选第二张（未匹配商家）→ 下一步可用，出现绑定入口。
         composeRule.onNodeWithTag("capture_check_1").performScrollTo().performClick()
         composeRule.onNodeWithTag("capture_next").assertIsEnabled()
-        composeRule.onNodeWithTag("capture_bind_m-a_1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("capture_bind_picker_1_chip_m-a").performScrollTo().performClick()
+        composeRule.onNodeWithTag("capture_bind_confirm_1").performScrollTo().performClick()
         assertThat(used?.first?.merchantName).isEqualTo("陌生商家C")
         assertThat(used?.second).isEqualTo("m-a")
     }

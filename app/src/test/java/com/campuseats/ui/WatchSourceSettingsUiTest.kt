@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
@@ -64,7 +65,7 @@ class WatchSourceSettingsUiTest {
         merchants: List<MerchantProfile> = emptyList(),
         alertsEnabled: Boolean = true,
         onToggleAlerts: (Boolean) -> Unit = {},
-        onAdd: (String, String, WatchSourceType) -> Unit = { _, _, _ -> },
+        onAdd: (String, String, WatchSourceType, List<String>) -> Unit = { _, _, _, _ -> },
         onRemove: (String) -> Unit = {},
     ) {
         composeRule.setContent {
@@ -89,10 +90,12 @@ class WatchSourceSettingsUiTest {
 
     @Test
     fun addsWatchSourceWithPickedMerchantAndType() {
-        var added: Triple<String, String, WatchSourceType>? = null
+        var added: Pair<Triple<String, String, WatchSourceType>, List<String>>? = null
         render(
             merchants = listOf(profile("m-1", "吐司店")),
-            onAdd = { merchantId, name, type -> added = Triple(merchantId, name, type) },
+            onAdd = { merchantId, name, type, keywords ->
+                added = Triple(merchantId, name, type) to keywords
+            },
         )
 
         composeRule.onNodeWithTag("watch_source_name").performScrollTo().performTextInput("吐司店团购群")
@@ -100,9 +103,66 @@ class WatchSourceSettingsUiTest {
         composeRule.onNodeWithTag("watch_merchant_m-1").performScrollTo().performClick()
         composeRule.onNodeWithTag("watch_add").performScrollTo().performClick()
 
-        assertThat(added?.first).isEqualTo("m-1")
-        assertThat(added?.second).isEqualTo("吐司店团购群")
-        assertThat(added?.third).isEqualTo(WatchSourceType.MERCHANT_DM)
+        assertThat(added?.first?.first).isEqualTo("m-1")
+        assertThat(added?.first?.second).isEqualTo("吐司店团购群")
+        assertThat(added?.first?.third).isEqualTo(WatchSourceType.MERCHANT_DM)
+        assertThat(added?.second).isEmpty()
+    }
+
+    @Test
+    fun addsWatchSourceWithIgnoredKeywordsAndShowsThem() {
+        var added: Pair<Triple<String, String, WatchSourceType>, List<String>>? = null
+        render(
+            merchants = listOf(profile("m-1", "吐司店")),
+            onAdd = { merchantId, name, type, keywords ->
+                added = Triple(merchantId, name, type) to keywords
+            },
+        )
+
+        composeRule.onNodeWithTag("watch_source_name").performScrollTo().performTextInput("吐司店团购群")
+        composeRule.onNodeWithTag("watch_ignored_keywords").performScrollTo()
+            .performTextInput("食堂通知，广告")
+        composeRule.onNodeWithTag("watch_merchant_m-1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_add").performScrollTo().performClick()
+
+        assertThat(added?.second).containsExactly("食堂通知", "广告").inOrder()
+    }
+
+    @Test
+    fun existingWatchSourceShowsKeywordsAndCanEditThem() {
+        val target = WatchSource(
+            id = "w-2",
+            merchantId = "m-1",
+            sourceName = "吐司店团购群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            enabled = true,
+            ignoredKeywords = listOf("食堂通知"),
+            createdAtEpochMillis = now,
+        )
+        var updated: Pair<String, List<String>>? = null
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = true,
+                ignoredSources = emptyList(),
+                watchSources = listOf(target),
+                merchants = listOf(profile("m-1", "吐司店")),
+                onUpdateWatchKeywords = { id, keywords -> updated = id to keywords },
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        composeRule.onNodeWithText("屏蔽词：食堂通知").performScrollTo()
+        composeRule.onNodeWithTag("watch_keywords_${"w-2".hashCode()}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_keywords_input").performTextReplacement("食堂通知，外卖红包")
+        composeRule.onNodeWithTag("watch_keywords_save").performClick()
+
+        assertThat(updated?.first).isEqualTo("w-2")
+        assertThat(updated?.second).containsExactly("食堂通知", "外卖红包").inOrder()
     }
 
     @Test

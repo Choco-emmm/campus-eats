@@ -14,8 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /**
- * 「我的」Tab：把商家管理、备份与同校分享、通知捕获设置、AI 辅助解析按用途分组收纳，
- * 首页顶栏因此只保留标题与副标题。
+ * 「我的」Tab：只保留设置与数据动作（备份、默认省份、捕获设置、AI 辅助、关于）。
+ * 商家库与用餐账本已迁到「商家管理」页（首页概览卡进入），避免与首页 / 用餐记录重复。
  */
 @Composable
 fun ProfileTabBody(
@@ -23,7 +23,6 @@ fun ProfileTabBody(
     keepAlivePending: Boolean = false,
     defaultProvince: String? = null,
     onOpenProvince: () -> Unit = {},
-    onOpenMerchants: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenNotifySettings: () -> Unit,
     onOpenByokSettings: () -> Unit,
@@ -41,12 +40,6 @@ fun ProfileTabBody(
             "数据与档案",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        ProfileEntryCard(
-            title = "商家管理",
-            description = "维护常吃外卖店、校园团餐与线上团购店，配置首选渠道入口。",
-            tag = "profile_merchants",
-            onClick = onOpenMerchants,
         )
         ProfileEntryCard(
             title = "备份与同校分享",

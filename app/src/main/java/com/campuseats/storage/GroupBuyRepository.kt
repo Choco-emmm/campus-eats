@@ -41,23 +41,19 @@ class GroupBuyRepository(
         activityDao.observeAll().first().map { it.toDomain() }
 
     /**
-     * 临期校园团餐：30 分钟内即将截单、未停接、且处置不是「已跟团 / 本期跳过」。
+     * 临期校园团餐：仅「校园团餐」形态、30 分钟内即将截单、未停接、且处置不是「已跟团 / 已跳过」。
      */
     fun observeUrgentActivities(): Flow<List<GroupBuyActivity>> =
-        combine(activityDao.observeAll(), merchantDao.observeAllActiveMerchants()) { activities, merchants ->
-            val campusIds = merchants
-                .filter { it.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL }
-                .map { it.merchant.id }
-                .toSet()
+        activityDao.observeAll().map { activities ->
             val now = clock.nowEpochMillis()
             activities
                 .map { it.toDomain() }
-                .filter { it.isUrgentAt(now, campusIds) }
+                .filter { it.isUrgentAt(now) }
                 .sortedBy { it.cutoffAtEpochMillis }
         }
 
-    fun GroupBuyActivity.isUrgentAt(now: Long, campusMerchantIds: Set<String>): Boolean {
-        if (merchantId !in campusMerchantIds) return false
+    fun GroupBuyActivity.isUrgentAt(now: Long): Boolean {
+        if (activityMode != GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return false
         if (!acceptsReminders) return false
         val cutoff = cutoffAtEpochMillis ?: return false
         return cutoff > now && cutoff <= now + URGENT_WINDOW_MILLIS
@@ -66,15 +62,23 @@ class GroupBuyRepository(
     suspend fun upsert(draft: GroupBuyActivityDraft): GroupBuyActivity {
         val merchantId = draft.merchantId.trim()
         require(merchantId.isNotEmpty()) { "开团活动必须归属一个商家" }
-        requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在，无法创建开团活动" }
+        val merchantProfile = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) {
+            "商家不存在，无法创建开团活动"
+        }
 
         val existing = draft.id?.takeIf { it.isNotBlank() }?.let { activityDao.getById(it) }
         if (draft.id != null && existing == null) error("开团活动不存在")
+
+        // 显式形态优先；编辑既有活动时沿用其形态，避免改商家把类型静默改掉。
+        val activityMode = draft.activityMode
+            ?: existing?.activityMode
+            ?: GroupBuyActivityMode.fromSupplyMode(merchantProfile.merchant.supplyMode)
 
         val now = clock.nowEpochMillis()
         val entity = GroupBuyActivityEntity(
             id = existing?.id ?: draft.id ?: UUID.randomUUID().toString(),
             merchantId = merchantId,
+            activityMode = activityMode,
             channelEntryId = draft.channelEntryId?.takeIf { it.isNotBlank() },
             openAtEpochMillis = draft.openAtEpochMillis,
             cutoffAtEpochMillis = draft.cutoffAtEpochMillis,
@@ -291,6 +295,7 @@ class GroupBuyRepository(
     private fun entityOf(activity: GroupBuyActivity): GroupBuyActivityEntity = GroupBuyActivityEntity(
         id = activity.id,
         merchantId = activity.merchantId,
+        activityMode = activity.activityMode,
         channelEntryId = activity.channelEntryId,
         openAtEpochMillis = activity.openAtEpochMillis,
         cutoffAtEpochMillis = activity.cutoffAtEpochMillis,
@@ -359,13 +364,36 @@ class CaptureLeadRepository(
         slots: List<LeadSlot> = emptyList(),
     ): CaptureLead {
         val now = clock.nowEpochMillis()
+        val cleanedName = candidateMerchantName?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanedText = rawText?.trim()?.takeIf { it.isNotEmpty() }
+        val pending = leadDao.observePending().first().map { it.toDomain() }
+
+        // 同一群同一团只留一条线索：同名商家 / 同绑定商家且场次落在同一天时，合并正文与场次。
+        val duplicate = pending.firstOrNull { existing ->
+            sameLeadIdentity(existing, merchantId, cleanedName) &&
+                sameLeadDay(existing.slots, slots)
+        }
+        if (duplicate != null) {
+            val merged = duplicate.copy(
+                rawText = mergeRawText(duplicate.rawText, cleanedText),
+                merchantId = duplicate.merchantId ?: merchantId?.takeIf { it.isNotBlank() },
+                candidateMerchantName = duplicate.candidateMerchantName ?: cleanedName,
+                matchTier = duplicate.matchTier ?: matchTier,
+                candidateMerchantIds = (duplicate.candidateMerchantIds + candidateMerchantIds).distinct(),
+                slots = mergeLeadSlots(duplicate.slots, slots),
+                updatedAtEpochMillis = now,
+            )
+            leadDao.upsert(merged.toEntity())
+            return merged
+        }
+
         val entity = CaptureLeadEntity(
             id = UUID.randomUUID().toString(),
             source = source,
-            rawText = rawText?.trim()?.takeIf { it.isNotEmpty() },
+            rawText = cleanedText,
             imageUri = imageUri,
             merchantId = merchantId?.takeIf { it.isNotBlank() },
-            candidateMerchantName = candidateMerchantName?.trim()?.takeIf { it.isNotEmpty() },
+            candidateMerchantName = cleanedName,
             matchTier = matchTier,
             candidateMerchantIds = candidateMerchantIds,
             status = CaptureLeadStatus.PENDING,
@@ -376,6 +404,81 @@ class CaptureLeadRepository(
         leadDao.upsert(entity)
         return entity.toDomain()
     }
+
+    private fun sameLeadIdentity(
+        existing: CaptureLead,
+        merchantId: String?,
+        candidateName: String?,
+    ): Boolean {
+        val existingMerchant = existing.merchantId
+        val incomingMerchant = merchantId?.takeIf { it.isNotBlank() }
+        if (existingMerchant != null && incomingMerchant != null) {
+            return existingMerchant == incomingMerchant
+        }
+        val a = normalizeLeadName(existing.candidateMerchantName)
+        val b = normalizeLeadName(candidateName)
+        return a.isNotEmpty() && a == b
+    }
+
+    private fun sameLeadDay(existing: List<LeadSlot>, incoming: List<LeadSlot>): Boolean {
+        if (existing.isEmpty() || incoming.isEmpty()) return true
+        val existingDays = existing.map { it.dateEpochDay }.toSet()
+        return incoming.any { it.dateEpochDay in existingDays }
+    }
+
+    private fun normalizeLeadName(raw: String?): String =
+        raw?.trim()?.lowercase()?.replace(Regex("\\s+"), "").orEmpty()
+
+    private fun mergeRawText(existing: String?, incoming: String?): String? = when {
+        existing.isNullOrBlank() -> incoming
+        incoming.isNullOrBlank() -> existing
+        existing.contains(incoming) -> existing
+        incoming.contains(existing) -> incoming
+        else -> "$existing\n$incoming"
+    }
+
+    /** 同一天互补场次合并（如一条给截单、一条给取餐），不同时刻保留为多个场次。 */
+    internal fun mergeLeadSlots(existing: List<LeadSlot>, incoming: List<LeadSlot>): List<LeadSlot> {
+        val merged = existing.toMutableList()
+        incoming.forEach { candidate ->
+            val index = merged.indexOfFirst { mergeSlot(it, candidate) != null }
+            if (index >= 0) {
+                merged[index] = mergeSlot(merged[index], candidate)!!
+            } else {
+                merged += candidate
+            }
+        }
+        return merged
+    }
+
+    private fun mergeSlot(a: LeadSlot, b: LeadSlot): LeadSlot? {
+        if (a.dateEpochDay != b.dateEpochDay) return null
+        fun conflict(x: Int?, y: Int?): Boolean = x != null && y != null && x != y
+        if (conflict(a.openMinuteOfDay, b.openMinuteOfDay)) return null
+        if (conflict(a.cutoffMinuteOfDay, b.cutoffMinuteOfDay)) return null
+        if (conflict(a.pickupMinuteOfDay, b.pickupMinuteOfDay)) return null
+        return LeadSlot(
+            dateEpochDay = a.dateEpochDay,
+            openMinuteOfDay = a.openMinuteOfDay ?: b.openMinuteOfDay,
+            cutoffMinuteOfDay = a.cutoffMinuteOfDay ?: b.cutoffMinuteOfDay,
+            pickupMinuteOfDay = a.pickupMinuteOfDay ?: b.pickupMinuteOfDay,
+        )
+    }
+
+    private fun CaptureLead.toEntity(): CaptureLeadEntity = CaptureLeadEntity(
+        id = id,
+        source = source,
+        rawText = rawText,
+        imageUri = imageUri,
+        merchantId = merchantId,
+        candidateMerchantName = candidateMerchantName,
+        matchTier = matchTier,
+        candidateMerchantIds = candidateMerchantIds,
+        status = status,
+        slots = slots,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
 
     suspend fun discard(leadId: String): CaptureLead {
         val existing = requireNotNull(leadDao.getById(leadId)) { "捕获线索不存在" }
@@ -412,7 +515,15 @@ class CaptureLeadRepository(
         val lead = requireNotNull(leadDao.getById(leadId)) { "捕获线索不存在" }
         val chosen = selections.filter { it.createActivity }
         require(chosen.isNotEmpty()) { "请至少勾选一个场次" }
-        requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在，无法转化线索" }
+        val merchant = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) {
+            "商家不存在，无法转化线索"
+        }
+        // 线索语义优先：带取餐 / 自提时刻的按校园团餐转，其余跟随商家供给形态。
+        val activityMode = if (lead.slots.any { it.pickupMinuteOfDay != null }) {
+            GroupBuyActivityMode.CAMPUS_GROUP_MEAL
+        } else {
+            GroupBuyActivityMode.fromSupplyMode(merchant.merchant.supplyMode)
+        }
 
         val zone = clock.zoneId()
         val summary = summaryOverride?.trim()?.takeIf { it.isNotEmpty() }
@@ -428,6 +539,7 @@ class CaptureLeadRepository(
             groupBuyRepository.upsert(
                 GroupBuyActivityDraft(
                     merchantId = merchantId,
+                    activityMode = activityMode,
                     openAtEpochMillis = slot.openMillis(zone),
                     cutoffAtEpochMillis = cutoff,
                     cutoffIsEstimated = explicitCutoff == null && cutoff != null,

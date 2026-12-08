@@ -33,10 +33,24 @@ object GroupBuyTimeParser {
     private val DOT_DAY = Regex("""(?<!\d)(\d{1,2})[./-](\d{1,2})(?!\d)""")
     private val WEEKDAY = Regex("""(?:周|星期)([一二三四五六日天])""")
     private val RANGE_TIME = Regex(
-        """(\d{1,2})\s*[:：点]\s*(\d{1,2})?\s*[—\-~至到]\s*(\d{1,2})\s*[:：点]\s*(\d{1,2})?"""
+        """([0-9]{1,2}|[零一二两三四五六七八九十]{1,3})\s*[:：点时]\s*([0-9]{1,2}|半|[零一二三四五六七八九十]{1,2})?\s*[—\-~至到]\s*([0-9]{1,2}|[零一二两三四五六七八九十]{1,3})\s*[:：点时]\s*([0-9]{1,2}|半|[零一二三四五六七八九十]{1,2})?"""
     )
     private val SINGLE_TIME = Regex(
-        """(\d{1,2})\s*[:：点]\s*(半|\d{1,2})?\s*分?"""
+        """([0-9]{1,2}|[零一二两三四五六七八九十]{1,3})\s*[:：点时]\s*(半|[0-9]{1,2}|[零一二三四五六七八九十]{1,2})?\s*分?"""
+    )
+
+    private val CN_DIGITS = mapOf(
+        '零' to 0,
+        '一' to 1,
+        '二' to 2,
+        '两' to 2,
+        '三' to 3,
+        '四' to 4,
+        '五' to 5,
+        '六' to 6,
+        '七' to 7,
+        '八' to 8,
+        '九' to 9,
     )
 
     private val WEEKDAY_NUMBER = mapOf(
@@ -65,7 +79,6 @@ object GroupBuyTimeParser {
         val dateResult = resolveDate(line, today)
         val date = dateResult?.date ?: today
         val explicitDate = dateResult?.explicit == true
-        val evening = containsAny(line, "晚上", "今晚", "晚", "傍晚")
 
         val range = RANGE_TIME.find(line)
         var openMinute: Int? = null
@@ -74,8 +87,8 @@ object GroupBuyTimeParser {
         var specificTime = false
 
         if (range != null) {
-            val first = minuteOf(range.groupValues[1], range.groupValues[2], evening)
-            val second = minuteOf(range.groupValues[3], range.groupValues[4], evening)
+            val first = minuteOf(range.groupValues[1], range.groupValues[2], line)
+            val second = minuteOf(range.groupValues[3], range.groupValues[4], line)
             if (first != null && second != null) {
                 // `11:30—11:45` 这类区间：前段记为开团时刻，后段记为取餐时刻。
                 openMinute = first
@@ -84,7 +97,7 @@ object GroupBuyTimeParser {
             }
         } else {
             val match = SINGLE_TIME.find(line) ?: return nullIfNoClue(line, date, explicitDate)
-            val minute = minuteOf(match.groupValues[1], match.groupValues[2], evening) ?: return null
+            val minute = minuteOf(match.groupValues[1], match.groupValues[2], line) ?: return null
             specificTime = true
             when {
                 containsAny(line, "截单", "截止", "停接", "截团") -> cutoffMinute = minute
@@ -167,18 +180,43 @@ object GroupBuyTimeParser {
         return TimeBucket.ofMinuteOfDay(minuteOfDay)
     }
 
-    private fun minuteOf(hourText: String, minuteText: String?, evening: Boolean): Int? {
-        var hour = hourText.toIntOrNull() ?: return null
+    private fun minuteOf(hourText: String, minuteText: String?, periodText: String): Int? {
+        var hour = parseNumeric(hourText) ?: return null
         if (hour !in 0..23) return null
-        // `今晚6点半` 这类晚间 12 小时制表述：1..11 点推断为下午 +12。
-        if (evening && hour in 1..11) hour += 12
-        val minute = when (minuteText) {
-            null -> 0
-            "半" -> 30
-            else -> minuteText.toIntOrNull() ?: return null
+        // 12 小时制时段词：下午 / 晚上 / 傍晚 / 今晚 的 1..11 点补 12；
+        // 中午 1..6 点补 12（「午餐11:30」仍按 11:30，不能变成 23:30）。
+        val isEvening = containsAny(periodText, "晚上", "今晚", "晚", "傍晚", "下午")
+        val isNoon = containsAny(periodText, "中午", "午餐", "午饭")
+        if (hour in 1..11 && isEvening) hour += 12
+        if (hour in 1..6 && isNoon) hour += 12
+        val minute = when {
+            minuteText.isNullOrBlank() -> 0
+            minuteText == "半" -> 30
+            else -> parseNumeric(minuteText) ?: return null
         }
         if (minute !in 0..59) return null
         return hour * 60 + minute
+    }
+
+    /** 阿拉伯数字或中文数字（一 ~ 九十九）转 int。 */
+    internal fun parseNumeric(raw: String): Int? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        text.toIntOrNull()?.let { return it }
+        if (text == "十") return 10
+        if ("十" in text) {
+            val parts = text.split("十", limit = 2)
+            val tens = if (parts[0].isEmpty()) 1 else CN_DIGITS[parts[0].first()] ?: return null
+            val ones = if (parts.size > 1 && parts[1].isNotEmpty()) {
+                CN_DIGITS[parts[1].first()] ?: return null
+            } else {
+                0
+            }
+            if (text.count { it == '十' } > 1) return null
+            return tens * 10 + ones
+        }
+        if (text.length == 1) return CN_DIGITS[text.first()]
+        return null
     }
 
     private fun containsAny(text: String, vararg keywords: String): Boolean =

@@ -50,6 +50,7 @@ import com.campuseats.parser.ParsedSlot
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
@@ -58,6 +59,8 @@ import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.ui.components.StatusPill
+import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.components.MerchantPickerSheet
 import com.campuseats.ui.theme.tabularNumerals
 import java.time.Instant
 import java.time.LocalDate
@@ -83,6 +86,9 @@ fun GroupBuysAndLeadsSection(
     onCreateActivity: () -> Unit,
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
     onDeleteActivity: (GroupBuyActivity) -> Unit,
+    /** 线索绑定商家时的面板内快建；null 表示仅可选择已有商家。 */
+    onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
+    recentMerchantIds: List<String> = emptyList(),
     defaultLeadMinutes: Int = 10,
     calendarSyncEnabled: Boolean = false,
     onChangeDefaultLeadMinutes: (Int) -> Unit = {},
@@ -242,11 +248,10 @@ fun GroupBuysAndLeadsSection(
 
     val bindTarget = bindingLead
     if (bindTarget != null) {
-        LeadMerchantPickerDialog(
-            lead = bindTarget,
+        MerchantPickerSheet(
             merchants = merchants,
-            onDismiss = { bindingLead = null },
-            onPicked = { merchantId ->
+            selectedMerchantId = bindTarget.merchantId,
+            onSelect = { merchantId ->
                 bindingLead = null
                 onConvertLead(
                     bindTarget,
@@ -255,6 +260,10 @@ fun GroupBuysAndLeadsSection(
                     null,
                 )
             },
+            onDismiss = { bindingLead = null },
+            quickCreate = onQuickCreateMerchant,
+            tagPrefix = "lead_merchant_picker",
+            title = if (bindTarget.merchantId == null) "绑定到哪个商家？" else "改绑到哪个商家？",
         )
     }
 }
@@ -442,12 +451,20 @@ private fun LeadCard(
                     Text("AI 辅助解析")
                 }
                 Button(
-                    onClick = if (merchantName == null) onBindMerchant else onConvert,
+                    onClick = if (lead.merchantId == null) onBindMerchant else onConvert,
                     modifier = Modifier.testTag("lead_convert_$index"),
                 ) {
                     Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (merchantName == null) "绑定商家" else "转为开团活动")
+                    Text(if (lead.merchantId == null) "绑定商家" else "转为开团活动")
+                }
+                if (lead.merchantId != null) {
+                    OutlinedButton(
+                        onClick = onBindMerchant,
+                        modifier = Modifier.testTag("lead_rebind_$index"),
+                    ) {
+                        Text("改绑商家")
+                    }
                 }
                 if (lead.slots.size > 1) {
                     OutlinedButton(
@@ -664,7 +681,12 @@ private fun ActivityCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill(
+                        text = activity.activityMode.title,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                     if (activity.isClosed) {
                         StatusPill(
                             text = "已停接",
@@ -690,14 +712,21 @@ private fun ActivityCard(
                     }
                     activity.pickupAtEpochMillis?.let {
                         if (isNotEmpty()) append(" · ")
-                        append("取餐 ${GroupBuyTimes.instantText(it, zoneId)}")
+                        val label = if (activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+                            "取餐 "
+                        } else {
+                            "派送 "
+                        }
+                        append(label + GroupBuyTimes.instantText(it, zoneId))
                     }
                 },
                 style = MaterialTheme.typography.bodySmall.tabularNumerals(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders) {
+            if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders &&
+                activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
+            ) {
                 Text(
                     text = "$minutesLeft 分钟后截单",
                     style = MaterialTheme.typography.labelMedium.tabularNumerals(),
@@ -768,15 +797,29 @@ private fun ActivityCard(
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 GroupBuyDisposition.entries.forEach { disposition ->
-                    OutlinedButton(
-                        onClick = { onSetDisposition(disposition) },
-                        modifier = Modifier.testTag("disposition_${activity.id}_${disposition.name}"),
-                    ) {
-                        Text(
-                            text = disposition.displayName,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (activity.disposition == disposition) FontWeight.Bold else FontWeight.Normal,
-                        )
+                    val isCurrent = activity.disposition == disposition
+                    // 当前处置用高亮填充 + 加粗；其余保持常驻浅色，避免四个按钮抢视线。
+                    if (isCurrent) {
+                        Button(
+                            onClick = { onSetDisposition(disposition) },
+                            modifier = Modifier.testTag("disposition_${activity.id}_${disposition.name}"),
+                        ) {
+                            Text(
+                                text = disposition.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onSetDisposition(disposition) },
+                            modifier = Modifier.testTag("disposition_${activity.id}_${disposition.name}"),
+                        ) {
+                            Text(
+                                text = disposition.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
                 TextButton(
@@ -987,37 +1030,6 @@ private fun parseMinuteOfDay(raw: String): Int? {
     return hour * 60 + minute
 }
 
-@Composable
-private fun LeadMerchantPickerDialog(
-    lead: CaptureLead,
-    merchants: List<MerchantProfile>,
-    onDismiss: () -> Unit,
-    onPicked: (String) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("绑定到哪个商家？") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (merchants.isEmpty()) {
-                    Text("还没有可绑定的商家，请先在商家管理里新建。")
-                }
-                merchants.forEach { profile ->
-                    TextButton(
-                        onClick = { onPicked(profile.merchant.id) },
-                        modifier = Modifier.testTag("lead_pick_merchant_${profile.merchant.id}"),
-                    ) {
-                        Text(profile.merchant.name)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-}
-
 /**
  * 30 分钟临期校园团餐紧急条：无满足条件活动时完全不渲染。
  */
@@ -1030,7 +1042,10 @@ fun UrgentGroupMealBanner(
     onClick: (GroupBuyActivity) -> Unit,
 ) {
     if (activities.isEmpty()) return
-    val first = activities.first()
+    // 紧急条只服务校园团餐分支；线上团购即使 30 分钟内截单也不占首页。
+    val campusFirst = activities.firstOrNull { it.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL }
+        ?: return
+    val first = campusFirst
     val minutesLeft = ((first.cutoffAtEpochMillis ?: nowEpochMillis) - nowEpochMillis) / 60_000L
     val name = merchantNames[first.merchantId] ?: "校园团餐"
     Card(

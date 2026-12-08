@@ -79,6 +79,23 @@ class GroupBuyReminderPlannerTest {
     }
 
     @Test
+    fun triggers_keepJustPassedMomentsWithinGraceWindow() {
+        val now = 1_760_000_000_000L
+        // 闹钟到点：triggerAt = now - 5 秒（截单 10 分钟后到点），仍在宽限窗口内。
+        val justFired = activity("just", openAt = null, cutoffAt = now - 5_000L + 10 * 60_000L)
+
+        assertThat(GroupBuyReminderPlanner.triggers(justFired, 10, now)).isEmpty()
+        val withGrace = GroupBuyReminderPlanner.triggers(
+            justFired,
+            10,
+            now,
+            pastGraceMillis = GroupBuyReminderPlanner.SUMMARY_BUCKET_MILLIS,
+        )
+        assertThat(withGrace).hasSize(1)
+        assertThat(withGrace.single().slot).isEqualTo(GroupBuyReminderSlot.CUTOFF)
+    }
+
+    @Test
     fun qualifiesForCalendarSync_requiresWatchingAndExplicitTime() {
         assertThat(
             GroupBuyReminderPlanner.qualifiesForCalendarSync(

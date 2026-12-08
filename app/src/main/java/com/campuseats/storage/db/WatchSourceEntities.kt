@@ -33,6 +33,8 @@ data class WatchSourceEntity(
     val sourceName: String,
     val sourceType: WatchSourceType,
     val enabled: Boolean,
+    /** 该来源的本地屏蔽词：命中即静默丢弃，不再进入关键词识别。 */
+    val ignoredKeywords: List<String> = emptyList(),
     val createdAtEpochMillis: Long,
 )
 

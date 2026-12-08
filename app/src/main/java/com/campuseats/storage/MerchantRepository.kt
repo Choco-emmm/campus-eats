@@ -214,6 +214,38 @@ class MerchantRepository(
         return requireNotNull(merchantDao.getMerchantWithRelations(merchantId)?.toDomain())
     }
 
+    /**
+     * 极简快建：只收名称 + 供给形态，先建档再在详情里补渠道入口。
+     * 供「选择器面板内 3 秒新建商家」与收藏截图批量导入复用。
+     */
+    suspend fun createQuickMerchant(
+        name: String,
+        supplyMode: SupplyMode,
+        stance: MerchantStance = MerchantStance.TO_EXPLORE,
+    ): MerchantProfile {
+        val cleanedName = name.trim()
+        require(cleanedName.isNotEmpty()) { "商家名称不能为空" }
+        val now = clock.nowEpochMillis()
+        val merchantId = UUID.randomUUID().toString()
+        val entity = MerchantEntity(
+            id = merchantId,
+            name = cleanedName,
+            aliases = emptyList(),
+            supplyMode = supplyMode,
+            stance = stance,
+            noteUrl = null,
+            notes = null,
+            isArchived = false,
+            deletedAtEpochMillis = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        database.withTransaction {
+            merchantDao.upsertMerchant(entity)
+        }
+        return requireNotNull(merchantDao.getMerchantWithRelations(merchantId)?.toDomain())
+    }
+
     private fun normalizeAliases(aliases: List<String>): List<String> {
         val seen = LinkedHashSet<String>()
         for (raw in aliases) {

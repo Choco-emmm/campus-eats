@@ -16,7 +16,9 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.reminder.GroupBuyReminderPlanner
 import com.campuseats.reminder.GroupBuyReminderScheduler
 import com.campuseats.reminder.GroupBuyReminderSlot
@@ -423,10 +425,84 @@ class GroupBuyCaptureServiceTest {
     }
 
     @Test
+    fun watchedSourceDropsMessagesMatchingItsIgnoredKeywords() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val watchSources = WatchSourceRepository(database, clock)
+        watchSources.save(
+            merchantId = merchant.merchant.id,
+            sourceName = "甜品福利群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            ignoredKeywords = listOf("食堂通知"),
+        )
+        val watchedService = GroupBuyCaptureService(
+            ocrEngine = ocrEngine,
+            merchants = merchants,
+            leadRepository = leadRepository,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            watchSources = watchSources,
+        )
+
+        val outcome = watchedService.ingestNotification(
+            groupKey = "甜品福利群",
+            messageId = "noise-1",
+            text = "明天 12:00 开团 18:00 取餐，食堂通知请查收",
+            epochMillis = now,
+        )
+
+        assertThat(outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun watchedSourceWithoutIgnoredKeywordsStillCaptures() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val watchSources = WatchSourceRepository(database, clock)
+        watchSources.save(
+            merchantId = merchant.merchant.id,
+            sourceName = "甜品福利群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+        )
+        val watchedService = GroupBuyCaptureService(
+            ocrEngine = ocrEngine,
+            merchants = merchants,
+            leadRepository = leadRepository,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            watchSources = watchSources,
+        )
+
+        val outcome = watchedService.ingestNotification(
+            groupKey = "甜品福利群",
+            messageId = "open-1",
+            text = "明天 12:00 开团 18:00 取餐",
+            epochMillis = now,
+        )
+
+        assertThat(outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
+    }
+
+    @Test
     fun noiseMessagesAreIgnored() = runTest {
         val outcome = service.ingestNotification("g", "m1", "[转账] 已收款", now)
 
         assertThat(outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun foodSafetyAndAdBroadcastsAreIgnoredEvenWithTimeWords() = runTest {
+        val foodSafety = service.ingestNotification(
+            "g", "m2", "本店餐具已消毒，食品安全留样 12:00 起开团", now,
+        )
+        val ad = service.ingestNotification(
+            "g", "m3", "招募代理，团购达人 18:00 开团 好评返现", now,
+        )
+
+        assertThat(foodSafety).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(ad).isEqualTo(GroupBuyCaptureOutcome.Ignored)
         assertThat(leadRepository.observePendingLeads().first()).isEmpty()
         assertThat(groupBuys.observeActivities().first()).isEmpty()
     }

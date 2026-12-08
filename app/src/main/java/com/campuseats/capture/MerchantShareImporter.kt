@@ -23,6 +23,13 @@ class MerchantShareImporter(
         val duplicate = existing.channels.any { it.rawTarget == candidate.rawTarget }
         if (duplicate) return existing
 
+        // 收藏截图批量导入只留下店名占位；后续分享到该店的口令/链接时补全同平台入口而不是新增重复渠道。
+        val nameOnlyChannel = existing.channels.firstOrNull { channel ->
+            channel.platform == candidate.platform &&
+                FavoritesImportParser.normalizeName(channel.rawTarget) ==
+                FavoritesImportParser.normalizeName(existing.merchant.name)
+        }
+
         val draft = MerchantDraft(
             id = existing.merchant.id,
             name = existing.merchant.name,
@@ -32,19 +39,35 @@ class MerchantShareImporter(
             noteUrl = existing.merchant.noteUrl,
             groupIds = existing.groups.map { it.id }.toSet(),
             channels = existing.channels.map { entry ->
-                ChannelEntryDraft(
-                    id = entry.id,
-                    platform = entry.platform,
-                    label = entry.label,
-                    rawTarget = entry.rawTarget,
-                    isPreferred = false,
+                if (nameOnlyChannel != null && entry.id == nameOnlyChannel.id) {
+                    ChannelEntryDraft(
+                        id = entry.id,
+                        platform = candidate.platform,
+                        label = candidate.label.ifBlank { entry.label },
+                        rawTarget = candidate.rawTarget,
+                        isPreferred = true,
+                    )
+                } else {
+                    ChannelEntryDraft(
+                        id = entry.id,
+                        platform = entry.platform,
+                        label = entry.label,
+                        rawTarget = entry.rawTarget,
+                        isPreferred = false,
+                    )
+                }
+            } + if (nameOnlyChannel == null) {
+                listOf(
+                    ChannelEntryDraft(
+                        platform = candidate.platform,
+                        label = candidate.label,
+                        rawTarget = candidate.rawTarget,
+                        isPreferred = true,
+                    )
                 )
-            } + ChannelEntryDraft(
-                platform = candidate.platform,
-                label = candidate.label,
-                rawTarget = candidate.rawTarget,
-                isPreferred = true,
-            ),
+            } else {
+                emptyList()
+            },
         )
         return merchantRepository.updateMerchant(draft)
     }

@@ -53,6 +53,8 @@ import com.campuseats.core.Money
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.components.MerchantSelectorField
 
 /**
  * 截屏导入用餐记录的三态：识别中 / 识别失败 / 可预填。
@@ -87,6 +89,7 @@ fun MealCaptureScreen(
     onRetry: () -> Unit,
     onUseOrder: (order: ParsedBillOrder, merchantId: String, rememberAlias: Boolean) -> Unit,
     onCreateMerchant: (order: ParsedBillOrder, name: String, rememberAlias: Boolean) -> Unit,
+    onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
     onRequestL2: () -> Unit = {},
     onApplyL2Draft: (draft: L2Draft) -> Unit = {},
     onOpenByokSettings: () -> Unit = {},
@@ -169,6 +172,7 @@ fun MealCaptureScreen(
                         l2State = l2State,
                         onUseOrder = onUseOrder,
                         onCreateMerchant = onCreateMerchant,
+                        onQuickCreateMerchant = onQuickCreateMerchant,
                         onRequestL2 = onRequestL2,
                         onApplyL2Draft = onApplyL2Draft,
                         onOpenByokSettings = onOpenByokSettings,
@@ -188,6 +192,7 @@ private fun BillCaptureContent(
     l2State: MealL2AssistUi,
     onUseOrder: (ParsedBillOrder, String, Boolean) -> Unit,
     onCreateMerchant: (ParsedBillOrder, String, Boolean) -> Unit,
+    onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
     onRequestL2: () -> Unit,
     onApplyL2Draft: (L2Draft) -> Unit,
     onOpenByokSettings: () -> Unit,
@@ -336,6 +341,7 @@ private fun BillCaptureContent(
             multi = selectable.size > 1,
             onUseOrder = onUseOrder,
             onCreateMerchant = onCreateMerchant,
+            onQuickCreateMerchant = onQuickCreateMerchant,
         )
     }
 
@@ -361,11 +367,13 @@ private fun OrderBindingSection(
     multi: Boolean,
     onUseOrder: (ParsedBillOrder, String, Boolean) -> Unit,
     onCreateMerchant: (ParsedBillOrder, String, Boolean) -> Unit,
+    onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
 ) {
     val order = candidate.order
     val suffix = if (multi) "_$index" else ""
     var rememberAlias by remember(order) { mutableStateOf(true) }
     var newName by remember(order) { mutableStateOf(order.merchantName) }
+    var selectedBindId by remember(order) { mutableStateOf<String?>(null) }
 
     Text("记到哪家商家？", style = MaterialTheme.typography.labelMedium)
     candidate.matchedMerchant?.let { merchant ->
@@ -385,21 +393,26 @@ private fun OrderBindingSection(
         }
     }
 
-    if (candidate.matchedMerchant == null && merchants.isNotEmpty()) {
+    if (candidate.matchedMerchant == null) {
         Text(
-            text = "没匹配到已有商家，可以挂到下面某一家，或直接新建。",
+            text = "没匹配到已有商家，可搜索选择一家，或直接新建。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            merchants.forEach { profile ->
-                FilledTonalButton(
-                    onClick = { onUseOrder(order, profile.merchant.id, rememberAlias) },
-                    modifier = Modifier.testTag("capture_bind_${profile.merchant.id}$suffix"),
-                ) {
-                    Text(profile.merchant.name)
-                }
-            }
+        MerchantSelectorField(
+            merchants = merchants,
+            selectedMerchantId = selectedBindId,
+            label = "记到哪家商家",
+            onSelect = { selectedBindId = it },
+            quickCreate = onQuickCreateMerchant,
+            tagPrefix = "capture_bind_picker$suffix",
+        )
+        Button(
+            onClick = { selectedBindId?.let { onUseOrder(order, it, rememberAlias) } },
+            enabled = selectedBindId != null,
+            modifier = Modifier.testTag("capture_bind_confirm$suffix"),
+        ) {
+            Text("记到这家")
         }
         AliasSwitch(order.merchantName, rememberAlias) { rememberAlias = it }
     }

@@ -6,7 +6,6 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
-import java.io.IOException
 import kotlin.coroutines.resume
 
 /**
@@ -18,9 +17,11 @@ class MlKitChineseOcrEngine(
 
     override suspend fun recognizeText(imageUri: String): Result<String> =
         suspendCancellableCoroutine { continuation ->
+            // 分享进来的 content:// 授权可能已失效（进程重建 / 一次性 grant），
+            // InputImage 会抛 SecurityException 或 IllegalArgumentException，统一降级为失败而不是崩溃。
             val image = try {
                 InputImage.fromFilePath(context, Uri.parse(imageUri))
-            } catch (error: IOException) {
+            } catch (error: Exception) {
                 continuation.resume(Result.failure(error))
                 return@suspendCancellableCoroutine
             }

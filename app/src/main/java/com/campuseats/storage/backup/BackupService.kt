@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.campuseats.core.Clock
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.MealSentiment
@@ -452,6 +453,7 @@ class BackupService(
             val entity = GroupBuyActivityEntity(
                 id = dto.id,
                 merchantId = targetMerchantId,
+                activityMode = parseActivityMode(dto.activityMode),
                 channelEntryId = dto.channelEntryId,
                 openAtEpochMillis = dto.openAtEpochMillis,
                 cutoffAtEpochMillis = dto.cutoffAtEpochMillis,
@@ -591,6 +593,7 @@ class BackupService(
                 GroupBuyActivityEntity(
                     id = dto.id,
                     merchantId = dto.merchantId,
+                    activityMode = parseActivityMode(dto.activityMode),
                     channelEntryId = dto.channelEntryId,
                     openAtEpochMillis = dto.openAtEpochMillis,
                     cutoffAtEpochMillis = dto.cutoffAtEpochMillis,
@@ -656,6 +659,9 @@ class BackupService(
     private fun parsePlatform(raw: String): ChannelPlatform =
         runCatching { ChannelPlatform.valueOf(raw) }.getOrDefault(ChannelPlatform.CUSTOM_LINK)
 
+    private fun parseActivityMode(raw: String): GroupBuyActivityMode =
+        runCatching { GroupBuyActivityMode.valueOf(raw) }.getOrDefault(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
+
     private fun parseDisposition(raw: String): GroupBuyDisposition =
         runCatching { GroupBuyDisposition.valueOf(raw) }.getOrDefault(GroupBuyDisposition.PENDING)
 
@@ -698,6 +704,7 @@ class BackupService(
     private fun GroupBuyActivityEntity.toDto(): GroupBuyActivityDto = GroupBuyActivityDto(
         id = id,
         merchantId = merchantId,
+        activityMode = activityMode.name,
         channelEntryId = channelEntryId,
         openAtEpochMillis = openAtEpochMillis,
         cutoffAtEpochMillis = cutoffAtEpochMillis,

@@ -311,6 +311,23 @@ class GroupBuyReminderSchedulerTest {
     }
 
     @Test
+    fun trigger_firesEvenWhenAlarmArrivesJustAfterTriggerTime() = runTest {
+        val m = merchant("甜品商家A")
+        // 12:00 截单、提前 10 分钟 → 11:50 触发；系统闹钟常在 11:50 之后几百毫秒才送达。
+        val target = activity(m.merchant.id, openAt = null, cutoffAt = at(12, 0), summary = "A 套餐")
+        scheduler.rescheduleAll()
+        clock.setMillis(at(11, 50) + 5_000)
+
+        val result = trigger.onAlarm(
+            GroupBuyReminderPlanner.alarmId(target.id, GroupBuyReminderSlot.CUTOFF)
+        )
+
+        assertThat(result).isInstanceOf(GroupBuyReminderTrigger.Result.Notified::class.java)
+        assertThat(reminderPort.notified).hasSize(1)
+        assertThat(reminderPort.notified.single().activityIds).containsExactly(target.id)
+    }
+
+    @Test
     fun trigger_dismissedActivityPostsNoSummary() = runTest {
         val m = merchant("甜品商家A")
         val target = activity(

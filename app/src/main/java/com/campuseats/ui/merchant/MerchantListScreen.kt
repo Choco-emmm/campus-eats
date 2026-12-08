@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -37,6 +38,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -47,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +57,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.CustomGroup
+import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
@@ -61,6 +65,13 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.ui.components.SupplyModePill
+import com.campuseats.ui.meal.MealLedgerSection
+import java.time.ZoneId
+
+enum class MerchantSection(val label: String) {
+    MERCHANTS("商家库"),
+    LEDGER("用餐账本"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -75,8 +86,14 @@ fun MerchantListScreen(
     onLaunchPreferred: (MerchantProfile) -> Unit,
     onCreateGroup: (String) -> Unit,
     onDeleteGroup: (String) -> Unit,
+    onImportFavorites: () -> Unit = {},
+    records: List<MealRecord> = emptyList(),
+    merchantNames: Map<String, String> = merchants.associate { it.merchant.id to it.merchant.name },
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    onEditRecord: (MealRecord) -> Unit = {},
 ) {
     var showGroupDialog by remember { mutableStateOf(false) }
+    var section by rememberSaveable { mutableStateOf(MerchantSection.MERCHANTS) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -98,22 +115,26 @@ fun MerchantListScreen(
                     )
                 },
                 actions = {
-                    TextButton(onClick = { showGroupDialog = true }) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("分组")
+                    if (section == MerchantSection.MERCHANTS) {
+                        TextButton(onClick = { showGroupDialog = true }) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("分组")
+                        }
                     }
                 },
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = onCreateMerchant,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("fab_create_merchant"),
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "新建商家")
+            if (section == MerchantSection.MERCHANTS) {
+                FloatingActionButton(
+                    onClick = onCreateMerchant,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("fab_create_merchant"),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "新建商家")
+                }
             }
         },
     ) { innerPadding ->
@@ -122,6 +143,35 @@ fun MerchantListScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MerchantSection.entries.forEach { option ->
+                    FilterChip(
+                        selected = section == option,
+                        onClick = { section = option },
+                        label = { Text(option.label) },
+                        modifier = Modifier.testTag("merchant_section_${option.name}"),
+                    )
+                }
+            }
+
+            if (section == MerchantSection.LEDGER) {
+                MealLedgerSection(
+                    records = records,
+                    merchantNames = merchantNames,
+                    zoneId = zoneId,
+                    onEditRecord = onEditRecord,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("merchant_ledger"),
+                )
+                return@Column
+            }
+
             OutlinedTextField(
                 value = filter.query,
                 onValueChange = { onFilterChange(filter.copy(query = it)) },
@@ -134,6 +184,18 @@ fun MerchantListScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("merchant_search_input"),
             )
+
+            OutlinedButton(
+                onClick = onImportFavorites,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag("merchant_import_favorites"),
+            ) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("导入美团 / 淘宝闪购收藏截图")
+            }
 
             // 供给形态 filter row
             Row(

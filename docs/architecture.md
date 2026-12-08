@@ -15,7 +15,7 @@ Single-module Android app (`:app`, Kotlin + Jetpack Compose Material 3 + Room + 
 | `recommend/` & `groupbuy/` | Flip-card recommendation engine (`RecommendationEngine`, `RecommendationService`) and urgent group-meal banner provider |
 | `reminder/` | Price-check & group-buy `AlarmManager` schedulers, triggers, receivers, and `CalendarContract` fallback |
 | `notify/` | `CampusEatsNotificationListenerService`, default-capture + source-blocklist `NotificationChannelPolicy`, `NotificationOrchestrator`, `NotificationGateway` |
-| `ui/` | Root shell & routes (`CampusEatsApp.kt`), 3-tab `home/HomeScreen.kt` + `home/ProfileTab.kt`, feature screens (`merchant/`, `eat/`, `meal/`, `groupbuy/`, `pricecheck/`, `capture/`, `share/`, `settings/`), shared `components/` & `theme/` |
+| `ui/` | Root shell & routes (`CampusEatsApp.kt`), 4-tab `home/HomeScreen.kt` + `home/ProfileTab.kt`, feature screens (`merchant/`, `eat/`, `meal/`, `groupbuy/`, `pricecheck/`, `capture/`, `share/`, `settings/`), shared `components/` & `theme/` |
 
 ## Injectable seams (`core/AppContainer.kt`)
 
@@ -32,6 +32,7 @@ All external side effects are injected through `AppContainer` constructor parame
 
 - `ui/CampusEatsApp.kt` owns `AppRoutes` and the `NavHost`, passing `HomeScreenSlots` into `ui/home/HomeScreen.kt`.
 - Keep new feature state and route subgraphs extracted into their feature packages rather than growing `CampusEatsApp.kt`.
+- Incoming `ACTION_SEND` / `ACTION_SEND_MULTIPLE` images land on `ui/share/ShareImageChooserSheet.kt` (识团 / 录跟团订单 / 记一餐 / 批量导入收藏) and only then fan out to `capture/` or `favorites/import`; never bind the share intent straight to one OCR flow.
 - `WhatToEatTabBody` fixes the「今天吃什么」first-screen order: urgent cutoff banner (only when one exists) → flip card / empty guide → secondary quick-capture strip → price-check plans. Secondary sections stay on `surfaceContainer` without elevation; only the flip card uses `surface` + outline + elevation.
 - Theme tokens live in `ui/theme/`: warm light scheme plus a warm roasted-coffee dark scheme following `isSystemInDarkTheme()` (`CampusEatsTheme(darkTheme = …)` pins it for tests). Prices, countdowns and counters use `TextStyle.tabularNumerals()`.
 

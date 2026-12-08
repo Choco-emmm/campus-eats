@@ -87,10 +87,31 @@ const val MAX_ORDER_IMAGES = 6
  * 开团处置 — 用户对某次开团活动的个人行动决定（GLOSSARY.md）。
  */
 enum class GroupBuyDisposition(val displayName: String) {
-    PENDING("待定"),
-    WATCHING("已关注"),
+    PENDING("未处理"),
+    WATCHING("关注中"),
     JOINED("已跟团"),
-    SKIPPED("本期跳过"),
+    SKIPPED("已跳过"),
+}
+
+/**
+ * 开团活动形态（ADR-0007）：显式字段，不再由商家供给形态隐式推断。
+ */
+enum class GroupBuyActivityMode(
+    val displayName: String,
+    val fulfillmentLabel: String,
+) {
+    CAMPUS_GROUP_MEAL("校园团餐", "到点自提"),
+    ONLINE_GROUP_BUY("线上团购", "派送到寝"),
+    ;
+
+    /** 卡片 / 详情页标题用的组合文案，例如「校园团餐·到点自提」。 */
+    val title: String get() = "$displayName·$fulfillmentLabel"
+
+    companion object {
+        /** 新建活动时的默认形态：仅当商家是校园团餐时走自提，其余线上供给按派送处理。 */
+        fun fromSupplyMode(supplyMode: SupplyMode): GroupBuyActivityMode =
+            if (supplyMode == SupplyMode.CAMPUS_GROUP_MEAL) CAMPUS_GROUP_MEAL else ONLINE_GROUP_BUY
+    }
 }
 
 /**
@@ -99,6 +120,8 @@ enum class GroupBuyDisposition(val displayName: String) {
 data class GroupBuyActivity(
     val id: String,
     val merchantId: String,
+    /** 显式活动形态；旧数据迁移时按商家供给形态回填。 */
+    val activityMode: GroupBuyActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
     val channelEntryId: String?,
     val openAtEpochMillis: Long?,
     val cutoffAtEpochMillis: Long?,
@@ -125,6 +148,8 @@ data class GroupBuyActivity(
 data class GroupBuyActivityDraft(
     val id: String? = null,
     val merchantId: String,
+    /** 为空表示跟随商家供给形态（新建）或沿用既有活动形态（编辑）。 */
+    val activityMode: GroupBuyActivityMode? = null,
     val channelEntryId: String? = null,
     val openAtEpochMillis: Long? = null,
     val cutoffAtEpochMillis: Long? = null,

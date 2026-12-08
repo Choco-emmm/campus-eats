@@ -42,4 +42,6 @@ Building several worktrees at once contends over their own `app/build` intermedi
 
 ## Local ADB
 
-If `adb` is not on `PATH`, check `D:\dev\platform-tools\platform-tools\adb.exe` or `$env:ANDROID_HOME\platform-tools\adb.exe`. Prefer `uiautomator dump` text extraction over reading many full-screen PNGs.
+- If `adb` is not on `PATH`, check `D:\dev\platform-tools\platform-tools\adb.exe` or `$env:ANDROID_HOME\platform-tools\adb.exe`.
+- Prefer `uiautomator` text extraction over reading many full-screen PNGs. Use `adb exec-out uiautomator dump /dev/tty` for a single-round-trip XML dump (note: some devices append a trailing `UI hierchary dumped to: /dev/tty` line, and PowerShell pipes may need UTF-8 output encoding for Chinese text).
+- To verify the in-app update flow on a real device (local manifest server, `adb reverse`, installer permission gate), see the `真机联调更新链路` section in `docs/release.md`.
