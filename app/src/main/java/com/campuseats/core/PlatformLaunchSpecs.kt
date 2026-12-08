@@ -88,6 +88,7 @@ object LaunchCopy {
     fun copiedAndOpening(label: String, appName: String): String = "已复制$label，正在打开$appName"
     fun copiedMissingApp(label: String, appName: String): String = "已复制$label，未检测到$appName"
     fun copiedManualOpen(label: String, appName: String): String = "已复制$label，请手动打开$appName"
+    fun awaitingConfirm(appName: String): String = "已复制，确认后前往$appName"
     fun copiedWechatSearchHint(name: String): String = "已复制「$name」，请在微信顶部搜索粘贴"
     fun copiedMeituanStoreHint(name: String): String = "已复制店名「$name」，正在打开美团，粘贴搜索即可直达"
     fun copiedTaobaoStoreHint(name: String): String = "已复制店名「$name」，正在打开淘宝，粘贴搜索即可直达"

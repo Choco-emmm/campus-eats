@@ -149,6 +149,20 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 临时迁移（集成分支统一分配最终版本号并导出 schema）：旧「群接龙 / 快团团 / 微信小程序」
+         * 渠道入口收拢为统一「小程序」，原名称保留在入口别名（label）中，跳转能力不变。
+         * 集成分支合并时按最终版本号重编号并接入 [androidx.room.RoomDatabase.Builder.addMigrations]。
+         */
+        internal val MIGRATION_PROVISIONAL_MINI_PROGRAM = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE `channel_entries` SET `platform` = 'MINI_PROGRAM' " +
+                        "WHERE `platform` IN ('KUAITUANTUAN', 'QUNJIELONG', 'WECHAT_MINI_PROGRAM')"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,

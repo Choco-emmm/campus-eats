@@ -9,21 +9,37 @@ enum class ChannelLaunchStatus {
     COPIED_AND_LAUNCHED_APP,
     COPIED_APP_NOT_INSTALLED,
     COPIED_ONLY,
+    /** 已复制内容，等待用户在引导弹窗中确认后再跳转外部 App。 */
+    AWAITING_CONFIRMATION,
     FAILED,
 }
+
+/**
+ * 引导跳转待确认上下文：确认后由 [ChannelLauncher.launchConfirmed] 拉起目标 App。
+ */
+data class LaunchGuide(
+    val entry: ChannelEntry,
+    val merchantName: String?,
+    val appPackage: String,
+    val appName: String,
+    val copiedLabel: String,
+    val copiedText: String,
+    val actionLabel: String,
+)
 
 data class ChannelLaunchOutcome(
     val status: ChannelLaunchStatus,
     val message: String,
+    val guide: LaunchGuide? = null,
 )
 
 class ChannelLauncher(
     private val port: ExternalLaunchPort,
 ) {
-    fun launchPreferred(profile: MerchantProfile): ChannelLaunchOutcome {
+    fun launchPreferred(profile: MerchantProfile, skipGuide: Boolean = false): ChannelLaunchOutcome {
         val preferred = profile.preferredChannel
             ?: return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, LaunchCopy.MISSING_PREFERRED_CHANNEL)
-        return launch(preferred, merchantName = profile.merchant.name)
+        return launch(preferred, merchantName = profile.merchant.name, skipGuide = skipGuide)
     }
 
     fun launchNoteUrl(noteUrl: String): ChannelLaunchOutcome {
@@ -34,21 +50,18 @@ class ChannelLauncher(
         return launchUrlOrCopy(target, LaunchCopy.NOTE_URL_LABEL)
     }
 
-    fun launch(entry: ChannelEntry, merchantName: String? = null): ChannelLaunchOutcome {
+    fun launch(entry: ChannelEntry, merchantName: String? = null, skipGuide: Boolean = false): ChannelLaunchOutcome {
         val target = entry.rawTarget.trim()
         if (target.isEmpty()) {
             return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, LaunchCopy.EMPTY_CHANNEL_TARGET)
         }
 
         return when (entry.platform) {
-            ChannelPlatform.MEITUAN -> launchMeituan(target, merchantName, entry.label)
-            ChannelPlatform.TAOBAO_SHANGOU -> launchTaobao(target, merchantName, entry.label)
+            ChannelPlatform.MEITUAN -> launchMeituan(entry, target, merchantName, skipGuide)
+            ChannelPlatform.TAOBAO_SHANGOU -> launchTaobao(entry, target, merchantName)
             ChannelPlatform.WEIDIAN -> launchWeidian(target)
-            ChannelPlatform.WECHAT_GROUP,
-            ChannelPlatform.WECHAT_MINI_PROGRAM,
-            ChannelPlatform.KUAITUANTUAN,
-            ChannelPlatform.QUNJIELONG,
-            -> launchWechat(target)
+            ChannelPlatform.WECHAT_GROUP -> launchWechatGroup(entry, target, skipGuide)
+            ChannelPlatform.MINI_PROGRAM -> launchMiniProgram(entry, target, skipGuide)
             ChannelPlatform.CUSTOM_LINK -> launchUrlOrCopy(
                 target = target,
                 label = entry.label.ifBlank { LaunchCopy.FALLBACK_CUSTOM_LABEL },
@@ -57,17 +70,73 @@ class ChannelLauncher(
     }
 
     /**
+     * 该入口是否需要先复制并弹引导确认窗：仅覆盖需在外部 App 手动粘贴 / 搜索的渠道
+     * （美团店名、微信群名、小程序口令）；淘宝闪购等自动拉起识别窗的渠道保持直跳。
+     */
+    fun requiresGuide(entry: ChannelEntry): Boolean {
+        val target = entry.rawTarget.trim()
+        return when (entry.platform) {
+            ChannelPlatform.MEITUAN -> !PlatformSchemes.isMeituanDirectUri(target)
+            ChannelPlatform.WECHAT_GROUP -> true
+            ChannelPlatform.MINI_PROGRAM -> PlatformSchemes.isWechatMiniProgramToken(target)
+            else -> false
+        }
+    }
+
+    /**
+     * 用户在引导弹窗确认后调用：拉起目标 App，并按安装 / 可处理情况回报结果。
+     */
+    fun launchConfirmed(guide: LaunchGuide): ChannelLaunchOutcome {
+        return when (port.launchApp(guide.appPackage)) {
+            LaunchAttemptResult.LAUNCHED -> ChannelLaunchOutcome(
+                ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP,
+                LaunchCopy.copiedAndOpening(guide.copiedLabel, guide.appName),
+            )
+            LaunchAttemptResult.APP_NOT_INSTALLED -> ChannelLaunchOutcome(
+                ChannelLaunchStatus.COPIED_APP_NOT_INSTALLED,
+                LaunchCopy.copiedMissingApp(guide.copiedLabel, guide.appName),
+            )
+            else -> ChannelLaunchOutcome(
+                ChannelLaunchStatus.COPIED_ONLY,
+                LaunchCopy.copiedManualOpen(guide.copiedLabel, guide.appName),
+            )
+        }
+    }
+
+    /**
      * 美团不支持剪贴板口令识别，内置 H5 桥接页又缺定位权限导致无法下单，
      * 因此所有非直达协议的入口统一降级为「复制商家店名 + 唤起美团原生 App」。
      */
-    private fun launchMeituan(target: String, merchantName: String?, label: String): ChannelLaunchOutcome {
+    private fun launchMeituan(
+        entry: ChannelEntry,
+        target: String,
+        merchantName: String?,
+        skipGuide: Boolean,
+    ): ChannelLaunchOutcome {
         val appName = ChannelPlatform.MEITUAN.displayName
         if (PlatformSchemes.isMeituanDirectUri(target)) {
             return openDirectOrFail(target, PlatformPackages.MEITUAN, appName)
         }
         val storeName = merchantName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: label.trim().takeIf { it.isNotEmpty() && it != appName }
+            ?: entry.label.trim().takeIf { it.isNotEmpty() && it != appName }
         val text = storeName ?: target
+        if (!skipGuide) {
+            port.copyToClipboard(LaunchCopy.MEITUAN_STORE_LABEL, text)
+            val guide = LaunchGuide(
+                entry = entry,
+                merchantName = merchantName,
+                appPackage = PlatformPackages.MEITUAN,
+                appName = appName,
+                copiedLabel = LaunchCopy.MEITUAN_STORE_LABEL,
+                copiedText = text,
+                actionLabel = "前往美团",
+            )
+            return ChannelLaunchOutcome(
+                ChannelLaunchStatus.AWAITING_CONFIRMATION,
+                LaunchCopy.awaitingConfirm(appName),
+                guide,
+            )
+        }
         return copyAndLaunchApp(
             label = LaunchCopy.MEITUAN_STORE_LABEL,
             text = text,
@@ -79,8 +148,13 @@ class ChannelLauncher(
 
     /**
      * 淘宝优先级：直达协议 > 口令/分享原文/链接（复制后唤起淘宝原生口令弹窗）> 纯店名（复制店名搜索）。
+     * 淘宝会自动拉起识别窗，不弹二次确认。
      */
-    private fun launchTaobao(target: String, merchantName: String?, label: String): ChannelLaunchOutcome {
+    private fun launchTaobao(
+        entry: ChannelEntry,
+        target: String,
+        merchantName: String?,
+    ): ChannelLaunchOutcome {
         val appName = LaunchCopy.TAOBAO_APP_NAME
         if (PlatformSchemes.isTaobaoDirectUri(target)) {
             return openDirectOrFail(target, PlatformPackages.TAOBAO, appName)
@@ -108,7 +182,7 @@ class ChannelLauncher(
         }
         val looksLikeShareCode = target.contains("￥") || target.contains("淘口令") || target.startsWith("【")
         val storeName = merchantName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: label.trim().takeIf { it.isNotEmpty() && it != ChannelPlatform.TAOBAO_SHANGOU.displayName }
+            ?: entry.label.trim().takeIf { it.isNotEmpty() && it != ChannelPlatform.TAOBAO_SHANGOU.displayName }
         val text = if (looksLikeShareCode) target else (storeName ?: target)
         return copyAndLaunchApp(
             label = LaunchCopy.TAOBAO_CODE_LABEL,
@@ -149,11 +223,38 @@ class ChannelLauncher(
             appName = appName,
         )
 
+    private fun launchWechatGroup(entry: ChannelEntry, target: String, skipGuide: Boolean): ChannelLaunchOutcome {
+        if (!skipGuide) {
+            port.copyToClipboard(LaunchCopy.WECHAT_GROUP_LABEL, target)
+            val guide = LaunchGuide(
+                entry = entry,
+                merchantName = null,
+                appPackage = PlatformPackages.WECHAT,
+                appName = LaunchCopy.WECHAT_APP_NAME,
+                copiedLabel = LaunchCopy.WECHAT_GROUP_LABEL,
+                copiedText = target,
+                actionLabel = "前往微信",
+            )
+            return ChannelLaunchOutcome(
+                ChannelLaunchStatus.AWAITING_CONFIRMATION,
+                LaunchCopy.awaitingConfirm(LaunchCopy.WECHAT_APP_NAME),
+                guide,
+            )
+        }
+        return copyAndLaunchApp(
+            label = LaunchCopy.WECHAT_GROUP_LABEL,
+            text = target,
+            packageName = PlatformPackages.WECHAT,
+            appName = LaunchCopy.WECHAT_APP_NAME,
+            launchedMessage = LaunchCopy.copiedWechatSearchHint(target),
+        )
+    }
+
     /**
      * 微信系入口按目标形态分三路：`weixin://` 直达小程序，`wxaurl.cn` 交给浏览器官方中转，
      * 其余（小程序口令、群名、小程序名）只能复制后拉起微信并在气泡里给出粘贴指引。
      */
-    private fun launchWechat(target: String): ChannelLaunchOutcome {
+    private fun launchMiniProgram(entry: ChannelEntry, target: String, skipGuide: Boolean): ChannelLaunchOutcome {
         return when {
             PlatformSchemes.isWeixinScheme(target) -> openOrCopyAndLaunch(
                 uri = target,
@@ -162,21 +263,34 @@ class ChannelLauncher(
                 copyLabel = LaunchCopy.WECHAT_ENTRY_LABEL,
             )
             PlatformSchemes.isWechatBridgeUrl(target) -> openInBrowser(target, LaunchCopy.WECHAT_APP_NAME)
-            PlatformSchemes.isWechatMiniProgramToken(target) -> copyAndLaunchApp(
-                label = LaunchCopy.MINI_PROGRAM_TOKEN_LABEL,
-                text = target,
-                packageName = PlatformPackages.WECHAT,
-                appName = LaunchCopy.WECHAT_APP_NAME,
-                launchedMessage = LaunchCopy.MINI_PROGRAM_TOKEN_COPIED,
-            )
+            PlatformSchemes.isWechatMiniProgramToken(target) -> {
+                if (!skipGuide) {
+                    port.copyToClipboard(LaunchCopy.MINI_PROGRAM_TOKEN_LABEL, target)
+                    val guide = LaunchGuide(
+                        entry = entry,
+                        merchantName = null,
+                        appPackage = PlatformPackages.WECHAT,
+                        appName = LaunchCopy.WECHAT_APP_NAME,
+                        copiedLabel = LaunchCopy.MINI_PROGRAM_TOKEN_LABEL,
+                        copiedText = target,
+                        actionLabel = "前往微信",
+                    )
+                    return ChannelLaunchOutcome(
+                        ChannelLaunchStatus.AWAITING_CONFIRMATION,
+                        LaunchCopy.awaitingConfirm(LaunchCopy.WECHAT_APP_NAME),
+                        guide,
+                    )
+                }
+                copyAndLaunchApp(
+                    label = LaunchCopy.MINI_PROGRAM_TOKEN_LABEL,
+                    text = target,
+                    packageName = PlatformPackages.WECHAT,
+                    appName = LaunchCopy.WECHAT_APP_NAME,
+                    launchedMessage = LaunchCopy.MINI_PROGRAM_TOKEN_COPIED,
+                )
+            }
             PlatformSchemes.isHttpUrl(target) -> openInBrowser(target, LaunchCopy.WECHAT_APP_NAME)
-            else -> copyAndLaunchApp(
-                label = LaunchCopy.WECHAT_GROUP_LABEL,
-                text = target,
-                packageName = PlatformPackages.WECHAT,
-                appName = LaunchCopy.WECHAT_APP_NAME,
-                launchedMessage = LaunchCopy.copiedWechatSearchHint(target),
-            )
+            else -> launchWechatGroup(entry, target, skipGuide)
         }
     }
 

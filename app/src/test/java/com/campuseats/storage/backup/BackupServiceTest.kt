@@ -255,6 +255,63 @@ class BackupServiceTest {
         assertThat(after.disabledBuiltInStop).containsExactly("截单")
     }
 
+    @Test
+    fun importFull_legacyMiniProgramPlatforms_mapToMiniProgramAndKeepAlias() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-legacy-1",
+                    name = "接龙面包店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.ONLINE_BAKERY.name,
+                    stance = null,
+                )
+            ),
+            channels = listOf(
+                ChannelDto(
+                    id = "c-1",
+                    merchantId = "m-legacy-1",
+                    platform = "QUNJIELONG",
+                    label = "群接龙",
+                    rawTarget = "#小程序://群接龙/demoA",
+                    isPreferred = true,
+                ),
+                ChannelDto(
+                    id = "c-2",
+                    merchantId = "m-legacy-1",
+                    platform = "KUAITUANTUAN",
+                    label = "快团团",
+                    rawTarget = "#小程序://快团团/demoB",
+                    isPreferred = false,
+                ),
+                ChannelDto(
+                    id = "c-3",
+                    merchantId = "m-legacy-1",
+                    platform = "WECHAT_MINI_PROGRAM",
+                    label = "小程序店",
+                    rawTarget = "#小程序://面包店/demoC",
+                    isPreferred = false,
+                ),
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val profile = merchants.observeMerchant("m-legacy-1").first()
+        assertThat(profile).isNotNull()
+        val channels = profile!!.channels
+        assertThat(channels).hasSize(3)
+        assertThat(channels.all { it.platform == ChannelPlatform.MINI_PROGRAM }).isTrue()
+        val byId = channels.associateBy { it.id }
+        assertThat(byId["c-1"]!!.label).isEqualTo("群接龙")
+        assertThat(byId["c-1"]!!.rawTarget).isEqualTo("#小程序://群接龙/demoA")
+        assertThat(byId["c-2"]!!.label).isEqualTo("快团团")
+        assertThat(byId["c-3"]!!.label).isEqualTo("小程序店")
+    }
+
     // ---------------------------------------------------------------------
     // 验收 2：模板增量合并去重幂等、保留本地编辑
     // ---------------------------------------------------------------------

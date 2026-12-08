@@ -36,7 +36,7 @@ class RoomConverters {
     fun fromChannelPlatform(value: ChannelPlatform): String = value.name
 
     @TypeConverter
-    fun toChannelPlatform(raw: String): ChannelPlatform = ChannelPlatform.valueOf(raw)
+    fun toChannelPlatform(raw: String): ChannelPlatform = ChannelPlatform.fromRaw(raw)
 
     @TypeConverter
     fun fromMealSentiment(value: MealSentiment?): String? = value?.name

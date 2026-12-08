@@ -21,11 +21,20 @@ enum class ChannelPlatform(
     MEITUAN("美团", PlatformPackages.MEITUAN),
     TAOBAO_SHANGOU("淘宝闪购", PlatformPackages.TAOBAO),
     WECHAT_GROUP("微信群", PlatformPackages.WECHAT),
-    WECHAT_MINI_PROGRAM("微信小程序", PlatformPackages.WECHAT),
+    MINI_PROGRAM("小程序", PlatformPackages.WECHAT),
     WEIDIAN("微店", PlatformPackages.WEIDIAN),
-    KUAITUANTUAN("快团团", PlatformPackages.WECHAT),
-    QUNJIELONG("群接龙", PlatformPackages.WECHAT),
-    CUSTOM_LINK("自定义备注外链", null),
+    CUSTOM_LINK("自定义备注外链", null);
+
+    companion object {
+        /**
+         * 旧版枚举值平滑映射：群接龙 / 快团团 / 微信小程序统一收拢为 [MINI_PROGRAM]，
+         * 原名称保留在入口别名（label）中。
+         */
+        fun fromRaw(raw: String): ChannelPlatform = when (raw) {
+            "KUAITUANTUAN", "QUNJIELONG", "WECHAT_MINI_PROGRAM" -> MINI_PROGRAM
+            else -> ChannelPlatform.valueOf(raw)
+        }
+    }
 }
 
 /**
@@ -47,7 +56,7 @@ data class Merchant(
 )
 
 /**
- * 渠道入口领域模型（强归属商家，1..N）。
+ * 渠道入口领域模型（强归属商家，0..N）。
  */
 data class ChannelEntry(
     val id: String,
@@ -60,6 +69,19 @@ data class ChannelEntry(
 )
 
 /**
+ * 展示标题：别名与平台默认名一致时去重，避免出现「小程序 · 小程序」。
+ * 别名保留群接龙 / 快团团等旧名称时仍以「平台名 · 别名」展示。
+ */
+fun ChannelEntry.displayTitle(): String {
+    val alias = label.trim()
+    return if (alias.isEmpty() || alias == platform.displayName) {
+        platform.displayName
+    } else {
+        "${platform.displayName} · $alias"
+    }
+}
+
+/**
  * 自定义分组领域模型（与店铺立场正交，可多选）。
  */
 data class CustomGroup(
@@ -70,7 +92,7 @@ data class CustomGroup(
 )
 
 /**
- * 聚合视图：商家 + 1..N 渠道入口 + 0..N 自定义分组。
+ * 聚合视图：商家 + 0..N 渠道入口 + 0..N 自定义分组。
  */
 data class MerchantProfile(
     val merchant: Merchant,

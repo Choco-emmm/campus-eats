@@ -111,6 +111,7 @@ class MealLedgerUiTest {
                 onCreateMerchant = {},
                 onOpenDetail = {},
                 onLaunchPreferred = {},
+                onEditMerchant = {},
                 onCreateGroup = {},
                 onDeleteGroup = {},
                 onImportFavorites = {},

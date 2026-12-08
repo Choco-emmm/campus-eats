@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.MealRecord
+import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
@@ -97,11 +98,15 @@ fun HomeScreen(
     onCreateMerchant: (SupplyMode) -> Unit,
     onOpenMerchantDetail: (String) -> Unit,
     onLaunchPreferred: (MerchantProfile) -> Unit,
+    onEditMerchant: (String) -> Unit,
     onOpenBackup: () -> Unit,
     onOpenByokSettings: () -> Unit,
     onOpenNotifySettings: () -> Unit,
     keepAlivePending: Boolean = false,
     defaultProvince: String? = null,
+    copyGuideDirectJump: Boolean = false,
+    onToggleCopyGuideDirectJump: (Boolean) -> Unit = {},
+    onResetCopyGuideDirectJump: () -> Unit = {},
     onOpenProvince: () -> Unit = {},
     mealRecords: List<MealRecord> = emptyList(),
     onEditMealRecord: (MealRecord) -> Unit = {},
@@ -200,6 +205,7 @@ fun HomeScreen(
                 onOpenMerchants = onOpenMerchants,
                 onOpenMerchantDetail = onOpenMerchantDetail,
                 onLaunchPreferred = onLaunchPreferred,
+                onEditMerchant = onEditMerchant,
             )
             HomeTab.GROUP_BUYS -> GroupBuysAndLeadsTabBody(
                 merchants = groupBuyMerchants,
@@ -209,6 +215,7 @@ fun HomeScreen(
                 onOpenMerchants = onOpenMerchants,
                 onOpenMerchantDetail = onOpenMerchantDetail,
                 onLaunchPreferred = onLaunchPreferred,
+                onEditMerchant = onEditMerchant,
             )
             HomeTab.MERCHANTS -> slots.merchantManagementBody()
             HomeTab.MEALS -> MealRecordsTabBody(
@@ -228,6 +235,9 @@ fun HomeScreen(
                 onOpenNotifySettings = onOpenNotifySettings,
                 onOpenByokSettings = onOpenByokSettings,
                 updateEntry = slots.profileUpdateEntry,
+                copyGuideDirectJump = copyGuideDirectJump,
+                onToggleCopyGuideDirectJump = onToggleCopyGuideDirectJump,
+                onResetCopyGuideDirectJump = onResetCopyGuideDirectJump,
             )
         }
     }
@@ -295,6 +305,7 @@ private fun WhatToEatTabBody(
     onOpenMerchants: () -> Unit,
     onOpenMerchantDetail: (String) -> Unit,
     onLaunchPreferred: (MerchantProfile) -> Unit,
+    onEditMerchant: (String) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -334,6 +345,7 @@ private fun WhatToEatTabBody(
                     profile = profile,
                     onClick = { onOpenMerchantDetail(profile.merchant.id) },
                     onLaunchPreferred = { onLaunchPreferred(profile) },
+                    onEdit = { onEditMerchant(profile.merchant.id) },
                 )
             }
         }
@@ -352,6 +364,7 @@ private fun GroupBuysAndLeadsTabBody(
     onOpenMerchants: () -> Unit,
     onOpenMerchantDetail: (String) -> Unit,
     onLaunchPreferred: (MerchantProfile) -> Unit,
+    onEditMerchant: (String) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -388,6 +401,7 @@ private fun GroupBuysAndLeadsTabBody(
                     profile = profile,
                     onClick = { onOpenMerchantDetail(profile.merchant.id) },
                     onLaunchPreferred = { onLaunchPreferred(profile) },
+                    onEdit = { onEditMerchant(profile.merchant.id) },
                 )
             }
         }
@@ -481,6 +495,7 @@ private fun HomeQuickMerchantCard(
     profile: MerchantProfile,
     onClick: () -> Unit,
     onLaunchPreferred: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     Card(
         onClick = onClick,
@@ -511,20 +526,38 @@ private fun HomeQuickMerchantCard(
                 }
                 profile.preferredChannel?.let { preferred ->
                     Text(
-                        text = "首选入口：${preferred.platform.displayName} · ${preferred.label}",
+                        text = "首选入口：${preferred.displayTitle()}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            FilledTonalButton(onClick = onLaunchPreferred) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text("直达")
+            if (profile.channels.isEmpty()) {
+                OutlinedButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("add_channel_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("补充入口")
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = onLaunchPreferred,
+                    modifier = Modifier.testTag("launch_preferred_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("直达")
+                }
             }
         }
     }

@@ -17,7 +17,7 @@ class PriceCheckChainLauncher(
     suspend fun launchChain(targets: List<MerchantProfile>): List<ChannelLaunchOutcome> {
         val outcomes = mutableListOf<ChannelLaunchOutcome>()
         targets.forEachIndexed { index, profile ->
-            outcomes += launcher.launchPreferred(profile)
+            outcomes += launcher.launchPreferred(profile, skipGuide = true)
             if (index != targets.lastIndex) sleeper(gapMillis)
         }
         return outcomes

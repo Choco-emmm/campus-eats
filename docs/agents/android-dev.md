@@ -39,9 +39,16 @@ Building several worktrees at once contends over their own `app/build` intermedi
 - Always single-quote regex arguments containing `|` (for example `git grep -E 'foo|bar'`).
 - Always quote `'@me'` in `gh` commands so PowerShell does not treat `@me` as variable splatting.
 - Pass multi-line text to `gh` via `--body-file <path>`.
+- Never use PowerShell string `.Replace()` for multi-line source edits (CRLF/backtick mismatches silently no-op); use file edit tools instead.
 
 ## Local ADB
 
 - If `adb` is not on `PATH`, check `D:\dev\platform-tools\platform-tools\adb.exe` or `$env:ANDROID_HOME\platform-tools\adb.exe`.
-- Prefer `uiautomator` text extraction over reading many full-screen PNGs. Use `adb exec-out uiautomator dump /dev/tty` for a single-round-trip XML dump (note: some devices append a trailing `UI hierchary dumped to: /dev/tty` line, and PowerShell pipes may need UTF-8 output encoding for Chinese text).
+- Prefer `uiautomator` text extraction over reading many full-screen PNGs. Use `adb exec-out uiautomator dump /dev/tty` for a single-round-trip XML dump, then extract `text` / `content-desc` attributes via regex instead of printing the raw XML (raw dumps easily burn 10k+ tokens; some devices append a trailing `UI hierchary dumped to: /dev/tty` line, and PowerShell pipes may need UTF-8 output encoding for Chinese text).
+- Real-device forensics & downgrade recipes:
+  - **Downgrade install**: `adb install -r -d <apk>` (required when testing an older `versionCode`).
+  - **Backup debuggable app data**: `adb exec-out run-as com.campuseats tar cf - databases files shared_prefs > backup.tar`.
+  - **Read Room/SQLite user_version without sqlite3**: read the 4-byte big-endian integer at byte offset `60` of the `.db` header.
+  - **`content query --where` quoting**: pass the entire remote shell command in single quotes so PowerShell does not strip inner quotes (e.g. `adb shell 'content query --uri ... --where "col=1"'`).
+  - **Multi-image share (`ACTION_SEND_MULTIPLE`)**: `adb shell am start -a android.intent.action.SEND --eu` cannot construct `EXTRA_STREAM` as a `Parcelable` `ArrayList`; verify multi-image sharing via Robolectric/instrumented tests or manual gallery share.
 - To verify the in-app update flow on a real device (local manifest server, `adb reverse`, installer permission gate), see the `真机联调更新链路` section in `docs/release.md`.

@@ -19,19 +19,6 @@ class ChannelLauncherTest {
     }
 
     @Test
-    fun meituanDpurlShortLink_copiesStoreNameAndLaunchesNativeAppInsteadOfBridge() {
-        val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
-
-        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
-
-        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
-        assertThat(outcome.message).isEqualTo("已复制店名「甜品商家A」，正在打开美团，粘贴搜索即可直达")
-        assertThat(port.clipboardCopies.map { it.text }).containsExactly("甜品商家A")
-        assertThat(port.launchedPackages).containsExactly(PlatformPackages.MEITUAN)
-        assertThat(port.openedUris).isEmpty()
-    }
-
-    @Test
     fun meituanDirectUriStillOpensNatively() {
         val entry = sampleEntry(ChannelPlatform.MEITUAN, "imeituan://www.meituan.com/merchant?id=1")
 
@@ -42,11 +29,52 @@ class ChannelLauncherTest {
     }
 
     @Test
-    fun meituanAppMissing_reportsCopiedWithoutFallingIntoBrowser() {
+    fun meituanStoreName_awaitsConfirmation_beforeUserConfirms() {
+        val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
+
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.AWAITING_CONFIRMATION)
+        assertThat(outcome.guide).isNotNull()
+        val guide = outcome.guide!!
+        assertThat(guide.appName).isEqualTo("美团")
+        assertThat(guide.actionLabel).isEqualTo("前往美团")
+        assertThat(port.clipboardCopies.map { it.text }).containsExactly("甜品商家A")
+        assertThat(port.launchedPackages).isEmpty()
+        assertThat(port.openedUris).isEmpty()
+    }
+
+    @Test
+    fun meituanStoreName_confirmedLaunchOpensMeituan() {
+        val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
+        val guide = outcome.guide!!
+
+        val confirmed = launcher.launchConfirmed(guide)
+
+        assertThat(confirmed.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.MEITUAN)
+    }
+
+    @Test
+    fun meituanStoreName_skipGuide_copiesAndLaunchesImmediately() {
+        val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
+
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A", skipGuide = true)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo("已复制店名「甜品商家A」，正在打开美团，粘贴搜索即可直达")
+        assertThat(port.clipboardCopies.map { it.text }).containsExactly("甜品商家A")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.MEITUAN)
+        assertThat(port.openedUris).isEmpty()
+    }
+
+    @Test
+    fun meituanAppMissing_withSkipGuide_reportsCopiedWithoutFallingIntoBrowser() {
         port.installedPackages.remove(PlatformPackages.MEITUAN)
         val entry = sampleEntry(ChannelPlatform.MEITUAN, "甜品商家A")
 
-        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A", skipGuide = true)
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_APP_NOT_INSTALLED)
         assertThat(port.clipboardCopies.single().text).isEqualTo("甜品商家A")
@@ -57,7 +85,7 @@ class ChannelLauncherTest {
     fun meituanShareText_stillCopiesStoreNameRatherThanRawCode() {
         val entry = sampleEntry(ChannelPlatform.MEITUAN, "【美团】甜品商家A 双拼套餐")
 
-        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A", skipGuide = true)
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
         assertThat(port.clipboardCopies.first().text).isEqualTo("甜品商家A")
@@ -113,6 +141,14 @@ class ChannelLauncherTest {
     }
 
     @Test
+    fun taobaoChannels_neverRequireGuide() {
+        val codeEntry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "￥DEMO_TB_CODE￥")
+        val nameEntry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "美团甜品店")
+        assertThat(launcher.requiresGuide(codeEntry)).isFalse()
+        assertThat(launcher.requiresGuide(nameEntry)).isFalse()
+    }
+
+    @Test
     fun weidianHttpsUrl_opensDirectlyInsideWeidianApp() {
         val entry = sampleEntry(ChannelPlatform.WEIDIAN, "https://weidian.com/?userid=10001")
 
@@ -151,7 +187,7 @@ class ChannelLauncherTest {
 
     @Test
     fun weixinScheme_opensMiniProgramDirectlyInWeChat() {
-        val entry = sampleEntry(ChannelPlatform.WECHAT_MINI_PROGRAM, "weixin://dl/business/?t=DemoT")
+        val entry = sampleEntry(ChannelPlatform.MINI_PROGRAM, "weixin://dl/business/?t=DemoT")
 
         val outcome = launcher.launch(entry)
 
@@ -164,7 +200,7 @@ class ChannelLauncherTest {
 
     @Test
     fun wechatBridgeUrl_opensThroughBrowserSoTencentLandingPageHandsOff() {
-        val entry = sampleEntry(ChannelPlatform.WECHAT_MINI_PROGRAM, "https://wxaurl.cn/demoBridge")
+        val entry = sampleEntry(ChannelPlatform.MINI_PROGRAM, "https://wxaurl.cn/demoBridge")
 
         val outcome = launcher.launch(entry)
 
@@ -176,10 +212,35 @@ class ChannelLauncherTest {
     }
 
     @Test
-    fun miniProgramToken_copiesTokenAndLaunchesWeChatWithPasteHint() {
-        val entry = sampleEntry(ChannelPlatform.WECHAT_MINI_PROGRAM, "#小程序://快团团/demo")
+    fun miniProgramToken_awaitsConfirmation_beforeUserConfirms() {
+        val entry = sampleEntry(ChannelPlatform.MINI_PROGRAM, "#小程序://快团团/demo")
 
         val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.AWAITING_CONFIRMATION)
+        val guide = outcome.guide!!
+        assertThat(guide.appName).isEqualTo("微信")
+        assertThat(guide.actionLabel).isEqualTo("前往微信")
+        assertThat(port.clipboardCopies.last().text).isEqualTo("#小程序://快团团/demo")
+        assertThat(port.launchedPackages).isEmpty()
+    }
+
+    @Test
+    fun miniProgramToken_confirmedLaunchOpensWeChat() {
+        val entry = sampleEntry(ChannelPlatform.MINI_PROGRAM, "#小程序://快团团/demo")
+        val guide = launcher.launch(entry).guide!!
+
+        val confirmed = launcher.launchConfirmed(guide)
+
+        assertThat(confirmed.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.WECHAT)
+    }
+
+    @Test
+    fun miniProgramToken_skipGuide_copiesTokenAndLaunchesWeChatWithPasteHint() {
+        val entry = sampleEntry(ChannelPlatform.MINI_PROGRAM, "#小程序://快团团/demo")
+
+        val outcome = launcher.launch(entry, skipGuide = true)
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
         assertThat(outcome.message).isEqualTo("已复制小程序口令，在微信聊天框粘贴发送即可点击进入")
@@ -188,10 +249,23 @@ class ChannelLauncherTest {
     }
 
     @Test
-    fun wechatGroupName_copiesNameAndLaunchesWeChatWithSearchHint() {
+    fun wechatGroupName_awaitsConfirmation_beforeUserConfirms() {
         val entry = sampleEntry(ChannelPlatform.WECHAT_GROUP, "校园团餐群A")
 
         val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.AWAITING_CONFIRMATION)
+        val guide = outcome.guide!!
+        assertThat(guide.actionLabel).isEqualTo("前往微信")
+        assertThat(port.clipboardCopies.last().text).isEqualTo("校园团餐群A")
+        assertThat(port.launchedPackages).isEmpty()
+    }
+
+    @Test
+    fun wechatGroupName_skipGuide_copiesNameAndLaunchesWeChatWithSearchHint() {
+        val entry = sampleEntry(ChannelPlatform.WECHAT_GROUP, "校园团餐群A")
+
+        val outcome = launcher.launch(entry, skipGuide = true)
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
         assertThat(outcome.message).isEqualTo("已复制「校园团餐群A」，请在微信顶部搜索粘贴")
@@ -200,11 +274,11 @@ class ChannelLauncherTest {
     }
 
     @Test
-    fun wechatMissing_reportsCopiedAppNotInstalled() {
+    fun wechatMissing_withSkipGuide_reportsCopiedAppNotInstalled() {
         port.installedPackages.remove(PlatformPackages.WECHAT)
-        val entry = sampleEntry(ChannelPlatform.WECHAT_MINI_PROGRAM, "#小程序://快团团/demo")
+        val entry = sampleEntry(ChannelPlatform.MINI_PROGRAM, "#小程序://快团团/demo")
 
-        val outcome = launcher.launch(entry)
+        val outcome = launcher.launch(entry, skipGuide = true)
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_APP_NOT_INSTALLED)
         assertThat(outcome.message).isEqualTo("已复制小程序口令，未检测到微信")

@@ -156,7 +156,6 @@ fun MerchantEditorScreen(
                             val validChannels = channelRows.filter { it.rawTarget.isNotBlank() }
                             when {
                                 trimmedName.isEmpty() -> validationError = "请输入商家主名"
-                                validChannels.isEmpty() -> validationError = "请至少填写一个有效的渠道入口"
                                 else -> {
                                     validationError = null
                                     onSave(
@@ -358,13 +357,13 @@ fun MerchantEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            // 1..N 个渠道入口
+            // 0..N 个渠道入口
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SectionHeader("渠道入口（至少 1 个，指定首选）")
+                SectionHeader("渠道入口（可选，指定首选）")
                 TextButton(
                     onClick = {
                         channelRows.add(
@@ -421,18 +420,16 @@ fun MerchantEditorScreen(
                                     fontWeight = if (row.isPreferred) FontWeight.Bold else FontWeight.Normal,
                                 )
                             }
-                            if (channelRows.size > 1) {
-                                IconButton(
-                                    onClick = {
-                                        val wasPreferred = row.isPreferred
-                                        channelRows.removeAt(index)
-                                        if (wasPreferred && channelRows.isNotEmpty()) {
-                                            channelRows[0] = channelRows[0].copy(isPreferred = true)
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "删除渠道入口")
-                                }
+                            IconButton(
+                                onClick = {
+                                    val wasPreferred = row.isPreferred
+                                    channelRows.removeAt(index)
+                                    if (wasPreferred && channelRows.isNotEmpty()) {
+                                        channelRows[0] = channelRows[0].copy(isPreferred = true)
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "删除渠道入口")
                             }
                         }
 
@@ -460,6 +457,22 @@ fun MerchantEditorScreen(
                                 .fillMaxWidth()
                                 .testTag("channel_${index}_target_input"),
                         )
+
+                        if (row.platform == ChannelPlatform.MINI_PROGRAM) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf("群接龙", "快团团").forEach { preset ->
+                                    FilterChip(
+                                        selected = row.label == preset,
+                                        onClick = { channelRows[index] = row.copy(label = preset) },
+                                        label = { Text(preset) },
+                                        modifier = Modifier.testTag("channel_${index}_preset_$preset"),
+                                    )
+                                }
+                            }
+                        }
 
                         OutlinedTextField(
                             value = row.label,
@@ -527,12 +540,10 @@ private fun channelHint(platform: ChannelPlatform): String = when (platform) {
     ChannelPlatform.MEITUAN -> "https://dpurl.cn/... 或美团口令"
     ChannelPlatform.TAOBAO_SHANGOU -> "淘宝闪购口令或分享链接"
     ChannelPlatform.WECHAT_GROUP -> "微信群名称（跳转时自动复制）"
-    ChannelPlatform.WECHAT_MINI_PROGRAM ->
+    ChannelPlatform.MINI_PROGRAM ->
         "${PlatformSchemes.WECHAT_SCHEME_PREFIX}... / ${PlatformSchemes.HTTPS}" +
             "${PlatformSchemes.WECHAT_BRIDGE_HOST}/... / " +
             "${PlatformSchemes.WECHAT_MINI_PROGRAM_TOKEN_PREFIX}... 或小程序名"
     ChannelPlatform.WEIDIAN -> "https://weidian.com/?userid=..."
-    ChannelPlatform.KUAITUANTUAN -> "${PlatformSchemes.WECHAT_MINI_PROGRAM_TOKEN_PREFIX}快团团/... 或 H5 链接"
-    ChannelPlatform.QUNJIELONG -> "${PlatformSchemes.WECHAT_MINI_PROGRAM_TOKEN_PREFIX}群接龙/... 或 H5 链接"
     ChannelPlatform.CUSTOM_LINK -> "任意外链或备注文字"
 }

@@ -10,6 +10,8 @@ import androidx.compose.ui.unit.height
 import com.campuseats.recommend.Recommendation
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.recommend.RecommendationReason
+import com.campuseats.storage.ChannelEntry
+import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
@@ -55,6 +57,33 @@ class HomeHierarchyUiTest {
             updatedAtEpochMillis = now,
         ),
         channels = emptyList(),
+        groups = emptyList(),
+    )
+
+    private fun profileWithChannel(id: String, name: String): MerchantProfile = MerchantProfile(
+        merchant = Merchant(
+            id = id,
+            name = name,
+            aliases = emptyList(),
+            supplyMode = SupplyMode.DELIVERY,
+            stance = com.campuseats.storage.MerchantStance.TO_EXPLORE,
+            noteUrl = null,
+            isArchived = false,
+            deletedAtEpochMillis = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        ),
+        channels = listOf(
+            ChannelEntry(
+                id = "ch-$id",
+                merchantId = id,
+                platform = ChannelPlatform.MINI_PROGRAM,
+                label = "小程序",
+                rawTarget = "#小程序://$id/demo",
+                isPreferred = true,
+                createdAtEpochMillis = now,
+            ),
+        ),
         groups = emptyList(),
     )
 
@@ -137,6 +166,7 @@ class HomeHierarchyUiTest {
                 onCreateMerchant = {},
                 onOpenMerchantDetail = {},
                 onLaunchPreferred = {},
+                onEditMerchant = {},
                 onOpenBackup = {},
                 onOpenByokSettings = {},
                 onOpenNotifySettings = {},
@@ -179,6 +209,18 @@ class HomeHierarchyUiTest {
     }
 
     @Test
+    fun homeCard_zeroChannelShowsSupplementButton_channelShowsDirectLaunch() {
+        mountHome(
+            merchants = listOf(profile("m-zero", "无入口店"), profileWithChannel("m-ch", "有入口店")),
+            withUrgentCutoff = false,
+            decisionContent = null,
+        )
+
+        composeRule.onNodeWithTag("add_channel_button").assertExists()
+        composeRule.onNodeWithTag("launch_preferred_button").assertExists()
+    }
+
+    @Test
     fun home_rendersTodayCampusMealsAboveEatDecision() {
         composeRule.setContent {
             HomeScreen(
@@ -210,6 +252,7 @@ class HomeHierarchyUiTest {
                 onCreateMerchant = {},
                 onOpenMerchantDetail = {},
                 onLaunchPreferred = {},
+                onEditMerchant = {},
                 onOpenBackup = {},
                 onOpenByokSettings = {},
                 onOpenNotifySettings = {},

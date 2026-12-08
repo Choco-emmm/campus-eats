@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.CustomGroup
+import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
@@ -74,6 +75,7 @@ fun MerchantListScreen(
     onCreateMerchant: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onLaunchPreferred: (MerchantProfile) -> Unit,
+    onEditMerchant: (String) -> Unit,
     onCreateGroup: (String) -> Unit,
     onDeleteGroup: (String) -> Unit,
     onImportFavorites: () -> Unit = {},
@@ -260,6 +262,7 @@ fun MerchantListScreen(
                             profile = profile,
                             onClick = { onOpenDetail(profile.merchant.id) },
                             onLaunchPreferred = { onLaunchPreferred(profile) },
+                            onEdit = { onEditMerchant(profile.merchant.id) },
                         )
                     }
                     item { Spacer(Modifier.height(72.dp)) }
@@ -284,6 +287,7 @@ private fun MerchantListCard(
     profile: MerchantProfile,
     onClick: () -> Unit,
     onLaunchPreferred: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     Card(
         onClick = onClick,
@@ -329,17 +333,32 @@ private fun MerchantListCard(
                         )
                     }
                 }
-                FilledTonalButton(
-                    onClick = onLaunchPreferred,
-                    modifier = Modifier.testTag("launch_preferred_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("直达入口")
+                if (profile.channels.isEmpty()) {
+                    OutlinedButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("add_channel_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("补充入口")
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onLaunchPreferred,
+                        modifier = Modifier.testTag("launch_preferred_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("直达入口")
+                    }
                 }
             }
 
@@ -360,7 +379,7 @@ private fun MerchantListCard(
 
             profile.preferredChannel?.let { preferred ->
                 Text(
-                    text = "首选渠道：${preferred.platform.displayName}（共 ${profile.channels.size} 个入口）",
+                    text = "首选渠道：${preferred.displayTitle()}（共 ${profile.channels.size} 个入口）",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
