@@ -9,6 +9,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,12 +22,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.campuseats.capture.ShareTextParser
 import com.campuseats.core.AppContainer
 import com.campuseats.recommend.RecommendationFilters
+import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.eat.EatDecisionSection
@@ -41,6 +45,10 @@ import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.MerchantListScreen
+import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
+import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
+import com.campuseats.ui.pricecheck.PriceCheckSection
+import com.campuseats.ui.share.ShareImportScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,6 +64,10 @@ object AppRoutes {
     const val MEAL_EDIT = "meal/{recordId}/edit?merchantId={merchantId}"
     const val GROUP_ACTIVITY_NEW = "groupbuy/new"
     const val GROUP_ACTIVITY_EDIT = "groupbuy/{activityId}/edit"
+    const val SHARE_IMPORT = "share/import"
+    const val PRICE_CHECK_PLANS = "pricecheck/plans"
+    const val PRICE_CHECK_NEW = "pricecheck/new"
+    const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
         "merchant/new?supplyMode=${supplyMode.name}"
@@ -66,6 +78,7 @@ object AppRoutes {
     fun editMealRecord(recordId: String, merchantId: String): String = "meal/$recordId/edit?merchantId=$merchantId"
     fun newGroupActivity(): String = "groupbuy/new"
     fun editGroupActivity(activityId: String): String = "groupbuy/$activityId/edit"
+    fun priceCheckEdit(planId: String): String = "pricecheck/$planId/edit"
 }
 
 @Composable
@@ -73,6 +86,7 @@ fun CampusEatsApp(
     container: AppContainer,
     homeSlots: HomeScreenSlots? = null,
     merchantRecordsSlot: (@Composable (String) -> Unit)? = null,
+    sharedText: String? = null,
 ) {
     CampusEatsTheme {
         val navController = rememberNavController()
@@ -94,6 +108,16 @@ fun CampusEatsApp(
             container.groupBuyRepository.observeUrgentActivities()
         }.collectAsState(initial = emptyList())
 
+        val priceCheckPlans by remember {
+            container.priceCheckPlanRepository.observePlans()
+        }.collectAsState(initial = emptyList())
+        val sharedCandidates = remember(sharedText) {
+            sharedText?.let { ShareTextParser.parse(it) } ?: emptyList()
+        }
+        val chainLauncher = remember {
+            PriceCheckChainLauncher(container.channelLauncher)
+        }
+
         var eatFilters by remember { mutableStateOf(RecommendationFilters()) }
         val recommendations by remember(eatFilters) {
             container.recommendationService.observeRecommendations(eatFilters)
@@ -105,7 +129,25 @@ fun CampusEatsApp(
             }
         }
 
+        fun launchPlanChain(plan: PriceCheckPlan, merchants: List<MerchantProfile>) {
+            val targets = merchants.filter { plan.includes(it) }
+            if (targets.isEmpty()) {
+                showMessage("这个计划还没有可查价的商家")
+                return
+            }
+            scope.launch {
+                chainLauncher.launchChain(targets)
+                showMessage("已按顺序拉起 ${targets.size} 家商家")
+            }
+        }
+
         val merchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name }
+
+        LaunchedEffect(sharedText) {
+            if (!sharedText.isNullOrBlank()) {
+                navController.navigate(AppRoutes.SHARE_IMPORT)
+            }
+        }
 
         val defaultSlots = HomeScreenSlots(
             urgentBanner = {
@@ -121,6 +163,25 @@ fun CampusEatsApp(
                             showMessage(outcome.message)
                         } else {
                             showMessage("该商家已不存在")
+                        }
+                    },
+                )
+            },
+            priceCheckSection = {
+                PriceCheckSection(
+                    plans = priceCheckPlans,
+                    zoneId = container.clock.zoneId(),
+                    nowEpochMillis = container.clock.nowEpochMillis(),
+                    onOpenPlan = { plan -> navController.navigate(AppRoutes.priceCheckEdit(plan.id)) },
+                    onCreatePlan = { navController.navigate(AppRoutes.PRICE_CHECK_NEW) },
+                    onManagePlans = { navController.navigate(AppRoutes.PRICE_CHECK_PLANS) },
+                    onLaunchPlan = { plan -> launchPlanChain(plan, activeMerchants) },
+                    onOpenCoupon = { plan ->
+                        val url = plan.couponUrl
+                        if (url.isNullOrBlank()) {
+                            showMessage("这个计划还没配置神券入口")
+                        } else {
+                            showMessage(container.channelLauncher.launchNoteUrl(url).message)
                         }
                     },
                 )
@@ -477,6 +538,131 @@ fun CampusEatsApp(
                                             navController.popBackStack()
                                         }
                                         showMessage("已删除用餐记录")
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    composable(AppRoutes.SHARE_IMPORT) {
+                        ShareImportScreen(
+                            sharedText = sharedText.orEmpty(),
+                            candidates = sharedCandidates,
+                            merchants = activeMerchants,
+                            onBack = { navController.popBackStack() },
+                            onAttachToMerchant = { candidate, merchantId ->
+                                scope.launch {
+                                    runCatching {
+                                        container.merchantShareImporter.attachToExisting(candidate, merchantId)
+                                    }
+                                        .onSuccess {
+                                            withContext(Dispatchers.Main.immediate) {
+                                                navController.popBackStack()
+                                            }
+                                            showMessage("已把${candidate.platform.displayName}入口挂到该商家")
+                                        }
+                                        .onFailure { showMessage(it.message ?: "挂载失败") }
+                                }
+                            },
+                            onCreateMerchant = { candidate, name ->
+                                scope.launch {
+                                    runCatching {
+                                        container.merchantShareImporter.createMerchant(candidate, name)
+                                    }
+                                        .onSuccess {
+                                            withContext(Dispatchers.Main.immediate) {
+                                                navController.popBackStack()
+                                            }
+                                            showMessage("已新建商家并保存入口")
+                                        }
+                                        .onFailure { showMessage(it.message ?: "新建失败") }
+                                }
+                            },
+                        )
+                    }
+
+                    composable(AppRoutes.PRICE_CHECK_PLANS) {
+                        PriceCheckPlanListScreen(
+                            plans = priceCheckPlans,
+                            onBack = { navController.popBackStack() },
+                            onCreatePlan = { navController.navigate(AppRoutes.PRICE_CHECK_NEW) },
+                            onOpenPlan = { plan -> navController.navigate(AppRoutes.priceCheckEdit(plan.id)) },
+                            onTogglePlan = { plan, enabled ->
+                                scope.launch {
+                                    runCatching {
+                                        container.priceCheckPlanRepository.setEnabled(plan.id, enabled)
+                                        container.priceCheckScheduler.onPlanSaved(plan.id)
+                                    }
+                                        .onFailure { showMessage(it.message ?: "保存失败") }
+                                }
+                            },
+                        )
+                    }
+
+                    composable(AppRoutes.PRICE_CHECK_NEW) {
+                        PriceCheckPlanEditorScreen(
+                            plan = null,
+                            groups = groups,
+                            merchants = activeMerchants,
+                            onBack = { navController.popBackStack() },
+                            onSave = { draft ->
+                                scope.launch {
+                                    runCatching {
+                                        val saved = container.priceCheckPlanRepository.upsert(draft)
+                                        container.priceCheckScheduler.onPlanSaved(saved.id)
+                                        saved
+                                    }
+                                        .onSuccess {
+                                            withContext(Dispatchers.Main.immediate) {
+                                                navController.popBackStack()
+                                            }
+                                            showMessage("已保存查价计划")
+                                        }
+                                        .onFailure { showMessage(it.message ?: "保存失败") }
+                                }
+                            },
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.PRICE_CHECK_EDIT,
+                        arguments = listOf(navArgument("planId") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val planId = backStackEntry.arguments?.getString("planId").orEmpty()
+                        val plan by remember(planId) {
+                            container.priceCheckPlanRepository.observePlan(planId)
+                        }.collectAsState(initial = null)
+
+                        if (plan != null) {
+                            PriceCheckPlanEditorScreen(
+                                plan = plan,
+                                groups = groups,
+                                merchants = activeMerchants,
+                                onBack = { navController.popBackStack() },
+                                onSave = { draft ->
+                                    scope.launch {
+                                        runCatching {
+                                            val saved = container.priceCheckPlanRepository.upsert(draft)
+                                            container.priceCheckScheduler.onPlanSaved(saved.id)
+                                            saved
+                                        }
+                                            .onSuccess {
+                                                withContext(Dispatchers.Main.immediate) {
+                                                    navController.popBackStack()
+                                                }
+                                                showMessage("已更新查价计划")
+                                            }
+                                            .onFailure { showMessage(it.message ?: "保存失败") }
+                                    }
+                                },
+                                onDelete = { id ->
+                                    scope.launch {
+                                        container.priceCheckPlanRepository.delete(id)
+                                        container.priceCheckScheduler.onPlanDeleted(id)
+                                        withContext(Dispatchers.Main.immediate) {
+                                            navController.popBackStack()
+                                        }
+                                        showMessage("已删除这个查价计划")
                                     }
                                 },
                             )

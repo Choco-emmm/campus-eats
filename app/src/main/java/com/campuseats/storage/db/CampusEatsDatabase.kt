@@ -15,8 +15,9 @@ import androidx.room.TypeConverters
         MealRecordEntity::class,
         GroupBuyActivityEntity::class,
         CaptureLeadEntity::class,
+        PriceCheckPlanEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -26,6 +27,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun mealRecordDao(): MealRecordDao
     abstract fun groupBuyActivityDao(): GroupBuyActivityDao
     abstract fun captureLeadDao(): CaptureLeadDao
+    abstract fun priceCheckPlanDao(): PriceCheckPlanDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"

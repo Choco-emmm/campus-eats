@@ -3,7 +3,13 @@ package com.campuseats.core
 import android.content.Context
 import com.campuseats.capture.AndroidMealPhotoPort
 import com.campuseats.capture.MealPhotoPort
+import com.campuseats.capture.MerchantShareImporter
 import com.campuseats.groupbuy.GroupBuyUrgentProvider
+import com.campuseats.reminder.AndroidReminderPort
+import com.campuseats.reminder.PriceCheckPlanScheduler
+import com.campuseats.reminder.PriceCheckTrigger
+import com.campuseats.reminder.NoOpReminderPort
+import com.campuseats.reminder.ReminderPort
 import com.campuseats.recommend.RecommendationEngine
 import com.campuseats.recommend.RecommendationService
 import com.campuseats.recommend.UrgentGroupMealProvider
@@ -11,6 +17,7 @@ import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.PriceCheckPlanRepository
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 
@@ -24,6 +31,7 @@ open class AppContainer(
     val preferencesRepository: UserPreferencesRepository,
     val externalLaunchPort: ExternalLaunchPort,
     val mealPhotoPort: MealPhotoPort? = null,
+    val reminderPort: ReminderPort = NoOpReminderPort,
     urgentGroupMealProviderOverride: UrgentGroupMealProvider? = null,
 ) {
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
@@ -62,6 +70,29 @@ open class AppContainer(
         ChannelLauncher(externalLaunchPort)
     }
 
+    val merchantShareImporter: MerchantShareImporter by lazy {
+        MerchantShareImporter(merchantRepository)
+    }
+
+    val priceCheckPlanRepository: PriceCheckPlanRepository by lazy {
+        PriceCheckPlanRepository(database, clock)
+    }
+
+    val priceCheckScheduler: PriceCheckPlanScheduler by lazy {
+        PriceCheckPlanScheduler(priceCheckPlanRepository, reminderPort, clock)
+    }
+
+    val priceCheckTrigger: PriceCheckTrigger by lazy {
+        PriceCheckTrigger(
+            plans = priceCheckPlanRepository,
+            meals = mealRecordRepository,
+            merchants = merchantRepository,
+            reminderPort = reminderPort,
+            scheduler = priceCheckScheduler,
+            clock = clock,
+        )
+    }
+
     companion object {
         fun createDefault(context: Context): AppContainer {
             val appContext = context.applicationContext
@@ -71,6 +102,7 @@ open class AppContainer(
                 preferencesRepository = UserPreferencesRepository.create(appContext),
                 externalLaunchPort = AndroidExternalLaunchPort(appContext),
                 mealPhotoPort = AndroidMealPhotoPort(appContext),
+                reminderPort = AndroidReminderPort(appContext),
             )
         }
     }
