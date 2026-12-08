@@ -35,16 +35,16 @@ import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.FakeOcrEngine
+import com.campuseats.testutil.UiResourceLifecycleRule
+import com.campuseats.testutil.uiTestRuleChain
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -58,11 +58,12 @@ import java.io.File
 @Config(sdk = [35])
 class CampusEatsUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    private val composeRule = createComposeRule()
+    private val resourceRule = UiResourceLifecycleRule()
+    private val tempFolder = TemporaryFolder()
 
     @get:Rule
-    val tempFolder = TemporaryFolder()
+    val ruleChain = uiTestRuleChain(resourceRule, composeRule, tempFolder)
 
     private lateinit var database: CampusEatsDatabase
     private lateinit var clock: FakeClock
@@ -94,12 +95,8 @@ class CampusEatsUiTest {
             preferencesRepository = UserPreferencesRepository(dataStore),
             externalLaunchPort = launchPort,
         )
-    }
-
-    @After
-    fun tearDown() {
-        prefsScope.cancel()
-        database.close()
+        resourceRule.database = database
+        resourceRule.prefsScope = prefsScope
     }
 
     @Test

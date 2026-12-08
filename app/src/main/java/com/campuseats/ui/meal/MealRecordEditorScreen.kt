@@ -2,6 +2,7 @@ package com.campuseats.ui.meal
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,6 +22,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -35,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -50,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -92,6 +97,7 @@ fun MealRecordEditorScreen(
     val baseSentiment = existing?.sentiment ?: prefill?.sentiment
     val baseChannelId = existing?.channelEntryId ?: prefill?.channelEntryId
     val basePhotos = existing?.photoPaths ?: prefill?.photoPaths.orEmpty()
+    val baseExclude = existing?.excludeFromTasteProfile ?: prefill?.excludeFromTasteProfile ?: false
 
     val prefillHour = Instant.ofEpochMilli(baseEatenAt ?: nowEpochMillis).atZone(zoneId).hour
     var eatenAt: Long? by remember(baseKey) { mutableStateOf(baseEatenAt ?: nowEpochMillis) }
@@ -110,6 +116,8 @@ fun MealRecordEditorScreen(
     val photoPaths = remember(baseKey) { mutableStateListOf<String>().apply { addAll(basePhotos) } }
     var photoHint by remember { mutableStateOf<String?>(null) }
     var priceError by remember { mutableStateOf<String?>(null) }
+    var moreExpanded by remember { mutableStateOf(false) }
+    var excludeFromTasteProfile by remember(baseKey) { mutableStateOf(baseExclude) }
 
     fun applyTimed(millis: Long) {
         eatenAt = millis
@@ -348,6 +356,60 @@ fun MealRecordEditorScreen(
 
             Spacer(Modifier.height(4.dp))
 
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { moreExpanded = !moreExpanded }
+                            .testTag("meal_more_options_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "更多选项",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = if (moreExpanded) {
+                                Icons.Default.ExpandLess
+                            } else {
+                                Icons.Default.ExpandMore
+                            },
+                            contentDescription = if (moreExpanded) "收起更多选项" else "展开更多选项",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (moreExpanded) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "不计入口味画像",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    "勾选后这条记录不会用于提炼长期口味偏好。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = excludeFromTasteProfile,
+                                onCheckedChange = { excludeFromTasteProfile = it },
+                                modifier = Modifier.testTag("meal_exclude_taste_switch"),
+                            )
+                        }
+                    }
+                }
+            }
+
             Button(
                 onClick = {
                     val cents = if (priceText.isBlank()) null else Money.parseYuanToCents(priceText)
@@ -368,6 +430,7 @@ fun MealRecordEditorScreen(
                             sentiment = sentiment,
                             reviewNote = reviewText,
                             photoPaths = photoPaths.toList(),
+                            excludeFromTasteProfile = excludeFromTasteProfile,
                         )
                     )
                 },

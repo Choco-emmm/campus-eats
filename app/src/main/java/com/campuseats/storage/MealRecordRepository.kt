@@ -40,6 +40,9 @@ class MealRecordRepository(
     private fun latestRecord(records: List<MealRecord>): MealRecord? =
         records.orderedTimedThenUntimed().firstOrNull()
 
+    suspend fun allRecords(): List<MealRecord> =
+        mealDao.getAllRecords().map { it.toDomain() }
+
     suspend fun latestRecord(merchantId: String): MealRecord? =
         mealDao.getLatestForMerchant(merchantId)?.toDomain()
 
@@ -78,6 +81,7 @@ class MealRecordRepository(
             sentiment = draft.sentiment,
             reviewNote = draft.reviewNote?.trim()?.takeIf { it.isNotEmpty() },
             photoPaths = photos,
+            excludeFromTasteProfile = draft.excludeFromTasteProfile,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )

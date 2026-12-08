@@ -38,6 +38,7 @@ import com.campuseats.reminder.PriceCheckPlanScheduler
 import com.campuseats.reminder.PriceCheckTrigger
 import com.campuseats.reminder.NoOpReminderPort
 import com.campuseats.reminder.ReminderPort
+import com.campuseats.recommend.DailyRecommendationService
 import com.campuseats.recommend.RecommendationEngine
 import com.campuseats.recommend.RecommendationService
 import com.campuseats.recommend.UrgentGroupMealProvider
@@ -52,6 +53,7 @@ import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.PriceCheckPlanRepository
+import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import kotlinx.coroutines.flow.first
@@ -134,6 +136,22 @@ open class AppContainer(
         MealRecordRepository(database, clock)
     }
 
+    val tasteProfileRepository: TasteProfileRepository by lazy {
+        TasteProfileRepository(database, clock)
+    }
+
+    val tasteProfileService: com.campuseats.taste.TasteProfileService by lazy {
+        com.campuseats.taste.TasteProfileService(
+            profileRepository = tasteProfileRepository,
+            mealRecordRepository = mealRecordRepository,
+            merchantRepository = merchantRepository,
+            preferences = preferencesRepository,
+            secretStore = l2SecretStore,
+            l2Client = l2Client,
+            clock = clock,
+        )
+    }
+
     val recommendationService: RecommendationService by lazy {
         RecommendationService(
             merchantRepository = merchantRepository,
@@ -141,6 +159,19 @@ open class AppContainer(
             urgentProvider = urgentGroupMealProvider,
             clock = clock,
             engine = RecommendationEngine(),
+        )
+    }
+
+    val dailyRecommendationService: DailyRecommendationService by lazy {
+        DailyRecommendationService(
+            merchantRepository = merchantRepository,
+            mealRecordRepository = mealRecordRepository,
+            urgentProvider = urgentGroupMealProvider,
+            preferencesRepository = preferencesRepository,
+            secretStore = l2SecretStore,
+            transport = l2Transport,
+            tasteProfileRepository = tasteProfileRepository,
+            clock = clock,
         )
     }
 
@@ -257,7 +288,13 @@ open class AppContainer(
     val backupDocumentStore: AndroidBackupDocumentStore? = backupDocumentStoreOverride
 
     val backupService: BackupService by lazy {
-        BackupService(database, clock, merchants = merchantRepository, keywords = preferencesRepository)
+        BackupService(
+            database,
+            clock,
+            merchants = merchantRepository,
+            profiles = tasteProfileRepository,
+            keywords = preferencesRepository,
+        )
     }
 
     /** L2 BYOK 密钥端口：真机走 Android Keystore；测试可注入内存实现。 */

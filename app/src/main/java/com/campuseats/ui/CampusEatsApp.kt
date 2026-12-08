@@ -1,6 +1,8 @@
 package com.campuseats.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -65,7 +67,9 @@ import com.campuseats.ui.capture.QuickImportDialog
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.capture.MealL2AssistUi
+import com.campuseats.ui.eat.DailyRecommendationSection
 import com.campuseats.ui.eat.EatDecisionSection
+import com.campuseats.ui.eat.rememberDailyRecommendationHost
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
@@ -98,6 +102,8 @@ import com.campuseats.ui.update.AppUpdateLaunchEffect
 import com.campuseats.ui.update.AppUpdateRoute
 import com.campuseats.ui.update.HomeUpdateBanner
 import com.campuseats.ui.update.ProfileUpdateEntry
+import com.campuseats.ui.taste.TasteProfileEntryCard
+import com.campuseats.ui.taste.TasteProfileScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
 import com.campuseats.notify.toLocalCaptureRules
@@ -127,6 +133,7 @@ object AppRoutes {
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
     const val MEAL_CAPTURE = "capture/meal?uri={uri}"
+    const val TASTE_PROFILE = "taste/profile"
     const val BACKUP = "settings/backup"
     const val BYOK_SETTINGS = "settings/l2"
     const val SETTINGS_NOTIFY = "settings/notify"
@@ -234,6 +241,8 @@ fun CampusEatsApp(
         val recommendations by remember(eatFilters) {
             container.recommendationService.observeRecommendations(eatFilters)
         }.collectAsState(initial = emptyList())
+
+        val dailyHost = rememberDailyRecommendationHost(container)
 
         fun showMessage(message: String) {
             scope.launch {
@@ -574,6 +583,13 @@ fun CampusEatsApp(
                     onOpenUpdate = { navController.navigate(AppRoutes.UPDATE) },
                 )
             },
+            tasteProfileEntry = {
+                TasteProfileEntryCard(
+                    repository = container.tasteProfileRepository,
+                    service = container.tasteProfileService,
+                    onClick = { navController.navigate(AppRoutes.TASTE_PROFILE) },
+                )
+            },
             eatQuickCapture = {
                 EatQuickCaptureBar(
                     onPickImage = {
@@ -605,17 +621,27 @@ fun CampusEatsApp(
                 )
             },
             eatDecisionContent = { merchants ->
-                EatDecisionSection(
-                    recommendations = recommendations,
-                    groups = groups,
-                    filters = eatFilters,
-                    merchants = merchants,
-                    onFiltersChange = { eatFilters = it },
-                    onLaunch = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
-                    onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
-                    onAddMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
-                    onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    EatDecisionSection(
+                        recommendations = recommendations,
+                        groups = groups,
+                        filters = eatFilters,
+                        merchants = merchants,
+                        onFiltersChange = { eatFilters = it },
+                        onLaunch = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
+                        onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
+                        onAddMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
+                        onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
+                    )
+                    DailyRecommendationSection(
+                        coordinator = dailyHost.coordinator,
+                        activeStatuses = dailyHost.activeStatuses,
+                        onOpenProfile = { navController.navigate(AppRoutes.TASTE_PROFILE) },
+                        onMerchantClick = { profile ->
+                            navController.navigate(AppRoutes.merchantDetail(profile.merchant.id))
+                        },
+                    )
+                }
             },
             groupQuickCapture = {
                 GroupQuickCaptureBar(
@@ -812,6 +838,7 @@ fun CampusEatsApp(
                 onAcceptSuggestion = { suggestion ->
                     scope.launch {
                         container.merchantRepository.updateStance(suggestion.merchantId, suggestion.suggestedStance)
+                        dailyHost.markDirty()
                         showMessage("已更新商家印象为「${suggestion.suggestedStance.displayName}」")
                     }
                 },
@@ -1077,6 +1104,7 @@ fun CampusEatsApp(
                             onUpdateStance = { newStance ->
                                 scope.launch {
                                     container.merchantRepository.updateStance(merchantId, newStance)
+                                    dailyHost.markDirty()
                                     showMessage("已更新商家印象为「${newStance.displayName}」")
                                 }
                             },
@@ -1203,6 +1231,7 @@ fun CampusEatsApp(
                                         runCatching { container.mealRecordRepository.upsert(draft) }
                                             .onSuccess {
                                                 mealPrefill = null
+                                                dailyHost.markDirty()
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -1243,6 +1272,7 @@ fun CampusEatsApp(
                                     scope.launch {
                                         runCatching { container.mealRecordRepository.upsert(draft) }
                                             .onSuccess {
+                                                dailyHost.markDirty()
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -1463,6 +1493,15 @@ fun CampusEatsApp(
                             onImportTemplate = { importTemplate() },
                             onExportFull = { exportFull() },
                             onImportFull = { mode -> importFull(mode) },
+                        )
+                    }
+
+                    composable(AppRoutes.TASTE_PROFILE) {
+                        TasteProfileScreen(
+                            repository = container.tasteProfileRepository,
+                            service = container.tasteProfileService,
+                            onBack = { navController.popBackStack() },
+                            onDirty = { dailyHost.markDirty() },
                         )
                     }
 

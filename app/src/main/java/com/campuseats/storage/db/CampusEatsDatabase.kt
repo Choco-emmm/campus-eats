@@ -22,10 +22,12 @@ import com.campuseats.storage.ChannelPlatform
         PriceCheckPlanEntity::class,
         CaptureAuditLogEntity::class,
         WatchSourceEntity::class,
+        TasteProfileEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
-    version = 15,
+    // #93 口味画像单行表 + 用餐记录排除标记升到 16。
+    version = 16,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -39,6 +41,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun priceCheckPlanDao(): PriceCheckPlanDao
     abstract fun captureAuditLogDao(): CaptureAuditLogDao
     abstract fun watchSourceDao(): WatchSourceDao
+    abstract fun tasteProfileDao(): TasteProfileDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -223,6 +226,33 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 15 → 16：用餐记录新增默认关闭的画像排除标记；新建口味画像单行表。
+         * 既有记录的排除标记默认 false，不回填历史用餐偏好。
+         */
+        internal val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `meal_records` ADD COLUMN `excludeFromTasteProfile` " +
+                        "INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `taste_profile` (
+                        `id` TEXT NOT NULL,
+                        `schemaVersion` INTEGER NOT NULL,
+                        `userLockedJson` TEXT NOT NULL,
+                        `aiInferredJson` TEXT NOT NULL,
+                        `suppressedTagsJson` TEXT NOT NULL,
+                        `previousAiSnapshotJson` TEXT,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -238,6 +268,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                     MIGRATION_14_15,
+                    MIGRATION_15_16,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

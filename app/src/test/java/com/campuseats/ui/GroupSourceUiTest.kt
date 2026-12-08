@@ -24,6 +24,8 @@ import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.WatchSource
 import com.campuseats.testutil.TestFixtures
+import com.campuseats.testutil.UiResourceLifecycleRule
+import com.campuseats.testutil.uiTestRuleChain
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MerchantDraft
@@ -37,12 +39,10 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -56,11 +56,12 @@ import java.io.File
 @Config(sdk = [35])
 class GroupSourceUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    private val composeRule = createComposeRule()
+    private val resourceRule = UiResourceLifecycleRule()
+    private val tempFolder = TemporaryFolder()
 
     @get:Rule
-    val tempFolder = TemporaryFolder()
+    val ruleChain = uiTestRuleChain(resourceRule, composeRule, tempFolder)
 
     private lateinit var database: CampusEatsDatabase
     private lateinit var clock: FakeClock
@@ -92,12 +93,8 @@ class GroupSourceUiTest {
             preferencesRepository = UserPreferencesRepository(dataStore),
             externalLaunchPort = launchPort,
         )
-    }
-
-    @After
-    fun tearDown() {
-        prefsScope.cancel()
-        database.close()
+        resourceRule.database = database
+        resourceRule.prefsScope = prefsScope
     }
 
     private fun sources() = runBlocking { container.watchSourceRepository.observeAll().first() }

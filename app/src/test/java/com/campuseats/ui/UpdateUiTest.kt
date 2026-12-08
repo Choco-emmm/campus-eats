@@ -19,8 +19,10 @@ import com.campuseats.testutil.FakeApkInstallerPort
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.TestFixtures
+import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.setScrollableThemedContent
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.uiTestRuleChain
 import com.campuseats.testutil.waitForNode
 import com.campuseats.update.AppUpdateService
 import com.campuseats.update.InstallLaunchResult
@@ -31,9 +33,7 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -46,11 +46,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class UpdateUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    private val composeRule = createComposeRule()
+    private val resourceRule = UiResourceLifecycleRule()
+    private val tempFolder = TemporaryFolder()
 
     @get:Rule
-    val tempFolder = TemporaryFolder()
+    val ruleChain = uiTestRuleChain(resourceRule, composeRule, tempFolder)
 
     private lateinit var database: CampusEatsDatabase
     private lateinit var prefsScope: CoroutineScope
@@ -86,12 +87,8 @@ class UpdateUiTest {
             updatesDir = tempFolder.newFolder("update_ui_apks"),
         )
         service = container.appUpdateService
-    }
-
-    @After
-    fun tearDown() {
-        database.close()
-        prefsScope.cancel()
+        resourceRule.database = database
+        resourceRule.prefsScope = prefsScope
     }
 
     @Test

@@ -107,6 +107,26 @@ class MealRecordRepositoryTest {
     }
 
     @Test
+    fun upsert_persistsExcludeFlagAndReadsItBack() = runTest {
+        val excluded = repository.upsert(
+            MealRecordDraft(
+                merchantId = merchant.merchant.id,
+                itemNames = listOf("青菜"),
+                excludeFromTasteProfile = true,
+            ),
+        )
+        assertThat(excluded.excludeFromTasteProfile).isTrue()
+
+        val saved = repository.observeRecords(merchant.merchant.id).first().first()
+        assertThat(saved.excludeFromTasteProfile).isTrue()
+
+        val defaultRecord = repository.upsert(
+            MealRecordDraft(merchantId = merchant.merchant.id, itemNames = listOf("米饭")),
+        )
+        assertThat(defaultRecord.excludeFromTasteProfile).isFalse()
+    }
+
+    @Test
     fun upsert_rejectsOrphanRecordsMissingMerchantAndTooManyPhotos() = runTest {
         assertThrows(IllegalArgumentException::class.java) {
             kotlinx.coroutines.runBlocking {
