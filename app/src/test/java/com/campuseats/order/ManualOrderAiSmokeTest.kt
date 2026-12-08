@@ -25,8 +25,8 @@ import java.util.Base64
  */
 class ManualOrderAiSmokeTest {
 
-    private val baseUrl = "https://open.bigmodel.cn/api/paas/v4"
-    private val model = "glm-4.7-flash"
+    private val baseUrl = System.getenv("AI_SMOKE_BASE_URL") ?: "https://open.bigmodel.cn/api/paas/v4"
+    private val model = System.getenv("AI_SMOKE_MODEL") ?: "glm-4.7-flash"
 
     private class RecordingTransport(private val delegate: L2Transport) : L2Transport {
         val requests = mutableListOf<L2ChatRequest>()
@@ -42,8 +42,9 @@ class ManualOrderAiSmokeTest {
 
     private fun key(): String {
         assumeTrue("需要 CAMPUSEATS_AI_SMOKE=1", System.getenv("CAMPUSEATS_AI_SMOKE") == "1")
-        val value = System.getenv("ZHIPU_API_KEY")
-        assumeTrue("需要 ZHIPU_API_KEY", !value.isNullOrBlank())
+        val keyEnv = System.getenv("AI_SMOKE_KEY_ENV") ?: "ZHIPU_API_KEY"
+        val value = System.getenv(keyEnv)
+        assumeTrue("需要 $keyEnv", !value.isNullOrBlank())
         return value!!
     }
 
@@ -166,11 +167,43 @@ class ManualOrderAiSmokeTest {
     }
 
     /**
-     * glm-4.7-flash 是纯文本模型（服务端拒收 image_url 内容块）。此用例确认：
+     * 支持图片输入的模型（如 deepseek-flash）：验证应用实际发送的 data URL 图片块能被正确识读。
+     * 用 AI_SMOKE_VISION=1 启用。
+     */
+    @Test
+    fun visionOrderParsing_supportedModelExtractsFields() = runBlocking {
+        assumeTrue("需要 AI_SMOKE_VISION=1", System.getenv("AI_SMOKE_VISION") == "1")
+        val path = System.getenv("ORDER_TEST_IMAGE")
+        assumeTrue("需要 ORDER_TEST_IMAGE 指向合成小票 PNG", !path.isNullOrBlank() && File(path).isFile)
+        val transport = RecordingTransport(HttpUrlConnectionL2Transport())
+        val subject = service(transport)
+
+        val prefill = retry { subject.parseWithImage(path!!) }.getOrThrow()
+        val elapsed = transport.callMillis.lastOrNull() ?: 0
+        report("vision supported-model ${elapsed}ms ${summarize(prefill)}")
+
+        assertThat(prefill.items.map { it.name to it.quantity })
+            .containsExactly("生吐司" to 2, "碱水结" to 3).inOrder()
+        assertThat(prefill.items.map { it.unitPriceCents }).containsExactly(1800L, 850L).inOrder()
+        assertThat(prefill.totalPaidCents).isEqualTo(6150L)
+        assertThat(prefill.shipDateEpochDay).isEqualTo(LocalDate.of(2026, 12, 10).toEpochDay())
+        assertThat(prefill.courier).isEqualTo(CourierType.SF_EXPRESS_COLD)
+        assertThat(prefill.origin).isEqualTo("杭州")
+
+        val outbound = transport.requests.last()
+        assertThat(outbound.userText).isEqualTo(OrderRecognitionService.VISION_PROMPT)
+        assertThat(outbound.systemPrompt).isEqualTo(OrderRecognitionService.ORDER_SYSTEM_PROMPT)
+        assertThat(outbound.imageDataUrl).startsWith("data:image/png;base64,")
+    }
+
+    /**
+     * 纯文本模型（如 glm-4.7-flash）会拒收 image_url 内容块。此用例确认：
      * 图片请求被干净拒绝、错误可读，方便界面回退到「本地 OCR + 脱敏文本」路径。
+     * 用 AI_SMOKE_VISION=0 启用。
      */
     @Test
     fun visionOrderParsing_textOnlyModelRejectsImageWithReadableError() = runBlocking {
+        assumeTrue("需要 AI_SMOKE_VISION=0", System.getenv("AI_SMOKE_VISION") == "0")
         val path = System.getenv("ORDER_TEST_IMAGE")
         assumeTrue("需要 ORDER_TEST_IMAGE 指向合成小票 PNG", !path.isNullOrBlank() && File(path).isFile)
         val transport = RecordingTransport(HttpUrlConnectionL2Transport())
