@@ -134,13 +134,23 @@ fun AppUpdateRoute(
     val scope = rememberCoroutineScope()
     val coordinator = remember(installer) { UpdateInstallCoordinator(installer) }
     var permissionRequired by remember { mutableStateOf(false) }
+    var installError by remember { mutableStateOf<String?>(null) }
     var pausedSinceRequest by remember { mutableStateOf(false) }
     // 同一版本只自动调起一次安装器，避免重组或旋转后重复弹系统安装界面。
     val autoInstallHandled = rememberSaveable(state.latest?.versionCode) { mutableStateOf(false) }
 
+    fun applyOutcome(outcome: InstallOutcome) {
+        permissionRequired = outcome == InstallOutcome.PERMISSION_REQUIRED
+        installError = if (outcome == InstallOutcome.INSTALL_FAILED) {
+            "没能调起系统安装器，可改用浏览器下载同一安装包。"
+        } else {
+            null
+        }
+    }
+
     fun installVerifiedApk() {
         val apk = service.verifiedApkFile() ?: return
-        permissionRequired = coordinator.requestInstall(apk) == InstallOutcome.PERMISSION_REQUIRED
+        applyOutcome(coordinator.requestInstall(apk))
     }
 
     LaunchedEffect(state.download.phase) {
@@ -158,8 +168,7 @@ fun AppUpdateRoute(
                 Lifecycle.Event.ON_RESUME -> {
                     // 只有真正离开过应用（去系统设置授权）再回来才续接，首次进入不重复跳设置页。
                     if (pausedSinceRequest && coordinator.hasPendingInstall()) {
-                        permissionRequired =
-                            coordinator.onReturnedToApp() == InstallOutcome.PERMISSION_REQUIRED
+                        applyOutcome(coordinator.onReturnedToApp())
                         pausedSinceRequest = coordinator.hasPendingInstall()
                     }
                 }
@@ -179,6 +188,7 @@ fun AppUpdateRoute(
         onInstallNow = { installVerifiedApk() },
         onOpenPermissionSettings = { installer.openInstallPermissionSettings() },
         permissionRequired = permissionRequired,
+        installError = installError,
         onOpenBrowserDownload = {
             state.latest?.apkUrl?.takeIf { it.isNotBlank() }?.let(onOpenBrowserDownload)
         },

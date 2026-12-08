@@ -23,6 +23,7 @@ import com.campuseats.testutil.setScrollableThemedContent
 import com.campuseats.testutil.setThemedContent
 import com.campuseats.testutil.waitForNode
 import com.campuseats.update.AppUpdateService
+import com.campuseats.update.InstallLaunchResult
 import com.campuseats.ui.update.AppUpdateRoute
 import com.campuseats.ui.update.HomeUpdateBanner
 import com.campuseats.ui.update.ProfileUpdateEntry
@@ -204,6 +205,21 @@ class UpdateUiTest {
 
         assertThat(installer.installRequests).hasSize(1)
         assertThat(installer.installRequests.first().exists()).isTrue()
+    }
+
+    @Test
+    fun `a device without an install handler falls back to the browser download hint`() {
+        installer.launchResult = InstallLaunchResult.NO_HANDLER
+        runBlocking { service.checkManually() }
+
+        composeRule.setThemedContent {
+            AppUpdateRoute(service = service, installer = installer, onBack = {}, onOpenBrowserDownload = {})
+        }
+        composeRule.onNodeWithTag("update_download_button").performScrollTo().performClick()
+
+        composeRule.waitForNode(hasTestTag("update_install_error"))
+        composeRule.onNodeWithText("再次尝试").assertExists()
+        composeRule.onNodeWithTag("update_browser_download").performScrollTo().assertExists()
     }
 
     @Test
