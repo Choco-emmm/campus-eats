@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -42,6 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.parser.L2AssistOutcome
+import com.campuseats.parser.L2Draft
+import com.campuseats.parser.ParsedSlot
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
@@ -79,6 +83,11 @@ fun GroupBuysAndLeadsSection(
     calendarSyncEnabled: Boolean = false,
     onChangeDefaultLeadMinutes: (Int) -> Unit = {},
     onToggleCalendarSync: (Boolean) -> Unit = {},
+    onAssistLead: (CaptureLead) -> Unit = {},
+    leadL2Outcomes: Map<String, L2AssistOutcome> = emptyMap(),
+    leadL2Errors: Map<String, String> = emptyMap(),
+    leadL2NeedsConfig: Set<String> = emptySet(),
+    onOpenByokSettings: () -> Unit = {},
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -112,21 +121,28 @@ fun GroupBuysAndLeadsSection(
             }
         } else {
             leads.forEachIndexed { index, lead ->
+                val outcome = leadL2Outcomes[lead.id]
                 LeadCard(
                     index = index,
                     lead = lead,
                     merchantName = merchants.firstOrNull { it.merchant.id == lead.merchantId }?.merchant?.name
                         ?: lead.candidateMerchantName,
                     zoneId = zoneId,
+                    l2Outcome = outcome,
+                    l2Error = leadL2Errors[lead.id],
+                    l2NeedsConfig = lead.id in leadL2NeedsConfig,
+                    onAssist = { onAssistLead(lead) },
+                    onOpenSettings = onOpenByokSettings,
                     onConvert = {
-                        if (lead.slots.size > 1) {
+                        if (effectiveSlots(lead, outcome).size > 1) {
                             convertingLead = lead
                         } else {
                             onConvertLead(
                                 lead,
                                 null,
-                                lead.slots.firstOrNull()?.let { LeadSlotSelection.single(it) } ?: emptyList(),
-                                null,
+                                effectiveSlots(lead, outcome).firstOrNull()
+                                    ?.let { LeadSlotSelection.single(it) } ?: emptyList(),
+                                outcome?.draft?.summary,
                             )
                         }
                     },
@@ -186,6 +202,7 @@ fun GroupBuysAndLeadsSection(
             lead = batchTarget,
             merchants = merchants,
             zoneId = zoneId,
+            l2Draft = leadL2Outcomes[batchTarget.id]?.draft,
             onDismiss = { convertingLead = null },
             onConfirm = { merchantId, selections, summary ->
                 convertingLead = null
@@ -289,6 +306,11 @@ private fun LeadCard(
     lead: CaptureLead,
     merchantName: String?,
     zoneId: ZoneId,
+    l2Outcome: L2AssistOutcome?,
+    l2Error: String?,
+    l2NeedsConfig: Boolean,
+    onAssist: () -> Unit,
+    onOpenSettings: () -> Unit,
     onConvert: () -> Unit,
     onBatchConvert: () -> Unit,
     onBindMerchant: () -> Unit,
@@ -337,6 +359,28 @@ private fun LeadCard(
                 )
             }
 
+            l2Outcome?.let { outcome ->
+                L2LeadDraftCard(index = index, outcome = outcome, zoneId = zoneId)
+            }
+
+            l2Error?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("lead_l2_error_$index"),
+                )
+            }
+
+            if (l2NeedsConfig) {
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("lead_l2_settings_$index"),
+                ) {
+                    Text("前往配置 BYOK")
+                }
+            }
+
             if (lead.slots.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     lead.slots.forEach { slot ->
@@ -350,6 +394,14 @@ private fun LeadCard(
             }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(
+                    onClick = onAssist,
+                    modifier = Modifier.testTag("lead_l2_$index"),
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("L2 解析")
+                }
                 Button(
                     onClick = if (merchantName == null) onBindMerchant else onConvert,
                     modifier = Modifier.testTag("lead_convert_$index"),
@@ -372,6 +424,65 @@ private fun LeadCard(
                 ) {
                     Text("丢弃")
                 }
+            }
+        }
+    }
+}
+
+/** L2 草稿带场次时优先用草稿场次，否则回退线索自身场次。 */
+private fun effectiveSlots(lead: CaptureLead, outcome: L2AssistOutcome?): List<LeadSlot> {
+    val draftSlots = outcome?.draft?.slots
+    if (!draftSlots.isNullOrEmpty()) return draftSlots.map { it.toLeadSlot() }
+    return lead.slots
+}
+
+private fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
+    dateEpochDay = dateEpochDay,
+    openMinuteOfDay = openMinuteOfDay,
+    cutoffMinuteOfDay = cutoffMinuteOfDay,
+    pickupMinuteOfDay = pickupMinuteOfDay,
+)
+
+@Composable
+private fun L2LeadDraftCard(index: Int, outcome: L2AssistOutcome, zoneId: ZoneId) {
+    val draft = outcome.draft
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lead_l2_draft_$index"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                "L2 草稿 · 待确认，不会自动转活动",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "候选商家：${draft.merchantName ?: "未识别到"}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (draft.slots.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    draft.slots.forEach { slot ->
+                        StatusPill(
+                            text = slotLabel(slot.toLeadSlot(), zoneId),
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+            draft.summary?.let { summary ->
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -552,16 +663,20 @@ private fun LeadBatchConvertDialog(
     lead: CaptureLead,
     merchants: List<MerchantProfile>,
     zoneId: ZoneId,
+    l2Draft: L2Draft? = null,
     onDismiss: () -> Unit,
     onConfirm: (String?, List<LeadSlotSelection>, String?) -> Unit,
 ) {
     val initialMerchantId = lead.merchantId ?: merchants.firstOrNull()?.merchant?.id
     var selectedMerchantId by remember { mutableStateOf(initialMerchantId) }
+    val draftSlots = l2Draft?.slots?.takeIf { it.isNotEmpty() }?.map { it.toLeadSlot() }
     // 必须用 SnapshotStateList：原地改 MutableList 不会触发重组，勾选与时间微调会静默失效。
-    val selections = remember(lead.id) {
-        LeadSlotSelection.defaultsOf(lead.slots).toMutableStateList()
+    val selections = remember(lead.id, draftSlots) {
+        LeadSlotSelection.defaultsOf(draftSlots ?: lead.slots).toMutableStateList()
     }
-    var summary by remember(lead.id) { mutableStateOf(lead.rawText?.lineSequence()?.firstOrNull()?.take(40).orEmpty()) }
+    var summary by remember(lead.id, l2Draft?.summary) {
+        mutableStateOf(l2Draft?.summary ?: lead.rawText?.lineSequence()?.firstOrNull()?.take(40).orEmpty())
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,

@@ -3,6 +3,7 @@ package com.campuseats.core
 import android.content.Context
 import com.campuseats.capture.AndroidMealPhotoPort
 import com.campuseats.capture.GroupBuyCaptureService
+import com.campuseats.capture.L2AssistedParseService
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
 import com.campuseats.capture.MerchantShareImporter
@@ -10,6 +11,13 @@ import com.campuseats.capture.MlKitChineseOcrEngine
 import com.campuseats.capture.NoOpOcrEngine
 import com.campuseats.capture.OcrEngine
 import com.campuseats.groupbuy.GroupBuyUrgentProvider
+import com.campuseats.parser.AndroidSecretStore
+import com.campuseats.parser.ByokConfig
+import com.campuseats.parser.HttpUrlConnectionL2Transport
+import com.campuseats.parser.L2ParserClient
+import com.campuseats.parser.L2Transport
+import com.campuseats.parser.OpenAiCompatibleL2Client
+import com.campuseats.parser.SecretStore
 import com.campuseats.reminder.AndroidCalendarPort
 import com.campuseats.reminder.AndroidGroupBuyReminderPort
 import com.campuseats.reminder.AndroidReminderPort
@@ -37,6 +45,7 @@ import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.PriceCheckPlanRepository
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
+import kotlinx.coroutines.flow.first
 
 /**
  * Manual dependency container for the single `:app` module.
@@ -55,8 +64,14 @@ open class AppContainer(
     urgentGroupMealProviderOverride: UrgentGroupMealProvider? = null,
     backupFileStore: BackupFileStore? = null,
     backupDocumentStoreOverride: AndroidBackupDocumentStore? = null,
+    secretStoreOverride: SecretStore? = null,
+    l2TransportOverride: L2Transport? = null,
+    l2ClientOverride: L2ParserClient? = null,
 ) {
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
+    private val injectedSecretStore: SecretStore? = secretStoreOverride
+    private val injectedL2Transport: L2Transport? = l2TransportOverride
+    private val injectedL2Client: L2ParserClient? = l2ClientOverride
 
     val groupBuyRepository: GroupBuyRepository by lazy {
         GroupBuyRepository(database, clock)
@@ -144,6 +159,38 @@ open class AppContainer(
 
     val backupService: BackupService by lazy { BackupService(database, clock) }
 
+    /** L2 BYOK 密钥端口：真机走 Android Keystore；测试可注入内存实现。 */
+    val l2SecretStore: SecretStore by lazy {
+        injectedSecretStore ?: MemoryOnlySecretStore()
+    }
+
+    private val l2Transport: L2Transport by lazy {
+        injectedL2Transport ?: HttpUrlConnectionL2Transport()
+    }
+
+    val l2Client: L2ParserClient by lazy {
+        injectedL2Client ?: OpenAiCompatibleL2Client(
+            configProvider = {
+                val prefs = preferencesRepository.observePreferences().first()
+                ByokConfig(
+                    baseUrl = prefs.l2BaseUrl,
+                    modelName = prefs.l2ModelName,
+                    apiKey = l2SecretStore.read(),
+                )
+            },
+            transport = l2Transport,
+        )
+    }
+
+    val l2AssistedParseService: L2AssistedParseService by lazy {
+        L2AssistedParseService(
+            preferences = preferencesRepository,
+            secretStore = l2SecretStore,
+            l2Client = l2Client,
+            clock = clock,
+        )
+    }
+
     val groupBuyReminderScheduler: GroupBuyReminderScheduler by lazy {
         GroupBuyReminderScheduler(
             activities = groupBuyRepository,
@@ -179,7 +226,26 @@ open class AppContainer(
                 ocrEngine = MlKitChineseOcrEngine(appContext),
                 backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),
+                secretStoreOverride = AndroidSecretStore(appContext),
             )
         }
+    }
+}
+
+/**
+ * 仅用于未注入密钥端口的测试 / 装配兜底：明文留在进程内存，不落盘。
+ * 生产路径 [AppContainer.createDefault] 始终提供 [AndroidSecretStore]。
+ */
+private class MemoryOnlySecretStore : SecretStore {
+    private var value: String? = null
+
+    override fun read(): String? = value
+
+    override fun write(value: String) {
+        this.value = value
+    }
+
+    override fun clear() {
+        value = null
     }
 }
