@@ -51,6 +51,7 @@ import java.time.ZoneId
 @Composable
 fun NotifyCaptureSettingsScreen(
     permissionGranted: Boolean,
+    batteryOptimizationIgnored: Boolean = false,
     ignoredSources: List<String>,
     customOpenKeywords: List<String>,
     customIgnoreKeywords: List<String>,
@@ -58,6 +59,9 @@ fun NotifyCaptureSettingsScreen(
     zoneId: ZoneId,
     onBack: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
+    onRefreshBatteryStatus: () -> Unit = {},
     onRemoveIgnoredSource: (String) -> Unit,
     onAddCustomOpenKeyword: (String) -> Unit,
     onRemoveCustomOpenKeyword: (String) -> Unit,
@@ -99,6 +103,13 @@ fun NotifyCaptureSettingsScreen(
             PermissionCard(
                 granted = permissionGranted,
                 onOpenSettings = onOpenPermissionSettings,
+            )
+
+            BatteryKeepAliveCard(
+                ignoredBatteryOptimizations = batteryOptimizationIgnored,
+                onRequestBatteryOptimization = onRequestBatteryOptimization,
+                onOpenAppSettings = onOpenAppSettings,
+                onRefresh = onRefreshBatteryStatus,
             )
 
             KeywordCard(
@@ -174,6 +185,57 @@ private fun PermissionCard(
             modifier = Modifier.testTag("notify_permission_button"),
         ) {
             Text(if (granted) "重新检查通知使用权" else "打开系统通知使用权设置")
+        }
+    }
+}
+
+@Composable
+private fun BatteryKeepAliveCard(
+    ignoredBatteryOptimizations: Boolean,
+    onRequestBatteryOptimization: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    SettingsCard(title = "后台保活") {
+        Text(
+            "后台保活（两步）",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            "开团提醒、跟团发货与查价都靠本地闹钟。系统清理后台会吞掉提醒，建议两步都做完：",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Text(
+            "① 不限制电池：${if (ignoredBatteryOptimizations) "已完成" else "待设置"}",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("battery_step_one_status"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(
+                onClick = onRequestBatteryOptimization,
+                modifier = Modifier.testTag("battery_opt_button"),
+            ) {
+                Text(if (ignoredBatteryOptimizations) "调整电池设置" else "去设置不限制电池")
+            }
+            OutlinedButton(
+                onClick = onRefresh,
+                modifier = Modifier.testTag("battery_opt_refresh"),
+            ) { Text("重新检查") }
+        }
+
+        Text(
+            "② 允许自启动：厂商系统（MIUI / ColorOS / EMUI 等）需在应用详情里手动打开自启动与后台运行。",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("autostart_step_status"),
+        )
+        OutlinedButton(
+            onClick = onOpenAppSettings,
+            modifier = Modifier.testTag("autostart_settings_button"),
+        ) {
+            Text("打开应用详情设置")
         }
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
@@ -47,6 +48,7 @@ import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferences
 import com.campuseats.ui.capture.EatQuickCaptureBar
+import com.campuseats.ui.capture.QuickImportDialog
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.capture.MealL2AssistUi
@@ -69,6 +71,7 @@ import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.ui.settings.ByokL2SettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
+import com.campuseats.ui.settings.KeepAliveHintBar
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
 import com.campuseats.ui.share.ShareImportScreen
@@ -159,8 +162,17 @@ fun CampusEatsApp(
         val preferences by remember {
             container.preferencesRepository.observePreferences()
         }.collectAsState(initial = UserPreferences())
-        val sharedCandidates = remember(sharedText) {
-            sharedText?.let { ShareTextParser.parse(it) } ?: emptyList()
+        var quickImportText by rememberSaveable { mutableStateOf<String?>(null) }
+        var showQuickImportDialog by rememberSaveable { mutableStateOf(false) }
+        var batteryOptimizationIgnored by remember {
+            mutableStateOf(container.batteryOptimizationPort.isIgnoringBatteryOptimizations())
+        }
+        val refreshBatteryState = {
+            batteryOptimizationIgnored = container.batteryOptimizationPort.isIgnoringBatteryOptimizations()
+        }
+        val keepAlivePending = !batteryOptimizationIgnored
+        val sharedCandidates = remember(sharedText, quickImportText) {
+            (quickImportText ?: sharedText)?.let { ShareTextParser.parse(it) } ?: emptyList()
         }
         val chainLauncher = remember {
             PriceCheckChainLauncher(container.channelLauncher)
@@ -376,6 +388,16 @@ fun CampusEatsApp(
         }
 
         val defaultSlots = HomeScreenSlots(
+            keepAliveHint = {
+                if (keepAlivePending) {
+                    KeepAliveHintBar(
+                        onOpenSettings = {
+                            refreshBatteryState()
+                            navController.navigate(AppRoutes.SETTINGS_NOTIFY)
+                        },
+                    )
+                }
+            },
             eatQuickCapture = {
                 EatQuickCaptureBar(
                     onPickImage = {
@@ -383,6 +405,7 @@ fun CampusEatsApp(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
+                    onQuickImport = { showQuickImportDialog = true },
                 )
             },
             urgentBanner = {
@@ -561,6 +584,21 @@ fun CampusEatsApp(
             )
         }
 
+        if (showQuickImportDialog) {
+            QuickImportDialog(
+                onDismiss = { showQuickImportDialog = false },
+                onParse = { text ->
+                    showQuickImportDialog = false
+                    quickImportText = text
+                    navController.navigate(AppRoutes.SHARE_IMPORT)
+                },
+                onCreateManually = {
+                    showQuickImportDialog = false
+                    navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY))
+                },
+            )
+        }
+
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { outerPadding ->
@@ -587,6 +625,7 @@ fun CampusEatsApp(
                             onOpenBackup = { navController.navigate(AppRoutes.BACKUP) },
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                             onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
+                            keepAlivePending = keepAlivePending,
                         )
                     }
 
@@ -950,7 +989,7 @@ fun CampusEatsApp(
 
                     composable(AppRoutes.SHARE_IMPORT) {
                         ShareImportScreen(
-                            sharedText = sharedText.orEmpty(),
+                            sharedText = (quickImportText ?: sharedText).orEmpty(),
                             candidates = sharedCandidates,
                             merchants = activeMerchants,
                             onBack = { navController.popBackStack() },
@@ -1024,15 +1063,27 @@ fun CampusEatsApp(
                     composable(AppRoutes.SETTINGS_NOTIFY) {
                         NotifyCaptureSettingsScreen(
                             permissionGranted = container.notificationGateway.isPermissionGranted(),
+                            batteryOptimizationIgnored = batteryOptimizationIgnored,
                             ignoredSources = preferences.ignoredSources,
                             customOpenKeywords = preferences.customOpenKeywords,
                             customIgnoreKeywords = preferences.customIgnoreKeywords,
                             auditLogs = auditLogs,
                             zoneId = container.clock.zoneId(),
-                            onBack = { navController.popBackStack() },
+                            onBack = {
+                                refreshBatteryState()
+                                navController.popBackStack()
+                            },
                             onOpenPermissionSettings = {
                                 container.notificationGateway.openPermissionSettings()
                             },
+                            onRequestBatteryOptimization = {
+                                container.batteryOptimizationPort.requestIgnoreBatteryOptimizations()
+                                refreshBatteryState()
+                            },
+                            onOpenAppSettings = {
+                                container.batteryOptimizationPort.openAppDetailsSettings()
+                            },
+                            onRefreshBatteryStatus = refreshBatteryState,
                             onRemoveIgnoredSource = { source ->
                                 scope.launch { container.preferencesRepository.removeIgnoredSource(source) }
                             },

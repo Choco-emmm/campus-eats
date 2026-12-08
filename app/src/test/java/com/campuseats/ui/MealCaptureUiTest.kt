@@ -247,7 +247,7 @@ class MealCaptureUiTest {
             }
         }
 
-        composeRule.onNodeWithText("截屏记一餐").assertIsDisplayed()
+        composeRule.onNodeWithText("截屏记一餐 · 快捷入库", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("eat_quick_capture_pick").performClick()
         assertThat(picked).isEqualTo(1)
     }

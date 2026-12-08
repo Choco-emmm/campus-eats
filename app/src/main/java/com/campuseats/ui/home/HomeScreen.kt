@@ -58,6 +58,7 @@ enum class HomeTab(val label: String, val subtitle: String) {
 }
 
 data class HomeScreenSlots(
+    val keepAliveHint: @Composable () -> Unit = {},
     val urgentBanner: @Composable () -> Unit = {},
     val eatQuickCapture: @Composable () -> Unit = {},
     val eatDecisionContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
@@ -78,6 +79,7 @@ fun HomeScreen(
     onOpenBackup: () -> Unit,
     onOpenByokSettings: () -> Unit,
     onOpenNotifySettings: () -> Unit,
+    keepAlivePending: Boolean = false,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.WHAT_TO_EAT) }
 
@@ -164,6 +166,7 @@ fun HomeScreen(
             )
             HomeTab.PROFILE -> ProfileTabBody(
                 contentPadding = innerPadding,
+                keepAlivePending = keepAlivePending,
                 onOpenMerchants = onOpenMerchants,
                 onOpenBackup = onOpenBackup,
                 onOpenNotifySettings = onOpenNotifySettings,
@@ -190,6 +193,7 @@ private fun WhatToEatTabBody(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item { slots.keepAliveHint() }
         item { slots.urgentBanner() }
         item { slots.eatQuickCapture() }
 
@@ -243,6 +247,7 @@ private fun GroupBuysAndLeadsTabBody(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item { slots.keepAliveHint() }
         item { slots.groupQuickCapture() }
 
         if (slots.groupActivityContent != null) {

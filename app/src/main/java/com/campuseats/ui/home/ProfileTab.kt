@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ProfileTabBody(
     contentPadding: PaddingValues,
+    keepAlivePending: Boolean = false,
     onOpenMerchants: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenNotifySettings: () -> Unit,
@@ -71,6 +72,7 @@ fun ProfileTabBody(
             title = "通知捕获设置",
             description = "查看与自定义开团关键词、已屏蔽来源和捕获日志。",
             tag = "profile_notify",
+            badge = if (keepAlivePending) "后台保活待处理" else null,
             onClick = onOpenNotifySettings,
         )
         ProfileEntry(
@@ -87,6 +89,7 @@ private fun ProfileEntry(
     title: String,
     description: String,
     tag: String,
+    badge: String? = null,
     onClick: () -> Unit,
 ) {
     Card(
@@ -119,6 +122,14 @@ private fun ProfileEntry(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (badge != null) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("profile_keepalive_badge"),
+                    )
+                }
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
