@@ -38,6 +38,7 @@ import com.campuseats.reminder.PriceCheckPlanScheduler
 import com.campuseats.reminder.PriceCheckTrigger
 import com.campuseats.reminder.NoOpReminderPort
 import com.campuseats.reminder.ReminderPort
+import com.campuseats.recommend.DailyRecommendationService
 import com.campuseats.recommend.RecommendationEngine
 import com.campuseats.recommend.RecommendationService
 import com.campuseats.recommend.UrgentGroupMealProvider
@@ -146,6 +147,19 @@ open class AppContainer(
             urgentProvider = urgentGroupMealProvider,
             clock = clock,
             engine = RecommendationEngine(),
+        )
+    }
+
+    val dailyRecommendationService: DailyRecommendationService by lazy {
+        DailyRecommendationService(
+            merchantRepository = merchantRepository,
+            mealRecordRepository = mealRecordRepository,
+            urgentProvider = urgentGroupMealProvider,
+            preferencesRepository = preferencesRepository,
+            secretStore = l2SecretStore,
+            transport = l2Transport,
+            tasteProfileRepository = tasteProfileRepository,
+            clock = clock,
         )
     }
 

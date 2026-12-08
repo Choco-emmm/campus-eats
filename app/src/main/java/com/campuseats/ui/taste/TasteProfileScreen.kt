@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
 fun TasteProfileScreen(
     repository: TasteProfileRepository,
     onBack: () -> Unit,
+    onDirty: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val profile by repository.observeProfile().collectAsState(initial = null)
@@ -89,7 +90,10 @@ fun TasteProfileScreen(
 
     fun save(next: UserLockedProfile) {
         draft = next
-        scope.launch { repository.updateUserLocked(next) }
+        scope.launch {
+            repository.updateUserLocked(next)
+            onDirty()
+        }
     }
 
     Scaffold(
@@ -203,7 +207,10 @@ fun TasteProfileScreen(
                     noteText = ""
                     globalBudgetText = ""
                     slotBudgetTexts = emptyMap()
-                    scope.launch { repository.resetUserLocked() }
+                    scope.launch {
+                        repository.resetUserLocked()
+                        onDirty()
+                    }
                 },
             )
 

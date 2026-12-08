@@ -1,6 +1,8 @@
 package com.campuseats.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -54,6 +56,7 @@ import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.FullImportMode
 import com.campuseats.storage.backup.ImportSummary
 import com.campuseats.storage.PriceCheckPlan
+import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferences
@@ -65,7 +68,9 @@ import com.campuseats.ui.capture.QuickImportDialog
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.capture.MealL2AssistUi
+import com.campuseats.ui.eat.DailyRecommendationSection
 import com.campuseats.ui.eat.EatDecisionSection
+import com.campuseats.ui.eat.rememberDailyRecommendationCoordinator
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
@@ -237,6 +242,18 @@ fun CampusEatsApp(
         val recommendations by remember(eatFilters) {
             container.recommendationService.observeRecommendations(eatFilters)
         }.collectAsState(initial = emptyList())
+
+        val tasteProfile by container.tasteProfileRepository.observeProfile()
+            .collectAsState(initial = TasteProfile())
+        val activeStatuses = container.tasteProfileRepository.activeStatuses(tasteProfile)
+        val dailyCoordinator = rememberDailyRecommendationCoordinator(
+            runner = { slot, demand, force ->
+                container.dailyRecommendationService.recommend(slot, demand, force)
+            },
+            onDirty = { container.dailyRecommendationService.markCacheDirty() },
+            slot = null,
+        )
+        LaunchedEffect(Unit) { dailyCoordinator.load() }
 
         fun showMessage(message: String) {
             scope.launch {
@@ -614,17 +631,27 @@ fun CampusEatsApp(
                 )
             },
             eatDecisionContent = { merchants ->
-                EatDecisionSection(
-                    recommendations = recommendations,
-                    groups = groups,
-                    filters = eatFilters,
-                    merchants = merchants,
-                    onFiltersChange = { eatFilters = it },
-                    onLaunch = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
-                    onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
-                    onAddMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
-                    onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    EatDecisionSection(
+                        recommendations = recommendations,
+                        groups = groups,
+                        filters = eatFilters,
+                        merchants = merchants,
+                        onFiltersChange = { eatFilters = it },
+                        onLaunch = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
+                        onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
+                        onAddMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
+                        onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
+                    )
+                    DailyRecommendationSection(
+                        coordinator = dailyCoordinator,
+                        activeStatuses = activeStatuses,
+                        onOpenProfile = { navController.navigate(AppRoutes.TASTE_PROFILE) },
+                        onMerchantClick = { profile ->
+                            navController.navigate(AppRoutes.merchantDetail(profile.merchant.id))
+                        },
+                    )
+                }
             },
             groupQuickCapture = {
                 GroupQuickCaptureBar(
@@ -821,6 +848,7 @@ fun CampusEatsApp(
                 onAcceptSuggestion = { suggestion ->
                     scope.launch {
                         container.merchantRepository.updateStance(suggestion.merchantId, suggestion.suggestedStance)
+                        dailyCoordinator.markDirty()
                         showMessage("已更新商家印象为「${suggestion.suggestedStance.displayName}」")
                     }
                 },
@@ -1086,6 +1114,7 @@ fun CampusEatsApp(
                             onUpdateStance = { newStance ->
                                 scope.launch {
                                     container.merchantRepository.updateStance(merchantId, newStance)
+                                    dailyCoordinator.markDirty()
                                     showMessage("已更新商家印象为「${newStance.displayName}」")
                                 }
                             },
@@ -1212,6 +1241,7 @@ fun CampusEatsApp(
                                         runCatching { container.mealRecordRepository.upsert(draft) }
                                             .onSuccess {
                                                 mealPrefill = null
+                                                dailyCoordinator.markDirty()
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -1252,6 +1282,7 @@ fun CampusEatsApp(
                                     scope.launch {
                                         runCatching { container.mealRecordRepository.upsert(draft) }
                                             .onSuccess {
+                                                dailyCoordinator.markDirty()
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -1479,6 +1510,7 @@ fun CampusEatsApp(
                         TasteProfileScreen(
                             repository = container.tasteProfileRepository,
                             onBack = { navController.popBackStack() },
+                            onDirty = { dailyCoordinator.markDirty() },
                         )
                     }
 
