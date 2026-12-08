@@ -93,10 +93,10 @@ fun MealRecordEditorScreen(
     val baseChannelId = existing?.channelEntryId ?: prefill?.channelEntryId
     val basePhotos = existing?.photoPaths ?: prefill?.photoPaths.orEmpty()
 
-    val nowHour = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).hour
+    val prefillHour = Instant.ofEpochMilli(baseEatenAt ?: nowEpochMillis).atZone(zoneId).hour
     var eatenAt: Long? by remember(baseKey) { mutableStateOf(baseEatenAt ?: nowEpochMillis) }
     var mealSlot by remember(baseKey) {
-        mutableStateOf(baseSlot ?: MealSlot.slotForHour(nowHour))
+        mutableStateOf(baseSlot ?: MealSlot.slotForHour(prefillHour))
     }
     // 餐段一旦手动选择就不再随时间自动覆盖；已有记录自带餐段时视为已手动选定。
     var slotManual by remember(baseKey) { mutableStateOf(baseSlot != null) }
