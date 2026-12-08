@@ -29,11 +29,18 @@ data class NotificationSnapshot(
     /** 扩展长文本：`EXTRA_BIG_TEXT` 与 MessagingStyle 消息合并后的正文；基础摘要被折叠截断时兜底。 */
     val expandedText: String? = null,
 ) {
-    /** 标题 + 正文拼接的展示文本，供关键词匹配使用。 */
+    /**
+     * 标题 + 正文拼接的展示文本，供关键词 / 源渠道匹配使用；扩展长文本比基础摘要
+     * 更完整（去空白后更长）时一并纳入匹配口径，避免折叠摘要漏匹配商家 / 关键词。
+     */
     val displayText: String
-        get() = listOfNotNull(title?.trim(), text?.trim())
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
+        get() {
+            val base = listOfNotNull(title?.trim(), text?.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+            val expanded = expandedText?.trim().orEmpty()
+            return if (expanded.isNotEmpty() && expanded.length > base.length) expanded else base
+        }
 
     /**
      * 解析入库使用的正文：扩展长文本比基础摘要更完整（去空白后更长）时优先采用，
