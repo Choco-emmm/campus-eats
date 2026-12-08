@@ -36,6 +36,7 @@ fun ProfileTabBody(
     onOpenNotifySettings: () -> Unit,
     onOpenByokSettings: () -> Unit,
     updateEntry: (@Composable () -> Unit)? = null,
+    tasteProfileEntry: @Composable () -> Unit = {},
     copyGuideDirectJump: Boolean = false,
     onToggleCopyGuideDirectJump: (Boolean) -> Unit = {},
     onResetCopyGuideDirectJump: () -> Unit = {},
@@ -48,6 +49,7 @@ fun ProfileTabBody(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        tasteProfileEntry()
         Text(
             "数据与档案",
             style = MaterialTheme.typography.labelLarge,

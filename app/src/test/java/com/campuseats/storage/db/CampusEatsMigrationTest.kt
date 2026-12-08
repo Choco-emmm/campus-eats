@@ -348,6 +348,45 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration15To16_keepsRecordsDefaultsExclusionAndLeavesProfileEmpty() {
+        helper.createDatabase(DB_NAME_15_16, 15).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'DELIVERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, " +
+                    "itemNames, paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, " +
+                    "createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('r-1', 'm-1', NULL, 1760000000000, 'LUNCH', '[\"双拼\"]', 1800, NULL, " +
+                    "'GOOD', NULL, '[]', 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_15_16,
+            16,
+            true,
+            CampusEatsDatabase.MIGRATION_15_16,
+        )
+
+        db.query(
+            "SELECT itemNames, excludeFromTasteProfile FROM meal_records WHERE id = 'r-1'",
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("[\"双拼\"]")
+            assertThat(cursor.getInt(1)).isEqualTo(0)
+        }
+        db.query("SELECT COUNT(*) FROM taste_profile").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -358,5 +397,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_13_14 = "migration-13-14-test"
         const val DB_NAME_14_15 = "migration-14-15-test"
         const val DB_NAME_13_15 = "migration-13-15-test"
+        const val DB_NAME_15_16 = "migration-15-16-test"
     }
 }

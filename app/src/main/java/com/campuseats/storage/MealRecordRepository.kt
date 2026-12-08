@@ -78,6 +78,7 @@ class MealRecordRepository(
             sentiment = draft.sentiment,
             reviewNote = draft.reviewNote?.trim()?.takeIf { it.isNotEmpty() },
             photoPaths = photos,
+            excludeFromTasteProfile = draft.excludeFromTasteProfile,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
