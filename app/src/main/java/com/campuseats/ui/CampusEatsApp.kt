@@ -98,6 +98,8 @@ import com.campuseats.ui.update.AppUpdateLaunchEffect
 import com.campuseats.ui.update.AppUpdateRoute
 import com.campuseats.ui.update.HomeUpdateBanner
 import com.campuseats.ui.update.ProfileUpdateEntry
+import com.campuseats.ui.taste.TasteProfileEntryCard
+import com.campuseats.ui.taste.TasteProfileScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
 import com.campuseats.notify.toLocalCaptureRules
@@ -127,6 +129,7 @@ object AppRoutes {
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
     const val MEAL_CAPTURE = "capture/meal?uri={uri}"
+    const val TASTE_PROFILE = "taste/profile"
     const val BACKUP = "settings/backup"
     const val BYOK_SETTINGS = "settings/l2"
     const val SETTINGS_NOTIFY = "settings/notify"
@@ -572,6 +575,12 @@ fun CampusEatsApp(
                 ProfileUpdateEntry(
                     service = container.appUpdateService,
                     onOpenUpdate = { navController.navigate(AppRoutes.UPDATE) },
+                )
+            },
+            tasteProfileEntry = {
+                TasteProfileEntryCard(
+                    repository = container.tasteProfileRepository,
+                    onClick = { navController.navigate(AppRoutes.TASTE_PROFILE) },
                 )
             },
             eatQuickCapture = {
@@ -1463,6 +1472,13 @@ fun CampusEatsApp(
                             onImportTemplate = { importTemplate() },
                             onExportFull = { exportFull() },
                             onImportFull = { mode -> importFull(mode) },
+                        )
+                    }
+
+                    composable(AppRoutes.TASTE_PROFILE) {
+                        TasteProfileScreen(
+                            repository = container.tasteProfileRepository,
+                            onBack = { navController.popBackStack() },
                         )
                     }
 

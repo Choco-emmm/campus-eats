@@ -88,6 +88,19 @@ class TasteProfileRepository(
         return profile.userLocked.temporaryStatuses.filterNot { isExpired(it, now) }
     }
 
+    /** 按选定有效期构造临时状态；expiryDays 为 null 表示仅手动摘除。 */
+    fun newTemporaryStatus(label: String, expiryDays: Int?): TemporaryStatus {
+        val trimmed = label.trim()
+        val expiresAt = expiryDays?.let {
+            clock.nowEpochMillis() + it * DAY_MILLIS
+        }
+        return TemporaryStatus(
+            id = java.util.UUID.randomUUID().toString(),
+            label = trimmed,
+            expiresAtEpochMillis = expiresAt,
+        )
+    }
+
     private suspend fun readCurrent(): TasteProfile =
         dao.get(ROW_ID)?.let { decode(it) } ?: TasteProfile()
 
@@ -183,5 +196,6 @@ class TasteProfileRepository(
     private companion object {
         const val ROW_ID = "default"
         const val SCHEMA_VERSION = 1
+        const val DAY_MILLIS = 86_400_000L
     }
 }
