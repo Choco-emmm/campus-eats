@@ -133,6 +133,11 @@ class GroupBuyRepository(
     suspend fun listActivitiesForMerchant(merchantId: String): List<GroupBuyActivity> =
         activityDao.listByMerchant(merchantId).map { it.toDomain() }
 
+    /** 最近一次活动：用于「特别关注」自动建今日活动时沿用上次时刻。 */
+    suspend fun latestActivityForMerchant(merchantId: String): GroupBuyActivity? =
+        listActivitiesForMerchant(merchantId)
+            .maxByOrNull { it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: it.pickupAtEpochMillis ?: 0L }
+
     /**
      * 停接联动：命中「停接 / 截单 / 满员 / 截团」且当日存在该商家未结束活动时，
      * 将这些活动标为已停接；已跟团 / 本期跳过的活动保持原处置不动。不新建活动。
@@ -172,34 +177,63 @@ class GroupBuyRepository(
         findProtected(draft)?.let { return it }
 
         val existing = findMergeable(draft)
-        if (existing != null) {
-            val protectedByUser = existing.manuallyEdited ||
-                existing.disposition == GroupBuyDisposition.JOINED ||
-                existing.disposition == GroupBuyDisposition.SKIPPED
-            if (protectedByUser) return existing
-            // 非保护活动：新捕获的明确时刻可补缺；既有推算（模糊）截单时刻可被后续精确截单时刻升级，
-            // 但已有明确时刻不被反向覆盖，人工值在上面的保护分支已先行拦截。
-            val draftHasPreciseCutoff = draft.cutoffAtEpochMillis != null && !draft.cutoffIsEstimated
-            val cutoffUpgraded = existing.cutoffIsEstimated && draftHasPreciseCutoff
-            val merged = existing.copy(
-                channelEntryId = existing.channelEntryId ?: draft.channelEntryId,
-                openAtEpochMillis = existing.openAtEpochMillis ?: draft.openAtEpochMillis,
-                cutoffAtEpochMillis = if (cutoffUpgraded) {
-                    draft.cutoffAtEpochMillis
-                } else {
-                    existing.cutoffAtEpochMillis ?: draft.cutoffAtEpochMillis
-                },
-                cutoffIsEstimated = if (cutoffUpgraded) false else {
-                    existing.cutoffIsEstimated && draft.cutoffIsEstimated
-                },
-                pickupAtEpochMillis = existing.pickupAtEpochMillis ?: draft.pickupAtEpochMillis,
-                summary = existing.summary.ifBlank { draft.summary },
-                updatedAtEpochMillis = clock.nowEpochMillis(),
-            )
-            activityDao.upsert(entityOf(merged))
-            return merged
-        }
+        if (existing != null) return mergeCaptured(existing, draft)
         return upsert(draft.copy(autoCaptured = true))
+    }
+
+    /**
+     * 「特别关注」来源的自动写入：同日只要存在该商家未结束且未被人工保护的活动就直接合并，
+     * 不受时段桶 / 3 小时窗口限制（群消息可能整天多次补发）。
+     */
+    suspend fun upsertWatchCaptured(draft: GroupBuyActivityDraft): GroupBuyActivity? {
+        require(draft.merchantId.trim().isNotEmpty()) { "开团活动必须归属一个商家" }
+        requireNotNull(merchantDao.getMerchantWithRelations(draft.merchantId)) { "商家不存在，无法创建开团活动" }
+        findProtected(draft)?.let { return it }
+        findSameDay(draft)?.let { return mergeCaptured(it, draft) }
+        return upsert(draft.copy(autoCaptured = true))
+    }
+
+    private suspend fun mergeCaptured(existing: GroupBuyActivity, draft: GroupBuyActivityDraft): GroupBuyActivity {
+        val protectedByUser = existing.manuallyEdited ||
+            existing.disposition == GroupBuyDisposition.JOINED ||
+            existing.disposition == GroupBuyDisposition.SKIPPED
+        if (protectedByUser) return existing
+        // 非保护活动：新捕获的明确时刻可补缺；既有推算（模糊）截单时刻可被后续精确截单时刻升级，
+        // 但已有明确时刻不被反向覆盖，人工值在上面的保护分支已先行拦截。
+        val draftHasPreciseCutoff = draft.cutoffAtEpochMillis != null && !draft.cutoffIsEstimated
+        val cutoffUpgraded = existing.cutoffIsEstimated && draftHasPreciseCutoff
+        val merged = existing.copy(
+            channelEntryId = existing.channelEntryId ?: draft.channelEntryId,
+            openAtEpochMillis = existing.openAtEpochMillis ?: draft.openAtEpochMillis,
+            cutoffAtEpochMillis = if (cutoffUpgraded) {
+                draft.cutoffAtEpochMillis
+            } else {
+                existing.cutoffAtEpochMillis ?: draft.cutoffAtEpochMillis
+            },
+            cutoffIsEstimated = if (cutoffUpgraded) false else {
+                existing.cutoffIsEstimated && draft.cutoffIsEstimated
+            },
+            pickupAtEpochMillis = existing.pickupAtEpochMillis ?: draft.pickupAtEpochMillis,
+            summary = existing.summary.ifBlank { draft.summary },
+            updatedAtEpochMillis = clock.nowEpochMillis(),
+        )
+        activityDao.upsert(entityOf(merged))
+        return merged
+    }
+
+    private suspend fun findSameDay(draft: GroupBuyActivityDraft): GroupBuyActivity? {
+        val zone = clock.zoneId()
+        val draftAnchor = draft.openAtEpochMillis ?: draft.cutoffAtEpochMillis ?: draft.pickupAtEpochMillis
+            ?: return null
+        val draftDate = Instant.ofEpochMilli(draftAnchor).atZone(zone).toLocalDate().toEpochDay()
+        return activityDao.listByMerchant(draft.merchantId)
+            .map { it.toDomain() }
+            .firstOrNull { activity ->
+                if (activity.isClosed) return@firstOrNull false
+                val anchor = activity.openAtEpochMillis
+                    ?: activity.cutoffAtEpochMillis ?: activity.pickupAtEpochMillis ?: return@firstOrNull false
+                Instant.ofEpochMilli(anchor).atZone(zone).toLocalDate().toEpochDay() == draftDate
+            }
     }
 
     private suspend fun findProtected(draft: GroupBuyActivityDraft): GroupBuyActivity? {

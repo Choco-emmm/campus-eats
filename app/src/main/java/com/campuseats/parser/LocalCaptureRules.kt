@@ -9,6 +9,8 @@ package com.campuseats.parser
 data class LocalCaptureRules(
     val extraOpenKeywords: List<String> = emptyList(),
     val extraIgnoreKeywords: List<String> = emptyList(),
+    /** 特别关注来源是否额外启用「活动 / 福利 / 详情 / 购买 / 排单」这组通用词。 */
+    val watchIncludesGenericKeywords: Boolean = true,
 ) {
     companion object {
         val DEFAULT = LocalCaptureRules()

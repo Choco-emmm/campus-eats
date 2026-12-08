@@ -180,6 +180,26 @@ fun MerchantDetailScreen(
                         }
                     }
 
+                    profile.merchant.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                        Card(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("merchant_notes_card"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("商家备注", style = MaterialTheme.typography.labelMedium)
+                                Text(notes, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+
                     profile.merchant.noteUrl?.let { url ->
                         OutlinedButton(
                             onClick = { onLaunchNoteUrl(url) },
@@ -187,7 +207,7 @@ fun MerchantDetailScreen(
                         ) {
                             Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("打开备注外链")
+                            Text("打开攻略 / 菜单链接")
                         }
                     }
                 }

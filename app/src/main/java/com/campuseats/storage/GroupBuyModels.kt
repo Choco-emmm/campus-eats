@@ -1,10 +1,87 @@
 package com.campuseats.storage
 
+import com.campuseats.delivery.DistanceTier
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+
+/**
+ * 快递类型 — 用于离线推演预计收货日期（GLOSSARY.md「跟团订单」）。
+ */
+enum class CourierType(val displayName: String) {
+    SF_EXPRESS_COLD("顺丰特快/冷链"),
+    SF_STANDARD_JD("顺丰标快/京东"),
+    STANDARD("普通快递"),
+}
+
+/**
+ * 跟团订单中的单个商品明细。
+ */
+@Serializable
+data class GroupBuyOrderItem(
+    val name: String,
+    val quantity: Int = 1,
+    val unitPriceCents: Long = 0L,
+) {
+    val subtotalCents: Long get() = unitPriceCents * quantity.coerceAtLeast(1)
+}
+
+/**
+ * 跟团订单 — 归属一次开团活动的 0..N 笔实际下单记录（GLOSSARY.md）。
+ */
+data class GroupBuyOrder(
+    val id: String,
+    val activityId: String,
+    val items: List<GroupBuyOrderItem>,
+    /** 用户手改后的实付总价；null 表示跟随商品清单自动汇总。 */
+    val totalPaidCents: Long?,
+    val totalManuallyOverridden: Boolean,
+    val shipDateEpochDay: Long?,
+    val courier: CourierType?,
+    val origin: String?,
+    /** 离线推演用的收货省份与距离档位覆盖（null 表示自动判定）。 */
+    val destinationProvince: String? = null,
+    val distanceTierOverride: DistanceTier? = null,
+    /** 预计收货区间与「手动覆盖」标记；写系统日历时只用开始日。 */
+    val etaStartEpochDay: Long? = null,
+    val etaEndEpochDay: Long? = null,
+    val etaManuallyOverridden: Boolean = false,
+    /** 已写入的系统日历事件 id；为空表示未同步。 */
+    val calendarEventId: String? = null,
+    val calendarSyncEnabled: Boolean = true,
+    val notes: String? = null,
+    /** 最多 6 张本地私有回看附图（下单截图 / 排单表），仅存应用私有目录引用。 */
+    val orderImagePaths: List<String> = emptyList(),
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+) {
+    val autoTotalCents: Long get() = items.sumOf { it.subtotalCents }
+    val effectiveTotalCents: Long get() = totalPaidCents ?: autoTotalCents
+    val itemCount: Int get() = items.sumOf { it.quantity.coerceAtLeast(1) }
+}
+
+data class GroupBuyOrderDraft(
+    val id: String? = null,
+    val activityId: String,
+    val items: List<GroupBuyOrderItem> = emptyList(),
+    val totalPaidCents: Long? = null,
+    val shipDateEpochDay: Long? = null,
+    val courier: CourierType? = null,
+    val origin: String? = null,
+    val destinationProvince: String? = null,
+    val distanceTierOverride: DistanceTier? = null,
+    val etaStartEpochDay: Long? = null,
+    val etaEndEpochDay: Long? = null,
+    val etaManuallyOverridden: Boolean = false,
+    val calendarSyncEnabled: Boolean = true,
+    val notes: String? = null,
+    val orderImagePaths: List<String> = emptyList(),
+)
+
+/** 每笔跟团订单最多保留的本地回看附图数。 */
+const val MAX_ORDER_IMAGES = 6
 
 /**
  * 开团处置 — 用户对某次开团活动的个人行动决定（GLOSSARY.md）。

@@ -5,7 +5,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyOrderDraft
+import com.campuseats.storage.GroupBuyOrderItem
+import com.campuseats.storage.GroupBuyOrderRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MealRecordRepository
@@ -410,5 +414,142 @@ class BackupServiceTest {
             .containsExactly("必须保留的本地店")
 
         targetDb.close()
+    }
+
+    @Test
+    fun fullBackupRoundTripsMerchantNotesAndGroupBuyOrders() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "吐司专门店",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                notes = "微辣就很辣 / 周五不上新",
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.WEIDIAN,
+                        rawTarget = "https://weidian.com/?userid=toast",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "周五吐司团",
+                disposition = com.campuseats.storage.GroupBuyDisposition.JOINED,
+            )
+        )
+        GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("生吐司", 2, 1800)),
+                totalPaidCents = 3200,
+                courier = CourierType.SF_EXPRESS_COLD,
+                origin = "杭州",
+                shipDateEpochDay = 20_000L,
+                notes = "切 6 片 / 放自提柜",
+            )
+        )
+
+        val file = service.exportFull()
+        assertThat(file.merchants.single().notes).isEqualTo("微辣就很辣 / 周五不上新")
+        assertThat(file.groupBuyOrders).hasSize(1)
+        val text = service.encode(file)
+        assertThat(text).contains("切 6 片 / 放自提柜")
+        assertThat(text).doesNotContain("photoPaths")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock)
+        val summary = targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-restored")),
+        )
+
+        assertThat(summary.ordersAdded).isEqualTo(1)
+        assertThat(targetDb.merchantDao().getAllMerchants().single().notes)
+            .isEqualTo("微辣就很辣 / 周五不上新")
+        val restored = GroupBuyOrderRepository(targetDb, clock).observeOrders().first().single()
+        assertThat(restored.notes).isEqualTo("切 6 片 / 放自提柜")
+        assertThat(restored.totalPaidCents).isEqualTo(3200)
+        assertThat(restored.courier).isEqualTo(CourierType.SF_EXPRESS_COLD)
+        targetDb.close()
+    }
+
+    @Test
+    fun fullBackupStripsOrderScreenshotPathsButKeepsNotes() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "截图团",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.WEIDIAN,
+                        rawTarget = "https://weidian.com/?userid=shots",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "截图团",
+                disposition = com.campuseats.storage.GroupBuyDisposition.JOINED,
+            )
+        )
+        GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("生吐司", 1, 1800)),
+                notes = "照图切",
+                orderImagePaths = listOf("/data/private/order-a.jpg", "/data/private/order-b.jpg"),
+            )
+        )
+
+        val text = service.encode(service.exportFull())
+
+        assertThat(text).contains("照图切")
+        assertThat(text).doesNotContain("order-a.jpg")
+        assertThat(text).doesNotContain("orderImagePaths")
+        assertThat(text).doesNotContain("/data/private")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock)
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-images")),
+        )
+        val restored = GroupBuyOrderRepository(targetDb, clock).observeOrders().first().single()
+        assertThat(restored.notes).isEqualTo("照图切")
+        assertThat(restored.orderImagePaths).isEmpty()
+        targetDb.close()
+    }
+
+    @Test
+    fun decodeLegacyBackupWithoutNotesAndOrdersKeepsDefaults() {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {
+                  "id": "m-legacy",
+                  "name": "旧版商家",
+                  "aliases": [],
+                  "supplyMode": "DELIVERY",
+                  "stance": "TO_EXPLORE",
+                  "noteUrl": null
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val file = service.decode(legacy)
+
+        assertThat(file.merchants.single().notes).isNull()
+        assertThat(file.groupBuyOrders).isEmpty()
     }
 }

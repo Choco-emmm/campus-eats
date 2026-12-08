@@ -31,6 +31,8 @@ data class MerchantDto(
     val stance: String? = null,
     /** 仅全量备份携带；模板模式固定为 null，剥离私人备注外链。 */
     val noteUrl: String? = null,
+    /** 仅全量备份携带；纯文本商家备注。 */
+    val notes: String? = null,
     val groupIds: List<String> = emptyList(),
 )
 
@@ -101,6 +103,29 @@ data class GroupBuyActivityDto(
 )
 
 @Serializable
+data class GroupBuyOrderItemDto(
+    val name: String,
+    val quantity: Int,
+    val unitPriceCents: Long,
+)
+
+@Serializable
+data class GroupBuyOrderDto(
+    val id: String,
+    val activityId: String,
+    val items: List<GroupBuyOrderItemDto> = emptyList(),
+    val totalPaidCents: Long? = null,
+    val totalManuallyOverridden: Boolean = false,
+    val shipDateEpochDay: Long? = null,
+    val courier: String? = null,
+    val origin: String? = null,
+    /** 订单备注随全量备份保留；本机附图二进制不入 JSON。 */
+    val notes: String? = null,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
 data class BackupFile(
     val schemaVersion: Int,
     val mode: BackupMode,
@@ -111,6 +136,7 @@ data class BackupFile(
     val meals: List<MealDto> = emptyList(),
     val priceCheckPlans: List<PriceCheckPlanDto> = emptyList(),
     val groupBuyActivities: List<GroupBuyActivityDto> = emptyList(),
+    val groupBuyOrders: List<GroupBuyOrderDto> = emptyList(),
 )
 
 val backupJson: Json = Json {

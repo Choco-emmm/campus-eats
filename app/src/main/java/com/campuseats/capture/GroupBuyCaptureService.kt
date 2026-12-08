@@ -9,6 +9,7 @@ import com.campuseats.parser.MerchantMatch
 import com.campuseats.parser.MerchantMatcher
 import com.campuseats.parser.MessageAggregator
 import com.campuseats.parser.ParsedSlot
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.CaptureLeadSource
@@ -19,6 +20,7 @@ import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.ChannelEntryDraft
 import kotlinx.coroutines.flow.first
 
@@ -57,7 +59,16 @@ class GroupBuyCaptureService(
     private val dismissalPort: GroupBuyDismissalPort = NoOpGroupBuyDismissalPort,
     /** 本地规则识别的可调词表（内置默认 + 用户自定义触发 / 屏蔽词）。 */
     private val rulesProvider: suspend () -> LocalCaptureRules = { LocalCaptureRules.DEFAULT },
+    /** 「特别关注」来源；为空时退化为普通通知门槛。 */
+    private val watchSources: WatchSourceRepository? = null,
+    /** 高优先级捕获横幅；默认关闭，测试注入 Fake。 */
+    private val alerts: CaptureAlertPort = NoOpCaptureAlertPort,
+    /** 用户是否开启捕获横幅（通知设置开关）。 */
+    private val alertsEnabled: suspend () -> Boolean = { true },
 ) : NotificationCaptureSink {
+
+    /** 同来源 30 秒内的重复横幅合并，避免群消息连发刷屏。 */
+    private val lastAlertAtBySource = mutableMapOf<String, Long>()
 
     /** 截屏 OCR 快捷导入：识别文本后走与通知消息相同的解析 / 入库管线。 */
     suspend fun analyzeScreenshot(imageUri: String): Result<GroupBuyCaptureOutcome> {
@@ -94,12 +105,16 @@ class GroupBuyCaptureService(
                 epochMillis = epochMillis,
             )
         )
+        val watch = watchSources?.match(groupKey)
         return process(
             text = payload.text,
             source = CaptureLeadSource.NOTIFICATION,
             channelTarget = channelTarget,
             imageUri = null,
             requireActionSignal = true,
+            watchType = watch?.sourceType,
+            watchMerchantId = watch?.merchantId,
+            sourceKey = groupKey,
         )
     }
 
@@ -109,10 +124,14 @@ class GroupBuyCaptureService(
         channelTarget: String?,
         imageUri: String?,
         requireActionSignal: Boolean,
+        watchType: WatchSourceType? = null,
+        watchMerchantId: String? = null,
+        sourceKey: String? = null,
     ): GroupBuyCaptureOutcome {
-        val result = parser.parse(text, clock, rulesProvider())
+        val rules = rulesProvider()
+        val result = parser.parse(text, clock, rules, watchType)
         if (result.isNoise) return GroupBuyCaptureOutcome.Ignored
-        if (requireActionSignal && result.action == CaptureAction.NEUTRAL) {
+        if (requireActionSignal && watchType == null && result.action == CaptureAction.NEUTRAL) {
             return GroupBuyCaptureOutcome.Ignored
         }
 
@@ -144,26 +163,117 @@ class GroupBuyCaptureService(
             )
         }
 
-        val promotable = match != null &&
+        val standardPromotable = match != null &&
             match.autoPromotable &&
             result.action == CaptureAction.OPEN &&
             result.explicitDate &&
             result.specificTime &&
             result.slots.size == 1
 
-        if (promotable) {
-            val activity = groupBuyRepository.upsertAutoCaptured(
-                buildDraft(match!!, result.slots.first(), text)
-            )
-            return if (activity != null) {
-                GroupBuyCaptureOutcome.AutoPromoted(listOf(activity))
+        // 「特别关注」来源放宽：只要命中绑定商家并出现信号（@所有人 / 卡片 / 链接 / 时间表达），
+        // 即使没写开团词和日期，也直接建「今日」活动。
+        val watchPromotable = watchType != null &&
+            match != null &&
+            match.autoPromotable &&
+            (watchMerchantId == null || match.profile.merchant.id == watchMerchantId) &&
+            result.action == CaptureAction.OPEN
+
+        if (standardPromotable || watchPromotable) {
+            val target = match!!
+            val activity = if (watchPromotable) {
+                groupBuyRepository.upsertWatchCaptured(
+                    buildWatchDraft(target, result.slots.firstOrNull(), text)
+                )
             } else {
-                GroupBuyCaptureOutcome.Ignored
+                groupBuyRepository.upsertAutoCaptured(buildDraft(target, result.slots.first(), text))
+            }
+            if (activity != null) {
+                notifyAlert(
+                    sourceKey = sourceKey,
+                    title = "开团捕获 · ${target.profile.merchant.name}",
+                    body = activity.summary.ifBlank { "已创建今日开团活动，点开看时间与截单" },
+                    activityId = activity.id,
+                )
+                return GroupBuyCaptureOutcome.AutoPromoted(listOf(activity))
             }
         }
 
-        return GroupBuyCaptureOutcome.LeadCreated(
-            persistLead(text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots)
+        val lead = persistLead(text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots)
+        notifyAlert(
+            sourceKey = sourceKey,
+            title = "新捕获线索",
+            body = lead.candidateMerchantName?.let { "$it：${text.lineSequence().firstOrNull().orEmpty().take(30)}" }
+                ?: text.lineSequence().firstOrNull().orEmpty().take(30),
+            activityId = null,
+        )
+        return GroupBuyCaptureOutcome.LeadCreated(lead)
+    }
+
+    private suspend fun notifyAlert(sourceKey: String?, title: String, body: String, activityId: String?) {
+        if (!alertsEnabled()) return
+        val key = sourceKey?.takeIf { it.isNotBlank() } ?: DEFAULT_ALERT_KEY
+        val now = clock.nowEpochMillis()
+        val last = lastAlertAtBySource[key]
+        if (last != null && now - last < ALERT_COOLDOWN_MILLIS) return
+        lastAlertAtBySource[key] = now
+        alerts.show(CaptureAlert(title = title, body = body, sourceKey = key, activityId = activityId))
+    }
+
+    /**
+     * 「特别关注」自动建活动的时间填充：
+     * - 校园团餐：消息没写时刻时沿用该店最近一次活动的开团 / 截单 / 取餐时刻，并标「参考上次」；
+     * - 线上团购 / 常驻外卖：绝不填取餐时刻，缺截单时留空并标「待补截单」；
+     * - 全新商家无历史：按当前时刻已开团创建。
+     */
+    private suspend fun buildWatchDraft(
+        match: MerchantMatch,
+        slot: ParsedSlot?,
+        rawText: String,
+    ): GroupBuyActivityDraft {
+        val zone = clock.zoneId()
+        val merchant = match.profile.merchant
+        val isCampusMeal = merchant.supplyMode == com.campuseats.storage.SupplyMode.CAMPUS_GROUP_MEAL
+        val today = slot?.dateEpochDay ?: clock.today().toEpochDay()
+        val last = groupBuyRepository.latestActivityForMerchant(merchant.id)
+        val reuse = slot == null ||
+            (slot.openMinuteOfDay == null && slot.cutoffMinuteOfDay == null && slot.pickupMinuteOfDay == null)
+
+        fun minuteOf(millis: Long?): Int? = millis?.let {
+            java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalTime().let { time -> time.hour * 60 + time.minute }
+        }
+        fun at(minute: Int?): Long? = minute?.let {
+            java.time.LocalDate.ofEpochDay(today)
+                .atTime((it / 60).coerceIn(0, 23), (it % 60).coerceIn(0, 59))
+                .atZone(zone).toInstant().toEpochMilli()
+        }
+
+        val reusedOpen = minuteOf(last?.openAtEpochMillis)
+        val reusedCutoff = minuteOf(last?.cutoffAtEpochMillis)
+        val reusedPickup = minuteOf(last?.pickupAtEpochMillis)
+
+        val openAt = at(slot?.openMinuteOfDay ?: if (reuse) reusedOpen else null) ?: clock.nowEpochMillis()
+        val pickupMinute = slot?.pickupMinuteOfDay ?: if (reuse) reusedPickup else null
+        val pickupAt = if (isCampusMeal) at(pickupMinute) else null
+        val explicitCutoffMinute = slot?.cutoffMinuteOfDay ?: if (reuse) reusedCutoff else null
+        val estimatedCutoff = if (isCampusMeal && explicitCutoffMinute == null && pickupAt != null) {
+            pickupAt - ESTIMATED_CUTOFF_LEAD_MILLIS
+        } else null
+        val cutoffAt = at(explicitCutoffMinute) ?: estimatedCutoff
+
+        val summary = buildString {
+            append(rawText.lineSequence().firstOrNull()?.take(40).orEmpty())
+            if (reuse && last != null) append("（参考上次）")
+            if (cutoffAt == null) append("（待补截单）")
+        }
+
+        return GroupBuyActivityDraft(
+            merchantId = merchant.id,
+            channelEntryId = match.profile.preferredChannel?.id,
+            openAtEpochMillis = openAt,
+            cutoffAtEpochMillis = cutoffAt,
+            cutoffIsEstimated = explicitCutoffMinute == null && cutoffAt != null,
+            pickupAtEpochMillis = pickupAt,
+            summary = summary,
         )
     }
 
@@ -256,5 +366,7 @@ class GroupBuyCaptureService(
 
     private companion object {
         const val ESTIMATED_CUTOFF_LEAD_MILLIS = 30 * 60_000L
+        const val ALERT_COOLDOWN_MILLIS = 30_000L
+        const val DEFAULT_ALERT_KEY = "capture"
     }
 }

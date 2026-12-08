@@ -55,6 +55,8 @@ data class CalendarEventSync(
     val startEpochMillis: Long,
     val endEpochMillis: Long,
     val noReminder: Boolean,
+    /** 全天日程（跟团预计收货）：DTSTART/DTEND 按 UTC 自然日零点，ALL_DAY = 1。 */
+    val allDay: Boolean = false,
 )
 
 /**

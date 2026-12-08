@@ -82,6 +82,53 @@ class ByokL2SettingsScreenTest {
     }
 
     @Test
+    fun visionToggleAsksPrivacyConfirmationBeforeEnabling() {
+        val calls = mutableListOf<Boolean>()
+        composeRule.setContent {
+            ByokL2SettingsScreen(
+                initialBaseUrl = "https://api.example.com/v1",
+                initialModelName = "demo-model",
+                initialKeyConfigured = true,
+                onBack = {},
+                onSave = { _, _, _ -> },
+                onClearKey = {},
+                visionDirectEnabled = false,
+                visionPrivacyAcknowledged = false,
+                onSetVisionDirect = { calls += it },
+            )
+        }
+
+        composeRule.onNodeWithTag("vision_direct_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vision_privacy_confirm").assertIsDisplayed()
+        assertThat(calls).isEmpty()
+
+        composeRule.onNodeWithTag("vision_privacy_confirm").performClick()
+        assertThat(calls).containsExactly(true)
+    }
+
+    @Test
+    fun visionToggleSkipsDialogOnceAcknowledged() {
+        val calls = mutableListOf<Boolean>()
+        composeRule.setContent {
+            ByokL2SettingsScreen(
+                initialBaseUrl = "https://api.example.com/v1",
+                initialModelName = "demo-model",
+                initialKeyConfigured = true,
+                onBack = {},
+                onSave = { _, _, _ -> },
+                onClearKey = {},
+                visionDirectEnabled = false,
+                visionPrivacyAcknowledged = true,
+                onSetVisionDirect = { calls += it },
+            )
+        }
+
+        composeRule.onNodeWithTag("vision_direct_switch").performScrollTo().performClick()
+
+        assertThat(calls).containsExactly(true)
+    }
+
+    @Test
     fun prefilledFieldsKeepExistingValues() {
         composeRule.setContent {
             ByokL2SettingsScreen(
@@ -95,7 +142,7 @@ class ByokL2SettingsScreenTest {
         }
 
         composeRule.onNodeWithTag("byok_url").assertIsDisplayed()
-        composeRule.onNodeWithTag("byok_model").assertIsDisplayed()
+        composeRule.onNodeWithTag("byok_model").performScrollTo().assertIsDisplayed()
         // 已保存 Key 不在界面回显明文
         composeRule.onNodeWithTag("byok_clear_key").performScrollTo().assertIsDisplayed()
     }

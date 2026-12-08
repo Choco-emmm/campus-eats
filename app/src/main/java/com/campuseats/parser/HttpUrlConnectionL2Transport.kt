@@ -39,7 +39,27 @@ class HttpUrlConnectionL2Transport : L2Transport {
                             })
                             add(buildJsonObject {
                                 put("role", "user")
-                                put("content", request.userText)
+                                val image = request.imageDataUrl
+                                if (image == null) {
+                                    put("content", request.userText)
+                                } else {
+                                    put(
+                                        "content",
+                                        buildJsonArray {
+                                            add(buildJsonObject {
+                                                put("type", "text")
+                                                put("text", request.userText)
+                                            })
+                                            add(buildJsonObject {
+                                                put("type", "image_url")
+                                                put(
+                                                    "image_url",
+                                                    buildJsonObject { put("url", image) },
+                                                )
+                                            })
+                                        },
+                                    )
+                                }
                             })
                         },
                     )
@@ -56,7 +76,14 @@ class HttpUrlConnectionL2Transport : L2Transport {
                 connection.disconnect()
 
                 if (status !in 200..299) {
-                    error("L2 端点返回 HTTP $status")
+                    val detail = responseBody
+                        .replace(Regex("""\s+"""), " ")
+                        .trim()
+                        .take(300)
+                    error(
+                        if (detail.isEmpty()) "L2 端点返回 HTTP $status"
+                        else "L2 端点返回 HTTP $status：$detail"
+                    )
                 }
                 responseBody
             }

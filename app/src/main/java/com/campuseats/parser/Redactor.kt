@@ -41,6 +41,11 @@ object Redactor {
     /** 房间号：3~4 位数字 + 室。 */
     private val ROOM = Regex("""(?<!\d)\d{3,4}\s*室""")
 
+    /** 街道门牌：xx路/街/大道/巷/弄 + 门牌号，常出现在收货地址里。 */
+    private val STREET = Regex(
+        """[一-龥]{2,15}(?:路|街|大道|巷|弄)\s*\d{1,4}\s*号(?:\s*[一-龥A-Za-z0-9]{1,10}\s*(?:室|楼|层))?""",
+    )
+
     /** 楼栋 / 单元：可选宿舍 / 公寓 / 学苑前缀 + 1~3 位汉字字母数字 + 栋 / 号楼 / 单元。 */
     private val BUILDING = Regex(
         """(?:宿舍|寝室|公寓|学苑|校区)?\s*[一-龥A-Za-z0-9]{1,3}\s*(?:号楼|栋|单元)""",
@@ -59,6 +64,10 @@ object Redactor {
         current = ORDER_NUMBER.replace(current) {
             fields += RedactedField("order", ORDER_MASK)
             ORDER_MASK
+        }
+        current = STREET.replace(current) {
+            fields += RedactedField("address", ADDRESS_MASK)
+            ADDRESS_MASK
         }
         current = ROOM.replace(current) {
             fields += RedactedField("address", ADDRESS_MASK)

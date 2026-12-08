@@ -7,6 +7,8 @@ package com.campuseats.parser
 data class ParseInput(
     val text: String,
     val imageUri: String? = null,
+    /** 场景专用系统提示；为空时使用客户端的通用标签行解析提示。 */
+    val systemPrompt: String? = null,
 )
 
 interface L2ParserClient {

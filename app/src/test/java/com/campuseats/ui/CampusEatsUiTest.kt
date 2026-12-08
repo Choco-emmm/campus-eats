@@ -141,7 +141,7 @@ class CampusEatsUiTest {
         }
 
         // Navigate from home empty state CTA to create merchant
-        composeRule.onNodeWithText("添加第一家商家").performClick()
+        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
 
         // Fill merchant name
         composeRule.onNodeWithTag("merchant_name_input").performTextInput("测试餐馆A")

@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -14,12 +16,14 @@ import androidx.room.TypeConverters
         MerchantGroupCrossRef::class,
         MealRecordEntity::class,
         GroupBuyActivityEntity::class,
+        GroupBuyOrderEntity::class,
         CaptureLeadEntity::class,
         PriceCheckPlanEntity::class,
         CaptureAuditLogEntity::class,
+        WatchSourceEntity::class,
     ],
-    // #18 新增 capture_audit_logs 滚动审计表，升到 7（V1 未发布，fallbackToDestructiveMigration）。
-    version = 7,
+    // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
+    version = 11,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -28,12 +32,94 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun customGroupDao(): CustomGroupDao
     abstract fun mealRecordDao(): MealRecordDao
     abstract fun groupBuyActivityDao(): GroupBuyActivityDao
+    abstract fun groupBuyOrderDao(): GroupBuyOrderDao
     abstract fun captureLeadDao(): CaptureLeadDao
     abstract fun priceCheckPlanDao(): PriceCheckPlanDao
     abstract fun captureAuditLogDao(): CaptureAuditLogDao
+    abstract fun watchSourceDao(): WatchSourceDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
+
+        /** 7 → 8：新增商家纯文本备注与跟团订单表，保留既有活动与商家数据。 */
+        internal val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `merchants` ADD COLUMN `notes` TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `group_buy_orders` (
+                        `id` TEXT NOT NULL,
+                        `activityId` TEXT NOT NULL,
+                        `items` TEXT NOT NULL,
+                        `totalPaidCents` INTEGER,
+                        `totalManuallyOverridden` INTEGER NOT NULL,
+                        `shipDateEpochDay` INTEGER,
+                        `courier` TEXT,
+                        `origin` TEXT,
+                        `notes` TEXT,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`activityId`) REFERENCES `group_buy_activities`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_activityId` " +
+                        "ON `group_buy_orders` (`activityId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_shipDateEpochDay` " +
+                        "ON `group_buy_orders` (`shipDateEpochDay`)"
+                )
+            }
+        }
+
+        /** 8 → 9：跟团订单补充物流推演、日历同步与收货省份字段。 */
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `destinationProvince` TEXT")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `distanceTierOverride` TEXT")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `etaStartEpochDay` INTEGER")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `etaEndEpochDay` INTEGER")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `etaManuallyOverridden` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `calendarEventId` TEXT")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `calendarSyncEnabled` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        /** 9 → 10：新增「特别关注」来源表，绑定微信群 / 商家私聊到商家。 */
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watch_sources` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `sourceName` TEXT NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_watch_sources_merchantId` " +
+                        "ON `watch_sources` (`merchantId`)"
+                )
+            }
+        }
+
+        /** 10 → 11：跟团订单补充本地回看附图引用（二进制不落 Room）。 */
+        internal val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `orderImagePaths` TEXT NOT NULL DEFAULT ''")
+            }
+        }
 
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
@@ -41,7 +127,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                 CampusEatsDatabase::class.java,
                 DB_NAME,
             )
-                // V1 尚未发布，开发期结构演进直接重建本地库，避免半成品迁移脚本。
+                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }

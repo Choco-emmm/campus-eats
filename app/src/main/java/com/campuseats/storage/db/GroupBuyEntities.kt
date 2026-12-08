@@ -11,8 +11,12 @@ import androidx.room.Query
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
+import com.campuseats.delivery.DistanceTier
+import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyOrder
+import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MerchantMatchTier
 import kotlinx.coroutines.flow.Flow
@@ -103,6 +107,93 @@ data class CaptureLeadEntity(
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
+}
+
+@Entity(
+    tableName = "group_buy_orders",
+    foreignKeys = [
+        ForeignKey(
+            entity = GroupBuyActivityEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["activityId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [
+        Index(value = ["activityId"]),
+        Index(value = ["shipDateEpochDay"]),
+    ],
+)
+data class GroupBuyOrderEntity(
+    @PrimaryKey val id: String,
+    val activityId: String,
+    val items: List<GroupBuyOrderItem>,
+    val totalPaidCents: Long?,
+    val totalManuallyOverridden: Boolean,
+    val shipDateEpochDay: Long?,
+    val courier: CourierType?,
+    val origin: String?,
+    val destinationProvince: String? = null,
+    val distanceTierOverride: DistanceTier? = null,
+    val etaStartEpochDay: Long? = null,
+    val etaEndEpochDay: Long? = null,
+    val etaManuallyOverridden: Boolean = false,
+    val calendarEventId: String? = null,
+    val calendarSyncEnabled: Boolean = true,
+    val notes: String?,
+    val orderImagePaths: List<String> = emptyList(),
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+) {
+    fun toDomain(): GroupBuyOrder = GroupBuyOrder(
+        id = id,
+        activityId = activityId,
+        items = items,
+        totalPaidCents = totalPaidCents,
+        totalManuallyOverridden = totalManuallyOverridden,
+        shipDateEpochDay = shipDateEpochDay,
+        courier = courier,
+        origin = origin,
+        destinationProvince = destinationProvince,
+        distanceTierOverride = distanceTierOverride,
+        etaStartEpochDay = etaStartEpochDay,
+        etaEndEpochDay = etaEndEpochDay,
+        etaManuallyOverridden = etaManuallyOverridden,
+        calendarEventId = calendarEventId,
+        calendarSyncEnabled = calendarSyncEnabled,
+        notes = notes,
+        orderImagePaths = orderImagePaths,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+}
+
+@Dao
+interface GroupBuyOrderDao {
+
+    @Query("SELECT * FROM group_buy_orders ORDER BY createdAtEpochMillis ASC")
+    fun observeAll(): Flow<List<GroupBuyOrderEntity>>
+
+    @Query("SELECT * FROM group_buy_orders WHERE activityId = :activityId ORDER BY createdAtEpochMillis ASC")
+    fun observeByActivity(activityId: String): Flow<List<GroupBuyOrderEntity>>
+
+    @Query("SELECT * FROM group_buy_orders WHERE activityId = :activityId ORDER BY createdAtEpochMillis ASC")
+    suspend fun listByActivity(activityId: String): List<GroupBuyOrderEntity>
+
+    @Query("SELECT * FROM group_buy_orders")
+    suspend fun getAllOrders(): List<GroupBuyOrderEntity>
+
+    @Query("SELECT * FROM group_buy_orders WHERE id = :orderId")
+    suspend fun getById(orderId: String): GroupBuyOrderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: GroupBuyOrderEntity)
+
+    @Query("DELETE FROM group_buy_orders WHERE id = :orderId")
+    suspend fun delete(orderId: String)
+
+    @Query("UPDATE group_buy_orders SET calendarEventId = :eventId, updatedAtEpochMillis = :updatedAt WHERE id = :orderId")
+    suspend fun updateCalendarEventId(orderId: String, eventId: String?, updatedAt: Long)
 }
 
 @Dao

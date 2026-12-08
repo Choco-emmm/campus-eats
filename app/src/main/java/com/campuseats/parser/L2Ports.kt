@@ -30,6 +30,8 @@ data class L2ChatRequest(
     val model: String,
     val systemPrompt: String,
     val userText: String,
+    /** 多模态直传图片 data URL；仅在用户开启开关并手动触发识图时非空。 */
+    val imageDataUrl: String? = null,
 )
 
 /** 外网调用薄端口：测试注入 Fake 断言 URL / 模型 / 调用计数；真机实现用 HttpURLConnection。 */

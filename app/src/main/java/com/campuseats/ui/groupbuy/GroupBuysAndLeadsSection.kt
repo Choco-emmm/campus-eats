@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.core.Money
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.parser.ParsedSlot
@@ -50,6 +51,8 @@ import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyOrder
+import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
@@ -91,6 +94,16 @@ fun GroupBuysAndLeadsSection(
     onOpenByokSettings: () -> Unit = {},
     leadSourceNames: Map<String, String> = emptyMap(),
     onIgnoreSource: (String) -> Unit = {},
+    ordersByActivity: Map<String, List<GroupBuyOrder>> = emptyMap(),
+    defaultDestinationProvince: String? = null,
+    orderPhotoPort: com.campuseats.capture.MealPhotoPort? = null,
+    orderRecognition: com.campuseats.order.OrderRecognitionService? = null,
+    orderAiConfigured: Boolean = false,
+    orderVisionDirectEnabled: Boolean = false,
+    onOpenAiSettings: () -> Unit = {},
+    onSaveOrder: (GroupBuyOrderDraft) -> Unit = {},
+    onDeleteOrder: (GroupBuyOrder) -> Unit = {},
+    onCheckInOrder: (GroupBuyActivity, GroupBuyOrder, String, Long) -> Unit = { _, _, _, _ -> },
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -183,7 +196,7 @@ fun GroupBuysAndLeadsSection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上面包开团。",
+                    text = "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(14.dp),
@@ -198,6 +211,16 @@ fun GroupBuysAndLeadsSection(
                 onOpenActivity = onOpenActivity,
                 onSetDisposition = onSetDisposition,
                 onDeleteActivity = onDeleteActivity,
+                ordersByActivity = ordersByActivity,
+                defaultDestinationProvince = defaultDestinationProvince,
+                orderPhotoPort = orderPhotoPort,
+                orderRecognition = orderRecognition,
+                orderAiConfigured = orderAiConfigured,
+                orderVisionDirectEnabled = orderVisionDirectEnabled,
+                onOpenAiSettings = onOpenAiSettings,
+                onSaveOrder = onSaveOrder,
+                onDeleteOrder = onDeleteOrder,
+                onCheckInOrder = onCheckInOrder,
             )
         }
     }
@@ -532,6 +555,16 @@ private fun ActivityTimeline(
     onOpenActivity: (GroupBuyActivity) -> Unit,
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
     onDeleteActivity: (GroupBuyActivity) -> Unit,
+    ordersByActivity: Map<String, List<GroupBuyOrder>>,
+    defaultDestinationProvince: String?,
+    orderPhotoPort: com.campuseats.capture.MealPhotoPort?,
+    orderRecognition: com.campuseats.order.OrderRecognitionService?,
+    orderAiConfigured: Boolean,
+    orderVisionDirectEnabled: Boolean,
+    onOpenAiSettings: () -> Unit,
+    onSaveOrder: (GroupBuyOrderDraft) -> Unit,
+    onDeleteOrder: (GroupBuyOrder) -> Unit,
+    onCheckInOrder: (GroupBuyActivity, GroupBuyOrder, String, Long) -> Unit,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
     val grouped = activities
@@ -564,6 +597,16 @@ private fun ActivityTimeline(
                     onClick = { onOpenActivity(activity) },
                     onSetDisposition = { onSetDisposition(activity, it) },
                     onDelete = { onDeleteActivity(activity) },
+                    orders = ordersByActivity[activity.id].orEmpty(),
+                    defaultDestinationProvince = defaultDestinationProvince,
+                    orderPhotoPort = orderPhotoPort,
+                    orderRecognition = orderRecognition,
+                    orderAiConfigured = orderAiConfigured,
+                    orderVisionDirectEnabled = orderVisionDirectEnabled,
+                    onOpenAiSettings = onOpenAiSettings,
+                    onSaveOrder = onSaveOrder,
+                    onDeleteOrder = onDeleteOrder,
+                    onCheckInOrder = { order, name, price -> onCheckInOrder(activity, order, name, price) },
                 )
                 flatIndex += 1
             }
@@ -582,7 +625,20 @@ private fun ActivityCard(
     onClick: () -> Unit,
     onSetDisposition: (GroupBuyDisposition) -> Unit,
     onDelete: () -> Unit,
+    orders: List<GroupBuyOrder>,
+    defaultDestinationProvince: String?,
+    orderPhotoPort: com.campuseats.capture.MealPhotoPort?,
+    orderRecognition: com.campuseats.order.OrderRecognitionService?,
+    orderAiConfigured: Boolean,
+    orderVisionDirectEnabled: Boolean,
+    onOpenAiSettings: () -> Unit,
+    onSaveOrder: (GroupBuyOrderDraft) -> Unit,
+    onDeleteOrder: (GroupBuyOrder) -> Unit,
+    onCheckInOrder: (GroupBuyOrder, String, Long) -> Unit,
 ) {
+    var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
+    var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
+    var checkInTarget by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
     val cutoff = activity.cutoffAtEpochMillis
     val minutesLeft = cutoff?.let { (it - nowEpochMillis) / 60_000L }
     Card(
@@ -656,6 +712,60 @@ private fun ActivityCard(
                 )
             }
 
+            if (activity.disposition == GroupBuyDisposition.JOINED) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "跟团订单（${orders.size}）",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    orders.forEachIndexed { orderIndex, order ->
+                        if (orderIndex == 0 || orders[orderIndex - 1].shipDateEpochDay != order.shipDateEpochDay) {
+                            Text(
+                                text = order.shipDateEpochDay?.let {
+                                    LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("M/d")) + " 发货"
+                                } ?: "未填发货日期",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = orderSummary(order),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("order_summary_${activity.id}_$orderIndex"),
+                            )
+                            TextButton(
+                                onClick = {
+                                    editingOrder = order
+                                    orderDialogOpen = true
+                                },
+                                modifier = Modifier.testTag("edit_order_${activity.id}_$orderIndex"),
+                            ) { Text("编辑") }
+                            TextButton(
+                                onClick = { checkInTarget = order },
+                                modifier = Modifier.testTag("checkin_order_${activity.id}_$orderIndex"),
+                            ) { Text("去打卡") }
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            editingOrder = null
+                            orderDialogOpen = true
+                        },
+                        modifier = Modifier.testTag("add_order_${activity.id}"),
+                    ) {
+                        Text(if (orders.isEmpty()) "＋ 记录跟团订单" else "＋ 再记一单")
+                    }
+                }
+            }
+
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 GroupBuyDisposition.entries.forEach { disposition ->
                     OutlinedButton(
@@ -678,6 +788,69 @@ private fun ActivityCard(
             }
         }
     }
+
+    if (orderDialogOpen) {
+        GroupBuyOrderEditorDialog(
+            activityId = activity.id,
+            existing = editingOrder,
+            zoneId = zoneId,
+            nowEpochMillis = nowEpochMillis,
+            defaultDestinationProvince = defaultDestinationProvince,
+            photoPort = orderPhotoPort,
+            recognition = orderRecognition,
+            aiConfigured = orderAiConfigured,
+            visionDirectEnabled = orderVisionDirectEnabled,
+            onOpenAiSettings = onOpenAiSettings,
+            onDismiss = {
+                orderDialogOpen = false
+                editingOrder = null
+            },
+            onSave = { draft ->
+                orderDialogOpen = false
+                editingOrder = null
+                onSaveOrder(draft)
+            },
+            onDelete = { order ->
+                orderDialogOpen = false
+                editingOrder = null
+                onDeleteOrder(order)
+            },
+        )
+    }
+
+    checkInTarget?.let { order ->
+        OrderCheckInDialog(
+            order = order,
+            onDismiss = { checkInTarget = null },
+            onConfirm = { name, price, _ ->
+                checkInTarget = null
+                onCheckInOrder(order, name, price)
+            },
+        )
+    }
+}
+
+private fun orderSummary(order: GroupBuyOrder): String = buildString {
+    if (order.items.isNotEmpty()) {
+        append(order.items.joinToString("、") { "${it.name}×${it.quantity}" })
+        append(" · ")
+    }
+    append("实付 ${Money.formatYuan(order.effectiveTotalCents)}")
+    order.courier?.let { append(" · ${it.displayName}") }
+    order.shipDateEpochDay?.let {
+        append(" · ${LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("M/d"))} 发货")
+    }
+    val etaStart = order.etaStartEpochDay
+    if (etaStart != null) {
+        val fmt = DateTimeFormatter.ofPattern("M/d")
+        val end = order.etaEndEpochDay
+        append(
+            " · 预计 " + LocalDate.ofEpochDay(etaStart).format(fmt) +
+                (end?.takeIf { it != etaStart }?.let { "–" + LocalDate.ofEpochDay(it).format(fmt) } ?: "") +
+                " 收货" + if (order.etaManuallyOverridden) "(手填)" else ""
+        )
+    }
+    if (!order.calendarSyncEnabled) append(" · 未同步日历")
 }
 
 /**
@@ -901,3 +1074,4 @@ fun UrgentGroupMealBanner(
         }
     }
 }
+

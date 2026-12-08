@@ -68,6 +68,29 @@ class RedactorTest {
     }
 
     @Test
+    fun redact_streetDoorplateAddressIsMaskedButOriginCityKept() {
+        val raw = "收货 杭州市西湖区文三路100号 3号楼；发货地：杭州"
+
+        val result = Redactor.redact(raw)
+
+        assertThat(result.redactedText).doesNotContain("文三路100号")
+        assertThat(result.redactedText).contains(Redactor.ADDRESS_MASK)
+        // 发货地只有城市，不是门牌，保留给 AI 判断距离档位
+        assertThat(result.redactedText).contains("发货地：杭州")
+    }
+
+    @Test
+    fun redact_shortStreetNameWithUnitIsMasked() {
+        val raw = "送到学苑路 12 号 5 层"
+
+        val result = Redactor.redact(raw)
+
+        assertThat(result.redactedText).doesNotContain("学苑路")
+        assertThat(result.redactedText).doesNotContain("12 号")
+        assertThat(result.redactedText).contains(Redactor.ADDRESS_MASK)
+    }
+
+    @Test
     fun redact_blankTextStaysBlank() {
         val result = Redactor.redact("   ")
         assertThat(result.redactedText.trim()).isEmpty()

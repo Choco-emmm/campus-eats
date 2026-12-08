@@ -3,8 +3,12 @@ package com.campuseats.storage.db
 import androidx.room.TypeConverter
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
+import com.campuseats.delivery.DistanceTier
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantMatchTier
@@ -78,6 +82,33 @@ class RoomConverters {
 
     @TypeConverter
     fun toStringList(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return json.decodeFromString(raw)
+    }
+
+    @TypeConverter
+    fun fromCourierType(value: CourierType?): String? = value?.name
+
+    @TypeConverter
+    fun toCourierType(raw: String?): CourierType? = raw?.let { CourierType.valueOf(it) }
+
+    @TypeConverter
+    fun fromDistanceTier(value: DistanceTier?): String? = value?.name
+
+    @TypeConverter
+    fun toDistanceTier(raw: String?): DistanceTier? = raw?.let { DistanceTier.valueOf(it) }
+
+    @TypeConverter
+    fun fromWatchSourceType(value: WatchSourceType): String = value.name
+
+    @TypeConverter
+    fun toWatchSourceType(raw: String): WatchSourceType = WatchSourceType.valueOf(raw)
+
+    @TypeConverter
+    fun fromOrderItems(items: List<GroupBuyOrderItem>): String = json.encodeToString(items)
+
+    @TypeConverter
+    fun toOrderItems(raw: String): List<GroupBuyOrderItem> {
         if (raw.isBlank()) return emptyList()
         return json.decodeFromString(raw)
     }

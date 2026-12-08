@@ -8,6 +8,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -20,8 +22,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -47,6 +52,7 @@ import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferences
 import com.campuseats.ui.capture.EatQuickCaptureBar
+import com.campuseats.ui.capture.QuickImportDialog
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.capture.MealL2AssistUi
@@ -69,6 +75,8 @@ import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.ui.settings.ByokL2SettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
+import com.campuseats.ui.settings.KeepAliveHintBar
+import com.campuseats.ui.settings.ProvinceDialog
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
 import com.campuseats.ui.share.ShareImportScreen
@@ -119,11 +127,22 @@ fun CampusEatsApp(
     merchantRecordsSlot: (@Composable (String) -> Unit)? = null,
     sharedText: String? = null,
     sharedImageUri: String? = null,
+    openGroupActivityId: String? = null,
 ) {
     CampusEatsTheme {
         val navController = rememberNavController()
         val snackbarHostState = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
+        val context = LocalContext.current
+
+        var consumedAlertActivityId by rememberSaveable { mutableStateOf<String?>(null) }
+        LaunchedEffect(openGroupActivityId) {
+            val target = openGroupActivityId
+            if (target != null && target != consumedAlertActivityId) {
+                consumedAlertActivityId = target
+                navController.navigate(AppRoutes.editGroupActivity(target))
+            }
+        }
 
         val activeMerchants by container.merchantRepository.observeMerchants()
             .collectAsState(initial = emptyList())
@@ -133,6 +152,16 @@ fun CampusEatsApp(
         val groupBuyActivities by remember {
             container.groupBuyRepository.observeActivities()
         }.collectAsState(initial = emptyList())
+        val groupBuyOrders by remember {
+            container.groupBuyOrderRepository.observeOrders()
+        }.collectAsState(initial = emptyList())
+        val ordersByActivity = remember(groupBuyOrders) {
+            groupBuyOrders
+                .groupBy { it.activityId }
+                .mapValues { (_, list) ->
+                    list.sortedWith(compareBy(nullsLast()) { it.shipDateEpochDay })
+                }
+        }
         val pendingLeads by remember {
             container.captureLeadRepository.observePendingLeads()
         }.collectAsState(initial = emptyList())
@@ -149,8 +178,22 @@ fun CampusEatsApp(
         val preferences by remember {
             container.preferencesRepository.observePreferences()
         }.collectAsState(initial = UserPreferences())
-        val sharedCandidates = remember(sharedText) {
-            sharedText?.let { ShareTextParser.parse(it) } ?: emptyList()
+        val watchSources by remember {
+            container.watchSourceRepository.observeAll()
+        }.collectAsState(initial = emptyList())
+        var quickImportText by rememberSaveable { mutableStateOf<String?>(null) }
+        var showQuickImportDialog by rememberSaveable { mutableStateOf(false) }
+        var showProvinceDialog by rememberSaveable { mutableStateOf(false) }
+        var locatingProvince by remember { mutableStateOf(false) }
+        var batteryOptimizationIgnored by remember {
+            mutableStateOf(container.batteryOptimizationPort.isIgnoringBatteryOptimizations())
+        }
+        val refreshBatteryState = {
+            batteryOptimizationIgnored = container.batteryOptimizationPort.isIgnoringBatteryOptimizations()
+        }
+        val keepAlivePending = !batteryOptimizationIgnored
+        val sharedCandidates = remember(sharedText, quickImportText) {
+            (quickImportText ?: sharedText)?.let { ShareTextParser.parse(it) } ?: emptyList()
         }
         val chainLauncher = remember {
             PriceCheckChainLauncher(container.channelLauncher)
@@ -164,6 +207,26 @@ fun CampusEatsApp(
         fun showMessage(message: String) {
             scope.launch {
                 snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+            }
+        }
+
+        val provincePermissionLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (!granted) {
+                showMessage("未授权定位，仍可手动填写省份")
+            } else {
+                scope.launch {
+                    locatingProvince = true
+                    val province = container.provinceLocatorPort.locateProvince()
+                    locatingProvince = false
+                    if (province != null) {
+                        container.preferencesRepository.setDefaultProvince(province)
+                        showMessage("已定位到：$province")
+                    } else {
+                        showMessage("定位失败，请手动填写省份")
+                    }
+                }
             }
         }
 
@@ -365,6 +428,19 @@ fun CampusEatsApp(
                 .toMap()
         }
 
+        val keepAliveHintSlot: (@Composable () -> Unit)? = if (!keepAlivePending) {
+            null
+        } else {
+            {
+                KeepAliveHintBar(
+                    onOpenSettings = {
+                        refreshBatteryState()
+                        navController.navigate(AppRoutes.SETTINGS_NOTIFY)
+                    },
+                )
+            }
+        }
+
         // 紧急截单条只在真有临期开团活动时占位，避免首页首屏留出空白条目。
         val urgentBannerSlot: (@Composable () -> Unit)? = if (urgentActivities.isEmpty()) {
             null
@@ -389,6 +465,7 @@ fun CampusEatsApp(
         }
 
         val defaultSlots = HomeScreenSlots(
+            keepAliveHint = keepAliveHintSlot,
             eatQuickCapture = {
                 EatQuickCaptureBar(
                     onPickImage = {
@@ -396,6 +473,7 @@ fun CampusEatsApp(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
+                    onQuickImport = { showQuickImportDialog = true },
                 )
             },
             urgentBanner = urgentBannerSlot,
@@ -523,6 +601,41 @@ fun CampusEatsApp(
                             showMessage("已忽略「$source」，后续不再捕获")
                         }
                     },
+                    ordersByActivity = ordersByActivity,
+                    defaultDestinationProvince = preferences.defaultProvince,
+                    orderPhotoPort = container.mealPhotoPort,
+                    orderRecognition = container.orderRecognitionService,
+                    orderAiConfigured = preferences.l2BaseUrl.isNotBlank() &&
+                        preferences.l2ModelName.isNotBlank() &&
+                        container.l2SecretStore.read() != null,
+                    orderVisionDirectEnabled = preferences.orderVisionDirectEnabled,
+                    onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                    onSaveOrder = { draft ->
+                        scope.launch {
+                            val activity = groupBuyActivities.firstOrNull { it.id == draft.activityId }
+                            val merchantName = activity?.merchantId?.let { merchantNames[it] } ?: "商家"
+                            runCatching {
+                                container.groupBuyOrderFulfillmentService.save(draft, merchantName)
+                            }
+                                .onSuccess { showMessage("已保存跟团订单") }
+                                .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
+                        }
+                    },
+                    onDeleteOrder = { order ->
+                        scope.launch {
+                            runCatching { container.groupBuyOrderFulfillmentService.delete(order) }
+                                .onSuccess { showMessage("已删除跟团订单") }
+                                .onFailure { showMessage(it.message ?: "删除跟团订单失败") }
+                        }
+                    },
+                    onCheckInOrder = { activity, order, name, price ->
+                        mealPrefill = MealRecordDraft(
+                            merchantId = activity.merchantId,
+                            itemNames = listOf(name),
+                            paidPriceCents = price,
+                        )
+                        navController.navigate(AppRoutes.newMealRecord(activity.merchantId))
+                    },
                 )
             },
         )
@@ -539,6 +652,57 @@ fun CampusEatsApp(
                     scope.launch {
                         container.merchantRepository.updateStance(suggestion.merchantId, suggestion.suggestedStance)
                         showMessage("已更新店铺立场为「${suggestion.suggestedStance.displayName}」")
+                    }
+                },
+            )
+        }
+
+        if (showQuickImportDialog) {
+            QuickImportDialog(
+                onDismiss = { showQuickImportDialog = false },
+                onParse = { text ->
+                    showQuickImportDialog = false
+                    quickImportText = text
+                    navController.navigate(AppRoutes.SHARE_IMPORT)
+                },
+                onCreateManually = {
+                    showQuickImportDialog = false
+                    navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY))
+                },
+            )
+        }
+
+        if (showProvinceDialog) {
+            ProvinceDialog(
+                initialProvince = preferences.defaultProvince,
+                locating = locatingProvince,
+                onLocate = {
+                    if (ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        scope.launch {
+                            locatingProvince = true
+                            val province = container.provinceLocatorPort.locateProvince()
+                            locatingProvince = false
+                            if (province != null) {
+                                container.preferencesRepository.setDefaultProvince(province)
+                                showMessage("已定位到：$province")
+                            } else {
+                                showMessage("定位失败，请手动填写省份")
+                            }
+                        }
+                    } else {
+                        provincePermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                },
+                onDismiss = { showProvinceDialog = false },
+                onSave = { province ->
+                    scope.launch {
+                        container.preferencesRepository.setDefaultProvince(province)
+                        showProvinceDialog = false
+                        showMessage(province?.let { "默认收货省份已设为 $it" } ?: "已清空默认收货省份")
                     }
                 },
             )
@@ -570,6 +734,9 @@ fun CampusEatsApp(
                             onOpenBackup = { navController.navigate(AppRoutes.BACKUP) },
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                             onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
+                            keepAlivePending = keepAlivePending,
+                            defaultProvince = preferences.defaultProvince,
+                            onOpenProvince = { showProvinceDialog = true },
                         )
                     }
 
@@ -933,7 +1100,7 @@ fun CampusEatsApp(
 
                     composable(AppRoutes.SHARE_IMPORT) {
                         ShareImportScreen(
-                            sharedText = sharedText.orEmpty(),
+                            sharedText = (quickImportText ?: sharedText).orEmpty(),
                             candidates = sharedCandidates,
                             merchants = activeMerchants,
                             onBack = { navController.popBackStack() },
@@ -984,6 +1151,14 @@ fun CampusEatsApp(
                             initialBaseUrl = preferences.l2BaseUrl,
                             initialModelName = preferences.l2ModelName,
                             initialKeyConfigured = keyConfigured,
+                            visionDirectEnabled = preferences.orderVisionDirectEnabled,
+                            visionPrivacyAcknowledged = preferences.orderVisionPrivacyAcknowledged,
+                            onSetVisionDirect = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setOrderVisionDirect(enabled)
+                                    showMessage(if (enabled) "已开启多模态直传识图" else "已关闭多模态直传识图")
+                                }
+                            },
                             onBack = { navController.popBackStack() },
                             onSave = { url, model, key ->
                                 scope.launch {
@@ -1007,15 +1182,47 @@ fun CampusEatsApp(
                     composable(AppRoutes.SETTINGS_NOTIFY) {
                         NotifyCaptureSettingsScreen(
                             permissionGranted = container.notificationGateway.isPermissionGranted(),
+                            batteryOptimizationIgnored = batteryOptimizationIgnored,
                             ignoredSources = preferences.ignoredSources,
+                            watchSources = watchSources,
+                            merchants = activeMerchants,
+                            captureAlertsEnabled = preferences.captureAlertsEnabled,
+                            onToggleCaptureAlerts = { enabled ->
+                                scope.launch { container.preferencesRepository.setCaptureAlertsEnabled(enabled) }
+                            },
+                            onAddWatchSource = { merchantId, name, type ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.save(merchantId, name, type)
+                                    }.onSuccess { showMessage("已添加特别关注：$name") }
+                                        .onFailure { showMessage(it.message ?: "添加特别关注失败") }
+                                }
+                            },
+                            onRemoveWatchSource = { id ->
+                                scope.launch { container.watchSourceRepository.delete(id) }
+                            },
+                            onToggleWatchSource = { id, enabled ->
+                                scope.launch { container.watchSourceRepository.setEnabled(id, enabled) }
+                            },
                             customOpenKeywords = preferences.customOpenKeywords,
                             customIgnoreKeywords = preferences.customIgnoreKeywords,
                             auditLogs = auditLogs,
                             zoneId = container.clock.zoneId(),
-                            onBack = { navController.popBackStack() },
+                            onBack = {
+                                refreshBatteryState()
+                                navController.popBackStack()
+                            },
                             onOpenPermissionSettings = {
                                 container.notificationGateway.openPermissionSettings()
                             },
+                            onRequestBatteryOptimization = {
+                                container.batteryOptimizationPort.requestIgnoreBatteryOptimizations()
+                                refreshBatteryState()
+                            },
+                            onOpenAppSettings = {
+                                container.batteryOptimizationPort.openAppDetailsSettings()
+                            },
+                            onRefreshBatteryStatus = refreshBatteryState,
                             onRemoveIgnoredSource = { source ->
                                 scope.launch { container.preferencesRepository.removeIgnoredSource(source) }
                             },
