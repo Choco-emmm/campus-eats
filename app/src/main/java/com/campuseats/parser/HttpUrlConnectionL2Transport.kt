@@ -56,7 +56,7 @@ class HttpUrlConnectionL2Transport : L2Transport {
                 connection.disconnect()
 
                 if (status !in 200..299) {
-                    error("L2 端点返回 HTTP $status")
+                    error("AI 辅助解析端点返回 HTTP $status")
                 }
                 responseBody
             }

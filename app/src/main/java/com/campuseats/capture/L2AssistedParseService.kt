@@ -45,7 +45,7 @@ class L2AssistedParseService(
         val config = currentConfig()
         if (!config.isConfigured) {
             return Result.failure(
-                L2NotConfiguredException("尚未配置 BYOK L2 端点、模型名或 API Key"),
+                L2NotConfiguredException("尚未配置 AI 辅助解析端点、模型名或 API Key"),
             )
         }
         // 脱敏必须发生在构造请求之前：进入 [L2ParserClient] 的文本已不含原文敏感字段。

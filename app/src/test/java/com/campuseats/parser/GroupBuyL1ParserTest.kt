@@ -61,4 +61,33 @@ class GroupBuyL1ParserTest {
     fun emptyTextIsNoise() {
         assertThat(parser.parse("   ", clock).isNoise).isTrue()
     }
+
+    @Test
+    fun customOpenKeyword_isTreatedAsOpenAction() {
+        val text = "面包商家B：明天 11:40 出炉"
+
+        assertThat(parser.parse(text, clock).action).isEqualTo(CaptureAction.NEUTRAL)
+
+        val rules = LocalCaptureRules(extraOpenKeywords = listOf("出炉"))
+        val result = parser.parse(text, clock, rules)
+        assertThat(result.action).isEqualTo(CaptureAction.OPEN)
+        assertThat(result.isNoise).isFalse()
+    }
+
+    @Test
+    fun customIgnoreKeyword_dropsMessageEvenWhenItCouldOpen() {
+        val rules = LocalCaptureRules(extraIgnoreKeywords = listOf("广告"))
+
+        val result = parser.parse("甜品商家A：明天 11:40 开团 广告位招租", clock, rules)
+
+        assertThat(result.isNoise).isTrue()
+        assertThat(result.action).isEqualTo(CaptureAction.NEUTRAL)
+    }
+
+    @Test
+    fun builtInKeywordsStayAvailableAndReadOnly() {
+        assertThat(GroupBuyKeywords.builtInOpenActions).contains("开团")
+        assertThat(GroupBuyKeywords.builtInStopActions).contains("截单")
+        assertThat(parser.parse("明天 11:40 开团", clock).action).isEqualTo(CaptureAction.OPEN)
+    }
 }

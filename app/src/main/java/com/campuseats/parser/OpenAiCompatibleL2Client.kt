@@ -21,7 +21,7 @@ class OpenAiCompatibleL2Client(
     override suspend fun parse(input: ParseInput): Result<String> {
         val config = configProvider()
         if (!config.isConfigured) {
-            return Result.failure(L2NotConfiguredException("尚未配置 BYOK L2 端点、模型名或 API Key"))
+            return Result.failure(L2NotConfiguredException("尚未配置 AI 辅助解析端点、模型名或 API Key"))
         }
         val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
         val request = L2ChatRequest(

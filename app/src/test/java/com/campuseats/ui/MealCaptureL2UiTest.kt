@@ -83,7 +83,7 @@ class MealCaptureL2UiTest {
         render(MealL2AssistUi.NotConfigured, onOpenSettings = { openedSettings += 1 })
 
         composeRule.onNodeWithTag("capture_l2_settings").performScrollTo()
-        composeRule.onNodeWithText("尚未配置 BYOK L2 端点或 API Key").assertIsDisplayed()
+        composeRule.onNodeWithText("尚未配置 AI 辅助解析端点或 API Key").assertIsDisplayed()
         composeRule.onNodeWithTag("capture_l2_settings").performClick()
         assertThat(openedSettings).isEqualTo(1)
     }
@@ -125,7 +125,7 @@ class MealCaptureL2UiTest {
         render(MealL2AssistUi.Failed("L2 网关 500"), onDismiss = { dismissed += 1 })
 
         composeRule.onNodeWithTag("capture_l2_error").performScrollTo()
-        composeRule.onNodeWithText("L2 解析失败").assertIsDisplayed()
+        composeRule.onNodeWithText("AI 辅助解析失败").assertIsDisplayed()
         composeRule.onNodeWithTag("capture_l2_error").assertIsDisplayed()
         composeRule.onNodeWithTag("capture_l2_dismiss").performScrollTo().performClick()
         assertThat(dismissed).isEqualTo(1)

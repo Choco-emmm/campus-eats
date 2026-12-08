@@ -4,21 +4,12 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 /**
- * 渠道匹配纯策略测试（Spec #18 验收标准 2 / 3 / 4）：
- * 动态 `message_channel_*` 前缀、`category == "msg"` 命中；`voip_*` 与通话类别绝对排除；
- * 微店运营渠道与订单物流关键词排除；折叠前缀识别；履约通知排除。
+ * 渠道匹配纯策略：目标应用默认监听（免白名单）、屏蔽来源优先拒绝、
+ * `voip_*` / 通话类别、微店运营与物流、履约通知等噪声红线，以及折叠前缀清洗。
  */
 class NotificationChannelPolicyTest {
 
     private val policy = NotificationChannelPolicy()
-
-    private val whitelist = NotificationWhitelist(
-        wechatGroupNames = listOf("甜品团", "面包群"),
-        wecomServiceNames = listOf("面包商家D"),
-        wechatServiceNoticeMiniPrograms = listOf("某买菜小程序"),
-        weidianMerchantNames = listOf("面包商家B"),
-        weidianPushChannelEnabled = false,
-    )
 
     private fun snapshot(
         packageName: String = "com.tencent.mm",
@@ -43,36 +34,32 @@ class NotificationChannelPolicyTest {
     )
 
     @Test
-    fun wechat_messageChannelPrefix_isAcceptedForWhitelistedGroup() {
-        val decision = policy.decide(snapshot(), whitelist)
+    fun wechat_messageChannel_isAcceptedWithoutWhitelist() {
+        val decision = policy.decide(snapshot())
 
         assertThat(decision).isInstanceOf(ChannelDecision.Accepted::class.java)
         val accepted = decision as ChannelDecision.Accepted
         assertThat(accepted.source).isEqualTo(NotifySource.WECHAT_GROUP)
-        assertThat(accepted.matchedName).isEqualTo("甜品团")
+        assertThat(accepted.sourceKey).isEqualTo("甜品团")
     }
 
     @Test
     fun wechat_categoryMsgWithoutDynamicChannel_isAccepted() {
-        val decision = policy.decide(
-            snapshot(channelId = null, category = "msg", title = "面包群"),
-            whitelist,
-        )
+        val decision = policy.decide(snapshot(channelId = null, category = "msg", title = "面包群"))
 
         assertThat(decision).isInstanceOf(ChannelDecision.Accepted::class.java)
         assertThat((decision as ChannelDecision.Accepted).source).isEqualTo(NotifySource.WECHAT_GROUP)
     }
 
     @Test
-    fun wechat_voipChannel_isRejectedAndMustNeverBeCleaned() {
+    fun wechat_voipChannel_isRejected() {
         val decision = policy.decide(
             snapshot(
                 channelId = "voip_norify_channel_silent1751631527047",
                 category = "call",
                 title = "通话邀请",
                 text = "语音通话",
-            ),
-            whitelist,
+            )
         )
 
         assertThat(decision).isInstanceOf(ChannelDecision.Rejected::class.java)
@@ -81,59 +68,42 @@ class NotificationChannelPolicyTest {
 
     @Test
     fun wechat_callCategory_isRejectedEvenIfChannelLooksLikeMessage() {
-        val decision = policy.decide(
-            snapshot(channelId = "message_channel_1751631527047", category = "call"),
-            whitelist,
-        )
+        val decision = policy.decide(snapshot(channelId = "message_channel_1751631527047", category = "call"))
 
         assertThat((decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.VOIP_CALL_CHANNEL)
     }
 
     @Test
     fun wechat_otherReminderChannel_isRejected() {
-        val decision = policy.decide(
-            snapshot(channelId = "reminder_channel_id", category = null),
-            whitelist,
-        )
+        val decision = policy.decide(snapshot(channelId = "reminder_channel_id", category = null))
 
         assertThat((decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.NOT_MESSAGE_CHANNEL)
     }
 
     @Test
-    fun wechat_groupNotInWhitelist_isRejected() {
-        val decision = policy.decide(snapshot(title = "未配置的闲聊群"), whitelist)
-
-        assertThat((decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.NOT_WHITELISTED)
-    }
-
-    @Test
-    fun wechat_serviceNotice_matchedMiniProgram_isAccepted() {
+    fun wechat_serviceNotice_keyIsMiniProgramName() {
         val decision = policy.decide(
-            snapshot(
-                title = "服务通知",
-                text = "某买菜小程序: 订单状态提醒",
-            ),
-            whitelist,
+            snapshot(title = "服务通知", text = "某买菜小程序: 订单状态提醒")
         )
 
         assertThat(decision).isInstanceOf(ChannelDecision.Accepted::class.java)
         val accepted = decision as ChannelDecision.Accepted
         assertThat(accepted.source).isEqualTo(NotifySource.WECHAT_SERVICE_NOTICE)
-        assertThat(accepted.matchedName).isEqualTo("某买菜小程序")
+        assertThat(accepted.sourceKey).isEqualTo("某买菜小程序")
     }
 
     @Test
-    fun wechat_serviceNotice_unknownMiniProgram_isRejected() {
+    fun ignoredSource_isRejectedBeforeCapture() {
         val decision = policy.decide(
-            snapshot(title = "服务通知", text = "别的小程序: 订单状态提醒"),
-            whitelist,
+            snapshot(title = "吵闹的闲聊群"),
+            NotificationPolicy(ignoredSources = listOf(" 吵闹的闲聊群 ")),
         )
 
-        assertThat((decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.NOT_WHITELISTED)
+        assertThat((decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.IGNORED_SOURCE)
     }
 
     @Test
-    fun wework_whitelistedService_isAccepted() {
+    fun wework_isAcceptedByDefault() {
         val decision = policy.decide(
             snapshot(
                 packageName = "com.tencent.wework",
@@ -141,8 +111,7 @@ class NotificationChannelPolicyTest {
                 category = "msg",
                 title = "面包商家D",
                 text = "新品九折团正在开团中",
-            ),
-            whitelist,
+            )
         )
 
         assertThat(decision).isInstanceOf(ChannelDecision.Accepted::class.java)
@@ -150,7 +119,7 @@ class NotificationChannelPolicyTest {
     }
 
     @Test
-    fun weidian_subscriptionChannel_matchedMerchant_isAccepted() {
+    fun weidian_subscriptionChannel_isAcceptedByDefault() {
         val decision = policy.decide(
             snapshot(
                 packageName = "com.koudai.weidian.buyer",
@@ -158,12 +127,13 @@ class NotificationChannelPolicyTest {
                 category = null,
                 title = "面包商家B",
                 text = "面包商家B: 新品上架",
-            ),
-            whitelist,
+            )
         )
 
         assertThat(decision).isInstanceOf(ChannelDecision.Accepted::class.java)
-        assertThat((decision as ChannelDecision.Accepted).source).isEqualTo(NotifySource.WEIDIAN)
+        val accepted = decision as ChannelDecision.Accepted
+        assertThat(accepted.source).isEqualTo(NotifySource.WEIDIAN)
+        assertThat(accepted.sourceKey).isEqualTo("面包商家B")
     }
 
     @Test
@@ -174,8 +144,7 @@ class NotificationChannelPolicyTest {
                 channelId = "mipush|com.koudai.weidian.buyer|default",
                 title = "微店小游戏",
                 text = "大包菜驾到！",
-            ),
-            whitelist,
+            )
         )
 
         assertThat((decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.WEIDIAN_OPS_MESSAGE)
@@ -195,8 +164,7 @@ class NotificationChannelPolicyTest {
                     channelId = "mipush|com.koudai.weidian.buyer|101688",
                     title = "面包商家B",
                     text = body,
-                ),
-                whitelist,
+                )
             )
             assertThat((decision as ChannelDecision.Rejected).reason)
                 .isEqualTo(RejectReason.WEIDIAN_LOGISTICS)
@@ -204,51 +172,37 @@ class NotificationChannelPolicyTest {
     }
 
     @Test
-    fun weidian_pushChannel_isRejectedWhenDisabled_acceptedWhenEnabled() {
-        val disabled = policy.decide(
+    fun weidian_anyNonOpsChannel_isListened() {
+        val decision = policy.decide(
             snapshot(
                 packageName = "com.koudai.weidian.buyer",
                 channelId = "channel_push",
                 title = "面包商家B",
                 text = "面包商家B: 新品上架",
-            ),
-            whitelist,
+            )
         )
-        assertThat((disabled as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.NOT_MESSAGE_CHANNEL)
 
-        val enabled = whitelist.copy(weidianPushChannelEnabled = true)
-        val accepted = policy.decide(
-            snapshot(
-                packageName = "com.koudai.weidian.buyer",
-                channelId = "channel_push",
-                title = "面包商家B",
-                text = "面包商家B: 新品上架",
-            ),
-            enabled,
-        )
-        assertThat(accepted).isInstanceOf(ChannelDecision.Accepted::class.java)
+        assertThat(decision).isInstanceOf(ChannelDecision.Accepted::class.java)
     }
 
     @Test
     fun fulfillmentDeliveryNotice_isRejected() {
-        val decision = policy.decide(
-            snapshot(title = "甜品团", text = "商家X: @所有人 到了"),
-            whitelist,
-        )
+        val decision = policy.decide(snapshot(title = "甜品团", text = "商家X: @所有人 到了"))
 
         assertThat((decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.FULFILLMENT_NOTICE)
     }
 
     @Test
     fun unknownPackage_isRejected() {
-        val decision = policy.decide(snapshot(packageName = "com.some.other.app"), whitelist)
+        val decision = policy.decide(snapshot(packageName = "com.some.other.app"))
 
         assertThat((decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.UNKNOWN_PACKAGE)
     }
 
     @Test
-    fun foldedPrefix_isRecognized() {
+    fun foldedPrefix_isRecognizedAndStripped() {
         assertThat(policy.isFolded(snapshot(text = "[3条]甜品商家A: 明天开团"))).isTrue()
         assertThat(policy.isFolded(snapshot(text = "甜品商家A: 明天开团"))).isFalse()
+        assertThat(policy.stripFoldedPrefix("[3条]甜品商家A: 明天开团")).isEqualTo("甜品商家A: 明天开团")
     }
 }
