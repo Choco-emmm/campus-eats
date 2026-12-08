@@ -70,6 +70,7 @@ fun EatDecisionSection(
             description = "先把常点的美团 / 淘宝闪购外卖店或校园团餐团长录入商家库，配置首选渠道入口后即可一键直达点单。",
             actionText = "添加第一家商家",
             onAction = onAddMerchant,
+            modifier = Modifier.testTag("eat_empty_guide"),
         )
         return
     }
@@ -85,6 +86,7 @@ fun EatDecisionSection(
                 },
                 actionText = "去商家管理",
                 onAction = onOpenMerchantList,
+                modifier = Modifier.testTag("eat_no_recommendation_guide"),
             )
             return@Column
         }
@@ -277,12 +279,13 @@ private fun EatEmptyCard(
     description: String,
     actionText: String,
     onAction: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(24.dp),
