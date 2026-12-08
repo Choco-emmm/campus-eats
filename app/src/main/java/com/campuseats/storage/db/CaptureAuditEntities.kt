@@ -48,6 +48,9 @@ interface CaptureAuditLogDao {
     @Query("DELETE FROM capture_audit_logs WHERE createdAtEpochMillis < :cutoffEpochMillis")
     suspend fun deleteOlderThan(cutoffEpochMillis: Long)
 
+    @Query("DELETE FROM capture_audit_logs WHERE outcome = :outcome")
+    suspend fun deleteByOutcome(outcome: String)
+
     @Query("DELETE FROM capture_audit_logs")
     suspend fun clearAll()
 }

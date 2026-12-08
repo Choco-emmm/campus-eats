@@ -100,13 +100,26 @@ class CaptureAuditLogRepositoryTest {
     }
 
     @Test
-    fun legacyRejectedRows_areFilteredOutOfTheVisibleLog() = runTest {
-        repository.record("WECHAT_GROUP", null, "私聊", "笑死我了", "Rejected", cleaned = false)
-        repository.record("WECHAT_GROUP", null, "甜品团", "明天 11:40 开团", "LeadCreated", cleaned = false)
+    fun legacyRejectedRows_areNotSurfacedAndCanBePurged() = runTest {
+        repository.record(
+            sourceName = "WECHAT_GROUP",
+            channelId = "message_channel_1",
+            title = "旧群",
+            bodyPreview = "私聊正文",
+            outcome = "Rejected",
+            cleaned = false,
+            rejectReason = "NOT_WHITELISTED",
+        )
+        repository.record("WECHAT_GROUP", null, "甜品团", "明天开团", "LeadCreated", cleaned = false)
 
         val logs = repository.observeLogs().first()
 
         assertThat(logs).hasSize(1)
-        assertThat(logs.first().title).isEqualTo("甜品团")
+        assertThat(logs.first().outcome).isEqualTo("LeadCreated")
+
+        repository.purgeLegacyRejections()
+
+        assertThat(database.captureAuditLogDao().getAll().map { it.outcome })
+            .containsExactly("LeadCreated")
     }
 }
