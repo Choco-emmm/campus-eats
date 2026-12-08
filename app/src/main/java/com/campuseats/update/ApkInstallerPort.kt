@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -26,6 +27,10 @@ interface ApkInstallerPort {
 
 class AndroidApkInstallerPort(
     private val context: Context,
+    private val resolveApkUri: (Context, String, File) -> Uri = FileProvider::getUriForFile,
+    private val onLaunchFailure: (Throwable) -> Unit = { error ->
+        Log.w(TAG, "launchInstaller failed", error)
+    },
 ) : ApkInstallerPort {
 
     override fun canRequestPackageInstalls(): Boolean =
@@ -43,7 +48,7 @@ class AndroidApkInstallerPort(
     }
 
     override fun launchInstaller(apkFile: File): InstallLaunchResult = try {
-        val uri = FileProvider.getUriForFile(context, authority(context.packageName), apkFile)
+        val uri = resolveApkUri(context, authority(context.packageName), apkFile)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, APK_MIME_TYPE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -53,11 +58,13 @@ class AndroidApkInstallerPort(
         InstallLaunchResult.LAUNCHED
     } catch (_: ActivityNotFoundException) {
         InstallLaunchResult.NO_HANDLER
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        onLaunchFailure(e)
         InstallLaunchResult.FAILED
     }
 
     companion object {
+        private const val TAG = "AndroidApkInstallerPort"
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
         /** 与 AndroidManifest 中 FileProvider 的 authority 保持一致的包名后缀。 */
