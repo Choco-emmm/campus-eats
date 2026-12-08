@@ -106,7 +106,7 @@ class TasteProfileUiTest {
 
         composeRule.onNodeWithTag("taste_profile_entry").performClick()
         composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("taste_ai_empty").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("taste_ai_coldstart").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("taste_tabloo_input").performScrollTo().performTextInput("香菜")
         composeRule.onNodeWithTag("taste_tabloo_add").performScrollTo().performClick()

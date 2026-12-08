@@ -597,6 +597,7 @@ fun CampusEatsApp(
             tasteProfileEntry = {
                 TasteProfileEntryCard(
                     repository = container.tasteProfileRepository,
+                    service = container.tasteProfileService,
                     onClick = { navController.navigate(AppRoutes.TASTE_PROFILE) },
                 )
             },
@@ -1509,6 +1510,7 @@ fun CampusEatsApp(
                     composable(AppRoutes.TASTE_PROFILE) {
                         TasteProfileScreen(
                             repository = container.tasteProfileRepository,
+                            service = container.tasteProfileService,
                             onBack = { navController.popBackStack() },
                             onDirty = { dailyCoordinator.markDirty() },
                         )
