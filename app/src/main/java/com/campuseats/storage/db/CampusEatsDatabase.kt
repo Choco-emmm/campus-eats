@@ -20,9 +20,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CaptureLeadEntity::class,
         PriceCheckPlanEntity::class,
         CaptureAuditLogEntity::class,
+        WatchSourceEntity::class,
     ],
-    // #45 商家备注 + 跟团订单；#46 订单物流推演与日历同步字段，升到 9。
-    version = 9,
+    // #45 商家备注 + 跟团订单；#46 订单物流推演与日历同步字段，#54 特别关注来源，升到 10。
+    version = 10,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -35,6 +36,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun captureLeadDao(): CaptureLeadDao
     abstract fun priceCheckPlanDao(): PriceCheckPlanDao
     abstract fun captureAuditLogDao(): CaptureAuditLogDao
+    abstract fun watchSourceDao(): WatchSourceDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -87,13 +89,38 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /** 9 → 10：新增「特别关注」来源表，绑定微信群 / 商家私聊到商家。 */
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watch_sources` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `sourceName` TEXT NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_watch_sources_merchantId` " +
+                        "ON `watch_sources` (`merchantId`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 CampusEatsDatabase::class.java,
                 DB_NAME,
             )
-                .addMigrations(MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

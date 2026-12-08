@@ -127,12 +127,22 @@ fun CampusEatsApp(
     merchantRecordsSlot: (@Composable (String) -> Unit)? = null,
     sharedText: String? = null,
     sharedImageUri: String? = null,
+    openGroupActivityId: String? = null,
 ) {
     CampusEatsTheme {
         val navController = rememberNavController()
         val snackbarHostState = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val context = LocalContext.current
+
+        var consumedAlertActivityId by rememberSaveable { mutableStateOf<String?>(null) }
+        LaunchedEffect(openGroupActivityId) {
+            val target = openGroupActivityId
+            if (target != null && target != consumedAlertActivityId) {
+                consumedAlertActivityId = target
+                navController.navigate(AppRoutes.editGroupActivity(target))
+            }
+        }
 
         val activeMerchants by container.merchantRepository.observeMerchants()
             .collectAsState(initial = emptyList())
@@ -168,6 +178,9 @@ fun CampusEatsApp(
         val preferences by remember {
             container.preferencesRepository.observePreferences()
         }.collectAsState(initial = UserPreferences())
+        val watchSources by remember {
+            container.watchSourceRepository.observeAll()
+        }.collectAsState(initial = emptyList())
         var quickImportText by rememberSaveable { mutableStateOf<String?>(null) }
         var showQuickImportDialog by rememberSaveable { mutableStateOf(false) }
         var showProvinceDialog by rememberSaveable { mutableStateOf(false) }
@@ -1145,6 +1158,26 @@ fun CampusEatsApp(
                             permissionGranted = container.notificationGateway.isPermissionGranted(),
                             batteryOptimizationIgnored = batteryOptimizationIgnored,
                             ignoredSources = preferences.ignoredSources,
+                            watchSources = watchSources,
+                            merchants = activeMerchants,
+                            captureAlertsEnabled = preferences.captureAlertsEnabled,
+                            onToggleCaptureAlerts = { enabled ->
+                                scope.launch { container.preferencesRepository.setCaptureAlertsEnabled(enabled) }
+                            },
+                            onAddWatchSource = { merchantId, name, type ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.save(merchantId, name, type)
+                                    }.onSuccess { showMessage("已添加特别关注：$name") }
+                                        .onFailure { showMessage(it.message ?: "添加特别关注失败") }
+                                }
+                            },
+                            onRemoveWatchSource = { id ->
+                                scope.launch { container.watchSourceRepository.delete(id) }
+                            },
+                            onToggleWatchSource = { id, enabled ->
+                                scope.launch { container.watchSourceRepository.setEnabled(id, enabled) }
+                            },
                             customOpenKeywords = preferences.customOpenKeywords,
                             customIgnoreKeywords = preferences.customIgnoreKeywords,
                             auditLogs = auditLogs,

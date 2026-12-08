@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
+import com.campuseats.capture.AndroidCaptureAlertPort
 import com.campuseats.ui.CampusEatsApp
 import kotlinx.coroutines.launch
 
@@ -21,6 +22,7 @@ class MainActivity : ComponentActivity() {
 
     private var sharedText by mutableStateOf<String?>(null)
     private var sharedImageUri by mutableStateOf<String?>(null)
+    private var openActivityId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,12 +32,14 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { runCatching { container.captureAuditLogRepository.purgeLegacyRejections() } }
         sharedText = extractSharedText(intent)
         sharedImageUri = extractSharedImage(intent)
+        openActivityId = extractCaptureActivityId(intent)
         requestNotificationPermissionIfNeeded()
         setContent {
             CampusEatsApp(
                 container = container,
                 sharedText = sharedText,
                 sharedImageUri = sharedImageUri,
+                openGroupActivityId = openActivityId,
             )
         }
     }
@@ -45,7 +49,12 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         extractSharedText(intent)?.let { sharedText = it }
         extractSharedImage(intent)?.let { sharedImageUri = it }
+        extractCaptureActivityId(intent)?.let { openActivityId = it }
     }
+
+    private fun extractCaptureActivityId(intent: Intent?): String? =
+        intent?.getStringExtra(AndroidCaptureAlertPort.EXTRA_CAPTURE_ACTIVITY_ID)
+            ?.takeIf { it.isNotBlank() }
 
     private fun extractSharedText(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND) return null

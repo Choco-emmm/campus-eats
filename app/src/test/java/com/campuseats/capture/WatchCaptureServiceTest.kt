@@ -1,0 +1,282 @@
+package com.campuseats.capture
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.CaptureLeadRepository
+import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyRepository
+import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.FakeOcrEngine
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class WatchCaptureServiceTest {
+
+    private lateinit var database: CampusEatsDatabase
+    private lateinit var clock: FakeClock
+    private lateinit var merchants: MerchantRepository
+    private lateinit var groupBuys: GroupBuyRepository
+    private lateinit var watchSources: WatchSourceRepository
+    private lateinit var alerts: FakeCaptureAlertPort
+    private lateinit var service: GroupBuyCaptureService
+
+    private val zone: ZoneId = ZoneId.of("Asia/Shanghai")
+    private val now: Long get() = clock.nowEpochMillis()
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, CampusEatsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        clock = FakeClock(1_760_000_000_000L) // 2025-10-09 周四 14:13 CST
+        merchants = MerchantRepository(database, clock)
+        groupBuys = GroupBuyRepository(database, clock)
+        watchSources = WatchSourceRepository(database, clock)
+        alerts = FakeCaptureAlertPort()
+        service = GroupBuyCaptureService(
+            ocrEngine = FakeOcrEngine(),
+            merchants = merchants,
+            leadRepository = CaptureLeadRepository(database, clock, groupBuys),
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            watchSources = watchSources,
+            alerts = alerts,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private suspend fun merchant(
+        name: String,
+        supplyMode: SupplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+    ): MerchantProfile = merchants.createMerchant(
+        MerchantDraft(
+            name = name,
+            supplyMode = supplyMode,
+            channels = listOf(
+                ChannelEntryDraft(
+                    platform = ChannelPlatform.WECHAT_GROUP,
+                    label = "群接龙",
+                    rawTarget = "campus-eats://group/$name",
+                    isPreferred = true,
+                )
+            ),
+        )
+    )
+
+    private fun todayMillis(minuteOfDay: Int): Long =
+        java.time.LocalDate.ofInstant(Instant.ofEpochMilli(now), zone)
+            .atTime(minuteOfDay / 60, minuteOfDay % 60)
+            .atZone(zone).toInstant().toEpochMilli()
+
+    @Test
+    fun watchGroupAtAllBypassesOpenKeywordAndCreatesTodayActivity() = runTest {
+        val target = merchant("甜品商家A")
+        watchSources.save(target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT)
+
+        val outcome = service.ingestNotification(
+            groupKey = "甜品商家A团购群",
+            messageId = "m1",
+            text = "甜品商家A：@所有人 今晚 20:00 取餐，先到先得",
+            epochMillis = now,
+        )
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.merchantId).isEqualTo(target.merchant.id)
+        assertThat(activity.pickupAtEpochMillis).isEqualTo(todayMillis(20 * 60))
+        assertThat(activity.openAtEpochMillis).isEqualTo(now)
+        assertThat(alerts.shown).hasSize(1)
+        assertThat(alerts.shown.single().activityId).isEqualTo(activity.id)
+    }
+
+    @Test
+    fun ordinaryGroupWithoutOpenKeywordStaysIgnored() = runTest {
+        merchant("甜品商家A")
+
+        val outcome = service.ingestNotification(
+            groupKey = "随便一个宿舍群",
+            messageId = "m1",
+            text = "甜品商家A：@所有人 今晚 20:00 取餐，先到先得",
+            epochMillis = now,
+        )
+
+        assertThat(outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(alerts.shown).isEmpty()
+    }
+
+    @Test
+    fun watchDmMiniProgramCreatesActivityWithoutPickupTime() = runTest {
+        val target = merchant("甜品商家A", supplyMode = SupplyMode.ONLINE_BAKERY)
+        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+
+        val outcome = service.ingestNotification(
+            groupKey = "甜品商家A客服",
+            messageId = "m1",
+            text = "甜品商家A [小程序] 今天有新品上架，欢迎看看",
+            epochMillis = now,
+        )
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.pickupAtEpochMillis).isNull()
+        assertThat(activity.cutoffAtEpochMillis).isNull()
+        assertThat(activity.summary).contains("待补截单")
+    }
+
+    @Test
+    fun watchDmSmallTalkWithoutAttachmentIsIgnored() = runTest {
+        val target = merchant("甜品商家A")
+        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+
+        val outcome = service.ingestNotification(
+            groupKey = "甜品商家A客服",
+            messageId = "m1",
+            text = "可以的，好的亲",
+            epochMillis = now,
+        )
+
+        assertThat(outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun watchCampusMealReusesLastActivityTimesAndMarksIt() = runTest {
+        val target = merchant("甜品商家A")
+        watchSources.save(target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT)
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = target.merchant.id,
+                openAtEpochMillis = todayMillis(11 * 60) - 24 * 3_600_000L,
+                cutoffAtEpochMillis = todayMillis(11 * 60 + 30) - 24 * 3_600_000L,
+                pickupAtEpochMillis = todayMillis(12 * 60) - 24 * 3_600_000L,
+                summary = "昨天的团",
+            )
+        )
+
+        service.ingestNotification(
+            groupKey = "甜品商家A团购群",
+            messageId = "m1",
+            text = "甜品商家A：@所有人 今天继续团，详情看群",
+            epochMillis = now,
+        )
+
+        val activity = groupBuys.observeActivities().first().single { it.summary != "昨天的团" }
+        assertThat(activity.openAtEpochMillis).isEqualTo(todayMillis(11 * 60))
+        assertThat(activity.cutoffAtEpochMillis).isEqualTo(todayMillis(11 * 60 + 30))
+        assertThat(activity.pickupAtEpochMillis).isEqualTo(todayMillis(12 * 60))
+        assertThat(activity.summary).contains("参考上次")
+    }
+
+    @Test
+    fun sameDaySecondCaptureMergesInsteadOfDuplicating() = runTest {
+        val target = merchant("甜品商家A", supplyMode = SupplyMode.ONLINE_BAKERY)
+        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+
+        service.ingestNotification(
+            groupKey = "甜品商家A客服",
+            messageId = "m1",
+            text = "甜品商家A [链接] 限量吐司",
+            epochMillis = now,
+        )
+        clock.advanceByMillis(60_000L)
+        service.ingestNotification(
+            groupKey = "甜品商家A客服",
+            messageId = "m2",
+            text = "甜品商家A [链接] 追加了贝果",
+            epochMillis = now,
+        )
+
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+    }
+
+    @Test
+    fun alertCoalescesWithinThirtySecondsPerSource() = runTest {
+        val target = merchant("甜品商家A", supplyMode = SupplyMode.ONLINE_BAKERY)
+        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+
+        service.ingestNotification(
+            groupKey = "甜品商家A客服",
+            messageId = "m1",
+            text = "甜品商家A [链接] 限量吐司",
+            epochMillis = now,
+        )
+        clock.advanceByMillis(10_000L)
+        service.ingestNotification(
+            groupKey = "甜品商家A客服",
+            messageId = "m2",
+            text = "甜品商家A [小程序] 又补货了",
+            epochMillis = now,
+        )
+        assertThat(alerts.shown).hasSize(1)
+
+        clock.advanceByMillis(31_000L)
+        service.ingestNotification(
+            groupKey = "甜品商家A客服",
+            messageId = "m3",
+            text = "甜品商家A [小程序] 晚上再上一批",
+            epochMillis = now,
+        )
+        assertThat(alerts.shown).hasSize(2)
+    }
+
+    @Test
+    fun disabledAlertsStillWriteActivity() = runTest {
+        val target = merchant("甜品商家A", supplyMode = SupplyMode.ONLINE_BAKERY)
+        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+        service = GroupBuyCaptureService(
+            ocrEngine = FakeOcrEngine(),
+            merchants = merchants,
+            leadRepository = CaptureLeadRepository(database, clock, groupBuys),
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            watchSources = watchSources,
+            alerts = alerts,
+            alertsEnabled = { false },
+        )
+
+        service.ingestNotification(
+            groupKey = "甜品商家A客服",
+            messageId = "m1",
+            text = "甜品商家A [链接] 限量吐司",
+            epochMillis = now,
+        )
+
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+        assertThat(alerts.shown).isEmpty()
+    }
+}
+
+class FakeCaptureAlertPort : CaptureAlertPort {
+    val shown = mutableListOf<CaptureAlert>()
+    override fun show(alert: CaptureAlert) {
+        shown += alert
+    }
+}
+

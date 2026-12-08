@@ -38,6 +38,8 @@ class GroupBuyL1Parser {
         text: String,
         clock: Clock,
         rules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
+        /** 当消息来自「特别关注」来源时，动作信号可放宽（`@所有人` / 卡片 / 链接 / 时间表达）。 */
+        watchType: WatchSourceType? = null,
     ): L1ParseResult {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) {
@@ -48,9 +50,11 @@ class GroupBuyL1Parser {
         }
 
         val slots = GroupBuyTimeParser.parse(cleaned, clock)
+        val watchSignal = watchType != null && WatchSignals.matches(watchType, cleaned, clock, rules)
         val action = when {
             GroupBuyKeywords.hasStopAction(cleaned) -> CaptureAction.STOP_CLOSED
             GroupBuyKeywords.hasOpenAction(cleaned, rules) -> CaptureAction.OPEN
+            watchSignal -> CaptureAction.OPEN
             else -> CaptureAction.NEUTRAL
         }
 

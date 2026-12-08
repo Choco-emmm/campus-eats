@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -39,7 +41,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.parser.GroupBuyKeywords
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
+import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.WatchSource
 import java.time.Instant
 import java.time.ZoneId
 
@@ -53,6 +58,13 @@ fun NotifyCaptureSettingsScreen(
     permissionGranted: Boolean,
     batteryOptimizationIgnored: Boolean = false,
     ignoredSources: List<String>,
+    watchSources: List<WatchSource> = emptyList(),
+    merchants: List<MerchantProfile> = emptyList(),
+    captureAlertsEnabled: Boolean = true,
+    onToggleCaptureAlerts: (Boolean) -> Unit = {},
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType) -> Unit = { _, _, _ -> },
+    onRemoveWatchSource: (String) -> Unit = {},
+    onToggleWatchSource: (String, Boolean) -> Unit = { _, _ -> },
     customOpenKeywords: List<String>,
     customIgnoreKeywords: List<String>,
     auditLogs: List<CaptureAuditLog>,
@@ -110,6 +122,16 @@ fun NotifyCaptureSettingsScreen(
                 onRequestBatteryOptimization = onRequestBatteryOptimization,
                 onOpenAppSettings = onOpenAppSettings,
                 onRefresh = onRefreshBatteryStatus,
+            )
+
+            WatchSourceCard(
+                watchSources = watchSources,
+                merchants = merchants,
+                captureAlertsEnabled = captureAlertsEnabled,
+                onToggleCaptureAlerts = onToggleCaptureAlerts,
+                onAddWatchSource = onAddWatchSource,
+                onRemoveWatchSource = onRemoveWatchSource,
+                onToggleWatchSource = onToggleWatchSource,
             )
 
             KeywordCard(
@@ -236,6 +258,135 @@ private fun BatteryKeepAliveCard(
             modifier = Modifier.testTag("autostart_settings_button"),
         ) {
             Text("打开应用详情设置")
+        }
+    }
+}
+
+@Composable
+private fun WatchSourceCard(
+    watchSources: List<WatchSource>,
+    merchants: List<MerchantProfile>,
+    captureAlertsEnabled: Boolean,
+    onToggleCaptureAlerts: (Boolean) -> Unit,
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType) -> Unit,
+    onRemoveWatchSource: (String) -> Unit,
+    onToggleWatchSource: (String, Boolean) -> Unit,
+) {
+    var sourceName by remember { mutableStateOf("") }
+    var merchantId by remember { mutableStateOf<String?>(null) }
+    var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
+
+    SettingsCard(title = "特别关注") {
+        Text(
+            "特别关注",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            "特别关注的微信群收到 @所有人 / 活动等词，或商家私聊发来小程序 / 链接 / 时间，即使没写「开团」也会直接建今日活动；普通群友闲聊不误建。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "捕获时弹高优先级横幅",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = captureAlertsEnabled,
+                onCheckedChange = onToggleCaptureAlerts,
+                modifier = Modifier.testTag("capture_alerts_switch"),
+            )
+        }
+
+        watchSources.forEach { source ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(source.sourceName, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "${source.sourceType.displayName} · ${
+                            merchants.firstOrNull { it.merchant.id == source.merchantId }?.merchant?.name ?: "商家已删除"
+                        }",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = source.enabled,
+                    onCheckedChange = { onToggleWatchSource(source.id, it) },
+                    modifier = Modifier.testTag("watch_toggle_${source.id.hashCode()}"),
+                )
+                IconButton(
+                    onClick = { onRemoveWatchSource(source.id) },
+                    modifier = Modifier.testTag("watch_remove_${source.id.hashCode()}"),
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "移除特别关注 ${source.sourceName}")
+                }
+            }
+        }
+        if (watchSources.isEmpty()) {
+            Text(
+                "还没有特别关注来源，先在下面添加一个。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Text("添加来源", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(
+            value = sourceName,
+            onValueChange = { sourceName = it },
+            label = { Text("通知里的来源名（群名 / 好友名）") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("watch_source_name"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            WatchSourceType.entries.forEach { option ->
+                FilterChip(
+                    selected = type == option,
+                    onClick = { type = option },
+                    label = { Text(option.displayName) },
+                    modifier = Modifier.testTag("watch_type_${option.name}"),
+                )
+            }
+        }
+        Text(
+            "绑定商家",
+            style = MaterialTheme.typography.labelMedium,
+        )
+        if (merchants.isEmpty()) {
+            Text(
+                "还没有商家，先去添加再回来绑定。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            merchants.take(10).forEach { profile ->
+                FilterChip(
+                    selected = merchantId == profile.merchant.id,
+                    onClick = { merchantId = profile.merchant.id },
+                    label = { Text(profile.merchant.name) },
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .testTag("watch_merchant_${profile.merchant.id}"),
+                )
+            }
+        }
+        FilledTonalButton(
+            onClick = {
+                val name = sourceName.trim()
+                val target = merchantId
+                if (name.isNotEmpty() && target != null) {
+                    onAddWatchSource(target, name, type)
+                    sourceName = ""
+                }
+            },
+            modifier = Modifier.testTag("watch_add"),
+        ) {
+            Text("添加特别关注")
         }
     }
 }

@@ -4,6 +4,7 @@ import androidx.room.TypeConverter
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.delivery.DistanceTier
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyDisposition
@@ -96,6 +97,12 @@ class RoomConverters {
 
     @TypeConverter
     fun toDistanceTier(raw: String?): DistanceTier? = raw?.let { DistanceTier.valueOf(it) }
+
+    @TypeConverter
+    fun fromWatchSourceType(value: WatchSourceType): String = value.name
+
+    @TypeConverter
+    fun toWatchSourceType(raw: String): WatchSourceType = WatchSourceType.valueOf(raw)
 
     @TypeConverter
     fun fromOrderItems(items: List<GroupBuyOrderItem>): String = json.encodeToString(items)

@@ -34,6 +34,8 @@ data class UserPreferences(
     val customIgnoreKeywords: List<String> = emptyList(),
     /** 跟团订单离线时效推演使用的默认收货省份（手动选择或一次性定位回填）。 */
     val defaultProvince: String? = null,
+    /** 捕获到新活动 / 新线索时是否弹高优先级横幅（默认开启）。 */
+    val captureAlertsEnabled: Boolean = true,
 )
 
 class UserPreferencesRepository(
@@ -50,6 +52,7 @@ class UserPreferencesRepository(
             customOpenKeywords = prefs[KEY_CUSTOM_OPEN_KEYWORDS].orEmpty().toList(),
             customIgnoreKeywords = prefs[KEY_CUSTOM_IGNORE_KEYWORDS].orEmpty().toList(),
             defaultProvince = prefs[KEY_DEFAULT_PROVINCE]?.takeIf { it.isNotBlank() },
+            captureAlertsEnabled = prefs[KEY_CAPTURE_ALERTS] ?: true,
         )
     }
 
@@ -66,9 +69,13 @@ class UserPreferencesRepository(
         dataStore.edit { it[KEY_DND_ENABLED] = enabled }
     }
 
+    /** 捕获横幅开关：关闭后仍正常写入活动 / 线索，只是不弹通知。 */
+    suspend fun setCaptureAlertsEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_CAPTURE_ALERTS] = enabled }
+    }
+
     /** 手动选择或定位回填默认收货省份；传 null 清空。 */
-    suspend fun setDefaultProvince(province: String?) {
-        dataStore.edit { prefs ->
+    suspend fun setDefaultProvince(province: String?) {        dataStore.edit { prefs ->
             if (province.isNullOrBlank()) prefs.remove(KEY_DEFAULT_PROVINCE)
             else prefs[KEY_DEFAULT_PROVINCE] = province.trim()
         }
@@ -153,6 +160,7 @@ class UserPreferencesRepository(
         private val KEY_CUSTOM_OPEN_KEYWORDS = stringSetPreferencesKey("custom_open_keywords")
         private val KEY_CUSTOM_IGNORE_KEYWORDS = stringSetPreferencesKey("custom_ignore_keywords")
         private val KEY_DEFAULT_PROVINCE = stringPreferencesKey("default_province")
+        private val KEY_CAPTURE_ALERTS = booleanPreferencesKey("capture_alerts_enabled")
 
         fun create(context: Context): UserPreferencesRepository {
             return UserPreferencesRepository(context.applicationContext.userPreferencesDataStore)

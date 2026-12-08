@@ -71,6 +71,8 @@ open class AppContainer(
     val calendarPort: CalendarPort = NoOpCalendarPort,
     val batteryOptimizationPort: BatteryOptimizationPort = NoOpBatteryOptimizationPort,
     val provinceLocatorPort: ProvinceLocatorPort = NoOpProvinceLocatorPort,
+    val captureAlertPort: com.campuseats.capture.CaptureAlertPort =
+        com.campuseats.capture.NoOpCaptureAlertPort,
     val ocrEngine: OcrEngine = NoOpOcrEngine,
     urgentGroupMealProviderOverride: UrgentGroupMealProvider? = null,
     backupFileStore: BackupFileStore? = null,
@@ -88,6 +90,10 @@ open class AppContainer(
 
     val groupBuyRepository: GroupBuyRepository by lazy {
         GroupBuyRepository(database, clock)
+    }
+
+    val watchSourceRepository: com.campuseats.storage.WatchSourceRepository by lazy {
+        com.campuseats.storage.WatchSourceRepository(database, clock)
     }
 
     val groupBuyOrderRepository: GroupBuyOrderRepository by lazy {
@@ -158,6 +164,11 @@ open class AppContainer(
             },
             rulesProvider = {
                 preferencesRepository.observePreferences().first().toLocalCaptureRules()
+            },
+            watchSources = watchSourceRepository,
+            alerts = captureAlertPort,
+            alertsEnabled = {
+                preferencesRepository.observePreferences().first().captureAlertsEnabled
             },
         )
     }
@@ -272,6 +283,7 @@ open class AppContainer(
                 calendarPort = AndroidCalendarPort(appContext, clock),
                 batteryOptimizationPort = AndroidBatteryOptimizationPort(appContext),
                 provinceLocatorPort = AndroidProvinceLocatorPort(appContext),
+                captureAlertPort = com.campuseats.capture.AndroidCaptureAlertPort(appContext),
                 ocrEngine = MlKitChineseOcrEngine(appContext),
                 backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),

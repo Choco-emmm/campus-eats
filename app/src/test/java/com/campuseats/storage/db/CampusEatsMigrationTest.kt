@@ -81,8 +81,34 @@ class CampusEatsMigrationTest {
         }
     }
 
+    @Test
+    fun migration9To10AddsWatchSourceTable() {
+        helper.createDatabase(DB_NAME_9_10, 9).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '吐司店', '[]', 'ONLINE_BAKERY', 'FAVORITE', NULL, 0, NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(DB_NAME_9_10, 10, true, CampusEatsDatabase.MIGRATION_9_10)
+
+        db.execSQL(
+            "INSERT INTO watch_sources (id, merchantId, sourceName, sourceType, enabled, createdAtEpochMillis) " +
+                "VALUES ('w-1', 'm-1', '吐司店团购群', 'GROUP_CHAT', 1, 1)"
+        )
+        db.query("SELECT sourceName, sourceType, enabled FROM watch_sources WHERE id = 'w-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("吐司店团购群")
+            assertThat(cursor.getString(1)).isEqualTo("GROUP_CHAT")
+            assertThat(cursor.getInt(2)).isEqualTo(1)
+        }
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
+        const val DB_NAME_9_10 = "migration-9-10-test"
     }
 }
