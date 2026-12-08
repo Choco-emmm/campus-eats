@@ -252,6 +252,19 @@ fun CampusEatsApp(
 
         val merchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name }
 
+        // 统一「面板内极简新建商家」：创建成功返回新 id，供选择器自动选中回填。
+        val quickCreateMerchant: suspend (String, SupplyMode) -> String? = { name, mode ->
+            runCatching {
+                container.merchantRepository.createQuickMerchant(name, mode).merchant.id
+            }.onFailure { showMessage(it.message ?: "新建商家失败") }.getOrNull()
+        }
+        val recentMerchantIds = remember(groupBuyActivities) {
+            groupBuyActivities
+                .sortedByDescending { it.updatedAtEpochMillis }
+                .map { it.merchantId }
+                .distinct()
+        }
+
         LaunchedEffect(sharedText) {
             if (!sharedText.isNullOrBlank()) {
                 navController.navigate(AppRoutes.SHARE_IMPORT)
@@ -550,6 +563,8 @@ fun CampusEatsApp(
                     activities = groupBuyActivities,
                     leads = pendingLeads,
                     merchants = merchants,
+                    onQuickCreateMerchant = quickCreateMerchant,
+                    recentMerchantIds = recentMerchantIds,
                     zoneId = container.clock.zoneId(),
                     nowEpochMillis = container.clock.nowEpochMillis(),
                     onConvertLead = { lead, merchantIdOverride, selections, summary ->
@@ -1063,18 +1078,16 @@ fun CampusEatsApp(
                             onCreateMerchant = { order, name, rememberAlias ->
                                 scope.launch {
                                     runCatching {
-                                        val created = container.merchantRepository.createMerchant(
-                                            com.campuseats.storage.MerchantDraft(
-                                                name = name,
-                                                supplyMode = SupplyMode.DELIVERY,
-                                                aliases = if (rememberAlias && order.merchantName.isNotBlank()) {
-                                                    listOf(order.merchantName)
-                                                } else {
-                                                    emptyList()
-                                                },
-                                                channels = emptyList(),
-                                            )
+                                        val created = container.merchantRepository.createQuickMerchant(
+                                            name = name,
+                                            supplyMode = SupplyMode.DELIVERY,
                                         )
+                                        if (rememberAlias && order.merchantName.isNotBlank()) {
+                                            container.mealCaptureService.rememberAlias(
+                                                created.merchant.id,
+                                                order.merchantName,
+                                            )
+                                        }
                                         created
                                     }
                                         .onSuccess { created ->
@@ -1086,6 +1099,7 @@ fun CampusEatsApp(
                                         .onFailure { showMessage(it.message ?: "新建商家失败") }
                                 }
                             },
+                            onQuickCreateMerchant = quickCreateMerchant,
                         )
                     }
 
@@ -1395,6 +1409,8 @@ fun CampusEatsApp(
                             zoneId = container.clock.zoneId(),
                             nowEpochMillis = container.clock.nowEpochMillis(),
                             defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
+                            recentMerchantIds = recentMerchantIds,
+                            onQuickCreateMerchant = quickCreateMerchant,
                             onBack = { navController.popBackStack() },
                             onSave = { draft ->
                                 scope.launch {
@@ -1429,6 +1445,8 @@ fun CampusEatsApp(
                                 zoneId = container.clock.zoneId(),
                                 nowEpochMillis = container.clock.nowEpochMillis(),
                                 defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
+                                recentMerchantIds = recentMerchantIds,
+                                onQuickCreateMerchant = quickCreateMerchant,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {

@@ -58,6 +58,8 @@ import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.ui.components.StatusPill
+import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.components.MerchantPickerSheet
 import com.campuseats.ui.theme.tabularNumerals
 import java.time.Instant
 import java.time.LocalDate
@@ -83,6 +85,9 @@ fun GroupBuysAndLeadsSection(
     onCreateActivity: () -> Unit,
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
     onDeleteActivity: (GroupBuyActivity) -> Unit,
+    /** 线索绑定商家时的面板内快建；null 表示仅可选择已有商家。 */
+    onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
+    recentMerchantIds: List<String> = emptyList(),
     defaultLeadMinutes: Int = 10,
     calendarSyncEnabled: Boolean = false,
     onChangeDefaultLeadMinutes: (Int) -> Unit = {},
@@ -242,11 +247,10 @@ fun GroupBuysAndLeadsSection(
 
     val bindTarget = bindingLead
     if (bindTarget != null) {
-        LeadMerchantPickerDialog(
-            lead = bindTarget,
+        MerchantPickerSheet(
             merchants = merchants,
-            onDismiss = { bindingLead = null },
-            onPicked = { merchantId ->
+            selectedMerchantId = bindTarget.merchantId,
+            onSelect = { merchantId ->
                 bindingLead = null
                 onConvertLead(
                     bindTarget,
@@ -255,6 +259,10 @@ fun GroupBuysAndLeadsSection(
                     null,
                 )
             },
+            onDismiss = { bindingLead = null },
+            quickCreate = onQuickCreateMerchant,
+            tagPrefix = "lead_merchant_picker",
+            title = if (bindTarget.merchantId == null) "绑定到哪个商家？" else "改绑到哪个商家？",
         )
     }
 }
@@ -442,12 +450,20 @@ private fun LeadCard(
                     Text("AI 辅助解析")
                 }
                 Button(
-                    onClick = if (merchantName == null) onBindMerchant else onConvert,
+                    onClick = if (lead.merchantId == null) onBindMerchant else onConvert,
                     modifier = Modifier.testTag("lead_convert_$index"),
                 ) {
                     Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (merchantName == null) "绑定商家" else "转为开团活动")
+                    Text(if (lead.merchantId == null) "绑定商家" else "转为开团活动")
+                }
+                if (lead.merchantId != null) {
+                    OutlinedButton(
+                        onClick = onBindMerchant,
+                        modifier = Modifier.testTag("lead_rebind_$index"),
+                    ) {
+                        Text("改绑商家")
+                    }
                 }
                 if (lead.slots.size > 1) {
                     OutlinedButton(
@@ -985,37 +1001,6 @@ private fun parseMinuteOfDay(raw: String): Int? {
     val minute = parts[1].toIntOrNull() ?: return null
     if (hour !in 0..23 || minute !in 0..59) return null
     return hour * 60 + minute
-}
-
-@Composable
-private fun LeadMerchantPickerDialog(
-    lead: CaptureLead,
-    merchants: List<MerchantProfile>,
-    onDismiss: () -> Unit,
-    onPicked: (String) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("绑定到哪个商家？") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (merchants.isEmpty()) {
-                    Text("还没有可绑定的商家，请先在商家管理里新建。")
-                }
-                merchants.forEach { profile ->
-                    TextButton(
-                        onClick = { onPicked(profile.merchant.id) },
-                        modifier = Modifier.testTag("lead_pick_merchant_${profile.merchant.id}"),
-                    ) {
-                        Text(profile.merchant.name)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
 }
 
 /**

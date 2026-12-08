@@ -192,7 +192,7 @@ class GroupBuyUiTest {
         composeRule.onNodeWithText("未匹配到商家").assertIsDisplayed()
         composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
         composeRule.onNodeWithText("绑定到哪个商家？").assertIsDisplayed()
-        composeRule.onNodeWithTag("lead_pick_merchant_m-a").performClick()
+        composeRule.onNodeWithTag("lead_merchant_picker_row_m-a").performClick()
 
         assertThat(converted?.first).isEqualTo("m-a")
         assertThat(converted?.second).hasSize(1)

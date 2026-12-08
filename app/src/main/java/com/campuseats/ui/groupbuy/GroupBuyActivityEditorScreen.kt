@@ -47,6 +47,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,7 @@ import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.components.MerchantSelectorField
 import com.campuseats.ui.theme.tabularNumerals
 import java.time.Instant
 import java.time.LocalDate
@@ -85,6 +87,8 @@ fun GroupBuyActivityEditorScreen(
     onBack: () -> Unit,
     onSave: (GroupBuyActivityDraft) -> Unit,
     onDelete: ((String) -> Unit)? = null,
+    recentMerchantIds: List<String> = emptyList(),
+    onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
 ) {
     val nowZoned = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
     val today = nowZoned.toLocalDate()
@@ -116,6 +120,15 @@ fun GroupBuyActivityEditorScreen(
     var timePickerTarget by remember { mutableStateOf<TimeTarget?>(null) }
 
     val selectedProfile = merchants.firstOrNull { it.merchant.id == merchantId }
+    // 快建或首屏无商家时，商家列表流入后自动选中第一家，避免保存按钮永久禁用。
+    LaunchedEffect(merchants, merchantId) {
+        if (merchantId != null && merchants.none { it.merchant.id == merchantId }) {
+            merchantId = null
+        }
+        if (merchantId == null) {
+            merchantId = merchants.firstOrNull()?.merchant?.id
+        }
+    }
     val supplyMode = selectedProfile?.merchant?.supplyMode ?: SupplyMode.CAMPUS_GROUP_MEAL
     val isCampusMeal = supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
     // 截单未手填且为校园团餐时，按「取餐 - 30 分」实时推算展示
@@ -206,9 +219,18 @@ fun GroupBuyActivityEditorScreen(
             ) {
                 Text("还没有可归属的商家", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "开团活动必须归属到一个商家，请先在商家管理里录入校园团餐或线上团购商家。",
+                    text = "开团活动必须归属到一个商家。可以直接在下面新建，建完会自动选中并回到当前表单。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                MerchantSelectorField(
+                    merchants = merchants,
+                    selectedMerchantId = merchantId,
+                    label = "归属商家",
+                    onSelect = { merchantId = it },
+                    recentMerchantIds = recentMerchantIds,
+                    quickCreate = onQuickCreateMerchant,
+                    tagPrefix = "activity_merchant_picker",
                 )
             }
             return@Scaffold
@@ -223,17 +245,15 @@ fun GroupBuyActivityEditorScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("归属商家", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                merchants
-                    .forEach { profile ->
-                        FilterChip(
-                            selected = merchantId == profile.merchant.id,
-                            onClick = { merchantId = profile.merchant.id },
-                            label = { Text(profile.merchant.name) },
-                            modifier = Modifier.testTag("activity_merchant_${profile.merchant.id}"),
-                        )
-                    }
-            }
+            MerchantSelectorField(
+                merchants = merchants,
+                selectedMerchantId = merchantId,
+                label = "选择这场开团归属的商家",
+                onSelect = { merchantId = it },
+                recentMerchantIds = recentMerchantIds,
+                quickCreate = onQuickCreateMerchant,
+                tagPrefix = "activity_merchant_picker",
+            )
 
             Text("日期", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
