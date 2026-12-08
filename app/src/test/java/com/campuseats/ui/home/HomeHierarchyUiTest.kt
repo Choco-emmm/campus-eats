@@ -104,8 +104,8 @@ class HomeHierarchyUiTest {
             HomeScreen(
                 merchants = merchants,
                 slots = HomeScreenSlots(
-                    urgentBanner = {
-                        if (withUrgentCutoff) {
+                    urgentBanner = if (withUrgentCutoff) {
+                        {
                             UrgentGroupMealBanner(
                                 activities = listOf(urgentActivity()),
                                 merchantNames = mapOf("m-a" to "一号食堂"),
@@ -114,6 +114,8 @@ class HomeHierarchyUiTest {
                                 onClick = {},
                             )
                         }
+                    } else {
+                        null
                     },
                     eatQuickCapture = { EatQuickCaptureBar(onPickImage = {}) },
                     eatDecisionContent = decisionContent,

@@ -58,7 +58,7 @@ enum class HomeTab(val label: String, val subtitle: String) {
 }
 
 data class HomeScreenSlots(
-    val urgentBanner: @Composable () -> Unit = {},
+    val urgentBanner: (@Composable () -> Unit)? = null,
     val eatQuickCapture: @Composable () -> Unit = {},
     val eatDecisionContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
     val priceCheckSection: @Composable () -> Unit = {},
@@ -192,7 +192,7 @@ private fun WhatToEatTabBody(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { slots.urgentBanner() }
+        slots.urgentBanner?.let { banner -> item { banner() } }
 
         if (slots.eatDecisionContent != null) {
             item { slots.eatDecisionContent.invoke(merchants) }
