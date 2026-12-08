@@ -19,7 +19,6 @@ enum class ChannelLaunchStatus {
  */
 data class LaunchGuide(
     val entry: ChannelEntry,
-    val merchantName: String?,
     val appPackage: String,
     val appName: String,
     val copiedLabel: String,
@@ -121,20 +120,13 @@ class ChannelLauncher(
             ?: entry.label.trim().takeIf { it.isNotEmpty() && it != appName }
         val text = storeName ?: target
         if (!skipGuide) {
-            port.copyToClipboard(LaunchCopy.MEITUAN_STORE_LABEL, text)
-            val guide = LaunchGuide(
+            return awaitingGuide(
                 entry = entry,
-                merchantName = merchantName,
                 appPackage = PlatformPackages.MEITUAN,
                 appName = appName,
                 copiedLabel = LaunchCopy.MEITUAN_STORE_LABEL,
                 copiedText = text,
-                actionLabel = "前往美团",
-            )
-            return ChannelLaunchOutcome(
-                ChannelLaunchStatus.AWAITING_CONFIRMATION,
-                LaunchCopy.awaitingConfirm(appName),
-                guide,
+                actionLabel = LaunchCopy.ACTION_OPEN_MEITUAN,
             )
         }
         return copyAndLaunchApp(
@@ -225,20 +217,13 @@ class ChannelLauncher(
 
     private fun launchWechatGroup(entry: ChannelEntry, target: String, skipGuide: Boolean): ChannelLaunchOutcome {
         if (!skipGuide) {
-            port.copyToClipboard(LaunchCopy.WECHAT_GROUP_LABEL, target)
-            val guide = LaunchGuide(
+            return awaitingGuide(
                 entry = entry,
-                merchantName = null,
                 appPackage = PlatformPackages.WECHAT,
                 appName = LaunchCopy.WECHAT_APP_NAME,
                 copiedLabel = LaunchCopy.WECHAT_GROUP_LABEL,
                 copiedText = target,
-                actionLabel = "前往微信",
-            )
-            return ChannelLaunchOutcome(
-                ChannelLaunchStatus.AWAITING_CONFIRMATION,
-                LaunchCopy.awaitingConfirm(LaunchCopy.WECHAT_APP_NAME),
-                guide,
+                actionLabel = LaunchCopy.ACTION_OPEN_WECHAT,
             )
         }
         return copyAndLaunchApp(
@@ -265,20 +250,13 @@ class ChannelLauncher(
             PlatformSchemes.isWechatBridgeUrl(target) -> openInBrowser(target, LaunchCopy.WECHAT_APP_NAME)
             PlatformSchemes.isWechatMiniProgramToken(target) -> {
                 if (!skipGuide) {
-                    port.copyToClipboard(LaunchCopy.MINI_PROGRAM_TOKEN_LABEL, target)
-                    val guide = LaunchGuide(
+                    return awaitingGuide(
                         entry = entry,
-                        merchantName = null,
                         appPackage = PlatformPackages.WECHAT,
                         appName = LaunchCopy.WECHAT_APP_NAME,
                         copiedLabel = LaunchCopy.MINI_PROGRAM_TOKEN_LABEL,
                         copiedText = target,
-                        actionLabel = "前往微信",
-                    )
-                    return ChannelLaunchOutcome(
-                        ChannelLaunchStatus.AWAITING_CONFIRMATION,
-                        LaunchCopy.awaitingConfirm(LaunchCopy.WECHAT_APP_NAME),
-                        guide,
+                        actionLabel = LaunchCopy.ACTION_OPEN_WECHAT,
                     )
                 }
                 copyAndLaunchApp(
@@ -343,6 +321,31 @@ class ChannelLauncher(
                 ChannelLaunchOutcome(ChannelLaunchStatus.COPIED_ONLY, LaunchCopy.directOpenFallback(label))
             }
         }
+    }
+
+    /** 复制待粘贴内容并构造待确认引导：确认前不拉起外部 App。 */
+    private fun awaitingGuide(
+        entry: ChannelEntry,
+        appPackage: String,
+        appName: String,
+        copiedLabel: String,
+        copiedText: String,
+        actionLabel: String,
+    ): ChannelLaunchOutcome {
+        port.copyToClipboard(copiedLabel, copiedText)
+        val guide = LaunchGuide(
+            entry = entry,
+            appPackage = appPackage,
+            appName = appName,
+            copiedLabel = copiedLabel,
+            copiedText = copiedText,
+            actionLabel = actionLabel,
+        )
+        return ChannelLaunchOutcome(
+            ChannelLaunchStatus.AWAITING_CONFIRMATION,
+            LaunchCopy.awaitingConfirm(appName),
+            guide,
+        )
     }
 
     private fun copyAndLaunchApp(

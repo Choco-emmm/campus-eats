@@ -79,6 +79,10 @@ object LaunchCopy {
     const val TAOBAO_LINK_LABEL = "淘宝链接"
     const val WEIDIAN_ENTRY_LABEL = "微店入口"
 
+    /** 引导弹窗确认按钮动作文案。 */
+    const val ACTION_OPEN_MEITUAN = "前往美团"
+    const val ACTION_OPEN_WECHAT = "前往微信"
+
     const val MINI_PROGRAM_TOKEN_COPIED = "已复制小程序口令，在微信聊天框粘贴发送即可点击进入"
 
     fun shareCodeLabel(platformName: String): String = "${platformName}口令"
