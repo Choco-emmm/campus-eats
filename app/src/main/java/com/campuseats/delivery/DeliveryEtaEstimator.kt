@@ -88,15 +88,13 @@ object DeliveryEtaEstimator {
         "海南", "香港", "澳门", "台湾",
     )
 
-    private val PROVINCE_NAMES = STANDARD_PROVINCES
-
     private val REMOTE_PROVINCES = setOf("新疆", "西藏", "青海", "内蒙古", "宁夏", "甘肃", "海南")
 
     /** 从任意文本（省份 / 城市 / 「浙江杭州」）中解析省份；无法识别返回 null。 */
     fun provinceOf(raw: String?): String? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
-        PROVINCE_NAMES.firstOrNull { text.contains(it) }?.let { return it }
+        STANDARD_PROVINCES.firstOrNull { text.contains(it) }?.let { return it }
         val city = CITY_TO_PROVINCE.keys
             .filter { text.contains(it) }
             .maxByOrNull { it.length }
