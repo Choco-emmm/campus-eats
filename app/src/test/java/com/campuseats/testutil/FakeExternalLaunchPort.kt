@@ -2,6 +2,7 @@ package com.campuseats.testutil
 
 import com.campuseats.core.ExternalLaunchPort
 import com.campuseats.core.LaunchAttemptResult
+import com.campuseats.core.PlatformPackages
 
 class FakeExternalLaunchPort : ExternalLaunchPort {
     data class OpenedUri(val uri: String, val targetPackage: String?)
@@ -12,22 +13,35 @@ class FakeExternalLaunchPort : ExternalLaunchPort {
     val launchedPackages = mutableListOf<String>()
 
     var installedPackages: MutableSet<String> = mutableSetOf(
-        "com.sankuai.meituan",
-        "com.taobao.taobao",
-        "com.tencent.mm",
-        "com.koudai.weidian.buyer",
+        PlatformPackages.MEITUAN,
+        PlatformPackages.TAOBAO,
+        PlatformPackages.WECHAT,
+        PlatformPackages.WEIDIAN,
     )
 
     var browserAvailable: Boolean = true
 
+    /** 已安装但未注册该 scheme / 链接的应用：模拟 `resolveActivity` 返回空处理者。 */
+    var packagesMissingUriHandler: MutableSet<String> = mutableSetOf()
+
+    /** 没有任何应用处理的 scheme：模拟内嵌容器协议不可用。 */
+    var unhandledSchemes: MutableSet<String> = mutableSetOf()
+
     override fun openUri(uri: String, targetPackage: String?): LaunchAttemptResult {
         openedUris.add(OpenedUri(uri, targetPackage))
-        return when {
-            targetPackage != null && targetPackage !in installedPackages -> LaunchAttemptResult.APP_NOT_INSTALLED
-            uri.startsWith("tbopen://") && "com.taobao.taobao" !in installedPackages -> LaunchAttemptResult.APP_NOT_INSTALLED
-            !browserAvailable && (uri.startsWith("http://") || uri.startsWith("https://")) -> LaunchAttemptResult.NO_HANDLER
-            else -> LaunchAttemptResult.LAUNCHED
+        if (targetPackage != null) {
+            return when {
+                targetPackage !in installedPackages -> LaunchAttemptResult.APP_NOT_INSTALLED
+                targetPackage in packagesMissingUriHandler -> LaunchAttemptResult.NO_HANDLER
+                else -> LaunchAttemptResult.LAUNCHED
+            }
         }
+        val scheme = uri.substringBefore("://", missingDelimiterValue = "").lowercase()
+        if (scheme in unhandledSchemes) return LaunchAttemptResult.NO_HANDLER
+        if ((uri.startsWith("http://") || uri.startsWith("https://")) && !browserAvailable) {
+            return LaunchAttemptResult.NO_HANDLER
+        }
+        return LaunchAttemptResult.LAUNCHED
     }
 
     override fun copyToClipboard(label: String, text: String) {
@@ -42,4 +56,6 @@ class FakeExternalLaunchPort : ExternalLaunchPort {
             LaunchAttemptResult.APP_NOT_INSTALLED
         }
     }
+
+    override fun isAppInstalled(packageName: String): Boolean = packageName in installedPackages
 }

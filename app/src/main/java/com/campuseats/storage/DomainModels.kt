@@ -21,6 +21,7 @@ enum class ChannelPlatform(
     MEITUAN("美团", PlatformPackages.MEITUAN),
     TAOBAO_SHANGOU("淘宝闪购", PlatformPackages.TAOBAO),
     WECHAT_GROUP("微信群", PlatformPackages.WECHAT),
+    WECHAT_MINI_PROGRAM("微信小程序", PlatformPackages.WECHAT),
     WEIDIAN("微店", PlatformPackages.WEIDIAN),
     KUAITUANTUAN("快团团", PlatformPackages.WECHAT),
     QUNJIELONG("群接龙", PlatformPackages.WECHAT),

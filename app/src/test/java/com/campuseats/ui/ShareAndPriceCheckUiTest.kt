@@ -152,6 +152,33 @@ class ShareAndPriceCheckUiTest {
     }
 
     @Test
+    fun shareImport_labelsWechatMiniProgramTokenAndCreatesMerchant() {
+        val shared = "面包店C\n#小程序://面包店/demoC 复制后打开微信"
+        val candidates = ShareTextParser.parse(shared)
+        var created: Pair<SharedChannelCandidate, String>? = null
+
+        composeRule.setContent {
+            ShareImportScreen(
+                sharedText = shared,
+                candidates = candidates,
+                merchants = emptyList(),
+                onBack = {},
+                onAttachToMerchant = { _, _ -> },
+                onCreateMerchant = { candidate, name -> created = candidate to name },
+            )
+        }
+
+        composeRule.onNodeWithText("微信小程序").assertIsDisplayed()
+        composeRule.onNodeWithText("#小程序://面包店/demoC").assertIsDisplayed()
+        val key = "#小程序://面包店/demoC".hashCode()
+        composeRule.onNodeWithTag("share_list").performScrollToNode(hasTestTag("share_create_$key"))
+        composeRule.onNodeWithTag("share_create_$key").performClick()
+
+        assertThat(created?.first?.platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(created?.second).isEqualTo("面包店C")
+    }
+
+    @Test
     fun shareImport_withoutCandidatesKeepsRawTextVisible() {
         val shared = "今天中午吃什么？大家投票一下"
 
