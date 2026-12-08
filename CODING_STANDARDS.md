@@ -23,12 +23,13 @@ Consulted during `/code-review`. Mechanical rules (wall-clock calls, Room schema
 
 - Zero outbound network requests unless the user explicitly configured BYOK L2 and manually triggered it.
 - BYOK API keys stay strictly inside `SecretStore` (Android Keystore in production); verify keys never enter Room, DataStore preferences, JSON exports, error strings, or logs.
-- Notification auto-dismissal runs only for explicitly whitelisted sources after persistence succeeds, and preserves the rolling local audit log.
+- Notification capture is strictly read-only (never calls `cancelNotification`); rejected or ignored messages are dropped without writing logs, and the local capture log records only persisted outcomes with a 7-day rolling retention.
 - Backup/restore imports create a readable rollback snapshot before mutating user data in both merge and full-restore modes.
 
 ## 5. Domain vocabulary
 
-- Types, UI labels, and test names use canonical terms from `GLOSSARY.md` (for example「商家」「供给形态」「渠道入口」「店铺立场」「自定义分组」「开团活动」「开团处置」「用餐记录」「查价计划」「捕获线索」) rather than avoided synonyms.
+- Types, UI labels, and test names use canonical terms from `GLOSSARY.md` (for example「商家」「供给形态」「渠道入口」「店铺立场」「自定义分组」「开团活动」「开团处置」「用餐记录」「查价计划」「捕获线索」「跟团订单」「特别关注」) rather than avoided synonyms.
+- User-facing UI copy uses「本地规则识别」and「AI 辅助解析 / AI 草稿」(never internal terms like `L1`, `L2`, or `BYOK`).
 
 ## 6. Named constants over inline magic literals
 

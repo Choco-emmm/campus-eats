@@ -15,6 +15,7 @@ Issues and specs for `Choco-emmm/campus-eats` live as GitHub issues. Use the `gh
 - **Comment**: `gh issue comment <number> --body-file <path>` (or `--body "..."` for one-liners).
 - **Labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`.
 - **Close**: post the resolution with `gh issue comment <number> ...`, then `gh issue close <number>`. (On an already-closed issue, `gh issue close --comment` silently drops the comment.)
+- **Stacked PRs**: this repository auto-deletes head branches on merge; before merging a lower PR in a stack, repoint the next PR's base (`gh pr edit <next> --base master`) so GitHub does not auto-close it.
 
 Verify `gh repo view --json nameWithOwner` before the first write of a session if unsure of the target repo.
 
