@@ -33,3 +33,6 @@ Thumbs.db
 # Local agent / throwaway prototypes
 .workbuddy/
 prototypes/
+
+# Generated release output (manifest + APK served locally, see docs/release.md)
+/dist/
