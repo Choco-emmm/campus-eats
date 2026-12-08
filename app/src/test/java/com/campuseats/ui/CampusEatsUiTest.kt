@@ -378,10 +378,10 @@ class CampusEatsUiTest {
 
         // Wait for detail load, verify both channels are displayed and launch preferred Weidian URL
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("微店主店").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("微店 · 微店主店").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("微店主店").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("快团团备用").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("微店 · 微店主店").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("小程序 · 快团团备用").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("detail_launch_channel_0").performScrollTo().performClick()
 
         assertThat(launchPort.openedUris.map { it.uri })

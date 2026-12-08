@@ -56,6 +56,7 @@ import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.components.AddChannelEntryButton
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.SupplyModePill
 import com.campuseats.ui.meal.MealLedgerSection
@@ -533,18 +534,7 @@ private fun HomeQuickMerchantCard(
                 }
             }
             if (profile.channels.isEmpty()) {
-                OutlinedButton(
-                    onClick = onEdit,
-                    modifier = Modifier.testTag("add_channel_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("补充入口")
-                }
+                AddChannelEntryButton(onEdit = onEdit)
             } else {
                 FilledTonalButton(
                     onClick = onLaunchPreferred,
