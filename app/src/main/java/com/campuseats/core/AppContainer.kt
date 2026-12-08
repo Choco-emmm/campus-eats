@@ -18,6 +18,10 @@ import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.L2Transport
 import com.campuseats.parser.OpenAiCompatibleL2Client
 import com.campuseats.parser.SecretStore
+import com.campuseats.notify.AndroidNotificationGateway
+import com.campuseats.notify.NoOpNotificationGateway
+import com.campuseats.notify.NotificationCaptureOrchestrator
+import com.campuseats.notify.NotificationGateway
 import com.campuseats.reminder.AndroidCalendarPort
 import com.campuseats.reminder.AndroidGroupBuyReminderPort
 import com.campuseats.reminder.AndroidReminderPort
@@ -38,6 +42,7 @@ import com.campuseats.storage.backup.AndroidBackupDocumentStore
 import com.campuseats.storage.backup.BackupFileStore
 import com.campuseats.storage.backup.BackupService
 import com.campuseats.storage.backup.DirectoryBackupFileStore
+import com.campuseats.storage.CaptureAuditLogRepository
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
@@ -67,7 +72,9 @@ open class AppContainer(
     secretStoreOverride: SecretStore? = null,
     l2TransportOverride: L2Transport? = null,
     l2ClientOverride: L2ParserClient? = null,
+    notificationGateway: NotificationGateway = NoOpNotificationGateway,
 ) {
+    private val injectedNotificationGateway: NotificationGateway = notificationGateway
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
     private val injectedSecretStore: SecretStore? = secretStoreOverride
     private val injectedL2Transport: L2Transport? = l2TransportOverride
@@ -125,6 +132,22 @@ open class AppContainer(
             merchants = merchantRepository,
             leadRepository = captureLeadRepository,
             groupBuyRepository = groupBuyRepository,
+            clock = clock,
+        )
+    }
+
+    val notificationGateway: NotificationGateway by lazy { injectedNotificationGateway }
+
+    val captureAuditLogRepository: CaptureAuditLogRepository by lazy {
+        CaptureAuditLogRepository(database, clock)
+    }
+
+    val notificationOrchestrator: NotificationCaptureOrchestrator by lazy {
+        NotificationCaptureOrchestrator(
+            sink = groupBuyCaptureService,
+            auditRepository = captureAuditLogRepository,
+            preferences = preferencesRepository,
+            gateway = notificationGateway,
             clock = clock,
         )
     }
@@ -227,6 +250,7 @@ open class AppContainer(
                 backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),
                 secretStoreOverride = AndroidSecretStore(appContext),
+                notificationGateway = AndroidNotificationGateway(appContext),
             )
         }
     }

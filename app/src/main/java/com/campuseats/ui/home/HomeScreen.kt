@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
@@ -83,6 +84,7 @@ fun HomeScreen(
     onLaunchPreferred: (MerchantProfile) -> Unit,
     onOpenBackup: () -> Unit,
     onOpenByokSettings: () -> Unit,
+    onOpenNotifySettings: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.WHAT_TO_EAT) }
 
@@ -117,6 +119,18 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    TextButton(
+                        onClick = onOpenNotifySettings,
+                        modifier = Modifier.testTag("open_notify_settings_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Notifications,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("监听")
+                    }
                     TextButton(
                         onClick = onOpenByokSettings,
                         modifier = Modifier.testTag("open_byok_button"),

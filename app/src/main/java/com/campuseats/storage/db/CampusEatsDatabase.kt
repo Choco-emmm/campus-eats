@@ -16,10 +16,10 @@ import androidx.room.TypeConverters
         GroupBuyActivityEntity::class,
         CaptureLeadEntity::class,
         PriceCheckPlanEntity::class,
+        CaptureAuditLogEntity::class,
     ],
-    // #16（L1 匹配/线索字段）与 #17（提醒覆写/日历事件 id）合并后统一升到 6，
-    // 两条分支各自的 5 号 schema 在集成分支被合并重建。
-    version = 6,
+    // #18 新增 capture_audit_logs 滚动审计表，升到 7（V1 未发布，fallbackToDestructiveMigration）。
+    version = 7,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -30,6 +30,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun groupBuyActivityDao(): GroupBuyActivityDao
     abstract fun captureLeadDao(): CaptureLeadDao
     abstract fun priceCheckPlanDao(): PriceCheckPlanDao
+    abstract fun captureAuditLogDao(): CaptureAuditLogDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
