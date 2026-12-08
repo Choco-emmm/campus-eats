@@ -22,16 +22,23 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.parser.GroupBuyKeywords
 import com.campuseats.storage.CaptureAuditLog
 import java.time.Instant
 import java.time.ZoneId
@@ -45,11 +52,18 @@ import java.time.ZoneId
 fun NotifyCaptureSettingsScreen(
     permissionGranted: Boolean,
     ignoredSources: List<String>,
+    customOpenKeywords: List<String>,
+    customIgnoreKeywords: List<String>,
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
     onBack: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onRemoveIgnoredSource: (String) -> Unit,
+    onAddCustomOpenKeyword: (String) -> Unit,
+    onRemoveCustomOpenKeyword: (String) -> Unit,
+    onAddCustomIgnoreKeyword: (String) -> Unit,
+    onRemoveCustomIgnoreKeyword: (String) -> Unit,
+    onResetCustomKeywords: () -> Unit,
     onClearAuditLogs: () -> Unit,
 ) {
     Scaffold(
@@ -85,6 +99,16 @@ fun NotifyCaptureSettingsScreen(
             PermissionCard(
                 granted = permissionGranted,
                 onOpenSettings = onOpenPermissionSettings,
+            )
+
+            KeywordCard(
+                customOpenKeywords = customOpenKeywords,
+                customIgnoreKeywords = customIgnoreKeywords,
+                onAddOpen = onAddCustomOpenKeyword,
+                onRemoveOpen = onRemoveCustomOpenKeyword,
+                onAddIgnore = onAddCustomIgnoreKeyword,
+                onRemoveIgnore = onRemoveCustomIgnoreKeyword,
+                onReset = onResetCustomKeywords,
             )
 
             IgnoredSourcesCard(
@@ -150,6 +174,124 @@ private fun PermissionCard(
             modifier = Modifier.testTag("notify_permission_button"),
         ) {
             Text(if (granted) "重新检查通知使用权" else "打开系统通知使用权设置")
+        }
+    }
+}
+
+@Composable
+private fun KeywordCard(
+    customOpenKeywords: List<String>,
+    customIgnoreKeywords: List<String>,
+    onAddOpen: (String) -> Unit,
+    onRemoveOpen: (String) -> Unit,
+    onAddIgnore: (String) -> Unit,
+    onRemoveIgnore: (String) -> Unit,
+    onReset: () -> Unit,
+) {
+    SettingsCard(title = "开团关键词") {
+        Text(
+            "开团关键词",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            "本地规则识别只看关键词与时间：命中开团 / 接龙 / 截单才生成捕获线索，其余消息直接丢弃。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "内置开团词：${GroupBuyKeywords.builtInOpenActions.joinToString("、")}",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("builtin_open_keywords"),
+        )
+        Text(
+            "内置停接词：${GroupBuyKeywords.builtInStopActions.joinToString("、")}",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("builtin_stop_keywords"),
+        )
+
+        KeywordEditor(
+            title = "自定义开团触发词",
+            description = "常吃的面包店爱说「出炉」「补货」「预售」？补充后同样能触发捕获。",
+            keywords = customOpenKeywords,
+            inputTag = "custom_open_input",
+            addTag = "custom_open_add",
+            removeTagPrefix = "remove_custom_open_",
+            onAdd = onAddOpen,
+            onRemove = onRemoveOpen,
+        )
+
+        KeywordEditor(
+            title = "自定义屏蔽词",
+            description = "含有这些词的消息即使带开团词也会被丢弃，例如「广告」「拼多多」。",
+            keywords = customIgnoreKeywords,
+            inputTag = "custom_ignore_input",
+            addTag = "custom_ignore_add",
+            removeTagPrefix = "remove_custom_ignore_",
+            onAdd = onAddIgnore,
+            onRemove = onRemoveIgnore,
+        )
+
+        OutlinedButton(
+            onClick = onReset,
+            modifier = Modifier.testTag("reset_custom_keywords"),
+        ) {
+            Text("重置自定义词表")
+        }
+    }
+}
+
+@Composable
+private fun KeywordEditor(
+    title: String,
+    description: String,
+    keywords: List<String>,
+    inputTag: String,
+    addTag: String,
+    removeTagPrefix: String,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var input by remember { mutableStateOf("") }
+    Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    Text(
+        description,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = input,
+            onValueChange = { input = it },
+            modifier = Modifier
+                .weight(1f)
+                .testTag(inputTag),
+            singleLine = true,
+        )
+        FilledTonalButton(
+            onClick = {
+                val value = input.trim()
+                if (value.isNotEmpty() && value !in keywords) onAdd(value)
+                input = ""
+            },
+            modifier = Modifier.testTag(addTag),
+        ) {
+            Text("添加")
+        }
+    }
+    keywords.sorted().forEach { keyword ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "· $keyword",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = { onRemove(keyword) },
+                modifier = Modifier.testTag("$removeTagPrefix${keyword.hashCode()}"),
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = "移除 $keyword")
+            }
         }
     }
 }

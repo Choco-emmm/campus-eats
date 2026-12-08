@@ -1000,6 +1000,8 @@ fun CampusEatsApp(
                         NotifyCaptureSettingsScreen(
                             permissionGranted = container.notificationGateway.isPermissionGranted(),
                             ignoredSources = preferences.ignoredSources,
+                            customOpenKeywords = preferences.customOpenKeywords,
+                            customIgnoreKeywords = preferences.customIgnoreKeywords,
                             auditLogs = auditLogs,
                             zoneId = container.clock.zoneId(),
                             onBack = { navController.popBackStack() },
@@ -1008,6 +1010,21 @@ fun CampusEatsApp(
                             },
                             onRemoveIgnoredSource = { source ->
                                 scope.launch { container.preferencesRepository.removeIgnoredSource(source) }
+                            },
+                            onAddCustomOpenKeyword = { keyword ->
+                                scope.launch { container.preferencesRepository.addCustomOpenKeyword(keyword) }
+                            },
+                            onRemoveCustomOpenKeyword = { keyword ->
+                                scope.launch { container.preferencesRepository.removeCustomOpenKeyword(keyword) }
+                            },
+                            onAddCustomIgnoreKeyword = { keyword ->
+                                scope.launch { container.preferencesRepository.addCustomIgnoreKeyword(keyword) }
+                            },
+                            onRemoveCustomIgnoreKeyword = { keyword ->
+                                scope.launch { container.preferencesRepository.removeCustomIgnoreKeyword(keyword) }
+                            },
+                            onResetCustomKeywords = {
+                                scope.launch { container.preferencesRepository.resetCustomKeywords() }
                             },
                             onClearAuditLogs = {
                                 scope.launch { container.captureAuditLogRepository.clearAll() }

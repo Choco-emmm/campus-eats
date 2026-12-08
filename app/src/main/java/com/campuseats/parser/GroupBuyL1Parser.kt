@@ -23,28 +23,34 @@ data class L1ParseResult(
 )
 
 /**
- * 纯 Kotlin L1 离线开团解析主干（ADR-0002 / ADR-0003）：
+ * 纯 Kotlin 本地规则识别主干（ADR-0002 / ADR-0003）：
  * 中文日期与相对时间、开团动作词、停接状态词、多场次拆分与噪声过滤。
  * 商家三级匹配与自动晋升门槛在编排层完成，本类只产出事实。
+ *
+ * [LocalCaptureRules] 叠加用户自定义的开团触发词与屏蔽词，内置默认词不变。
  */
 class GroupBuyL1Parser {
 
     private val bracketName = Regex("""【([^】\n]{2,14})】""")
     private val prefixName = Regex("""^\s*([^\s:：,，]{2,12})[:：]""")
 
-    fun parse(text: String, clock: Clock): L1ParseResult {
+    fun parse(
+        text: String,
+        clock: Clock,
+        rules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
+    ): L1ParseResult {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) {
             return L1ParseResult(emptyList(), CaptureAction.NEUTRAL, false, false, null, isNoise = true)
         }
-        if (GroupBuyKeywords.isNoise(cleaned)) {
+        if (GroupBuyKeywords.isNoise(cleaned, rules)) {
             return L1ParseResult(emptyList(), CaptureAction.NEUTRAL, false, false, null, isNoise = true)
         }
 
         val slots = GroupBuyTimeParser.parse(cleaned, clock)
         val action = when {
             GroupBuyKeywords.hasStopAction(cleaned) -> CaptureAction.STOP_CLOSED
-            GroupBuyKeywords.hasOpenAction(cleaned) -> CaptureAction.OPEN
+            GroupBuyKeywords.hasOpenAction(cleaned, rules) -> CaptureAction.OPEN
             else -> CaptureAction.NEUTRAL
         }
 
@@ -53,12 +59,12 @@ class GroupBuyL1Parser {
             action = action,
             explicitDate = slots.any { it.hasExplicitDate },
             specificTime = slots.any { it.hasSpecificTime },
-            candidateMerchantName = extractMerchantName(cleaned),
+            candidateMerchantName = extractMerchantName(cleaned, rules),
             isNoise = false,
         )
     }
 
-    private fun extractMerchantName(text: String): String? {
+    private fun extractMerchantName(text: String, rules: LocalCaptureRules): String? {
         bracketName.find(text)?.let { return it.groupValues[1].trim().ifBlank { null } }
         prefixName.find(text)?.let {
             val raw = it.groupValues[1].trim()
@@ -69,8 +75,8 @@ class GroupBuyL1Parser {
             ?.trim()?.removeSuffix("：")?.removeSuffix(":")
         if (firstToken != null && firstToken.length in 2..12 &&
             firstToken.any { ch -> ch in '一'..'鿿' } &&
-            GroupBuyKeywords.OPEN_ACTION.none { firstToken.contains(it) } &&
-            GroupBuyKeywords.STOP_ACTION.none { firstToken.contains(it) }
+            GroupBuyKeywords.hasOpenAction(firstToken, rules).not() &&
+            GroupBuyKeywords.hasStopAction(firstToken).not()
         ) {
             return firstToken
         }
