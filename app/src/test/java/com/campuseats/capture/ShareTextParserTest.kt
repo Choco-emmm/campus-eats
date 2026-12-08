@@ -88,7 +88,7 @@ class ShareTextParserTest {
         val candidates = ShareTextParser.parse(text)
 
         assertThat(candidates).hasSize(1)
-        assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.MINI_PROGRAM)
         assertThat(candidates.first().rawTarget).isEqualTo("weixin://dl/business/?t=DemoT")
         assertThat(candidates.first().isCode).isFalse()
         assertThat(candidates.first().candidateMerchantName).isEqualTo("甜品商家A")
@@ -99,7 +99,7 @@ class ShareTextParserTest {
         val candidates = ShareTextParser.parse("面包店B小程序 https://wxaurl.cn/DemoBridge 点击进入")
 
         assertThat(candidates).hasSize(1)
-        assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.MINI_PROGRAM)
         assertThat(candidates.first().rawTarget).isEqualTo("https://wxaurl.cn/DemoBridge")
         assertThat(candidates.first().isCode).isFalse()
     }
@@ -109,7 +109,7 @@ class ShareTextParserTest {
         val candidates = ShareTextParser.parse("群接龙 #小程序://群接龙/demoToken 复制后打开微信")
 
         assertThat(candidates).hasSize(1)
-        assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.MINI_PROGRAM)
         assertThat(candidates.first().rawTarget).isEqualTo("#小程序://群接龙/demoToken")
         assertThat(candidates.first().isCode).isTrue()
     }
@@ -127,7 +127,7 @@ class ShareTextParserTest {
         assertThat(candidates.map { it.platform }).containsExactly(
             ChannelPlatform.MEITUAN,
             ChannelPlatform.TAOBAO_SHANGOU,
-            ChannelPlatform.WECHAT_MINI_PROGRAM,
+            ChannelPlatform.MINI_PROGRAM,
         ).inOrder()
     }
 }

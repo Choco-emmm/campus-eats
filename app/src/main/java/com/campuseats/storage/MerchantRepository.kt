@@ -71,7 +71,6 @@ class MerchantRepository(
         require(cleanedName.isNotEmpty()) { "商家名称不能为空" }
 
         val validChannels = normalizeChannels(draft.channels)
-        require(validChannels.isNotEmpty()) { "至少需要配置一个渠道入口" }
 
         val now = clock.nowEpochMillis()
         val cleanedAliases = normalizeAliases(draft.aliases)
@@ -165,7 +164,6 @@ class MerchantRepository(
         require(cleanedName.isNotEmpty()) { "商家名称不能为空" }
 
         val validChannels = normalizeChannels(draft.channels)
-        require(validChannels.isNotEmpty()) { "至少需要配置一个渠道入口" }
 
         val now = clock.nowEpochMillis()
         val merchantId = draft.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()

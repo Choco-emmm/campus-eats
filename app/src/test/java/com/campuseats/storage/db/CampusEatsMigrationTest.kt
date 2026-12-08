@@ -193,6 +193,47 @@ class CampusEatsMigrationTest {
         }
     }
 
+    @Test
+    fun provisionalMiniProgramMigration_remapsLegacyPlatformsAndKeepsLabel() {
+        val db = helper.createDatabase(DB_NAME_PROVISIONAL, 13)
+        db.execSQL(
+            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('m-1', '接龙面包店', '[]', 'ONLINE_BAKERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                "VALUES ('c-1', 'm-1', 'QUNJIELONG', '群接龙', '#小程序://群接龙/demoA', 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                "VALUES ('c-2', 'm-1', 'KUAITUANTUAN', '快团团', '#小程序://快团团/demoB', 0, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                "VALUES ('c-3', 'm-1', 'WECHAT_MINI_PROGRAM', '小程序店', '#小程序://面包店/demoC', 0, 1)"
+        )
+
+        CampusEatsDatabase.MIGRATION_PROVISIONAL_MINI_PROGRAM.migrate(db)
+
+        db.query("SELECT id, platform, label FROM channel_entries ORDER BY id").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            do {
+                assertThat(cursor.getString(1)).isEqualTo("MINI_PROGRAM")
+            } while (cursor.moveToNext())
+            cursor.moveToFirst()
+            assertThat(cursor.getString(0)).isEqualTo("c-1")
+            assertThat(cursor.getString(2)).isEqualTo("群接龙")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-2")
+            assertThat(cursor.getString(2)).isEqualTo("快团团")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-3")
+            assertThat(cursor.getString(2)).isEqualTo("小程序店")
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -200,5 +241,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_10_11 = "migration-10-11-test"
         const val DB_NAME_11_12 = "migration-11-12-test"
         const val DB_NAME_12_13 = "migration-12-13-test"
+        const val DB_NAME_PROVISIONAL = "migration-provisional-mini-program-test"
     }
 }

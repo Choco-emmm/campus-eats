@@ -657,7 +657,7 @@ class BackupService(
         raw?.let { runCatching { MerchantStance.valueOf(it) }.getOrNull() } ?: MerchantStance.TO_EXPLORE
 
     private fun parsePlatform(raw: String): ChannelPlatform =
-        runCatching { ChannelPlatform.valueOf(raw) }.getOrDefault(ChannelPlatform.CUSTOM_LINK)
+        runCatching { ChannelPlatform.fromRaw(raw) }.getOrDefault(ChannelPlatform.CUSTOM_LINK)
 
     private fun parseActivityMode(raw: String): GroupBuyActivityMode =
         runCatching { GroupBuyActivityMode.valueOf(raw) }.getOrDefault(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
