@@ -88,6 +88,8 @@ fun GroupBuysAndLeadsSection(
     leadL2Errors: Map<String, String> = emptyMap(),
     leadL2NeedsConfig: Set<String> = emptySet(),
     onOpenByokSettings: () -> Unit = {},
+    leadSourceNames: Map<String, String> = emptyMap(),
+    onIgnoreSource: (String) -> Unit = {},
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -122,9 +124,11 @@ fun GroupBuysAndLeadsSection(
         } else {
             leads.forEachIndexed { index, lead ->
                 val outcome = leadL2Outcomes[lead.id]
+                val sourceName = leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }
                 LeadCard(
                     index = index,
                     lead = lead,
+                    sourceName = sourceName,
                     merchantName = merchants.firstOrNull { it.merchant.id == lead.merchantId }?.merchant?.name
                         ?: lead.candidateMerchantName,
                     zoneId = zoneId,
@@ -149,6 +153,7 @@ fun GroupBuysAndLeadsSection(
                     onBatchConvert = { convertingLead = lead },
                     onBindMerchant = { bindingLead = lead },
                     onDiscard = { onDiscardLead(lead) },
+                    onIgnoreSource = sourceName?.let { source -> { onIgnoreSource(source) } },
                 )
             }
         }
@@ -304,6 +309,7 @@ private fun SectionHeader(title: String, subtitle: String) {
 private fun LeadCard(
     index: Int,
     lead: CaptureLead,
+    sourceName: String?,
     merchantName: String?,
     zoneId: ZoneId,
     l2Outcome: L2AssistOutcome?,
@@ -315,6 +321,7 @@ private fun LeadCard(
     onBatchConvert: () -> Unit,
     onBindMerchant: () -> Unit,
     onDiscard: () -> Unit,
+    onIgnoreSource: (() -> Unit)?,
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -355,6 +362,14 @@ private fun LeadCard(
                 Text(
                     text = raw.take(120),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            sourceName?.let { source ->
+                Text(
+                    text = "来源：$source",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -416,6 +431,14 @@ private fun LeadCard(
                         modifier = Modifier.testTag("lead_batch_$index"),
                     ) {
                         Text("批量勾选")
+                    }
+                }
+                if (onIgnoreSource != null) {
+                    TextButton(
+                        onClick = onIgnoreSource,
+                        modifier = Modifier.testTag("lead_ignore_source_$index"),
+                    ) {
+                        Text("忽略此来源")
                     }
                 }
                 TextButton(

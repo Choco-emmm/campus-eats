@@ -39,45 +39,31 @@ class NotificationPreferencesTest {
     }
 
     @Test
-    fun whitelistsAndCleanFlagsPersist() = runTest {
+    fun ignoredSources_addRemoveAndPersist() = runTest {
         val (repository, scope) = buildRepository()
 
-        repository.setWechatGroupWhitelist(listOf("甜品团", " 面包群 "))
-        repository.setWecomServiceWhitelist(listOf("面包商家D"))
-        repository.setWechatServiceNoticeWhitelist(listOf("某买菜小程序"))
-        repository.setWeidianMerchantWhitelist(listOf("面包商家B"))
-        repository.setWeidianPushChannelEnabled(true)
-        repository.setAutoCleanWechatGroup(true)
-        repository.setAutoCleanServiceNotice(true)
+        repository.addIgnoredSource("  甜品团 ")
+        repository.addIgnoredSource("面包客服")
+        repository.addIgnoredSource("   ")
 
-        val prefs = repository.observePreferences().first()
-        assertThat(prefs.wechatGroupWhitelist).containsExactly("甜品团", "面包群")
-        assertThat(prefs.wecomServiceWhitelist).containsExactly("面包商家D")
-        assertThat(prefs.wechatServiceNoticeWhitelist).containsExactly("某买菜小程序")
-        assertThat(prefs.weidianMerchantWhitelist).containsExactly("面包商家B")
-        assertThat(prefs.weidianPushChannelEnabled).isTrue()
-        assertThat(prefs.autoCleanWechatGroup).isTrue()
-        assertThat(prefs.autoCleanServiceNotice).isTrue()
-        assertThat(prefs.autoCleanWecomService).isFalse()
-        assertThat(prefs.autoCleanWeidian).isFalse()
+        assertThat(repository.observePreferences().first().ignoredSources)
+            .containsExactly("甜品团", "面包客服")
 
-        val whitelist = prefs.toNotificationWhitelist()
-        assertThat(whitelist.wechatGroupNames).containsExactly("甜品团", "面包群")
-        assertThat(prefs.autoCleanFor(NotifySource.WECHAT_GROUP)).isTrue()
-        assertThat(prefs.autoCleanFor(NotifySource.WEIDIAN)).isFalse()
+        repository.removeIgnoredSource("甜品团")
+        assertThat(repository.observePreferences().first().ignoredSources)
+            .containsExactly("面包客服")
 
         scope.cancel()
     }
 
     @Test
-    fun forceCleanFoldedGroup_toggleAddsAndRemoves() = runTest {
+    fun ignoredSources_feedNotificationPolicy() = runTest {
         val (repository, scope) = buildRepository()
 
-        repository.setForceCleanFoldedGroup("甜品团", enabled = true)
-        assertThat(repository.observePreferences().first().forceCleanFoldedGroups).containsExactly("甜品团")
+        repository.setIgnoredSources(listOf(" 甜品团 ", "面包客服"))
 
-        repository.setForceCleanFoldedGroup("甜品团", enabled = false)
-        assertThat(repository.observePreferences().first().forceCleanFoldedGroups).isEmpty()
+        val policy = repository.observePreferences().first().toNotificationPolicy()
+        assertThat(policy.ignoredSources).containsExactly("甜品团", "面包客服")
 
         scope.cancel()
     }

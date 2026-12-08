@@ -34,8 +34,13 @@ class CaptureAuditLogRepository(
 ) {
     private val dao = database.captureAuditLogDao()
 
-    fun observeLogs(): Flow<List<CaptureAuditLog>> =
-        dao.observeAll().map { rows -> rows.map { it.toDomain() } }
+    /**
+     * 捕获日志只展示真正落库的结果；旧版本写入的 `Rejected` 行不再展示，
+     * 避免升级后把已被策略丢弃的私聊正文重新翻出来（随 7 天保留窗口自然过期）。
+     */
+    fun observeLogs(): Flow<List<CaptureAuditLog>> = dao.observeAll().map { rows ->
+        rows.filter { it.outcome != LEGACY_REJECTED_OUTCOME }.map { it.toDomain() }
+    }
 
     suspend fun record(
         sourceName: String?,
@@ -95,5 +100,6 @@ class CaptureAuditLogRepository(
         const val RETENTION_DAYS = 7
         private const val DAY_MILLIS = 24 * 60 * 60_000L
         private const val BODY_PREVIEW_MAX_LENGTH = 120
+        private const val LEGACY_REJECTED_OUTCOME = "Rejected"
     }
 }

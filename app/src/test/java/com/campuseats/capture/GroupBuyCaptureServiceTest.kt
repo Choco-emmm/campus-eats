@@ -138,12 +138,13 @@ class GroupBuyCaptureServiceTest {
     }
 
     @Test
-    fun staysLead_whenNoOpenActionEvenIfMatchedAndTimed() = runTest {
+    fun neutralNotification_withoutOpenOrStopSignal_isDropped() = runTest {
         createMerchant("甜品商家A")
 
         val outcome = service.ingestNotification("g", "m1", "甜品商家A：明天 11:40 自取", now)
 
-        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        assertThat(outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
         assertThat(groupBuys.observeActivities().first()).isEmpty()
     }
 
@@ -409,7 +410,7 @@ class GroupBuyCaptureServiceTest {
         val outcome = service.ingestNotification(
             groupKey = "group-c",
             messageId = "body",
-            text = "@所有人 甜品商家A：明天 午餐11:30—11:45左右",
+            text = "@所有人 甜品商家A：明天 午餐11:30—11:45左右 开团",
             epochMillis = now + 40_000L,
         )
 

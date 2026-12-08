@@ -153,8 +153,6 @@ open class AppContainer(
             sink = groupBuyCaptureService,
             auditRepository = captureAuditLogRepository,
             preferences = preferencesRepository,
-            gateway = notificationGateway,
-            clock = clock,
         )
     }
 

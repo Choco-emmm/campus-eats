@@ -98,4 +98,15 @@ class CaptureAuditLogRepositoryTest {
 
         assertThat(repository.observeLogs().first()).isEmpty()
     }
+
+    @Test
+    fun legacyRejectedRows_areFilteredOutOfTheVisibleLog() = runTest {
+        repository.record("WECHAT_GROUP", null, "私聊", "笑死我了", "Rejected", cleaned = false)
+        repository.record("WECHAT_GROUP", null, "甜品团", "明天 11:40 开团", "LeadCreated", cleaned = false)
+
+        val logs = repository.observeLogs().first()
+
+        assertThat(logs).hasSize(1)
+        assertThat(logs.first().title).isEqualTo("甜品团")
+    }
 }
