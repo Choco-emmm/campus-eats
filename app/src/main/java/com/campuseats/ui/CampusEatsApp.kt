@@ -56,7 +56,6 @@ import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.FullImportMode
 import com.campuseats.storage.backup.ImportSummary
 import com.campuseats.storage.PriceCheckPlan
-import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferences
@@ -70,7 +69,7 @@ import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.capture.MealL2AssistUi
 import com.campuseats.ui.eat.DailyRecommendationSection
 import com.campuseats.ui.eat.EatDecisionSection
-import com.campuseats.ui.eat.rememberDailyRecommendationCoordinator
+import com.campuseats.ui.eat.rememberDailyRecommendationHost
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
@@ -243,17 +242,7 @@ fun CampusEatsApp(
             container.recommendationService.observeRecommendations(eatFilters)
         }.collectAsState(initial = emptyList())
 
-        val tasteProfile by container.tasteProfileRepository.observeProfile()
-            .collectAsState(initial = TasteProfile())
-        val activeStatuses = container.tasteProfileRepository.activeStatuses(tasteProfile)
-        val dailyCoordinator = rememberDailyRecommendationCoordinator(
-            runner = { slot, demand, force ->
-                container.dailyRecommendationService.recommend(slot, demand, force)
-            },
-            onDirty = { container.dailyRecommendationService.markCacheDirty() },
-            slot = null,
-        )
-        LaunchedEffect(Unit) { dailyCoordinator.load() }
+        val dailyHost = rememberDailyRecommendationHost(container)
 
         fun showMessage(message: String) {
             scope.launch {
@@ -645,8 +634,8 @@ fun CampusEatsApp(
                         onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
                     )
                     DailyRecommendationSection(
-                        coordinator = dailyCoordinator,
-                        activeStatuses = activeStatuses,
+                        coordinator = dailyHost.coordinator,
+                        activeStatuses = dailyHost.activeStatuses,
                         onOpenProfile = { navController.navigate(AppRoutes.TASTE_PROFILE) },
                         onMerchantClick = { profile ->
                             navController.navigate(AppRoutes.merchantDetail(profile.merchant.id))
@@ -849,7 +838,7 @@ fun CampusEatsApp(
                 onAcceptSuggestion = { suggestion ->
                     scope.launch {
                         container.merchantRepository.updateStance(suggestion.merchantId, suggestion.suggestedStance)
-                        dailyCoordinator.markDirty()
+                        dailyHost.markDirty()
                         showMessage("已更新商家印象为「${suggestion.suggestedStance.displayName}」")
                     }
                 },
@@ -1115,7 +1104,7 @@ fun CampusEatsApp(
                             onUpdateStance = { newStance ->
                                 scope.launch {
                                     container.merchantRepository.updateStance(merchantId, newStance)
-                                    dailyCoordinator.markDirty()
+                                    dailyHost.markDirty()
                                     showMessage("已更新商家印象为「${newStance.displayName}」")
                                 }
                             },
@@ -1242,7 +1231,7 @@ fun CampusEatsApp(
                                         runCatching { container.mealRecordRepository.upsert(draft) }
                                             .onSuccess {
                                                 mealPrefill = null
-                                                dailyCoordinator.markDirty()
+                                                dailyHost.markDirty()
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -1283,7 +1272,7 @@ fun CampusEatsApp(
                                     scope.launch {
                                         runCatching { container.mealRecordRepository.upsert(draft) }
                                             .onSuccess {
-                                                dailyCoordinator.markDirty()
+                                                dailyHost.markDirty()
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -1512,7 +1501,7 @@ fun CampusEatsApp(
                             repository = container.tasteProfileRepository,
                             service = container.tasteProfileService,
                             onBack = { navController.popBackStack() },
-                            onDirty = { dailyCoordinator.markDirty() },
+                            onDirty = { dailyHost.markDirty() },
                         )
                     }
 
