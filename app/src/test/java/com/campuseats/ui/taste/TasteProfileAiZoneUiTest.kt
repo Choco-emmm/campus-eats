@@ -21,6 +21,8 @@ import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.FakeL2ParserClient
 import com.campuseats.testutil.FakeSecretStore
+import com.campuseats.testutil.UiResourceLifecycleRule
+import com.campuseats.testutil.uiTestRuleChain
 import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
 import androidx.compose.ui.test.assertIsDisplayed
@@ -32,12 +34,10 @@ import androidx.compose.ui.test.performScrollTo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -51,11 +51,12 @@ import java.io.File
 @Config(sdk = [35])
 class TasteProfileAiZoneUiTest {
 
-    @get:Rule
-    val composeRule = androidx.compose.ui.test.junit4.createComposeRule()
+    private val composeRule = androidx.compose.ui.test.junit4.createComposeRule()
+    private val resourceRule = UiResourceLifecycleRule()
+    private val tempFolder = TemporaryFolder()
 
     @get:Rule
-    val tempFolder = TemporaryFolder()
+    val ruleChain = uiTestRuleChain(resourceRule, composeRule, tempFolder)
 
     private lateinit var database: CampusEatsDatabase
     private lateinit var clock: FakeClock
@@ -93,12 +94,8 @@ class TasteProfileAiZoneUiTest {
             secretStoreOverride = secretStore,
             l2ClientOverride = l2Client,
         )
-    }
-
-    @After
-    fun tearDown() {
-        prefsScope.cancel()
-        database.close()
+        resourceRule.database = database
+        resourceRule.prefsScope = prefsScope
     }
 
     private suspend fun seedRecords(count: Int) {
