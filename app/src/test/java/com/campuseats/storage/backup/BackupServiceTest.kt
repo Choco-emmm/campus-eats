@@ -18,7 +18,13 @@ import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PriceCheckPlanDraft
 import com.campuseats.storage.PriceCheckPlanRepository
+import com.campuseats.storage.AiInferredProfile
+import com.campuseats.storage.AiInferredTag
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TasteProfile
+import com.campuseats.storage.TasteProfileRepository
+import com.campuseats.storage.TemporaryStatus
+import com.campuseats.storage.UserLockedProfile
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.google.common.truth.Truth.assertThat
@@ -48,6 +54,7 @@ class BackupServiceTest {
     private lateinit var meals: MealRecordRepository
     private lateinit var plans: PriceCheckPlanRepository
     private lateinit var groupBuys: GroupBuyRepository
+    private lateinit var profiles: TasteProfileRepository
     private lateinit var service: BackupService
     private lateinit var store: DirectoryBackupFileStore
     private val keywordStore = InMemoryLocalKeywordStore()
@@ -60,7 +67,14 @@ class BackupServiceTest {
         meals = MealRecordRepository(database, clock)
         plans = PriceCheckPlanRepository(database, clock)
         groupBuys = GroupBuyRepository(database, clock)
-        service = BackupService(database, clock, merchants = merchants, keywords = keywordStore)
+        profiles = TasteProfileRepository(database, clock)
+        service = BackupService(
+            database,
+            clock,
+            merchants = merchants,
+            profiles = profiles,
+            keywords = keywordStore,
+        )
         store = DirectoryBackupFileStore(File(tempFolder.root, "snapshots"))
     }
 
@@ -781,5 +795,162 @@ class BackupServiceTest {
 
         assertThat(file.merchants.single().notes).isNull()
         assertThat(file.groupBuyOrders).isEmpty()
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收：口味画像与排除标记随双模式备份导出 / 恢复 / 旧版兼容
+    // ---------------------------------------------------------------------
+
+    private suspend fun seedProfileAndExcludedMeal() {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "画像馆",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            ),
+        )
+        profiles.persistRestored(
+            TasteProfile(
+                userLocked = UserLockedProfile(
+                    hardTaboos = listOf("香菜"),
+                    lockedLikes = listOf("清汤"),
+                    temporaryStatuses = listOf(TemporaryStatus("t1", "最近减脂", expiresAtEpochMillis = null)),
+                ),
+                aiInferred = AiInferredProfile(
+                    inferredLikes = listOf(AiInferredTag("米饭", evidenceCount = 3, lastSeenEpochMillis = 1)),
+                    summary = "清淡口",
+                ),
+                suppressedTags = listOf("葱", "姜"),
+                previousAiSnapshot = AiInferredProfile(summary = "旧快照"),
+            ),
+        )
+        meals.upsert(
+            MealRecordDraft(
+                merchantId = merchant.merchant.id,
+                itemNames = listOf("火锅"),
+                excludeFromTasteProfile = true,
+            ),
+        )
+        meals.upsert(
+            MealRecordDraft(
+                merchantId = merchant.merchant.id,
+                itemNames = listOf("沙拉"),
+                excludeFromTasteProfile = false,
+            ),
+        )
+    }
+
+    @Test
+    fun exportTemplate_neverCarriesTasteProfile() = runTest {
+        seedProfileAndExcludedMeal()
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+
+        assertThat(file.tasteProfile).isNull()
+        assertThat(text).doesNotContain("tasteProfile")
+        assertThat(text).doesNotContain("suppressedTags")
+        assertThat(text).doesNotContain("previousAiSnapshot")
+        // 个人忌口 / 偏好 / 临时状态文本不得随模板泄露
+        assertThat(text).doesNotContain("香菜")
+        assertThat(text).doesNotContain("清汤")
+        assertThat(text).doesNotContain("最近减脂")
+    }
+
+    @Test
+    fun exportFull_carriesProfileAndExclusionFlagsButDropsSnapshot() = runTest {
+        seedProfileAndExcludedMeal()
+
+        val file = service.exportFull()
+        val text = service.encode(file)
+
+        val dto = requireNotNull(file.tasteProfile)
+        assertThat(dto.userLocked.hardTaboos).containsExactly("香菜")
+        assertThat(dto.userLocked.lockedLikes).containsExactly("清汤")
+        assertThat(dto.userLocked.temporaryStatuses.map { it.label }).containsExactly("最近减脂")
+        assertThat(dto.aiInferred.inferredLikes.map { it.tag }).containsExactly("米饭")
+        assertThat(dto.aiInferred.summary).isEqualTo("清淡口")
+        assertThat(dto.suppressedTags).containsExactly("葱", "姜")
+
+        // 单步回滚快照属临时状态，不进入备份文件
+        assertThat(text).doesNotContain("previousAiSnapshot")
+        assertThat(text).doesNotContain("旧快照")
+
+        val records = file.meals
+        assertThat(records).hasSize(2)
+        assertThat(records.first { it.excludeFromTasteProfile }.itemNames).containsExactly("火锅")
+        assertThat(records.count { !it.excludeFromTasteProfile }).isEqualTo(1)
+    }
+
+    @Test
+    fun restoreFull_roundTripsProfileAndExclusionFlags() = runTest {
+        seedProfileAndExcludedMeal()
+        val backup = service.encode(service.exportFull())
+
+        val targetDb = newInMemoryDb()
+        val targetProfiles = TasteProfileRepository(targetDb, clock)
+        val targetService = BackupService(
+            targetDb,
+            clock,
+            MerchantRepository(targetDb, clock),
+            profiles = targetProfiles,
+        )
+        targetService.importFull(
+            targetService.decode(backup),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-profile")),
+        )
+
+        val restored = targetProfiles.profile()
+        assertThat(restored.userLocked.hardTaboos).containsExactly("香菜")
+        assertThat(restored.userLocked.lockedLikes).containsExactly("清汤")
+        assertThat(restored.aiInferred.inferredLikes.map { it.tag }).containsExactly("米饭")
+        assertThat(restored.suppressedTags).containsExactly("葱", "姜")
+        assertThat(restored.previousAiSnapshot).isNull()
+
+        val records = targetDb.mealRecordDao().getAllRecords()
+        assertThat(records).hasSize(2)
+        val excluded = records.first { it.excludeFromTasteProfile }
+        val included = records.first { !it.excludeFromTasteProfile }
+        assertThat(excluded.itemNames).containsExactly("火锅")
+        assertThat(included.itemNames).containsExactly("沙拉")
+
+        targetDb.close()
+    }
+
+    @Test
+    fun importFull_legacyBackupWithoutProfileAndFlags_initializesSafely() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {
+                  "id": "m-legacy-profile",
+                  "name": "旧版小馆",
+                  "aliases": [],
+                  "supplyMode": "DELIVERY"
+                }
+              ],
+              "meals": [
+                {
+                  "id": "r-legacy-profile",
+                  "merchantId": "m-legacy-profile",
+                  "itemNames": ["双拼"]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        service.importFull(service.decode(legacy), FullImportMode.RESTORE, store)
+
+        val restoredProfile = profiles.profile()
+        assertThat(restoredProfile.userLocked.hardTaboos).isEmpty()
+        assertThat(restoredProfile.suppressedTags).isEmpty()
+
+        val records = meals.observeRecords("m-legacy-profile").first()
+        assertThat(records).hasSize(1)
+        assertThat(records.single().excludeFromTasteProfile).isFalse()
     }
 }

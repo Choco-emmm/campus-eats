@@ -12,6 +12,8 @@ import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TasteProfile
+import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.ChannelEntryEntity
 import com.campuseats.storage.db.CustomGroupEntity
@@ -64,6 +66,8 @@ class BackupService(
     private val database: CampusEatsDatabase,
     private val clock: Clock,
     private val merchants: MerchantRepository,
+    /** 口味画像读写；为 null 时备份文件不携带也不写入画像。 */
+    private val profiles: TasteProfileRepository? = null,
     /** 「本地识别词表」定制读写；为 null 时备份文件不携带也不写入词表。 */
     private val keywords: LocalKeywordStore? = null,
 ) {
@@ -146,7 +150,8 @@ class BackupService(
             groupBuyOrders = orderDao.getAllOrders()
                 .filter { it.activityId in activityIds }
                 .map { it.toDto() },
-            // 词表定制属于个人偏好：模板导出不带，全量备份才同步；未定制时不写空字段。
+            // 画像与词表定制都属于个人偏好：模板导出不带，全量备份才同步；未定制时不写空字段。
+            tasteProfile = profiles?.profile()?.toBackupDto(),
             localKeywords = keywords?.readKeywords()?.takeUnless { it.isEmpty },
         )
     }
@@ -287,14 +292,17 @@ class BackupService(
         mergePlans(file, merchantIdMap, summary)
         val activityIdMap = mergeActivities(file, merchantIdMap, summary)
         mergeOrders(file, activityIdMap, summary)
+        // 增量合并保留本机画像手改，不被备份覆盖；画像随清空恢复路径整行覆写。
         return summary
     }
 
     private suspend fun restoreFull(file: BackupFile): ImportSummary {
         // 回滚快照已在 [importFull] 阶段写盘并读回校验通过；此处才清库并按依赖顺序写回备份。
+        // 画像与用餐记录在同一事务内覆写，恢复后立即可读且一致。
         database.withTransaction {
             database.clearAllTables()
             insertAll(file)
+            persistProfile(file.tasteProfile)
         }
 
         return ImportSummary(
@@ -408,6 +416,7 @@ class BackupService(
                 sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
                 reviewNote = dto.reviewNote,
                 photoPaths = emptyList(),
+                excludeFromTasteProfile = dto.excludeFromTasteProfile,
                 createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
                 updatedAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
             )
@@ -571,6 +580,7 @@ class BackupService(
                     sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
                     reviewNote = dto.reviewNote,
                     photoPaths = emptyList(),
+                    excludeFromTasteProfile = dto.excludeFromTasteProfile,
                     createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
                     updatedAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
                 )
@@ -699,6 +709,7 @@ class BackupService(
         couponNote = couponNote,
         sentiment = sentiment?.name,
         reviewNote = reviewNote,
+        excludeFromTasteProfile = excludeFromTasteProfile,
     )
 
     private fun PriceCheckPlanEntity.toDto(): PriceCheckPlanDto = PriceCheckPlanDto(
@@ -745,5 +756,23 @@ class BackupService(
         notes = notes,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+
+    private suspend fun persistProfile(dto: TasteProfileDto?) {
+        val repository = profiles ?: return
+        dto ?: return
+        repository.persistRestored(dto.toDomain())
+    }
+
+    private fun TasteProfile.toBackupDto(): TasteProfileDto = TasteProfileDto(
+        userLocked = userLocked,
+        aiInferred = aiInferred,
+        suppressedTags = suppressedTags,
+    )
+
+    private fun TasteProfileDto.toDomain(): TasteProfile = TasteProfile(
+        userLocked = userLocked,
+        aiInferred = aiInferred,
+        suppressedTags = suppressedTags,
     )
 }

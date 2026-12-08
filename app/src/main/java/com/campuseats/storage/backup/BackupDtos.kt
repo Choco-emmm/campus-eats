@@ -1,5 +1,7 @@
 package com.campuseats.storage.backup
 
+import com.campuseats.storage.AiInferredProfile
+import com.campuseats.storage.UserLockedProfile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -74,6 +76,16 @@ data class GroupDto(
     val sortOrder: Int,
 )
 
+/**
+ * 口味画像备份视图：只携带长期沉淀的三区内容，单步回滚快照属临时状态，不进入备份文件。
+ */
+@Serializable
+data class TasteProfileDto(
+    val userLocked: UserLockedProfile,
+    val aiInferred: AiInferredProfile,
+    val suppressedTags: List<String> = emptyList(),
+)
+
 @Serializable
 data class MealDto(
     val id: String,
@@ -88,6 +100,8 @@ data class MealDto(
     val couponNote: String? = null,
     val sentiment: String? = null,
     val reviewNote: String? = null,
+    /** 是否不计入口味画像；旧备份缺该字段时按 false 处理。 */
+    val excludeFromTasteProfile: Boolean = false,
     // 注意：photoPaths 故意不出现在契约里 —— 本机回看配图绝不进入 JSON（ADR-0003）。
 )
 
@@ -163,6 +177,8 @@ data class BackupFile(
     val priceCheckPlans: List<PriceCheckPlanDto> = emptyList(),
     val groupBuyActivities: List<GroupBuyActivityDto> = emptyList(),
     val groupBuyOrders: List<GroupBuyOrderDto> = emptyList(),
+    /** 仅个人全量备份携带；缺省（旧备份或模板）表示「无画像数据」，导入时不覆盖本机画像。 */
+    val tasteProfile: TasteProfileDto? = null,
     /** 仅个人全量备份携带；缺省（旧备份或模板）表示「无词表定制」，导入时不覆盖本机词表。 */
     val localKeywords: LocalKeywordDto? = null,
 )

@@ -127,6 +127,13 @@ class TasteProfileRepository(
         softDislikes = ai.softDislikes.filterNot { it.tag.equals(key, ignoreCase = true) },
     )
 
+    /**
+     * 备份恢复整行覆写画像；由备份服务在恢复事务内调用，不经过手改归一化流程。
+     */
+    suspend fun persistRestored(profile: TasteProfile) {
+        write(profile)
+    }
+
     /** 清空用户锁定区；属独立的二次确认动作，不触碰 AI 提炼区。 */
     suspend fun resetUserLocked() {
         database.withTransaction {
