@@ -26,12 +26,25 @@ data class NotificationSnapshot(
     val tag: String?,
     val id: Int,
     val postTimeMillis: Long,
+    /** 扩展长文本：`EXTRA_BIG_TEXT` 与 MessagingStyle 消息合并后的正文；基础摘要被折叠截断时兜底。 */
+    val expandedText: String? = null,
 ) {
     /** 标题 + 正文拼接的展示文本，供关键词匹配使用。 */
     val displayText: String
         get() = listOfNotNull(title?.trim(), text?.trim())
             .filter { it.isNotEmpty() }
             .joinToString(" ")
+
+    /**
+     * 解析入库使用的正文：扩展长文本比基础摘要更完整（去空白后更长）时优先采用，
+     * 否则回退基础摘要；仍为空时用标题兜底。
+     */
+    val resolvableBody: String
+        get() {
+            val base = text?.trim().orEmpty().ifEmpty { title.orEmpty().trim() }
+            val expanded = expandedText?.trim().orEmpty()
+            return if (expanded.isNotEmpty() && expanded.length > base.length) expanded else base
+        }
 }
 
 /**

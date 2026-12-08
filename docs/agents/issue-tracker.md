@@ -1,6 +1,7 @@
 # Issue tracker: GitHub
 
 Issues and specs for `Choco-emmm/campus-eats` live as GitHub issues. Use the `gh` CLI for all operations.
+If `gh` is not on `PATH` on this Windows machine, invoke `& 'D:\coding\agent-reach\github-cli\bin\gh.exe' ...` (or prepend its directory to `$env:PATH`).
 
 **PRs as a request surface: no.**
 

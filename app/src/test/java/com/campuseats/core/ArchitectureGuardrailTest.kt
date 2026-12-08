@@ -349,4 +349,62 @@ class ArchitectureGuardrailTest {
                 staleGrandfathered.joinToString("\n"),
         ).that(staleGrandfathered).isEmpty()
     }
+
+    @Test
+    fun navHost_declaresStaticRoutesBeforeShadowingParameterizedRoutes() {
+        val appDir = resolveAppDir()
+        val appFile = File(appDir, "src/main/java/com/campuseats/ui/CampusEatsApp.kt")
+        assertThat(appFile.isFile).isTrue()
+        val source = appFile.readText()
+
+        val routeConstants = Regex("""\bconst\s+val\s+([A-Z0-9_]+)\s*=\s*"([^"]+)"""")
+            .findAll(source)
+            .associate { it.groupValues[1] to it.groupValues[2] }
+        assertThat(routeConstants).isNotEmpty()
+
+        val registeredRoutes = Regex("""\bcomposable\s*\(\s*(?:route\s*=\s*)?AppRoutes\.([A-Z0-9_]+)\b""")
+            .findAll(source)
+            .map { match ->
+                val name = match.groupValues[1]
+                val template = requireNotNull(routeConstants[name]) {
+                    "AppRoutes.$name referenced in NavHost but not found as const val"
+                }
+                name to template
+            }
+            .toList()
+        assertThat(registeredRoutes).isNotEmpty()
+
+        fun pathSegments(template: String): List<String> =
+            template.substringBefore('?').split('/').filter { it.isNotEmpty() }
+
+        fun isParam(segment: String): Boolean = segment.startsWith("{") && segment.endsWith("}")
+
+        val shadowed = mutableListOf<String>()
+        for (i in registeredRoutes.indices) {
+            val (earlierName, earlierTemplate) = registeredRoutes[i]
+            val earlierSegments = pathSegments(earlierTemplate)
+            for (j in i + 1 until registeredRoutes.size) {
+                val (laterName, laterTemplate) = registeredRoutes[j]
+                val laterSegments = pathSegments(laterTemplate)
+                if (earlierSegments.size != laterSegments.size) continue
+
+                val earlierMatchesLater = earlierSegments.zip(laterSegments).all { (e, l) ->
+                    isParam(e) || e == l
+                }
+                val laterIsMoreSpecificOrSame = earlierSegments.zip(laterSegments).any { (e, l) ->
+                    isParam(e) && !isParam(l)
+                } || earlierSegments == laterSegments
+
+                if (earlierMatchesLater && laterIsMoreSpecificOrSame) {
+                    shadowed += "AppRoutes.$earlierName (\"$earlierTemplate\") declared before " +
+                        "AppRoutes.$laterName (\"$laterTemplate\") silently shadows it"
+                }
+            }
+        }
+
+        assertWithMessage(
+            "NavHost routes must declare static/more-specific paths before parameterized paths that match them:\n" +
+                shadowed.joinToString("\n"),
+        ).that(shadowed).isEmpty()
+    }
 }

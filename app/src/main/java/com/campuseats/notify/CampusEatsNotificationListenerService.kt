@@ -1,6 +1,7 @@
 package com.campuseats.notify
 
 import android.app.Notification
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.campuseats.CampusEatsApplication
@@ -18,14 +19,31 @@ class CampusEatsNotificationListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** 读取 MessagingStyle 折叠消息列表的文本；解析异常时返回 null，不影响基础摘要链路。 */
+    private fun readMessagingStyleText(extras: Bundle?): String? = runCatching {
+        extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
+            ?.filterIsInstance<Notification.MessagingStyle.Message>()
+            ?.mapNotNull { it.text?.toString()?.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.joinToString("\n")
+    }.getOrNull()
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
+        val extras = notification.extras
+        val bigText = extras?.getString(Notification.EXTRA_BIG_TEXT)
+        val messagingText = readMessagingStyleText(extras)
+        val expandedText = listOfNotNull(
+            bigText?.takeIf { it.isNotBlank() },
+            messagingText?.takeIf { it.isNotBlank() },
+        ).joinToString("\n").ifBlank { null }
         val snapshot = NotificationSnapshot(
             packageName = sbn.packageName,
             channelId = notification.channelId,
             category = notification.category,
-            title = notification.extras?.getString(Notification.EXTRA_TITLE),
-            text = notification.extras?.getString(Notification.EXTRA_TEXT),
+            title = extras?.getString(Notification.EXTRA_TITLE),
+            text = extras?.getString(Notification.EXTRA_TEXT),
+            expandedText = expandedText,
             key = sbn.key,
             tag = sbn.tag,
             id = sbn.id,
