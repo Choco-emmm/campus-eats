@@ -23,7 +23,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WatchSourceEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
-    version = 13,
+    // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
+    version = 15,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -150,11 +151,10 @@ abstract class CampusEatsDatabase : RoomDatabase() {
         }
 
         /**
-         * 临时迁移（集成分支统一分配最终版本号并导出 schema）：旧「群接龙 / 快团团 / 微信小程序」
-         * 渠道入口收拢为统一「小程序」，原名称保留在入口别名（label）中，跳转能力不变。
-         * 集成分支合并时按最终版本号重编号并接入 [androidx.room.RoomDatabase.Builder.addMigrations]。
+         * 13 → 14：旧「群接龙 / 快团团 / 微信小程序」渠道入口收拢为统一「小程序」，
+         * 原名称保留在入口别名（label）中，跳转能力不变（#80）。
          */
-        internal val MIGRATION_PROVISIONAL_MINI_PROGRAM = object : Migration(13, 14) {
+        internal val MIGRATION_13_14 = object : Migration(13, 14) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "UPDATE `channel_entries` SET `platform` = 'MINI_PROGRAM' " +
@@ -164,11 +164,10 @@ abstract class CampusEatsDatabase : RoomDatabase() {
         }
 
         /**
-         * 临时迁移（集成分支统一分配最终版本号并导出 schema）：用餐记录用餐时间放宽为可空，
-         * 新增可空餐段列；旧三档商家印象值仍是四档枚举的合法取值，无需回填。
-         * 集成分支合并时按最终版本号重编号并接入 [androidx.room.RoomDatabase.Builder.addMigrations]。
+         * 14 → 15：用餐记录用餐时间放宽为可空并新增可空餐段列（#83）；
+         * 旧三档商家印象值仍是四档枚举的合法取值，无需回填。
          */
-        internal val MIGRATION_PROVISIONAL_MEAL_SLOT = object : Migration(13, 14) {
+        internal val MIGRATION_14_15 = object : Migration(14, 15) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -228,6 +227,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
+                    MIGRATION_13_14,
+                    MIGRATION_14_15,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)
