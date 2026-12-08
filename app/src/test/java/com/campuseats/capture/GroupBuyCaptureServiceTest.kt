@@ -140,6 +140,24 @@ class GroupBuyCaptureServiceTest {
     }
 
     @Test
+    fun genericShellTemplateWithoutMerchantOrTime_isIgnoredWithoutLead() = runTest {
+        createMerchant("甜品商家A")
+
+        val outcome = service.ingestNotification("g", "m-shell", "商品上新通知", now)
+
+        assertThat(outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun shellTemplateWithCandidateMerchantName_staysLeadForReview() = runTest {
+        val outcome = service.ingestNotification("g", "m-shell-2", "栗子泥面包：商品上新通知", now)
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+    }
+
+    @Test
     fun neutralNotification_withoutOpenOrStopSignal_isDropped() = runTest {
         createMerchant("甜品商家A")
 

@@ -38,8 +38,8 @@ class NotificationCaptureOrchestrator(
 
         // 标题是会话名（群名 / 客服名 / 小程序名），只用于来源标识；
         // 解析入库只取通知正文，避免会话名污染候选商家名提取。
-        val rawBody = snapshot.text?.trim().orEmpty().ifEmpty { snapshot.title.orEmpty() }
-        val bodyText = policy.stripFoldedPrefix(rawBody)
+        // 扩展长文本更完整时优先采用，避免折叠摘要截断完整开团详情。
+        val bodyText = policy.stripFoldedPrefix(snapshot.resolvableBody)
         val outcome = try {
             sink.ingestNotification(
                 groupKey = accepted.sourceKey,
