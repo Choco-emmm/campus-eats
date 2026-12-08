@@ -182,7 +182,7 @@ fun GroupBuysAndLeadsSection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上面包开团。",
+                    text = "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(14.dp),
@@ -900,3 +900,4 @@ fun UrgentGroupMealBanner(
         }
     }
 }
+

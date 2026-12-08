@@ -52,7 +52,7 @@ fun ProfileTabBody(
         )
         ProfileEntry(
             title = "商家管理",
-            description = "维护常吃外卖店、校园团餐与线上面包店，配置首选渠道入口。",
+            description = "维护常吃外卖店、校园团餐与线上团购店，配置首选渠道入口。",
             tag = "profile_merchants",
             onClick = onOpenMerchants,
         )
@@ -129,3 +129,4 @@ private fun ProfileEntry(
         }
     }
 }
+

@@ -1,5 +1,6 @@
 package com.campuseats.ui.groupbuy
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -13,14 +14,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -29,12 +37,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,11 +66,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
- * 手动新建 / 编辑开团活动：开团时刻、截单时刻（可推算）、取餐时刻、
- * 活动摘要、停接标记与开团处置。
+ * 手动新建 / 编辑开团活动：首屏只保留商家、日期时间、摘要与处置；
+ * 提醒提前量与停接开关折叠进「提醒与更多设置」，保存固定在底部操作栏。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -70,36 +85,45 @@ fun GroupBuyActivityEditorScreen(
     onSave: (GroupBuyActivityDraft) -> Unit,
     onDelete: ((String) -> Unit)? = null,
 ) {
-    val today = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
+    val nowZoned = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
+    val today = nowZoned.toLocalDate()
 
     var merchantId by remember(existing?.id) {
         mutableStateOf(existing?.merchantId ?: merchants.firstOrNull()?.merchant?.id)
     }
-    var dayOffset by remember(existing?.id) {
+    var selectedDate by remember(existing?.id) {
         mutableStateOf(
-            existing?.openAtEpochMillis?.let {
-                java.time.temporal.ChronoUnit.DAYS.between(today, Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()).toInt()
-            }?.coerceIn(0, 6) ?: 0
+            existing?.openAtEpochMillis
+                ?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
+                ?: today
         )
     }
-    var openText by remember(existing?.id) { mutableStateOf(minuteToText(existing?.openAtEpochMillis, zoneId)) }
-    var cutoffText by remember(existing?.id) { mutableStateOf(minuteToText(existing?.cutoffAtEpochMillis, zoneId)) }
-    var pickupText by remember(existing?.id) { mutableStateOf(minuteToText(existing?.pickupAtEpochMillis, zoneId)) }
+    var openMinute by remember(existing?.id) { mutableStateOf(minuteOfDay(existing?.openAtEpochMillis, zoneId)) }
+    var cutoffMinute by remember(existing?.id) { mutableStateOf(minuteOfDay(existing?.cutoffAtEpochMillis, zoneId)) }
+    var pickupMinute by remember(existing?.id) { mutableStateOf(minuteOfDay(existing?.pickupAtEpochMillis, zoneId)) }
+    var cutoffAuto by remember(existing?.id) { mutableStateOf(existing?.cutoffIsEstimated ?: true) }
     var summary by remember(existing?.id) { mutableStateOf(existing?.summary.orEmpty()) }
     var closed by remember(existing?.id) { mutableStateOf(existing?.isClosed ?: false) }
     var disposition by remember(existing?.id) {
         mutableStateOf(existing?.disposition ?: GroupBuyDisposition.PENDING)
     }
-    var openOverride by remember(existing?.id) {
-        mutableStateOf(existing?.openLeadMinutesOverride)
-    }
-    var cutoffOverride by remember(existing?.id) {
-        mutableStateOf(existing?.cutoffLeadMinutesOverride)
-    }
+    var openOverride by remember(existing?.id) { mutableStateOf(existing?.openLeadMinutesOverride) }
+    var cutoffOverride by remember(existing?.id) { mutableStateOf(existing?.cutoffLeadMinutesOverride) }
+    var showAdvanced by remember(existing?.id) { mutableStateOf(false) }
+    var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var timePickerTarget by remember { mutableStateOf<TimeTarget?>(null) }
 
-    val suggestedMode = existing?.let { activity ->
-        merchants.firstOrNull { it.merchant.id == activity.merchantId }?.merchant?.supplyMode
-    }
+    val selectedProfile = merchants.firstOrNull { it.merchant.id == merchantId }
+    val supplyMode = selectedProfile?.merchant?.supplyMode ?: SupplyMode.CAMPUS_GROUP_MEAL
+    val isCampusMeal = supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
+    // 截单未手填且为校园团餐时，按「取餐 - 30 分」实时推算展示
+    val effectiveCutoffMinute = cutoffMinute
+        ?: if (cutoffAuto && isCampusMeal && pickupMinute != null) {
+            Math.floorMod(pickupMinute!! - 30, 24 * 60)
+        } else {
+            null
+        }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -120,7 +144,55 @@ fun GroupBuyActivityEditorScreen(
                         fontWeight = FontWeight.Bold,
                     )
                 },
+                actions = {
+                    if (existing != null && onDelete != null) {
+                        IconButton(
+                            onClick = { showDeleteConfirm = true },
+                            modifier = Modifier.testTag("delete_group_activity_button"),
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "删除这场活动")
+                        }
+                    }
+                },
             )
+        },
+        bottomBar = {
+            Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
+                Button(
+                    onClick = {
+                        val openAt = openMinute?.let { atDate(selectedDate, it, zoneId) }
+                        val pickup = pickupMinute?.let { atDate(selectedDate, it, zoneId) }
+                        val cutoff = when {
+                            cutoffMinute != null -> atDate(selectedDate, cutoffMinute!!, zoneId)
+                            cutoffAuto && isCampusMeal -> pickup?.minus(ESTIMATED_CUTOFF_LEAD_MILLIS)
+                            else -> null
+                        }
+                        onSave(
+                            GroupBuyActivityDraft(
+                                id = existing?.id,
+                                merchantId = merchantId.orEmpty(),
+                                channelEntryId = existing?.channelEntryId,
+                                openAtEpochMillis = openAt,
+                                cutoffAtEpochMillis = cutoff,
+                                cutoffIsEstimated = cutoff != null && cutoffMinute == null,
+                                pickupAtEpochMillis = if (isCampusMeal) pickup else null,
+                                summary = summary,
+                                isClosed = closed,
+                                disposition = disposition,
+                                openLeadMinutesOverride = openOverride,
+                                cutoffLeadMinutesOverride = cutoffOverride,
+                            )
+                        )
+                    },
+                    enabled = merchantId != null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("save_activity_button"),
+                ) {
+                    Text(if (existing == null) "保存开团活动" else "保存修改")
+                }
+            }
         },
     ) { innerPadding ->
         if (merchants.isEmpty()) {
@@ -133,7 +205,7 @@ fun GroupBuyActivityEditorScreen(
             ) {
                 Text("还没有可归属的商家", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "开团活动必须归属到一个商家，请先在商家管理里录入校园团餐或线上面包商家。",
+                    text = "开团活动必须归属到一个商家，请先在商家管理里录入校园团餐或线上团购商家。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -152,11 +224,6 @@ fun GroupBuyActivityEditorScreen(
             Text("归属商家", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 merchants
-                    .filter {
-                        suggestedMode == null ||
-                            it.merchant.supplyMode == suggestedMode ||
-                            it.merchant.supplyMode != SupplyMode.DELIVERY
-                    }
                     .forEach { profile ->
                         FilterChip(
                             selected = merchantId == profile.merchant.id,
@@ -169,61 +236,80 @@ fun GroupBuyActivityEditorScreen(
 
             Text("日期", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0, 1, 2).forEach { offset ->
-                    val date = today.plusDays(offset.toLong())
+                listOf(0L, 1L, 2L).forEach { offset ->
+                    val date = today.plusDays(offset)
+                    val suffix = when (offset) {
+                        0L -> " 今天"
+                        1L -> " 明天"
+                        else -> " 后天"
+                    }
                     FilterChip(
-                        selected = dayOffset == offset,
-                        onClick = { dayOffset = offset },
-                        label = { Text("${date.format(DateTimeFormatter.ofPattern("M/d"))}${if (offset == 0) " 今天" else ""}") },
+                        selected = selectedDate == date,
+                        onClick = { selectedDate = date },
+                        label = { Text("${date.format(DateTimeFormatter.ofPattern("M/d"))}$suffix") },
                         modifier = Modifier.testTag("activity_date_$offset"),
+                    )
+                }
+                val isCustomDate = selectedDate != today && selectedDate != today.plusDays(1) && selectedDate != today.plusDays(2)
+                FilterChip(
+                    selected = isCustomDate,
+                    onClick = { showDatePicker = true },
+                    label = {
+                        Text(if (isCustomDate) selectedDate.format(DateTimeFormatter.ofPattern("M/d")) else "其他日期")
+                    },
+                    modifier = Modifier.testTag("activity_date_other"),
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TimeCard(
+                    label = "开团时刻",
+                    value = openMinute,
+                    onClick = { timePickerTarget = TimeTarget.OPEN },
+                    onClear = { openMinute = null },
+                    tag = "activity_open_time",
+                    modifier = Modifier.weight(1f),
+                )
+                TimeCard(
+                    label = "截单时刻",
+                    value = effectiveCutoffMinute,
+                    badge = if (cutoffMinute == null && effectiveCutoffMinute != null) "推算" else null,
+                    onClick = { timePickerTarget = TimeTarget.CUTOFF },
+                    onClear = {
+                        cutoffMinute = null
+                        cutoffAuto = true
+                    },
+                    tag = "activity_cutoff_time",
+                    modifier = Modifier.weight(1f),
+                )
+                if (isCampusMeal) {
+                    TimeCard(
+                        label = "取餐时刻",
+                        value = pickupMinute,
+                        onClick = { timePickerTarget = TimeTarget.PICKUP },
+                        onClear = {
+                            pickupMinute = null
+                            if (cutoffAuto) cutoffMinute = null
+                        },
+                        tag = "activity_pickup_time",
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TimeField(
-                    label = "开团时刻",
-                    value = openText,
-                    onValueChange = { openText = it },
-                    tag = "activity_open_time",
-                    modifier = Modifier.weight(1f),
+            if (isCampusMeal) {
+                Text(
+                    text = "只填取餐时刻时，截单时刻会按提前 30 分钟推算并标记为「推算」。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TimeField(
-                    label = "截单时刻",
-                    value = cutoffText,
-                    onValueChange = { cutoffText = it },
-                    tag = "activity_cutoff_time",
-                    modifier = Modifier.weight(1f),
-                )
-                TimeField(
-                    label = "取餐时刻",
-                    value = pickupText,
-                    onValueChange = { pickupText = it },
-                    tag = "activity_pickup_time",
-                    modifier = Modifier.weight(1f),
+            } else {
+                Text(
+                    text = "线上团购不设取餐时刻；未填截单时刻时会标注「待补截单」。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-
-            Text(
-                text = "只填取餐时刻时，截单时刻会按提前 30 分钟推算（标记为「推算截单」）。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            LeadMinutesSelector(
-                label = "开团前提醒",
-                selected = openOverride,
-                defaultMinutes = defaultLeadMinutes,
-                tagPrefix = "activity_open_lead",
-                onChange = { openOverride = it },
-            )
-            LeadMinutesSelector(
-                label = "截单前提醒",
-                selected = cutoffOverride,
-                defaultMinutes = defaultLeadMinutes,
-                tagPrefix = "activity_cutoff_lead",
-                onChange = { cutoffOverride = it },
-            )
 
             OutlinedTextField(
                 value = summary,
@@ -234,84 +320,283 @@ fun GroupBuyActivityEditorScreen(
                     .testTag("activity_summary"),
             )
 
-            Text("开团处置", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GroupBuyDisposition.entries.forEach { item ->
-                    FilterChip(
-                        selected = disposition == item,
-                        onClick = { disposition = item },
-                        label = { Text(item.displayName) },
-                        modifier = Modifier.testTag("activity_disposition_${item.name}"),
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("已停接 / 截单", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = "商家已停止接龙时打开，后续不再提醒",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = closed,
-                    onCheckedChange = { closed = it },
-                    modifier = Modifier.testTag("activity_closed_switch"),
-                )
-            }
-
-            Button(
-                onClick = {
-                    val date = today.plusDays(dayOffset.toLong())
-                    val openAt = openText.toMinuteOfDay()?.let { date.atTime(LocalTime.of(it / 60, it % 60)) }
-                    val cutoffRaw = cutoffText.toMinuteOfDay()?.let { date.atTime(LocalTime.of(it / 60, it % 60)) }
-                    val pickup = pickupText.toMinuteOfDay()?.let { date.atTime(LocalTime.of(it / 60, it % 60)) }
-                    val cutoff = cutoffRaw ?: pickup?.minusMinutes(30)
-                    onSave(
-                        GroupBuyActivityDraft(
-                            id = existing?.id,
-                            merchantId = merchantId.orEmpty(),
-                            channelEntryId = existing?.channelEntryId,
-                            openAtEpochMillis = openAt?.atZone(zoneId)?.toInstant()?.toEpochMilli(),
-                            cutoffAtEpochMillis = cutoff?.atZone(zoneId)?.toInstant()?.toEpochMilli(),
-                            cutoffIsEstimated = cutoffRaw == null && cutoff != null,
-                            pickupAtEpochMillis = pickup?.atZone(zoneId)?.toInstant()?.toEpochMilli(),
-                            summary = summary,
-                            isClosed = closed,
-                            disposition = disposition,
-                            openLeadMinutesOverride = openOverride,
-                            cutoffLeadMinutesOverride = cutoffOverride,
+            if (existing != null) {
+                Text("开团处置", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GroupBuyDisposition.entries.forEach { item ->
+                        FilterChip(
+                            selected = disposition == item,
+                            onClick = { disposition = item },
+                            label = { Text(item.displayName) },
+                            modifier = Modifier.testTag("activity_disposition_${item.name}"),
                         )
-                    )
-                },
-                enabled = merchantId != null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("save_activity_button"),
-            ) {
-                Text(if (existing == null) "保存开团活动" else "保存修改")
+                    }
+                }
             }
 
-            if (existing != null && onDelete != null) {
-                OutlinedButton(
-                    onClick = { onDelete(existing.id) },
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("delete_group_activity_button"),
+                        .clickable { showAdvanced = !showAdvanced }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("activity_advanced_toggle_card"),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("删除这场活动")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("提醒与更多设置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = advancedSummary(openOverride, cutoffOverride, defaultLeadMinutes, closed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (showAdvanced) "收起" else "展开",
+                    )
+                }
+
+                if (showAdvanced) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        LeadMinutesSelector(
+                            label = "开团前提醒",
+                            selected = openOverride,
+                            defaultMinutes = defaultLeadMinutes,
+                            tagPrefix = "activity_open_lead",
+                            onChange = { openOverride = it },
+                        )
+                        LeadMinutesSelector(
+                            label = "截单前提醒",
+                            selected = cutoffOverride,
+                            defaultMinutes = defaultLeadMinutes,
+                            tagPrefix = "activity_cutoff_lead",
+                            onChange = { cutoffOverride = it },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("已停接 / 截单", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "商家已停止接龙时打开，后续不再提醒",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = closed,
+                                onCheckedChange = { closed = it },
+                                modifier = Modifier.testTag("activity_closed_switch"),
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(48.dp))
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showDeleteConfirm && existing != null && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除这场活动？") },
+            text = { Text("删除后这场开团活动与其提醒会一并移除，且无法恢复。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete(existing.id)
+                    },
+                    modifier = Modifier.testTag("delete_activity_confirm"),
+                ) {
+                    Text("删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showDatePicker) {
+        val initialMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val dateState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        dateState.selectedDateMillis?.let { millis ->
+                            selectedDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        }
+                        showDatePicker = false
+                    },
+                    modifier = Modifier.testTag("activity_date_picker_confirm"),
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
+            },
+        ) {
+            DatePicker(state = dateState)
+        }
+    }
+
+    timePickerTarget?.let { target ->
+        val initial = when (target) {
+            TimeTarget.OPEN -> openMinute
+            TimeTarget.CUTOFF -> cutoffMinute
+            TimeTarget.PICKUP -> pickupMinute
+        } ?: (nowZoned.hour * 60 + nowZoned.minute)
+        key(target) {
+            val pickerState = rememberTimePickerState(
+                initialHour = initial / 60,
+                initialMinute = initial % 60,
+                is24Hour = true,
+            )
+            fun apply(minuteOfDay: Int) {
+                when (target) {
+                    TimeTarget.OPEN -> openMinute = minuteOfDay
+                    TimeTarget.CUTOFF -> {
+                        cutoffMinute = minuteOfDay
+                        cutoffAuto = false
+                    }
+                    TimeTarget.PICKUP -> {
+                        pickupMinute = minuteOfDay
+                    }
+                }
+                timePickerTarget = null
+            }
+            AlertDialog(
+                onDismissRequest = { timePickerTarget = null },
+                title = {
+                    Text(
+                        when (target) {
+                            TimeTarget.OPEN -> "选择开团时刻"
+                            TimeTarget.CUTOFF -> "选择截单时刻"
+                            TimeTarget.PICKUP -> "选择取餐时刻"
+                        }
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val quickNow = nowZoned.hour * 60 + nowZoned.minute
+                            QuickTimeChip("＋30 分", quickNow + 30, "quick_30", ::apply)
+                            QuickTimeChip("＋1 小时", quickNow + 60, "quick_60", ::apply)
+                            QuickTimeChip("11:30", 11 * 60 + 30, "quick_1130", ::apply)
+                            QuickTimeChip("12:00", 12 * 60, "quick_1200", ::apply)
+                            QuickTimeChip("17:30", 17 * 60 + 30, "quick_1730", ::apply)
+                            QuickTimeChip("18:00", 18 * 60, "quick_1800", ::apply)
+                        }
+                        TimePicker(state = pickerState)
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { apply(pickerState.hour * 60 + pickerState.minute) },
+                        modifier = Modifier.testTag("activity_time_confirm"),
+                    ) { Text("确定") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { timePickerTarget = null }) { Text("取消") }
+                },
+            )
+        }
+    }
+}
+
+private const val ESTIMATED_CUTOFF_LEAD_MILLIS = 30L * 60_000L
+
+private enum class TimeTarget { OPEN, CUTOFF, PICKUP }
+
+@Composable
+private fun QuickTimeChip(
+    label: String,
+    minuteOfDay: Int,
+    tag: String,
+    onPick: (Int) -> Unit,
+) {
+    FilterChip(
+        selected = false,
+        onClick = { onPick(Math.floorMod(minuteOfDay, 24 * 60)) },
+        label = { Text(label) },
+        modifier = Modifier.testTag("activity_time_$tag"),
+    )
+}
+
+@Composable
+private fun TimeCard(
+    label: String,
+    value: Int?,
+    onClick: () -> Unit,
+    onClear: () -> Unit,
+    tag: String,
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .testTag(tag),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (value != null) {
+                    IconButton(
+                        onClick = onClear,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .testTag("${tag}_clear"),
+                    ) {
+                        Text("×", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.Schedule,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = value?.let(::minuteText) ?: "未设置",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (value == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (badge != null) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }
@@ -325,6 +610,10 @@ private fun LeadMinutesSelector(
     tagPrefix: String,
     onChange: (Int?) -> Unit,
 ) {
+    val presets = remember(defaultMinutes) {
+        com.campuseats.reminder.GroupBuyReminderPlanner.PRESET_LEAD_MINUTES
+            .filter { it != defaultMinutes }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -334,7 +623,7 @@ private fun LeadMinutesSelector(
                 label = { Text("默认 ${defaultMinutes} 分") },
                 modifier = Modifier.testTag("${tagPrefix}_default"),
             )
-            com.campuseats.reminder.GroupBuyReminderPlanner.PRESET_LEAD_MINUTES.forEach { preset ->
+            presets.forEach { preset ->
                 FilterChip(
                     selected = selected == preset,
                     onClick = { onChange(preset) },
@@ -344,7 +633,7 @@ private fun LeadMinutesSelector(
             }
         }
         var customText by remember(selected) {
-            mutableStateOf(selected?.takeIf { it !in com.campuseats.reminder.GroupBuyReminderPlanner.PRESET_LEAD_MINUTES }?.toString().orEmpty())
+            mutableStateOf(selected?.takeIf { it !in presets }?.toString().orEmpty())
         }
         OutlinedTextField(
             value = customText,
@@ -362,40 +651,31 @@ private fun LeadMinutesSelector(
     }
 }
 
-@Composable
-private fun TimeField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    tag: String,
-    modifier: Modifier = Modifier,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-        placeholder = { Text("HH:mm") },
-        singleLine = true,
-        modifier = modifier.testTag(tag),
-    )
+private fun advancedSummary(
+    openOverride: Int?,
+    cutoffOverride: Int?,
+    defaultMinutes: Int,
+    closed: Boolean,
+): String {
+    val open = openOverride?.let { "开团前 $it 分" } ?: "开团前 默认 $defaultMinutes 分"
+    val cutoff = cutoffOverride?.let { "截单前 $it 分" } ?: "截单前 默认 $defaultMinutes 分"
+    val closedText = if (closed) " · 已停接" else ""
+    return "$open · $cutoff$closedText"
 }
 
-private fun minuteToText(epochMillis: Long?, zoneId: ZoneId): String {
-    if (epochMillis == null) return ""
+private fun minuteOfDay(epochMillis: Long?, zoneId: ZoneId): Int? {
+    if (epochMillis == null) return null
     val time = Instant.ofEpochMilli(epochMillis).atZone(zoneId)
-    return "%02d:%02d".format(time.hour, time.minute)
+    return time.hour * 60 + time.minute
 }
 
-private fun String.toMinuteOfDay(): Int? {
-    val cleaned = trim().replace('：', ':')
-    if (cleaned.isEmpty()) return null
-    val parts = cleaned.split(':')
-    if (parts.size != 2) return null
-    val hour = parts[0].toIntOrNull() ?: return null
-    val minute = parts[1].toIntOrNull() ?: return null
-    if (hour !in 0..23 || minute !in 0..59) return null
-    return hour * 60 + minute
-}
+private fun atDate(date: LocalDate, minuteOfDay: Int, zoneId: ZoneId): Long =
+    date.atTime(LocalTime.of(minuteOfDay / 60, minuteOfDay % 60))
+        .atZone(zoneId)
+        .toInstant()
+        .toEpochMilli()
+
+private fun minuteText(minuteOfDay: Int): String = "%02d:%02d".format(minuteOfDay / 60, minuteOfDay % 60)
 
 /**
  * 「开团与线索」顶置场景化快捷入库条。

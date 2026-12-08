@@ -5,7 +5,7 @@ import com.campuseats.core.PlatformPackages
 enum class SupplyMode(val displayName: String) {
     DELIVERY("常驻外卖"),
     CAMPUS_GROUP_MEAL("校园团餐"),
-    ONLINE_BAKERY("线上面包"),
+    ONLINE_BAKERY("线上团购"),
 }
 
 enum class MerchantStance(val displayName: String) {
@@ -110,3 +110,4 @@ data class MerchantFilter(
     val groupId: String? = null,
     val includeArchived: Boolean = false,
 )
+

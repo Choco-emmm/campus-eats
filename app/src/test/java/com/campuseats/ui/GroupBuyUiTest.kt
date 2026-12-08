@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -56,12 +57,16 @@ class GroupBuyUiTest {
     private val now = 1_760_000_000_000L
     private val today: LocalDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
 
-    private fun profile(id: String, name: String): MerchantProfile = MerchantProfile(
+    private fun profile(
+        id: String,
+        name: String,
+        supplyMode: SupplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+    ): MerchantProfile = MerchantProfile(
         merchant = Merchant(
             id = id,
             name = name,
             aliases = emptyList(),
-            supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+            supplyMode = supplyMode,
             stance = MerchantStance.TO_EXPLORE,
             noteUrl = null,
             isArchived = false,
@@ -148,7 +153,7 @@ class GroupBuyUiTest {
 
         composeRule.onNodeWithText("捕获线索收件箱").assertIsDisplayed()
         composeRule.onNodeWithText("待核实 0 条").assertIsDisplayed()
-        composeRule.onAllNodesWithText("还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上面包开团。")
+        composeRule.onAllNodesWithText("还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。")
             .onFirst()
             .assertIsDisplayed()
 
@@ -328,9 +333,14 @@ class GroupBuyUiTest {
             )
         }
 
-        composeRule.onNodeWithTag("activity_pickup_time").performTextInput("18:00")
+        // 提醒与更多设置默认折叠，展开后才出现提醒选项
+        composeRule.onNodeWithTag("activity_advanced_toggle_card").performScrollTo().performClick()
+        composeRule.onNodeWithTag("activity_open_lead_default").assertExists()
+
+        composeRule.onNodeWithTag("activity_pickup_time").performClick()
+        composeRule.onNodeWithTag("activity_time_quick_1800").performClick()
         composeRule.onNodeWithTag("activity_summary").performTextInput("双拼 13.8 元")
-        composeRule.onNodeWithTag("save_activity_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_activity_button").performClick()
 
         val draft = requireNotNull(saved)
         assertThat(draft.merchantId).isEqualTo(merchant.merchant.id)
@@ -339,5 +349,83 @@ class GroupBuyUiTest {
         val expectedPickup = today.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
         assertThat(draft.pickupAtEpochMillis).isEqualTo(expectedPickup)
         assertThat(draft.cutoffAtEpochMillis).isEqualTo(expectedPickup - 30 * 60_000L)
+    }
+
+    @Test
+    fun editorHidesPickupForOnlineGroupBuyAndKeepsEstimateAfterManualCutoff() {
+        val online = profile("m-online", "线上团购店", SupplyMode.ONLINE_BAKERY)
+        var saved: GroupBuyActivityDraft? = null
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(online),
+                existing = null,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        composeRule.onAllNodesWithTag("activity_pickup_time").assertCountEquals(0)
+        composeRule.onNodeWithText("线上团购不设取餐时刻；未填截单时刻时会标注「待补截单」。")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("activity_cutoff_time").performClick()
+        composeRule.onNodeWithTag("activity_time_quick_1200").performClick()
+        composeRule.onNodeWithTag("save_activity_button").performClick()
+
+        val draft = requireNotNull(saved)
+        assertThat(draft.pickupAtEpochMillis).isNull()
+        assertThat(draft.cutoffIsEstimated).isFalse()
+        assertThat(draft.cutoffAtEpochMillis)
+            .isEqualTo(today.atTime(12, 0).atZone(zone).toInstant().toEpochMilli())
+    }
+
+    @Test
+    fun editorAsksForConfirmationBeforeDeleting() {
+        val merchant = profile("m-a", "甜品商家A")
+        val existing = activity("a-1", merchant.merchant.id, cutoffAt = now + 3_600_000L)
+        var deletedId: String? = null
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = existing,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = {},
+                onDelete = { deletedId = it },
+            )
+        }
+
+        composeRule.onNodeWithTag("delete_group_activity_button").performClick()
+        composeRule.onNodeWithText("删除这场活动？").assertIsDisplayed()
+        composeRule.onNodeWithTag("delete_activity_confirm").performClick()
+
+        assertThat(deletedId).isEqualTo("a-1")
+    }
+
+    @Test
+    fun editorOpensDateDialogForDatesBeyondThreeDays() {
+        val merchant = profile("m-a", "甜品商家A")
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = null,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("activity_date_other").performClick()
+        composeRule.onNodeWithTag("activity_date_picker_confirm").assertExists()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.onNodeWithTag("activity_date_picker_confirm").assertDoesNotExist()
     }
 }

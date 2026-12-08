@@ -251,7 +251,7 @@ private fun GroupBuysAndLeadsTabBody(
             item {
                 HomeEmptyGuideCard(
                     title = "还没有开团追踪商家",
-                    description = "添加关注的线上面包店（微店 / 快团团 / 群接龙）或校园团餐群，后续可统一汇总开团活动与捕获线索。",
+                    description = "添加关注的线上团购店（微店 / 快团团 / 群接龙）或校园团餐群，后续可统一汇总开团活动与捕获线索。",
                     actionText = "添加开团商家",
                     onAction = onCreateMerchant,
                 )
@@ -260,7 +260,7 @@ private fun GroupBuysAndLeadsTabBody(
             item {
                 HomeOverviewBanner(
                     title = "已追踪开团商家",
-                    subtitle = "共 ${merchants.size} 家（涵盖校园团餐与线上面包）",
+                    subtitle = "共 ${merchants.size} 家（涵盖校园团餐与线上团购）",
                     onManageClick = onOpenMerchants,
                 )
             }
@@ -403,3 +403,4 @@ private fun HomeQuickMerchantCard(
         }
     }
 }
+
