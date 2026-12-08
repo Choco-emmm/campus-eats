@@ -228,7 +228,7 @@ class CampusEatsUiTest {
     }
 
     @Test
-    fun sharedImage_routesStraightToMealRecordOcrWithoutChooser() {
+    fun sharedImage_opensFourWayChooserAndRoutesToMealRecordOcr() {
         val ocr = FakeOcrEngine(text = "")
         val imageContainer = AppContainer(
             clock = clock,
@@ -237,20 +237,91 @@ class CampusEatsUiTest {
             externalLaunchPort = launchPort,
             ocrEngine = ocr,
         )
-        var sharedImage by mutableStateOf<String?>(null)
+        var sharedImages by mutableStateOf<List<String>>(emptyList())
 
         composeRule.setContent {
-            CampusEatsApp(container = imageContainer, sharedImageUri = sharedImage)
+            CampusEatsApp(container = imageContainer, sharedImageUris = sharedImages)
         }
         composeRule.waitForIdle()
 
-        sharedImage = "content://demo/meal-order.png"
+        sharedImages = listOf("content://demo/meal-order.png")
+
+        // 分享图片不再直连记一餐，而是先给四选一分流。
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("这 1 张图用来做什么？").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_intent_MEAL").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodes(hasTestTag("capture_no_orders")).fetchSemanticsNodes().isNotEmpty()
         }
         assertThat(ocr.requestedUris).containsExactly("content://demo/meal-order.png")
         assertThat(composeRule.onAllNodesWithText("导入分享的商家").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    fun sharedMultipleImages_routeToFavoritesImportTogether() {
+        val ocr = FakeOcrEngine(text = "美团\n甜品商家A\n收藏\n月售 100")
+        val imageContainer = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = container.preferencesRepository,
+            externalLaunchPort = launchPort,
+            ocrEngine = ocr,
+        )
+        var sharedImages by mutableStateOf<List<String>>(emptyList())
+
+        composeRule.setContent {
+            CampusEatsApp(container = imageContainer, sharedImageUris = sharedImages)
+        }
+        composeRule.waitForIdle()
+
+        sharedImages = listOf("content://demo/fav-1.png", "content://demo/fav-2.png")
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("这 2 张图用来做什么？").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_intent_FAVORITES").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule.onAllNodes(hasTestTag("favorites_summary")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("导入收藏商家").assertIsDisplayed()
+        composeRule.onNodeWithText("识别到 1 家候选商家，默认按「常驻外卖 + 收藏」入库。").assertExists()
+        composeRule.onNodeWithTag("favorites_save").assertExists()
+        assertThat(ocr.requestedUris).containsExactly("content://demo/fav-1.png", "content://demo/fav-2.png")
+    }
+
+    @Test
+    fun sharedImageOrderIntent_opensActivityPickerWithoutOcr() {
+        val ocr = FakeOcrEngine(text = "")
+        val imageContainer = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = container.preferencesRepository,
+            externalLaunchPort = launchPort,
+            ocrEngine = ocr,
+        )
+        var sharedImages by mutableStateOf<List<String>>(emptyList())
+
+        composeRule.setContent {
+            CampusEatsApp(container = imageContainer, sharedImageUris = sharedImages)
+        }
+        composeRule.waitForIdle()
+
+        sharedImages = listOf("content://demo/paid-order.png")
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("share_intent_ORDER").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("还没有进行中的开团活动").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertThat(ocr.requestedUris).isEmpty()
     }
 
     @Test

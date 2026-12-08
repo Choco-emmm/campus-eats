@@ -64,6 +64,7 @@ import com.campuseats.ui.eat.EatDecisionSection
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
+import com.campuseats.ui.groupbuy.GroupBuyOrderEditorDialog
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
@@ -93,7 +94,10 @@ import com.campuseats.ui.update.ProfileUpdateEntry
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
 import com.campuseats.notify.toLocalCaptureRules
+import com.campuseats.ui.share.ShareImageChooserSheet
+import com.campuseats.ui.share.ShareImageIntent
 import com.campuseats.ui.share.ShareImportScreen
+import com.campuseats.ui.share.ShareOrderPickScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -110,7 +114,8 @@ object AppRoutes {
     const val GROUP_ACTIVITY_NEW = "groupbuy/new"
     const val GROUP_ACTIVITY_EDIT = "groupbuy/{activityId}/edit"
     const val SHARE_IMPORT = "share/import"
-    const val FAVORITES_IMPORT = "merchant/favorites-import"
+    const val SHARE_ORDER = "share/order"
+    const val FAVORITES_IMPORT = "favorites/import"
     const val PRICE_CHECK_PLANS = "pricecheck/plans"
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
@@ -143,7 +148,7 @@ fun CampusEatsApp(
     homeSlots: HomeScreenSlots? = null,
     merchantRecordsSlot: (@Composable (String) -> Unit)? = null,
     sharedText: String? = null,
-    sharedImageUri: String? = null,
+    sharedImageUris: List<String> = emptyList(),
     openGroupActivityId: String? = null,
 ) {
     CampusEatsTheme {
@@ -304,9 +309,14 @@ fun CampusEatsApp(
                 navController.navigate(AppRoutes.SHARE_IMPORT)
             }
         }
-        LaunchedEffect(sharedImageUri) {
-            if (!sharedImageUri.isNullOrBlank()) {
-                navController.navigate(AppRoutes.mealCapture(sharedImageUri))
+        var shareChooserUris by remember { mutableStateOf<List<String>>(emptyList()) }
+        val incomingSharedUris = remember(sharedImageUris) {
+            sharedImageUris.filter { it.isNotBlank() }.distinct()
+        }
+        LaunchedEffect(incomingSharedUris) {
+            if (incomingSharedUris.isNotEmpty()) {
+                // 分享图片统一四选一分流（识团 / 录跟团订单 / 记一餐 / 批量导入收藏）。
+                shareChooserUris = incomingSharedUris
             }
         }
 
@@ -1329,6 +1339,51 @@ fun CampusEatsApp(
                         )
                     }
 
+                    composable(AppRoutes.SHARE_ORDER) {
+                        var pickedActivity by remember { mutableStateOf<com.campuseats.storage.GroupBuyActivity?>(null) }
+                        ShareOrderPickScreen(
+                            activities = groupBuyActivities
+                                .filter { !it.isClosed }
+                                .sortedByDescending { it.createdAtEpochMillis },
+                            merchantNames = merchantNames,
+                            onBack = { navController.popBackStack() },
+                            onPick = { activity -> pickedActivity = activity },
+                        )
+                        pickedActivity?.let { activity ->
+                            GroupBuyOrderEditorDialog(
+                                activityId = activity.id,
+                                existing = null,
+                                zoneId = container.clock.zoneId(),
+                                nowEpochMillis = container.clock.nowEpochMillis(),
+                                defaultDestinationProvince = preferences.defaultProvince,
+                                photoPort = container.mealPhotoPort,
+                                recognition = container.orderRecognitionService,
+                                aiConfigured = preferences.l2BaseUrl.isNotBlank() &&
+                                    preferences.l2ModelName.isNotBlank() &&
+                                    container.l2SecretStore.read() != null,
+                                visionDirectEnabled = preferences.orderVisionDirectEnabled,
+                                onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                                onDismiss = { pickedActivity = null },
+                                onSave = { draft ->
+                                    scope.launch {
+                                        val merchantName = merchantNames[activity.merchantId] ?: "商家"
+                                        runCatching {
+                                            container.groupBuyOrderFulfillmentService.save(draft, merchantName)
+                                        }
+                                            .onSuccess {
+                                                pickedActivity = null
+                                                withContext(Dispatchers.Main.immediate) {
+                                                    navController.popBackStack()
+                                                }
+                                                showMessage("已保存跟团订单")
+                                            }
+                                            .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
+                                    }
+                                },
+                            )
+                        }
+                    }
+
                     composable(AppRoutes.BACKUP) {
                         DataBackupScreen(
                             onBack = { navController.popBackStack() },
@@ -1659,6 +1714,34 @@ fun CampusEatsApp(
                         quickCreate = quickCreateMerchant,
                         tagPrefix = "meal_merchant_picker",
                         title = "这餐吃的是哪家？",
+                    )
+                }
+
+                if (shareChooserUris.isNotEmpty()) {
+                    ShareImageChooserSheet(
+                        imageCount = shareChooserUris.size,
+                        onDismiss = { shareChooserUris = emptyList() },
+                        onPick = { intent ->
+                            val uris = shareChooserUris
+                            shareChooserUris = emptyList()
+                            when (intent) {
+                                ShareImageIntent.GROUP_CAPTURE ->
+                                    navController.navigate(AppRoutes.groupCapture(uris.first()))
+                                ShareImageIntent.MEAL ->
+                                    navController.navigate(AppRoutes.mealCapture(uris.first()))
+                                ShareImageIntent.ORDER ->
+                                    navController.navigate(AppRoutes.SHARE_ORDER)
+                                ShareImageIntent.FAVORITES -> {
+                                    favoritesImportUris = uris
+                                    navController.navigate(AppRoutes.FAVORITES_IMPORT)
+                                }
+                            }
+                            if (uris.size > 1 &&
+                                (intent == ShareImageIntent.GROUP_CAPTURE || intent == ShareImageIntent.MEAL)
+                            ) {
+                                showMessage("本次先识别第 1 张，其余图片可再分享一次")
+                            }
+                        },
                     )
                 }
             }
