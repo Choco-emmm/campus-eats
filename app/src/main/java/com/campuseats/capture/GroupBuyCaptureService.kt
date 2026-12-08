@@ -62,7 +62,7 @@ class GroupBuyCaptureService(
     private val dismissalPort: GroupBuyDismissalPort = NoOpGroupBuyDismissalPort,
     /** 本地规则识别的可调词表（内置默认 + 用户自定义触发 / 屏蔽词）。 */
     private val rulesProvider: suspend () -> LocalCaptureRules = { LocalCaptureRules.DEFAULT },
-    /** 「特别关注」来源；为空时退化为普通通知门槛。 */
+    /** 「发团来源」；为空时退化为普通通知门槛。 */
     private val watchSources: WatchSourceRepository? = null,
     /** 高优先级捕获横幅；默认关闭，测试注入 Fake。 */
     private val alerts: CaptureAlertPort = NoOpCaptureAlertPort,
@@ -109,7 +109,7 @@ class GroupBuyCaptureService(
             )
         )
         val watch = watchSources?.match(groupKey)
-        // 特别关注的来源可配置屏蔽词：命中即静默丢弃，不再进入关键词与模型识别。
+        // 发团来源可配置屏蔽词：命中即静默丢弃，不再进入关键词与模型识别。
         if (watch != null && watch.ignoredKeywords.any { keyword ->
                 keyword.isNotBlank() && payload.text.contains(keyword, ignoreCase = true)
             }
@@ -190,7 +190,7 @@ class GroupBuyCaptureService(
             result.specificTime &&
             result.slots.size == 1
 
-        // 「特别关注」来源放宽：只要命中绑定商家并出现信号（@所有人 / 卡片 / 链接 / 时间表达），
+        // 「发团来源」放宽：只要命中绑定商家并出现信号（@所有人 / 卡片 / 链接 / 时间表达），
         // 即使没写开团词和日期，也直接建「今日」活动。
         val watchPromotable = watchType != null &&
             match != null &&

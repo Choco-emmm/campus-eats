@@ -304,7 +304,7 @@ private fun EmptyOpenKeywordsNotice(onRestoreAllDefaults: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Text(
-                "「特别关注」来源仍可能命中，但普通群需要至少一个开团词才会落线索。",
+                "「发团来源」仍可能命中，但普通群需要至少一个开团词才会落线索。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )

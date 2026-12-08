@@ -2,20 +2,20 @@ package com.campuseats.parser
 
 import com.campuseats.core.Clock
 
-/** 「特别关注」来源类型：微信群与商家私聊 / 客服的放宽信号不同。 */
+/** 发团来源类型：微信群与商家私聊 / 客服的放宽信号不同。 */
 enum class WatchSourceType(val displayName: String) {
     GROUP_CHAT("微信群"),
     MERCHANT_DM("商家私聊 / 客服"),
 }
 
 /**
- * 仅对「特别关注」来源生效的动作信号识别（纯 Kotlin）。
+ * 仅对发团来源生效的动作信号识别（纯 Kotlin）。
  *
  * 普通来源仍走 `requireActionSignal`：只认开团词，`@所有人` / 小程序卡片单独出现不落库。
  */
 object WatchSignals {
 
-    /** 仅特别关注来源使用的补充开团词（高频通用词，不做全局内置，避免误报）。 */
+    /** 仅发团来源使用的补充开团词（高频通用词，不做全局内置，避免误报）。 */
     val watchOpenKeywords: List<String> = listOf("活动", "福利", "详情", "购买", "排单")
 
     private val atAllMarkers = listOf("@所有人", "@全体成员", "有人@我", "[有人@我]", "@我")
