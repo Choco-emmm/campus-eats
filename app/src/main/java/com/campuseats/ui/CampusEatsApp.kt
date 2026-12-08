@@ -70,7 +70,6 @@ import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.ui.settings.ByokL2SettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
-import com.campuseats.notify.NotifySource
 import com.campuseats.ui.share.ShareImportScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
@@ -142,6 +141,17 @@ fun CampusEatsApp(
         val urgentActivities by remember {
             container.groupBuyRepository.observeUrgentActivities()
         }.collectAsState(initial = emptyList())
+
+        // 捕获日志的 leadId → 来源名（群 / 客服 / 小程序），供线索卡片一键屏蔽来源。
+        val leadSourceNames = remember(auditLogs) {
+            auditLogs
+                .sortedBy { it.createdAtEpochMillis }
+                .mapNotNull { log ->
+                    val source = log.title?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    log.leadId?.let { it to source }
+                }
+                .toMap()
+        }
 
         val priceCheckPlans by remember {
             container.priceCheckPlanRepository.observePlans()
@@ -498,6 +508,13 @@ fun CampusEatsApp(
                     leadL2Errors = leadL2Errors,
                     leadL2NeedsConfig = leadL2NeedsConfig,
                     onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                    leadSourceNames = leadSourceNames,
+                    onIgnoreSource = { source ->
+                        scope.launch {
+                            container.preferencesRepository.addIgnoredSource(source)
+                            showMessage("已忽略「$source」，后续不再捕获")
+                        }
+                    },
                 )
             },
         )
@@ -982,46 +999,15 @@ fun CampusEatsApp(
                     composable(AppRoutes.SETTINGS_NOTIFY) {
                         NotifyCaptureSettingsScreen(
                             permissionGranted = container.notificationGateway.isPermissionGranted(),
-                            preferences = preferences,
+                            ignoredSources = preferences.ignoredSources,
                             auditLogs = auditLogs,
                             zoneId = container.clock.zoneId(),
                             onBack = { navController.popBackStack() },
                             onOpenPermissionSettings = {
                                 container.notificationGateway.openPermissionSettings()
                             },
-                            onUpdateWechatGroups = { names ->
-                                scope.launch { container.preferencesRepository.setWechatGroupWhitelist(names) }
-                            },
-                            onUpdateWecomServices = { names ->
-                                scope.launch { container.preferencesRepository.setWecomServiceWhitelist(names) }
-                            },
-                            onUpdateServiceNoticeMiniPrograms = { names ->
-                                scope.launch { container.preferencesRepository.setWechatServiceNoticeWhitelist(names) }
-                            },
-                            onUpdateWeidianMerchants = { names ->
-                                scope.launch { container.preferencesRepository.setWeidianMerchantWhitelist(names) }
-                            },
-                            onToggleWeidianPushChannel = { enabled ->
-                                scope.launch { container.preferencesRepository.setWeidianPushChannelEnabled(enabled) }
-                            },
-                            onToggleAutoClean = { source, enabled ->
-                                scope.launch {
-                                    when (source) {
-                                        NotifySource.WECHAT_GROUP ->
-                                            container.preferencesRepository.setAutoCleanWechatGroup(enabled)
-                                        NotifySource.WECHAT_SERVICE_NOTICE ->
-                                            container.preferencesRepository.setAutoCleanServiceNotice(enabled)
-                                        NotifySource.WECOM_SERVICE ->
-                                            container.preferencesRepository.setAutoCleanWecomService(enabled)
-                                        NotifySource.WEIDIAN ->
-                                            container.preferencesRepository.setAutoCleanWeidian(enabled)
-                                    }
-                                }
-                            },
-                            onToggleForceCleanFoldedGroup = { group, enabled ->
-                                scope.launch {
-                                    container.preferencesRepository.setForceCleanFoldedGroup(group, enabled)
-                                }
+                            onRemoveIgnoredSource = { source ->
+                                scope.launch { container.preferencesRepository.removeIgnoredSource(source) }
                             },
                             onClearAuditLogs = {
                                 scope.launch { container.captureAuditLogRepository.clearAll() }

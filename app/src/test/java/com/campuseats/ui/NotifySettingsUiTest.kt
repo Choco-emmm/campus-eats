@@ -2,13 +2,11 @@ package com.campuseats.ui
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
@@ -109,35 +107,27 @@ class NotifySettingsUiTest {
     }
 
     @Test
-    fun component_addsWhitelistChip_andInvokesCallbacks() {
-        var groups: List<String> = emptyList()
-        var autoClean = false
+    fun component_removesIgnoredSource_andInvokesClear() {
+        var removed: String? = null
         var cleared = false
         composeRule.setContent {
             NotifyCaptureSettingsScreen(
                 permissionGranted = false,
-                preferences = UserPreferences(wechatGroupWhitelist = groups),
+                ignoredSources = listOf("甜品团"),
                 auditLogs = emptyList(),
                 zoneId = ZoneId.of("Asia/Shanghai"),
                 onBack = {},
                 onOpenPermissionSettings = {},
-                onUpdateWechatGroups = { groups = it },
-                onUpdateWecomServices = {},
-                onUpdateServiceNoticeMiniPrograms = {},
-                onUpdateWeidianMerchants = {},
-                onToggleWeidianPushChannel = {},
-                onToggleAutoClean = { _, enabled -> autoClean = enabled },
-                onToggleForceCleanFoldedGroup = { _, _ -> },
+                onRemoveIgnoredSource = { removed = it },
                 onClearAuditLogs = { cleared = true },
             )
         }
 
-        composeRule.onNodeWithTag("wechat_group_input").performTextInput("甜品团")
-        composeRule.onNodeWithTag("wechat_group_add").performClick()
-        assertThat(groups).containsExactly("甜品团")
-
-        composeRule.onNodeWithTag("auto_clean_wechat_group").performClick()
-        assertThat(autoClean).isTrue()
+        composeRule.onNodeWithText("· 甜品团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("remove_ignored_source_${"甜品团".hashCode()}")
+            .performScrollTo()
+            .performClick()
+        assertThat(removed).isEqualTo("甜品团")
 
         composeRule.onNodeWithTag("notify_clear_audit_button").performScrollTo().performClick()
         assertThat(cleared).isTrue()
@@ -145,7 +135,6 @@ class NotifySettingsUiTest {
 
     @Test
     fun appPage_showsSeededAuditLog_andClearsThroughRepository() = runBlocking {
-        container.preferencesRepository.setWechatGroupWhitelist(listOf("甜品团"))
         container.captureAuditLogRepository.record(
             sourceName = "WECHAT_GROUP",
             channelId = "message_channel_1751631527047",

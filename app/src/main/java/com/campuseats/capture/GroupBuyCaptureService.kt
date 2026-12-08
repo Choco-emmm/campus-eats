@@ -60,11 +60,21 @@ class GroupBuyCaptureService(
     suspend fun analyzeScreenshot(imageUri: String): Result<GroupBuyCaptureOutcome> {
         val recognized = ocrEngine.recognizeText(imageUri)
         val text = recognized.getOrElse { return Result.failure(it) }
-        return Result.success(process(text, CaptureLeadSource.SCREENSHOT_OCR, channelTarget = null, imageUri = imageUri))
+        return Result.success(
+            process(
+                text = text,
+                source = CaptureLeadSource.SCREENSHOT_OCR,
+                channelTarget = null,
+                imageUri = imageUri,
+                requireActionSignal = false,
+            )
+        )
     }
 
     /**
-     * 通知消息入口：同一白名单群 90 秒滑动窗口内的连续载荷先聚合，再合并解析。
+     * 通知消息入口：同一来源 90 秒滑动窗口内的连续载荷先聚合，再合并解析。
+     *
+     * 通知链路上必须命中开团 / 接龙 / 截单特征才允许落线索，避免普通私聊被持久化。
      */
     override suspend fun ingestNotification(
         groupKey: String,
@@ -81,7 +91,13 @@ class GroupBuyCaptureService(
                 epochMillis = epochMillis,
             )
         )
-        return process(payload.text, CaptureLeadSource.NOTIFICATION, channelTarget, imageUri = null)
+        return process(
+            text = payload.text,
+            source = CaptureLeadSource.NOTIFICATION,
+            channelTarget = channelTarget,
+            imageUri = null,
+            requireActionSignal = true,
+        )
     }
 
     private suspend fun process(
@@ -89,9 +105,13 @@ class GroupBuyCaptureService(
         source: CaptureLeadSource,
         channelTarget: String?,
         imageUri: String?,
+        requireActionSignal: Boolean,
     ): GroupBuyCaptureOutcome {
         val result = parser.parse(text, clock)
         if (result.isNoise) return GroupBuyCaptureOutcome.Ignored
+        if (requireActionSignal && result.action == CaptureAction.NEUTRAL) {
+            return GroupBuyCaptureOutcome.Ignored
+        }
 
         val allMerchants = merchants.observeMerchants().first()
         val match = matcher.match(result.candidateMerchantName, channelTarget, allMerchants)
