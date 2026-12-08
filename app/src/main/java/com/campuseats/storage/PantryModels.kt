@@ -1,0 +1,110 @@
+package com.campuseats.storage
+
+import com.campuseats.core.Money
+
+/** 囤货条目存放方式：常温 / 冷藏 / 冷冻。 */
+enum class PantryStorageType(val displayName: String) {
+    ROOM_TEMP("常温"),
+    FRIDGE("冷藏"),
+    FREEZER("冷冻"),
+    ;
+
+    companion object {
+        /** 备份 / 旧数据回退：未知枚举值回退到常温，不抛异常。 */
+        fun fromRaw(raw: String?): PantryStorageType =
+            runCatching { valueOf(raw ?: "") }.getOrDefault(ROOM_TEMP)
+    }
+}
+
+/**
+ * 保质期状态（纯领域规则，接 Clock 当天日期）：
+ * - 无到期日：仅展示生产日期与已存放天数，绝不判临期 / 过期；
+ * - 已过期：到期日早于今天；
+ * - 临期：距到期日 0..reminderDaysBefore 天；
+ * - 其余为正常。
+ */
+enum class PantryFreshness(val displayName: String) {
+    EXPIRED("已过期"),
+    EXPIRING("临期"),
+    FRESH("正常"),
+    NO_EXPIRY("无到期日"),
+    ;
+}
+
+/**
+ * 囤货条目：归属于某个商家的一批具体实物存货，按独立批次存储，
+ * 允许同商家、同品名存在多个不同生产日期 / 到期日的独立批次。
+ */
+data class PantryItem(
+    val id: String,
+    val merchantId: String,
+    val itemName: String,
+    val quantity: Int,
+    val unit: String,
+    val storageType: PantryStorageType,
+    val producedOnEpochDay: Int?,
+    val expiresOnEpochDay: Int?,
+    val reminderDaysBefore: Int = DEFAULT_REMINDER_DAYS_BEFORE,
+    val referencePriceCents: Long?,
+    /** 来源跟团订单 ID（本期仅建列，供后续跟团订单一键入库使用）。 */
+    val sourceOrderId: String?,
+    val note: String?,
+    val depletedAtEpochMillis: Long?,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+) {
+    /** 归零或显式写入耗尽时间后即移出现货列表。 */
+    val isDepleted: Boolean
+        get() = depletedAtEpochMillis != null || quantity <= 0
+
+    val referencePriceText: String
+        get() = Money.formatYuan(referencePriceCents)
+
+    fun freshness(todayEpochDay: Int): PantryFreshness = when {
+        expiresOnEpochDay == null -> PantryFreshness.NO_EXPIRY
+        expiresOnEpochDay < todayEpochDay -> PantryFreshness.EXPIRED
+        expiresOnEpochDay - todayEpochDay in 0..reminderDaysBefore -> PantryFreshness.EXPIRING
+        else -> PantryFreshness.FRESH
+    }
+
+    /** 距到期日的天数；无到期日返回 null。 */
+    fun daysUntilExpiry(todayEpochDay: Int): Int? =
+        expiresOnEpochDay?.let { it - todayEpochDay }
+
+    /** 已存放天数；无生产日期返回 null。 */
+    fun storedDays(todayEpochDay: Int): Int? =
+        producedOnEpochDay?.let { todayEpochDay - it }
+
+    companion object {
+        const val DEFAULT_REMINDER_DAYS_BEFORE = 7
+    }
+}
+
+/** 囤货条目录入草稿；生产日期与到期日完全解耦，可只填其一。 */
+data class PantryItemDraft(
+    val id: String? = null,
+    val merchantId: String,
+    val itemName: String,
+    val quantity: Int,
+    val unit: String,
+    val storageType: PantryStorageType,
+    val producedOnEpochDay: Int? = null,
+    val expiresOnEpochDay: Int? = null,
+    val reminderDaysBefore: Int = PantryItem.DEFAULT_REMINDER_DAYS_BEFORE,
+    val referencePriceCents: Long? = null,
+    val sourceOrderId: String? = null,
+    val note: String? = null,
+)
+
+/** 一次扣减前的快照：撤销时据此恢复原数量与原耗尽状态。 */
+data class PantryConsumeSnapshot(
+    val id: String,
+    val previousQuantity: Int,
+    val previousDepletedAtEpochMillis: Long?,
+)
+
+/**
+ * 由生产日期 + 保质期推算到期日；保质期天数必须为正。
+ */
+fun expiryFromProducedOn(producedOnEpochDay: Int, shelfLifeDays: Int): Int =
+    producedOnEpochDay + shelfLifeDays

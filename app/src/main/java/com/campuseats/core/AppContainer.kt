@@ -52,6 +52,7 @@ import com.campuseats.storage.GroupBuyOrderRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PriceCheckPlanRepository
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.UserPreferencesRepository
@@ -134,6 +135,10 @@ open class AppContainer(
 
     val mealRecordRepository: MealRecordRepository by lazy {
         MealRecordRepository(database, clock)
+    }
+
+    val pantryRepository: PantryRepository by lazy {
+        PantryRepository(database, clock)
     }
 
     val tasteProfileRepository: TasteProfileRepository by lazy {
