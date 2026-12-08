@@ -2,6 +2,7 @@ package com.campuseats.storage
 
 import androidx.room.withTransaction
 import com.campuseats.core.Clock
+import com.campuseats.core.DAY_MILLIS
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.TasteProfileEntity
 import kotlinx.coroutines.flow.Flow
@@ -82,7 +83,7 @@ class TasteProfileRepository(
             val current = readCurrent()
             val ai = removeTag(current.aiInferred, key)
             val suppressed = (current.suppressedTags.filterNot { it.equals(key, ignoreCase = true) } + key)
-                .take(TasteProfile.MAX_SUPPRESSED_TAGS)
+                .takeLast(TasteProfile.MAX_SUPPRESSED_TAGS)
             write(current.copy(aiInferred = ai, suppressedTags = suppressed))
         }
     }
@@ -256,6 +257,5 @@ class TasteProfileRepository(
     private companion object {
         const val ROW_ID = "default"
         const val SCHEMA_VERSION = 1
-        const val DAY_MILLIS = 86_400_000L
     }
 }

@@ -54,6 +54,38 @@ class TasteProfileMergerTest {
     }
 
     @Test
+    fun singleCharTabooOnlyMatchesExactTagAndDoesNotBlockSubstring() {
+        val current = profile(taboos = listOf("辣"))
+        val candidate = AiInferredProfile(
+            inferredLikes = listOf(
+                AiInferredTag("辣子鸡", 3, now),
+                AiInferredTag("糖醋排骨", 3, now),
+                AiInferredTag("辣", 3, now),
+            ),
+        )
+
+        val merged = merger.merge(candidate, current, now)
+
+        assertThat(merged.inferredLikes.map { it.tag })
+            .containsExactly("辣子鸡", "糖醋排骨")
+    }
+
+    @Test
+    fun multiCharTabooStillMatchesSubstring() {
+        val current = profile(taboos = listOf("香菜"))
+        val candidate = AiInferredProfile(
+            inferredLikes = listOf(
+                AiInferredTag("香菜牛肉", 3, now),
+                AiInferredTag("牛肉", 3, now),
+            ),
+        )
+
+        val merged = merger.merge(candidate, current, now)
+
+        assertThat(merged.inferredLikes.map { it.tag }).containsExactly("牛肉")
+    }
+
+    @Test
     fun newTagNeedsAtLeastTwoCrossRecordEvidence() {
         val current = profile()
         val candidate = AiInferredProfile(
