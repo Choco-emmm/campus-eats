@@ -12,14 +12,16 @@ import androidx.room.TypeConverters
         ChannelEntryEntity::class,
         CustomGroupEntity::class,
         MerchantGroupCrossRef::class,
+        MealRecordEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
 abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun merchantDao(): MerchantDao
     abstract fun customGroupDao(): CustomGroupDao
+    abstract fun mealRecordDao(): MealRecordDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -29,7 +31,10 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                 context.applicationContext,
                 CampusEatsDatabase::class.java,
                 DB_NAME,
-            ).build()
+            )
+                // V1 尚未发布，开发期结构演进直接重建本地库，避免半成品迁移脚本。
+                .fallbackToDestructiveMigration(dropAllTables = true)
+                .build()
         }
     }
 }
