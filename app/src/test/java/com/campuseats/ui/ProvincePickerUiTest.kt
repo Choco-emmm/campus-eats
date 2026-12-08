@@ -22,16 +22,16 @@ import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.FakeProvinceLocatorPort
 import com.campuseats.testutil.TestFixtures
+import com.campuseats.testutil.UiResourceLifecycleRule
+import com.campuseats.testutil.uiTestRuleChain
 import com.campuseats.testutil.waitForNode
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -45,11 +45,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ProvincePickerUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    private val composeRule = createComposeRule()
+    private val resourceRule = UiResourceLifecycleRule()
+    private val tempFolder = TemporaryFolder()
 
     @get:Rule
-    val tempFolder = TemporaryFolder()
+    val ruleChain = uiTestRuleChain(resourceRule, composeRule, tempFolder)
 
     private lateinit var database: CampusEatsDatabase
     private lateinit var clock: FakeClock
@@ -69,12 +70,8 @@ class ProvincePickerUiTest {
             scope = prefsScope,
         )
         preferencesRepository = UserPreferencesRepository(dataStore)
-    }
-
-    @After
-    fun tearDown() {
-        prefsScope.cancel()
-        database.close()
+        resourceRule.database = database
+        resourceRule.prefsScope = prefsScope
     }
 
     private fun mountApp(locator: ProvinceLocatorPort) {
