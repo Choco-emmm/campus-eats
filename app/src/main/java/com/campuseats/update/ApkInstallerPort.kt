@@ -1,5 +1,6 @@
 package com.campuseats.update
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -42,17 +43,16 @@ class AndroidApkInstallerPort(
     }
 
     override fun launchInstaller(apkFile: File): InstallLaunchResult = try {
-        val uri = FileProvider.getUriForFile(context, AUTHORITY_SUFFIX, apkFile)
+        val uri = FileProvider.getUriForFile(context, authority(context.packageName), apkFile)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, APK_MIME_TYPE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        if (intent.resolveActivity(context.packageManager) == null) {
-            InstallLaunchResult.NO_HANDLER
-        } else {
-            context.startActivity(intent)
-            InstallLaunchResult.LAUNCHED
-        }
+        // 直接尝试启动再捕获异常：resolveActivity 会受包可见性过滤影响，反而误判为没有安装器。
+        context.startActivity(intent)
+        InstallLaunchResult.LAUNCHED
+    } catch (_: ActivityNotFoundException) {
+        InstallLaunchResult.NO_HANDLER
     } catch (_: Exception) {
         InstallLaunchResult.FAILED
     }

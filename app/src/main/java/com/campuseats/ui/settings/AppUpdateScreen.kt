@@ -49,6 +49,7 @@ fun AppUpdateScreen(
     onInstallNow: () -> Unit = {},
     onOpenPermissionSettings: () -> Unit = {},
     permissionRequired: Boolean = false,
+    installError: String? = null,
     onOpenBrowserDownload: () -> Unit,
 ) {
     Scaffold(
@@ -102,6 +103,7 @@ fun AppUpdateScreen(
                     notes = state.latest.notes,
                     download = state.download,
                     permissionRequired = permissionRequired,
+                    installError = installError,
                     onDownload = onDownload,
                     onCancelDownload = onCancelDownload,
                     onInstallNow = onInstallNow,
@@ -187,6 +189,7 @@ private fun AvailableUpdateCard(
     notes: String,
     download: UpdateDownloadState,
     permissionRequired: Boolean,
+    installError: String?,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onInstallNow: () -> Unit,
@@ -216,6 +219,7 @@ private fun AvailableUpdateCard(
             DownloadSection(
                 download = download,
                 permissionRequired = permissionRequired,
+                installError = installError,
                 onDownload = onDownload,
                 onCancelDownload = onCancelDownload,
                 onInstallNow = onInstallNow,
@@ -241,6 +245,7 @@ private fun AvailableUpdateCard(
 private fun DownloadSection(
     download: UpdateDownloadState,
     permissionRequired: Boolean,
+    installError: String?,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onInstallNow: () -> Unit,
@@ -262,15 +267,23 @@ private fun DownloadSection(
         }
         download.phase == UpdateDownloadPhase.VERIFIED -> {
             Text(
-                text = "安装包已校验通过，正在调起系统安装器。",
+                text = "安装包已校验通过，可直接安装。",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("update_verified_note"),
             )
+            installError?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("update_install_error"),
+                )
+            }
             Button(
                 onClick = onInstallNow,
                 modifier = Modifier.testTag("update_install_button"),
             ) {
-                Text("重新安装")
+                Text(if (installError != null) "再次尝试" else "重新安装")
             }
         }
         download.isActive -> {

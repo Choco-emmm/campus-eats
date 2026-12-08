@@ -81,6 +81,30 @@ class UpdateInstallCoordinatorTest {
     }
 
     @Test
+    fun `device without an installer reports failure instead of pretending success`() {
+        installer.launchResult = InstallLaunchResult.NO_HANDLER
+        val coordinator = UpdateInstallCoordinator(installer)
+
+        val outcome = coordinator.requestInstall(apk)
+
+        assertThat(outcome).isEqualTo(InstallOutcome.INSTALL_FAILED)
+        assertThat(coordinator.hasPendingInstall()).isFalse()
+    }
+
+    @Test
+    fun `a failed install launch after granting permission also reports failure`() {
+        installer.canInstall = false
+        val coordinator = UpdateInstallCoordinator(installer)
+        coordinator.requestInstall(apk)
+
+        installer.canInstall = true
+        installer.launchResult = InstallLaunchResult.FAILED
+        val outcome = coordinator.onReturnedToApp()
+
+        assertThat(outcome).isEqualTo(InstallOutcome.INSTALL_FAILED)
+    }
+
+    @Test
     fun `pending apk is a single file reference that survives activity recreation`() {
         installer.canInstall = false
         val coordinator = UpdateInstallCoordinator(installer)

@@ -122,3 +122,14 @@ HTTPS 证书（腾讯云免费证书或 certbot）签发后把 80 跳转到 443 
 - `latest.json` 的 `sha256` 必须与下载到的 APK 一致（端内更新会在安装前强制比对）。
 - 同一把 Release keystore 必须长期沿用，否则已安装设备无法覆盖安装。
 - 旧版本客户端只忽略未知字段，因此清单字段只能向后兼容新增。
+
+## 真机联调更新链路
+
+不依赖线上域名也能完整验证「检查 → 下载 → 校验 → 安装」：
+
+1. 用当前版本构建并安装：`.\scripts\gradle.ps1 assembleDebug '-PcampusEatsUpdateManifestUrl=http://127.0.0.1:8777/latest.json'`。
+2. 临时提升 `app/version.properties` 的 `VERSION_CODE`/`VERSION_NAME` 并补一条 `CHANGELOG.md`，构建出「新版本」APK 后执行 `:release-tools:generateDistribution` 得到 `dist/`，随后还原这两个文件。
+3. `python -m http.server 8777 --bind 127.0.0.1 --directory dist` 提供清单与 APK，`adb reverse tcp:8777 tcp:8777` 让手机访问本机回环。
+4. 打开 App：首页出现更新横幅，进入「版本与更新」下载后应看到系统安装器，安装完成后版本号变为新版本，再手动检查应提示「已是最新版本」。
+
+debug 构建通过 `app/src/debug/res/xml/network_security_config_debug.xml` 只对 `127.0.0.1`/`localhost` 放行明文，Release 仍强制 HTTPS；`adb reverse` 在断线重连后会失效，需要重新执行。

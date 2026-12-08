@@ -2,11 +2,12 @@ package com.campuseats.update
 
 import java.io.File
 
-/** 一次安装请求的结果，供界面决定是继续流程还是提示授权。 */
+/** 一次安装请求的结果，供界面决定是继续流程、提示授权还是回退浏览器下载。 */
 enum class InstallOutcome {
     INSTALL_LAUNCHED,
     PERMISSION_REQUIRED,
     NOTHING_PENDING,
+    INSTALL_FAILED,
 }
 
 /**
@@ -21,8 +22,7 @@ class UpdateInstallCoordinator(
     fun requestInstall(apkFile: File): InstallOutcome {
         if (installer.canRequestPackageInstalls()) {
             pendingApk = null
-            installer.launchInstaller(apkFile)
-            return InstallOutcome.INSTALL_LAUNCHED
+            return launch(apkFile)
         }
         pendingApk = apkFile
         installer.openInstallPermissionSettings()
@@ -34,9 +34,14 @@ class UpdateInstallCoordinator(
         val apk = pendingApk ?: return InstallOutcome.NOTHING_PENDING
         if (!installer.canRequestPackageInstalls()) return InstallOutcome.PERMISSION_REQUIRED
         pendingApk = null
-        installer.launchInstaller(apk)
-        return InstallOutcome.INSTALL_LAUNCHED
+        return launch(apk)
     }
 
     fun hasPendingInstall(): Boolean = pendingApk != null
+
+    private fun launch(apkFile: File): InstallOutcome =
+        when (installer.launchInstaller(apkFile)) {
+            InstallLaunchResult.LAUNCHED -> InstallOutcome.INSTALL_LAUNCHED
+            InstallLaunchResult.NO_HANDLER, InstallLaunchResult.FAILED -> InstallOutcome.INSTALL_FAILED
+        }
 }
