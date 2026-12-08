@@ -1,0 +1,92 @@
+package com.campuseats.ui.eat
+
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import com.campuseats.recommend.CandidateBucket
+import com.campuseats.recommend.DailyRecommendationResult
+import com.campuseats.recommend.RecommendSlot
+import com.campuseats.recommend.RecommendedMerchant
+import com.campuseats.recommend.RecommendationSource
+import com.campuseats.storage.TemporaryStatus
+import com.campuseats.testutil.TestFixtures
+import com.campuseats.testutil.setScrollableThemedContent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class DailyRecommendationSectionUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun coordinator(result: DailyRecommendationResult) = DailyRecommendationCoordinator(
+        runner = { _, _, _ -> result },
+        onDirty = {},
+        scope = TestScope(UnconfinedTestDispatcher()),
+        slot = null,
+    ).apply { this.result = result }
+
+    @Test
+    fun rendersPlaceholderStatusBadgeAndReason() {
+        val profile = TestFixtures.merchantProfile(id = "m1", name = "麻辣香锅")
+        val result = DailyRecommendationResult(
+            items = listOf(
+                RecommendedMerchant(
+                    profile = profile,
+                    slot = RecommendSlot.FIT,
+                    badge = "今日团餐",
+                    reason = "今天想吃点辣的，这家口碑稳定",
+                    bucket = CandidateBucket.CAMPUS,
+                ),
+            ),
+            source = RecommendationSource.AI,
+            fallbackNotice = null,
+        )
+        val activeStatuses = listOf(TemporaryStatus(id = "s1", label = "上火忌口辣"))
+
+        composeRule.setScrollableThemedContent {
+            DailyRecommendationSection(
+                coordinator = coordinator(result),
+                activeStatuses = activeStatuses,
+                onOpenProfile = {},
+                onMerchantClick = {},
+            )
+        }
+
+        composeRule.onNodeWithText("这一顿想吃点什么").assertExists()
+        composeRule.onNodeWithText("上火忌口辣").assertExists()
+        composeRule.onNodeWithText("今日团餐").assertExists()
+        composeRule.onNodeWithText("今天想吃点辣的，这家口碑稳定").assertExists()
+        composeRule.onNodeWithTag("eat_refresh_button").assertExists()
+    }
+
+    @Test
+    fun showsRestrainedFallbackNoticeWhenLocalFallback() {
+        val result = DailyRecommendationResult(
+            items = emptyList(),
+            source = RecommendationSource.LOCAL_FALLBACK,
+            fallbackNotice = "当前为本地离线推荐，配置 AI 助手后可获得个性化建议",
+        )
+
+        composeRule.setScrollableThemedContent {
+            DailyRecommendationSection(
+                coordinator = coordinator(result),
+                activeStatuses = emptyList(),
+                onOpenProfile = {},
+                onMerchantClick = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("eat_fallback_notice").assertExists()
+        composeRule.onNodeWithText("当前为本地离线推荐，配置 AI 助手后可获得个性化建议").assertExists()
+    }
+}

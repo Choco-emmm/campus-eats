@@ -68,6 +68,7 @@ fun TasteProfileScreen(
     repository: TasteProfileRepository,
     service: TasteProfileService,
     onBack: () -> Unit,
+    onDirty: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val profile by repository.observeProfile().collectAsState(initial = null)
@@ -98,7 +99,10 @@ fun TasteProfileScreen(
 
     fun save(next: UserLockedProfile) {
         draft = next
-        scope.launch { repository.updateUserLocked(next) }
+        scope.launch {
+            repository.updateUserLocked(next)
+            onDirty()
+        }
     }
 
     fun refresh() {
@@ -223,7 +227,10 @@ fun TasteProfileScreen(
                     noteText = ""
                     globalBudgetText = ""
                     slotBudgetTexts = emptyMap()
-                    scope.launch { repository.resetUserLocked() }
+                    scope.launch {
+                        repository.resetUserLocked()
+                        onDirty()
+                    }
                 },
             )
 

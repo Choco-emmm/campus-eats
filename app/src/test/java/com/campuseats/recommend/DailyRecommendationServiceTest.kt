@@ -1,0 +1,323 @@
+package com.campuseats.recommend
+
+import android.content.Context
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.okio.OkioStorage
+import androidx.datastore.preferences.core.PreferencesSerializer
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.L2Transport
+import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.ExplorationLevel
+import com.campuseats.storage.MealRecordRepository
+import com.campuseats.storage.MealRecordDraft
+import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TasteProfileRepository
+import com.campuseats.storage.UserLockedProfile
+import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.FakeL2Transport
+import com.campuseats.testutil.FakeSecretStore
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.rules.TemporaryFolder
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class DailyRecommendationServiceTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var database: CampusEatsDatabase
+    private lateinit var clock: FakeClock
+    private lateinit var merchants: MerchantRepository
+    private lateinit var records: MealRecordRepository
+    private lateinit var taste: TasteProfileRepository
+    private lateinit var preferences: UserPreferencesRepository
+    private lateinit var secretStore: FakeSecretStore
+    private lateinit var transport: FakeL2Transport
+    private lateinit var urgent: FakeUrgentProvider
+    private lateinit var scope: TestScope
+    private lateinit var svc: DailyRecommendationService
+
+    private class FakeUrgentProvider : UrgentGroupMealProvider {
+        val cutoffs = MutableStateFlow<Map<String, Long>>(emptyMap())
+        override fun observeUrgentCutoffs() = cutoffs
+    }
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, CampusEatsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        clock = FakeClock()
+        merchants = MerchantRepository(database, clock)
+        records = MealRecordRepository(database, clock)
+        taste = TasteProfileRepository(database, clock)
+        secretStore = FakeSecretStore()
+        transport = FakeL2Transport()
+        urgent = FakeUrgentProvider()
+        scope = TestScope(UnconfinedTestDispatcher())
+        val prefsDir = tempFolder.newFolder("prefs")
+        val dataStore = DataStoreFactory.create(
+            storage = OkioStorage(
+                fileSystem = FileSystem.SYSTEM,
+                serializer = PreferencesSerializer,
+                producePath = { File(prefsDir, "campus_eats.prefs.pb").toOkioPath() },
+            ),
+            scope = scope,
+        )
+        preferences = UserPreferencesRepository(dataStore)
+        svc = service()
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        scope.cancel()
+    }
+
+    private fun service() = DailyRecommendationService(
+        merchantRepository = merchants,
+        mealRecordRepository = records,
+        urgentProvider = urgent,
+        preferencesRepository = preferences,
+        secretStore = secretStore,
+        transport = transport,
+        tasteProfileRepository = taste,
+        clock = clock,
+    )
+
+    private suspend fun configureByok() {
+        preferences.updateL2Config("https://api.example.com/v1", "demo-model")
+        secretStore.write("sk-test-key")
+    }
+
+    private suspend fun merchant(
+        name: String,
+        stance: MerchantStance = MerchantStance.TO_EXPLORE,
+        mode: SupplyMode = SupplyMode.DELIVERY,
+    ): MerchantProfile = merchants.createMerchant(
+        MerchantDraft(
+            name = name,
+            supplyMode = mode,
+            stance = stance,
+            channels = listOf(
+                ChannelEntryDraft(
+                    platform = ChannelPlatform.MEITUAN,
+                    label = name,
+                    rawTarget = "https://dpurl.cn/$name",
+                    isPreferred = true,
+                ),
+            ),
+        ),
+    )
+
+    private fun aiResponse(vararg entries: String): Result<String> {
+        val picks = entries.toList().chunked(3).map { (code, slot, reason) ->
+            mapOf("code" to code, "slot" to slot, "reason" to reason)
+        }
+        val content = kotlinx.serialization.json.Json.encodeToString(picks)
+        val body = kotlinx.serialization.json.Json.encodeToString(
+            mapOf("choices" to listOf(mapOf("message" to mapOf("content" to content)))),
+        )
+        return Result.success(body)
+    }
+
+    @Test
+    fun configuredAiRequestUsesShortCodesAndPipeTable() = runTest {
+        configureByok()
+        val a = merchant("麻辣香锅")
+        val b = merchant("轻食沙拉")
+        transport.response = aiResponse("M1", "FIT", "今天想吃点辣的")
+
+        val result = svc.recommend(slot = null, oneShotDemand = null)
+
+        assertThat(result.source).isEqualTo(RecommendationSource.AI)
+        val request = transport.requests.single()
+        assertThat(request.userText).contains("M1")
+        assertThat(request.userText).contains(" | ")
+        assertThat(request.userText).contains(a.merchant.name)
+        assertThat(request.userText).contains(b.merchant.name)
+        assertThat(result.items).hasSize(1)
+        assertThat(result.items.first().profile.merchant.id).isEqualTo(a.merchant.id)
+    }
+
+    @Test
+    fun responseWithThinkBlockAndFenceIsParsedLeniently() = runTest {
+        configureByok()
+        val a = merchant("麻辣香锅")
+        val b = merchant("轻食沙拉")
+        transport.response = Result.success(
+            """
+            <think>用户偏好清淡，需要先排除重口。</think>
+            ```json
+            [{"code":"M2","slot":"SAFE","reason":"清淡不腻"}]
+            ```
+            """.trimIndent(),
+        )
+
+        val result = svc.recommend(slot = null, oneShotDemand = null)
+
+        assertThat(result.source).isEqualTo(RecommendationSource.AI)
+        assertThat(result.items.first().profile.merchant.id).isEqualTo(b.merchant.id)
+        assertThat(transport.requests.single().userText).doesNotContain("<think>")
+    }
+
+    @Test
+    fun unknownCodeAndAvoidedMerchantAreRejected() = runTest {
+        configureByok()
+        val a = merchant("麻辣香锅")
+        merchant("避雷店", stance = MerchantStance.AVOID)
+        transport.response = aiResponse("M99", "SAFE", "不存在的店", "M2", "SAFE", "避雷店")
+
+        val result = svc.recommend(slot = null, oneShotDemand = null)
+
+        assertThat(result.source).isEqualTo(RecommendationSource.LOCAL_FALLBACK)
+        assertThat(result.fallbackNotice).isNotNull()
+    }
+
+    @Test
+    fun transportFailureFallsBackSilentlyWithRestrainedNotice() = runTest {
+        configureByok()
+        merchant("麻辣香锅")
+        transport.response = Result.failure(IllegalStateException("网关 500"))
+
+        val result = svc.recommend(slot = null, oneShotDemand = null)
+
+        assertThat(result.source).isEqualTo(RecommendationSource.LOCAL_FALLBACK)
+        assertThat(result.fallbackNotice).isNotNull()
+        assertThat(transport.callCount).isEqualTo(1)
+    }
+
+    @Test
+    fun notConfiguredNeverCallsTransportAndFallsBackLocally() = runTest {
+        merchant("麻辣香锅")
+
+        val result = svc.recommend(slot = null, oneShotDemand = null)
+
+        assertThat(transport.callCount).isEqualTo(0)
+        assertThat(result.source).isEqualTo(RecommendationSource.LOCAL_FALLBACK)
+        assertThat(result.items).isNotEmpty()
+    }
+
+    @Test
+    fun coldStartInlineAllValidRecordsAndOmitsHistoryWhenEmpty() = runTest {
+        configureByok()
+        val a = merchant("麻辣香锅")
+        records.upsert(
+            MealRecordDraft(
+                merchantId = a.merchant.id,
+                itemNames = listOf("招牌冒菜"),
+                paidPriceCents = 1680,
+                sentiment = MealSentiment.GOOD,
+                eatenAtEpochMillis = clock.nowEpochMillis() - 2_000_000L,
+            ),
+        )
+        transport.response = aiResponse("M1", "SAFE", "回购")
+
+        svc.recommend(slot = null, oneShotDemand = null)
+
+        val userText = transport.requests.single().userText
+        assertThat(userText).contains("招牌冒菜")
+        assertThat(userText).contains("冷启动")
+    }
+
+    @Test
+    fun slotRatiosFollowExplorationLevel() {
+        assertThat(SlotContract.ratio(ExplorationLevel.CAUTIOUS)).isEqualTo(
+            SlotContract.Ratio(safe = 3, explore = 0),
+        )
+        assertThat(SlotContract.ratio(ExplorationLevel.BALANCED)).isEqualTo(
+            SlotContract.Ratio(safe = 2, explore = 1),
+        )
+        assertThat(SlotContract.ratio(ExplorationLevel.ADVENTUROUS)).isEqualTo(
+            SlotContract.Ratio(safe = 1, explore = 2),
+        )
+    }
+
+    @Test
+    fun balancedLevelDowngradesOversubscribedExplorePicks() = runTest {
+        configureByok()
+        repeat(3) { merchant("待探店$it") }
+        taste.updateUserLocked(UserLockedProfile(explorationLevel = ExplorationLevel.BALANCED))
+        transport.response = aiResponse(
+            "M1", "EXPLORE", "新店",
+            "M2", "EXPLORE", "新店二",
+            "M3", "EXPLORE", "新店三",
+        )
+
+        val result = svc.recommend(slot = null, oneShotDemand = null)
+
+        val explore = result.items.count { it.slot == RecommendSlot.EXPLORE }
+        assertThat(explore).isEqualTo(1)
+    }
+
+    @Test
+    fun refreshBatchExcludesRecentPicksAndGraduallyReleases() = runTest {
+        configureByok()
+        val a = merchant("一号店")
+        val b = merchant("二号店")
+        val c = merchant("三号店")
+        transport.response = aiResponse("M1", "SAFE", "回购", "M2", "FIT", "贴合")
+
+        svc.recommend(slot = null, oneShotDemand = null)
+        transport.response = aiResponse("M1", "EXPLORE", "尝鲜")
+        val second = svc.recommend(slot = null, oneShotDemand = null, forceRefresh = true)
+
+        assertThat(second.items.first().profile.merchant.id).isEqualTo(c.merchant.id)
+        assertThat(second.items.none { it.profile.merchant.id == a.merchant.id }).isTrue()
+    }
+
+    @Test
+    fun regularCacheIsReusedUntilDirtyAndOneShotDoesNotOverwrite() = runTest {
+        configureByok()
+        merchant("一号店")
+        transport.response = aiResponse("M1", "SAFE", "回购")
+
+        svc.recommend(slot = null, oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(1)
+
+        // 常规缓存命中，不再发请求。
+        svc.recommend(slot = null, oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(1)
+
+        // 单次当下需求只写临时结果，不覆盖常规缓存。
+        svc.recommend(slot = null, oneShotDemand = "想吃麻辣香锅")
+        assertThat(transport.callCount).isEqualTo(2)
+
+        svc.recommend(slot = null, oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(2)
+
+        // 画像 / 记录 / 避雷变更仅本地标脏，下一次回到首页再发单次请求。
+        svc.markCacheDirty()
+        svc.recommend(slot = null, oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(3)
+    }
+}
