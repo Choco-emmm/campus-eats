@@ -208,4 +208,49 @@ class TasteProfileRepositoryTest {
         assertThat(saved.softDislikes).hasSize(TasteProfile.MAX_AI_DISLIKES)
         assertThat(saved.summary).hasLength(TasteProfile.MAX_AI_SUMMARY_LENGTH)
     }
+
+    @Test
+    fun dismissAiTag_movesItFromAiZoneIntoSuppressedListWithoutDuplicates() = runTest {
+        repository.replaceAiInferred(
+            AiInferredProfile(
+                inferredLikes = listOf(AiInferredTag("香菜", 3, 1)),
+                softDislikes = listOf(AiInferredTag("油腻", 2, 1)),
+            ),
+        )
+
+        repository.dismissAiTag("香菜")
+        repository.dismissAiTag("油腻")
+        repository.dismissAiTag("香菜")
+
+        val profile = repository.profile()
+        assertThat(profile.aiInferred.inferredLikes).isEmpty()
+        assertThat(profile.aiInferred.softDislikes).isEmpty()
+        assertThat(profile.suppressedTags).containsExactly("香菜", "油腻")
+    }
+
+    @Test
+    fun promoteAiTag_movesItFromAiZoneIntoLockedLikes() = runTest {
+        repository.replaceAiInferred(
+            AiInferredProfile(
+                inferredLikes = listOf(AiInferredTag("清汤", 3, 1)),
+                softDislikes = listOf(AiInferredTag("辛辣", 2, 1)),
+            ),
+        )
+
+        repository.promoteAiTag("清汤")
+
+        val profile = repository.profile()
+        assertThat(profile.userLocked.lockedLikes).containsExactly("清汤")
+        assertThat(profile.aiInferred.inferredLikes).isEmpty()
+        assertThat(profile.aiInferred.softDislikes.map { it.tag }).containsExactly("辛辣")
+    }
+
+    @Test
+    fun restoreSuppressedTag_removesItFromSuppressedList() = runTest {
+        repository.dismissAiTag("香菜")
+        assertThat(repository.profile().suppressedTags).containsExactly("香菜")
+
+        repository.restoreSuppressedTag("香菜")
+        assertThat(repository.profile().suppressedTags).isEmpty()
+    }
 }
