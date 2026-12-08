@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Portable PowerShell wrapper around gradlew.bat for Campus Eats.
 .DESCRIPTION
