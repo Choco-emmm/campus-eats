@@ -3,6 +3,7 @@ package com.campuseats.storage.db
 import androidx.room.TypeConverter
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
+import com.campuseats.delivery.DistanceTier
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyDisposition
@@ -89,6 +90,12 @@ class RoomConverters {
 
     @TypeConverter
     fun toCourierType(raw: String?): CourierType? = raw?.let { CourierType.valueOf(it) }
+
+    @TypeConverter
+    fun fromDistanceTier(value: DistanceTier?): String? = value?.name
+
+    @TypeConverter
+    fun toDistanceTier(raw: String?): DistanceTier? = raw?.let { DistanceTier.valueOf(it) }
 
     @TypeConverter
     fun fromOrderItems(items: List<GroupBuyOrderItem>): String = json.encodeToString(items)

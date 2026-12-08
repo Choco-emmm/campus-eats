@@ -11,6 +11,7 @@ import com.campuseats.capture.MerchantShareImporter
 import com.campuseats.capture.MlKitChineseOcrEngine
 import com.campuseats.capture.NoOpOcrEngine
 import com.campuseats.capture.OcrEngine
+import com.campuseats.groupbuy.GroupBuyOrderFulfillmentService
 import com.campuseats.groupbuy.GroupBuyUrgentProvider
 import com.campuseats.parser.AndroidSecretStore
 import com.campuseats.parser.ByokConfig
@@ -69,6 +70,7 @@ open class AppContainer(
     val groupBuyReminderPort: GroupBuyReminderPort = NoOpGroupBuyReminderPort,
     val calendarPort: CalendarPort = NoOpCalendarPort,
     val batteryOptimizationPort: BatteryOptimizationPort = NoOpBatteryOptimizationPort,
+    val provinceLocatorPort: ProvinceLocatorPort = NoOpProvinceLocatorPort,
     val ocrEngine: OcrEngine = NoOpOcrEngine,
     urgentGroupMealProviderOverride: UrgentGroupMealProvider? = null,
     backupFileStore: BackupFileStore? = null,
@@ -90,6 +92,14 @@ open class AppContainer(
 
     val groupBuyOrderRepository: GroupBuyOrderRepository by lazy {
         GroupBuyOrderRepository(database, clock)
+    }
+
+    val groupBuyOrderFulfillmentService: GroupBuyOrderFulfillmentService by lazy {
+        GroupBuyOrderFulfillmentService(
+            orders = groupBuyOrderRepository,
+            calendarPort = calendarPort,
+            clock = clock,
+        )
     }
 
     val captureLeadRepository: CaptureLeadRepository by lazy {
@@ -261,6 +271,7 @@ open class AppContainer(
                 groupBuyReminderPort = AndroidGroupBuyReminderPort(appContext),
                 calendarPort = AndroidCalendarPort(appContext, clock),
                 batteryOptimizationPort = AndroidBatteryOptimizationPort(appContext),
+                provinceLocatorPort = AndroidProvinceLocatorPort(appContext),
                 ocrEngine = MlKitChineseOcrEngine(appContext),
                 backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),

@@ -1,5 +1,6 @@
 package com.campuseats.storage
 
+import com.campuseats.delivery.DistanceTier
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
@@ -40,6 +41,16 @@ data class GroupBuyOrder(
     val shipDateEpochDay: Long?,
     val courier: CourierType?,
     val origin: String?,
+    /** 离线推演用的收货省份与距离档位覆盖（null 表示自动判定）。 */
+    val destinationProvince: String? = null,
+    val distanceTierOverride: DistanceTier? = null,
+    /** 预计收货区间与「手动覆盖」标记；写系统日历时只用开始日。 */
+    val etaStartEpochDay: Long? = null,
+    val etaEndEpochDay: Long? = null,
+    val etaManuallyOverridden: Boolean = false,
+    /** 已写入的系统日历事件 id；为空表示未同步。 */
+    val calendarEventId: String? = null,
+    val calendarSyncEnabled: Boolean = true,
     val notes: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
@@ -57,6 +68,12 @@ data class GroupBuyOrderDraft(
     val shipDateEpochDay: Long? = null,
     val courier: CourierType? = null,
     val origin: String? = null,
+    val destinationProvince: String? = null,
+    val distanceTierOverride: DistanceTier? = null,
+    val etaStartEpochDay: Long? = null,
+    val etaEndEpochDay: Long? = null,
+    val etaManuallyOverridden: Boolean = false,
+    val calendarSyncEnabled: Boolean = true,
     val notes: String? = null,
 )
 

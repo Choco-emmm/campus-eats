@@ -8,6 +8,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -23,6 +25,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -72,6 +76,7 @@ import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.ui.settings.ByokL2SettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.settings.KeepAliveHintBar
+import com.campuseats.ui.settings.ProvinceDialog
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
 import com.campuseats.ui.share.ShareImportScreen
@@ -127,6 +132,7 @@ fun CampusEatsApp(
         val navController = rememberNavController()
         val snackbarHostState = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
+        val context = LocalContext.current
 
         val activeMerchants by container.merchantRepository.observeMerchants()
             .collectAsState(initial = emptyList())
@@ -164,6 +170,8 @@ fun CampusEatsApp(
         }.collectAsState(initial = UserPreferences())
         var quickImportText by rememberSaveable { mutableStateOf<String?>(null) }
         var showQuickImportDialog by rememberSaveable { mutableStateOf(false) }
+        var showProvinceDialog by rememberSaveable { mutableStateOf(false) }
+        var locatingProvince by remember { mutableStateOf(false) }
         var batteryOptimizationIgnored by remember {
             mutableStateOf(container.batteryOptimizationPort.isIgnoringBatteryOptimizations())
         }
@@ -186,6 +194,26 @@ fun CampusEatsApp(
         fun showMessage(message: String) {
             scope.launch {
                 snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+            }
+        }
+
+        val provincePermissionLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (!granted) {
+                showMessage("未授权定位，仍可手动填写省份")
+            } else {
+                scope.launch {
+                    locatingProvince = true
+                    val province = container.provinceLocatorPort.locateProvince()
+                    locatingProvince = false
+                    if (province != null) {
+                        container.preferencesRepository.setDefaultProvince(province)
+                        showMessage("已定位到：$province")
+                    } else {
+                        showMessage("定位失败，请手动填写省份")
+                    }
+                }
             }
         }
 
@@ -550,18 +578,32 @@ fun CampusEatsApp(
                         }
                     },
                     ordersByActivity = ordersByActivity,
+                    defaultDestinationProvince = preferences.defaultProvince,
                     onSaveOrder = { draft ->
                         scope.launch {
-                            runCatching { container.groupBuyOrderRepository.upsert(draft) }
+                            val activity = groupBuyActivities.firstOrNull { it.id == draft.activityId }
+                            val merchantName = activity?.merchantId?.let { merchantNames[it] } ?: "商家"
+                            runCatching {
+                                container.groupBuyOrderFulfillmentService.save(draft, merchantName)
+                            }
                                 .onSuccess { showMessage("已保存跟团订单") }
                                 .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
                         }
                     },
                     onDeleteOrder = { order ->
                         scope.launch {
-                            container.groupBuyOrderRepository.delete(order.id)
-                            showMessage("已删除跟团订单")
+                            runCatching { container.groupBuyOrderFulfillmentService.delete(order) }
+                                .onSuccess { showMessage("已删除跟团订单") }
+                                .onFailure { showMessage(it.message ?: "删除跟团订单失败") }
                         }
+                    },
+                    onCheckInOrder = { activity, order, name, price ->
+                        mealPrefill = MealRecordDraft(
+                            merchantId = activity.merchantId,
+                            itemNames = listOf(name),
+                            paidPriceCents = price,
+                        )
+                        navController.navigate(AppRoutes.newMealRecord(activity.merchantId))
                     },
                 )
             },
@@ -599,6 +641,42 @@ fun CampusEatsApp(
             )
         }
 
+        if (showProvinceDialog) {
+            ProvinceDialog(
+                initialProvince = preferences.defaultProvince,
+                locating = locatingProvince,
+                onLocate = {
+                    if (ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        scope.launch {
+                            locatingProvince = true
+                            val province = container.provinceLocatorPort.locateProvince()
+                            locatingProvince = false
+                            if (province != null) {
+                                container.preferencesRepository.setDefaultProvince(province)
+                                showMessage("已定位到：$province")
+                            } else {
+                                showMessage("定位失败，请手动填写省份")
+                            }
+                        }
+                    } else {
+                        provincePermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                },
+                onDismiss = { showProvinceDialog = false },
+                onSave = { province ->
+                    scope.launch {
+                        container.preferencesRepository.setDefaultProvince(province)
+                        showProvinceDialog = false
+                        showMessage(province?.let { "默认收货省份已设为 $it" } ?: "已清空默认收货省份")
+                    }
+                },
+            )
+        }
+
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { outerPadding ->
@@ -626,6 +704,8 @@ fun CampusEatsApp(
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                             onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
                             keepAlivePending = keepAlivePending,
+                            defaultProvince = preferences.defaultProvince,
+                            onOpenProvince = { showProvinceDialog = true },
                         )
                     }
 

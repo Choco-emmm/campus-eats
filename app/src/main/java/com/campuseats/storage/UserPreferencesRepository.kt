@@ -32,6 +32,8 @@ data class UserPreferences(
     val customOpenKeywords: List<String> = emptyList(),
     /** 用户自定义的屏蔽词（命中的消息即使含开团词也丢弃）。 */
     val customIgnoreKeywords: List<String> = emptyList(),
+    /** 跟团订单离线时效推演使用的默认收货省份（手动选择或一次性定位回填）。 */
+    val defaultProvince: String? = null,
 )
 
 class UserPreferencesRepository(
@@ -47,6 +49,7 @@ class UserPreferencesRepository(
             ignoredSources = prefs[KEY_IGNORED_SOURCES].orEmpty().toList(),
             customOpenKeywords = prefs[KEY_CUSTOM_OPEN_KEYWORDS].orEmpty().toList(),
             customIgnoreKeywords = prefs[KEY_CUSTOM_IGNORE_KEYWORDS].orEmpty().toList(),
+            defaultProvince = prefs[KEY_DEFAULT_PROVINCE]?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -61,6 +64,14 @@ class UserPreferencesRepository(
 
     suspend fun setDndEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_DND_ENABLED] = enabled }
+    }
+
+    /** 手动选择或定位回填默认收货省份；传 null 清空。 */
+    suspend fun setDefaultProvince(province: String?) {
+        dataStore.edit { prefs ->
+            if (province.isNullOrBlank()) prefs.remove(KEY_DEFAULT_PROVINCE)
+            else prefs[KEY_DEFAULT_PROVINCE] = province.trim()
+        }
     }
 
     suspend fun updateL2Config(baseUrl: String, modelName: String) {
@@ -141,6 +152,7 @@ class UserPreferencesRepository(
         private val KEY_IGNORED_SOURCES = stringSetPreferencesKey("ignored_notification_sources")
         private val KEY_CUSTOM_OPEN_KEYWORDS = stringSetPreferencesKey("custom_open_keywords")
         private val KEY_CUSTOM_IGNORE_KEYWORDS = stringSetPreferencesKey("custom_ignore_keywords")
+        private val KEY_DEFAULT_PROVINCE = stringPreferencesKey("default_province")
 
         fun create(context: Context): UserPreferencesRepository {
             return UserPreferencesRepository(context.applicationContext.userPreferencesDataStore)

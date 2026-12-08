@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import com.campuseats.core.Clock
+import com.campuseats.delivery.DeliveryEtaEstimator
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.GroupBuyOrderDao
 import com.campuseats.storage.db.GroupBuyOrderEntity
@@ -49,6 +50,21 @@ class GroupBuyOrderRepository(
         val manualTotal = draft.totalPaidCents?.takeIf { it >= 0 && it != autoTotal }
         val now = clock.nowEpochMillis()
 
+        val distanceTier = draft.distanceTierOverride
+            ?: DeliveryEtaEstimator.tierOf(draft.origin, draft.destinationProvince)
+        val autoEta = if (
+            !draft.etaManuallyOverridden &&
+            draft.shipDateEpochDay != null &&
+            draft.courier != null &&
+            distanceTier != null
+        ) {
+            DeliveryEtaEstimator.estimate(draft.shipDateEpochDay, draft.courier, distanceTier)
+        } else {
+            null
+        }
+        val etaStart = if (draft.etaManuallyOverridden) draft.etaStartEpochDay else autoEta?.startEpochDay
+        val etaEnd = if (draft.etaManuallyOverridden) draft.etaEndEpochDay else autoEta?.endEpochDay
+
         val entity = GroupBuyOrderEntity(
             id = existing?.id ?: draft.id ?: UUID.randomUUID().toString(),
             activityId = draft.activityId,
@@ -58,12 +74,24 @@ class GroupBuyOrderRepository(
             shipDateEpochDay = draft.shipDateEpochDay,
             courier = draft.courier,
             origin = draft.origin?.trim()?.takeIf { it.isNotEmpty() },
+            destinationProvince = draft.destinationProvince?.trim()?.takeIf { it.isNotEmpty() },
+            distanceTierOverride = draft.distanceTierOverride,
+            etaStartEpochDay = etaStart,
+            etaEndEpochDay = etaEnd,
+            etaManuallyOverridden = draft.etaManuallyOverridden,
+            calendarEventId = existing?.calendarEventId,
+            calendarSyncEnabled = draft.calendarSyncEnabled,
             notes = draft.notes?.trim()?.takeIf { it.isNotEmpty() },
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
         orderDao.upsert(entity)
         return entity.toDomain()
+    }
+
+    suspend fun updateCalendarEventId(orderId: String, eventId: String?): GroupBuyOrder? {
+        orderDao.updateCalendarEventId(orderId, eventId, clock.nowEpochMillis())
+        return orderDao.getById(orderId)?.toDomain()
     }
 
     suspend fun delete(orderId: String) {

@@ -94,8 +94,10 @@ fun GroupBuysAndLeadsSection(
     leadSourceNames: Map<String, String> = emptyMap(),
     onIgnoreSource: (String) -> Unit = {},
     ordersByActivity: Map<String, List<GroupBuyOrder>> = emptyMap(),
+    defaultDestinationProvince: String? = null,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit = {},
     onDeleteOrder: (GroupBuyOrder) -> Unit = {},
+    onCheckInOrder: (GroupBuyActivity, GroupBuyOrder, String, Long) -> Unit = { _, _, _, _ -> },
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -204,8 +206,10 @@ fun GroupBuysAndLeadsSection(
                 onSetDisposition = onSetDisposition,
                 onDeleteActivity = onDeleteActivity,
                 ordersByActivity = ordersByActivity,
+                defaultDestinationProvince = defaultDestinationProvince,
                 onSaveOrder = onSaveOrder,
                 onDeleteOrder = onDeleteOrder,
+                onCheckInOrder = onCheckInOrder,
             )
         }
     }
@@ -541,8 +545,10 @@ private fun ActivityTimeline(
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
     onDeleteActivity: (GroupBuyActivity) -> Unit,
     ordersByActivity: Map<String, List<GroupBuyOrder>>,
+    defaultDestinationProvince: String?,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
+    onCheckInOrder: (GroupBuyActivity, GroupBuyOrder, String, Long) -> Unit,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
     val grouped = activities
@@ -576,8 +582,10 @@ private fun ActivityTimeline(
                     onSetDisposition = { onSetDisposition(activity, it) },
                     onDelete = { onDeleteActivity(activity) },
                     orders = ordersByActivity[activity.id].orEmpty(),
+                    defaultDestinationProvince = defaultDestinationProvince,
                     onSaveOrder = onSaveOrder,
                     onDeleteOrder = onDeleteOrder,
+                    onCheckInOrder = { order, name, price -> onCheckInOrder(activity, order, name, price) },
                 )
                 flatIndex += 1
             }
@@ -597,11 +605,14 @@ private fun ActivityCard(
     onSetDisposition: (GroupBuyDisposition) -> Unit,
     onDelete: () -> Unit,
     orders: List<GroupBuyOrder>,
+    defaultDestinationProvince: String?,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
+    onCheckInOrder: (GroupBuyOrder, String, Long) -> Unit,
 ) {
     var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
     var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
+    var checkInTarget by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
     val cutoff = activity.cutoffAtEpochMillis
     val minutesLeft = cutoff?.let { (it - nowEpochMillis) / 60_000L }
     Card(
@@ -711,6 +722,10 @@ private fun ActivityCard(
                                 },
                                 modifier = Modifier.testTag("edit_order_${activity.id}_$orderIndex"),
                             ) { Text("编辑") }
+                            TextButton(
+                                onClick = { checkInTarget = order },
+                                modifier = Modifier.testTag("checkin_order_${activity.id}_$orderIndex"),
+                            ) { Text("去打卡") }
                         }
                     }
                     TextButton(
@@ -754,6 +769,7 @@ private fun ActivityCard(
             existing = editingOrder,
             zoneId = zoneId,
             nowEpochMillis = nowEpochMillis,
+            defaultDestinationProvince = defaultDestinationProvince,
             onDismiss = {
                 orderDialogOpen = false
                 editingOrder = null
@@ -770,6 +786,17 @@ private fun ActivityCard(
             },
         )
     }
+
+    checkInTarget?.let { order ->
+        OrderCheckInDialog(
+            order = order,
+            onDismiss = { checkInTarget = null },
+            onConfirm = { name, price, _ ->
+                checkInTarget = null
+                onCheckInOrder(order, name, price)
+            },
+        )
+    }
 }
 
 private fun orderSummary(order: GroupBuyOrder): String = buildString {
@@ -782,6 +809,17 @@ private fun orderSummary(order: GroupBuyOrder): String = buildString {
     order.shipDateEpochDay?.let {
         append(" · ${LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("M/d"))} 发货")
     }
+    val etaStart = order.etaStartEpochDay
+    if (etaStart != null) {
+        val fmt = DateTimeFormatter.ofPattern("M/d")
+        val end = order.etaEndEpochDay
+        append(
+            " · 预计 " + LocalDate.ofEpochDay(etaStart).format(fmt) +
+                (end?.takeIf { it != etaStart }?.let { "–" + LocalDate.ofEpochDay(it).format(fmt) } ?: "") +
+                " 收货" + if (order.etaManuallyOverridden) "(手填)" else ""
+        )
+    }
+    if (!order.calendarSyncEnabled) append(" · 未同步日历")
 }
 
 /**

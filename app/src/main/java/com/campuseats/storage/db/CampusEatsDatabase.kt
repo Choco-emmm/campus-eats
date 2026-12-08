@@ -21,8 +21,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PriceCheckPlanEntity::class,
         CaptureAuditLogEntity::class,
     ],
-    // #45 商家备注 + 跟团订单（group_buy_orders），升到 8。
-    version = 8,
+    // #45 商家备注 + 跟团订单；#46 订单物流推演与日历同步字段，升到 9。
+    version = 9,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -74,13 +74,26 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /** 8 → 9：跟团订单补充物流推演、日历同步与收货省份字段。 */
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `destinationProvince` TEXT")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `distanceTierOverride` TEXT")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `etaStartEpochDay` INTEGER")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `etaEndEpochDay` INTEGER")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `etaManuallyOverridden` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `calendarEventId` TEXT")
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `calendarSyncEnabled` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 CampusEatsDatabase::class.java,
                 DB_NAME,
             )
-                .addMigrations(MIGRATION_7_8)
+                .addMigrations(MIGRATION_7_8, MIGRATION_8_9)
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

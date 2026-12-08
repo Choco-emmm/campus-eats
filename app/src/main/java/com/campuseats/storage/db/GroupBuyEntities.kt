@@ -11,6 +11,7 @@ import androidx.room.Query
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
+import com.campuseats.delivery.DistanceTier
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyDisposition
@@ -132,6 +133,13 @@ data class GroupBuyOrderEntity(
     val shipDateEpochDay: Long?,
     val courier: CourierType?,
     val origin: String?,
+    val destinationProvince: String? = null,
+    val distanceTierOverride: DistanceTier? = null,
+    val etaStartEpochDay: Long? = null,
+    val etaEndEpochDay: Long? = null,
+    val etaManuallyOverridden: Boolean = false,
+    val calendarEventId: String? = null,
+    val calendarSyncEnabled: Boolean = true,
     val notes: String?,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
@@ -145,6 +153,13 @@ data class GroupBuyOrderEntity(
         shipDateEpochDay = shipDateEpochDay,
         courier = courier,
         origin = origin,
+        destinationProvince = destinationProvince,
+        distanceTierOverride = distanceTierOverride,
+        etaStartEpochDay = etaStartEpochDay,
+        etaEndEpochDay = etaEndEpochDay,
+        etaManuallyOverridden = etaManuallyOverridden,
+        calendarEventId = calendarEventId,
+        calendarSyncEnabled = calendarSyncEnabled,
         notes = notes,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
@@ -174,6 +189,9 @@ interface GroupBuyOrderDao {
 
     @Query("DELETE FROM group_buy_orders WHERE id = :orderId")
     suspend fun delete(orderId: String)
+
+    @Query("UPDATE group_buy_orders SET calendarEventId = :eventId, updatedAtEpochMillis = :updatedAt WHERE id = :orderId")
+    suspend fun updateCalendarEventId(orderId: String, eventId: String?, updatedAt: Long)
 }
 
 @Dao

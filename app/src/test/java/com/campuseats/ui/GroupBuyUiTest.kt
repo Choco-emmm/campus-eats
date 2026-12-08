@@ -521,6 +521,110 @@ class GroupBuyUiTest {
     }
 
     @Test
+    fun checkInSplitsSingleItemPriceByPortion() {
+        val merchant = profile("m-a", "甜品商家A")
+        val joined = activity(
+            "a-1",
+            merchant.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            disposition = GroupBuyDisposition.JOINED,
+        )
+        val order = GroupBuyOrder(
+            id = "o-2",
+            activityId = joined.id,
+            items = listOf(GroupBuyOrderItem("生吐司", 2, 1800), GroupBuyOrderItem("贝果", 1, 900)),
+            totalPaidCents = null,
+            totalManuallyOverridden = false,
+            shipDateEpochDay = null,
+            courier = null,
+            origin = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        var checkedIn: Triple<String, Long, String>? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(joined),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    ordersByActivity = mapOf(joined.id to listOf(order)),
+                    onCheckInOrder = { _, _, name, price -> checkedIn = Triple(name, price, joined.id) },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("checkin_order_${joined.id}_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("checkin_item_0").performClick()
+        composeRule.onNodeWithTag("checkin_portion_2").performClick()
+        composeRule.onNodeWithTag("checkin_price").performScrollTo()
+        composeRule.onNodeWithText("单次参考价：¥9.00", substring = true).assertExists()
+        composeRule.onNodeWithTag("checkin_confirm").performClick()
+
+        assertThat(checkedIn?.first).isEqualTo("生吐司")
+        assertThat(checkedIn?.second).isEqualTo(900L)
+    }
+
+    @Test
+    fun checkInManualNameCoversOrdersWithoutItems() {
+        val merchant = profile("m-a", "甜品商家A")
+        val joined = activity(
+            "a-1",
+            merchant.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            disposition = GroupBuyDisposition.JOINED,
+        )
+        val order = GroupBuyOrder(
+            id = "o-3",
+            activityId = joined.id,
+            items = emptyList(),
+            totalPaidCents = 2000,
+            totalManuallyOverridden = true,
+            shipDateEpochDay = null,
+            courier = null,
+            origin = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        var checkedIn: Pair<String, Long>? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(joined),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    ordersByActivity = mapOf(joined.id to listOf(order)),
+                    onCheckInOrder = { _, _, name, price -> checkedIn = name to price },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("checkin_order_${joined.id}_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("checkin_manual_name").performTextInput("半份提拉米苏")
+        composeRule.onNodeWithTag("checkin_confirm").performClick()
+
+        assertThat(checkedIn?.first).isEqualTo("半份提拉米苏")
+    }
+
+    @Test
     fun editorOpensDateDialogForDatesBeyondThreeDays() {
         val merchant = profile("m-a", "甜品商家A")
 

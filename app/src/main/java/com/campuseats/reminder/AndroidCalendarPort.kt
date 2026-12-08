@@ -25,8 +25,11 @@ class AndroidCalendarPort(
             put(CalendarContract.Events.DESCRIPTION, event.description)
             put(CalendarContract.Events.DTSTART, event.startEpochMillis)
             put(CalendarContract.Events.DTEND, event.endEpochMillis)
-            put(CalendarContract.Events.EVENT_TIMEZONE, clock.zoneId().id)
-            put(CalendarContract.Events.ALL_DAY, 0)
+            put(
+                CalendarContract.Events.EVENT_TIMEZONE,
+                if (event.allDay) "UTC" else clock.zoneId().id,
+            )
+            put(CalendarContract.Events.ALL_DAY, if (event.allDay) 1 else 0)
             // 显式不挂系统日历弹窗提醒：noReminder 语义，与 App 闹钟二选一。
             put(CalendarContract.Events.HAS_ALARM, 0)
         }

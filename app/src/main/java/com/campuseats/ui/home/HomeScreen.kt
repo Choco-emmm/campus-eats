@@ -80,6 +80,8 @@ fun HomeScreen(
     onOpenByokSettings: () -> Unit,
     onOpenNotifySettings: () -> Unit,
     keepAlivePending: Boolean = false,
+    defaultProvince: String? = null,
+    onOpenProvince: () -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.WHAT_TO_EAT) }
 
@@ -167,6 +169,8 @@ fun HomeScreen(
             HomeTab.PROFILE -> ProfileTabBody(
                 contentPadding = innerPadding,
                 keepAlivePending = keepAlivePending,
+                defaultProvince = defaultProvince,
+                onOpenProvince = onOpenProvince,
                 onOpenMerchants = onOpenMerchants,
                 onOpenBackup = onOpenBackup,
                 onOpenNotifySettings = onOpenNotifySettings,

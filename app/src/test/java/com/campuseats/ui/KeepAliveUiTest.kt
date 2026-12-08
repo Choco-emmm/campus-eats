@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.campuseats.ui.home.ProfileTabBody
 import com.campuseats.ui.settings.KeepAliveHintBar
@@ -78,7 +79,8 @@ class KeepAliveUiTest {
             )
         }
 
-        composeRule.onNodeWithText("后台保活待处理").assertIsDisplayed()
+        composeRule.onNodeWithText("后台保活待处理").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_province").performScrollTo().assertIsDisplayed()
     }
 
     @Test

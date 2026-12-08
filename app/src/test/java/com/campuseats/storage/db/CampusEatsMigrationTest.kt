@@ -43,7 +43,46 @@ class CampusEatsMigrationTest {
         }
     }
 
+    @Test
+    fun migration8To9AddsEtaAndCalendarColumnsWithSafeDefaults() {
+        helper.createDatabase(DB_NAME_8_9, 8).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧吐司店', '[]', 'ONLINE_BAKERY', 'FAVORITE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, summary, disposition, cutoffIsEstimated, " +
+                    "isClosed, manuallyEdited, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', '旧团', 'JOINED', 0, 0, 0, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_orders (id, activityId, items, totalPaidCents, totalManuallyOverridden, " +
+                    "shipDateEpochDay, courier, origin, notes, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('o-1', 'a-1', '[]', 1800, 1, 20000, 'SF_EXPRESS_COLD', '杭州', NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(DB_NAME_8_9, 9, true, CampusEatsDatabase.MIGRATION_8_9)
+
+        db.query(
+            "SELECT destinationProvince, distanceTierOverride, etaStartEpochDay, etaEndEpochDay, " +
+                "etaManuallyOverridden, calendarEventId, calendarSyncEnabled FROM group_buy_orders WHERE id = 'o-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.isNull(0)).isTrue()
+            assertThat(cursor.isNull(1)).isTrue()
+            assertThat(cursor.isNull(2)).isTrue()
+            assertThat(cursor.isNull(3)).isTrue()
+            assertThat(cursor.getInt(4)).isEqualTo(0)
+            assertThat(cursor.isNull(5)).isTrue()
+            assertThat(cursor.getInt(6)).isEqualTo(1)
+        }
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
+        const val DB_NAME_8_9 = "migration-8-9-test"
     }
 }

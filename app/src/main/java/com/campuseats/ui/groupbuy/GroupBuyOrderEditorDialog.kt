@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -38,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.campuseats.core.Money
+import com.campuseats.delivery.DeliveryEtaEstimator
+import com.campuseats.delivery.DistanceTier
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
@@ -70,6 +73,7 @@ fun GroupBuyOrderEditorDialog(
     existing: GroupBuyOrder?,
     zoneId: ZoneId,
     nowEpochMillis: Long,
+    defaultDestinationProvince: String? = null,
     onDismiss: () -> Unit,
     onSave: (GroupBuyOrderDraft) -> Unit,
     onDelete: ((GroupBuyOrder) -> Unit)? = null,
@@ -89,9 +93,33 @@ fun GroupBuyOrderEditorDialog(
     var shipDateEpochDay by remember(existing?.id) { mutableStateOf(existing?.shipDateEpochDay) }
     var courier by remember(existing?.id) { mutableStateOf(existing?.courier) }
     var origin by remember(existing?.id) { mutableStateOf(existing?.origin.orEmpty()) }
+    var destinationProvince by remember(existing?.id) {
+        mutableStateOf(existing?.destinationProvince ?: defaultDestinationProvince.orEmpty())
+    }
+    var distanceTierOverride by remember(existing?.id) { mutableStateOf(existing?.distanceTierOverride) }
+    var etaStartEpochDay by remember(existing?.id) { mutableStateOf(existing?.etaStartEpochDay) }
+    var etaEndEpochDay by remember(existing?.id) { mutableStateOf(existing?.etaEndEpochDay) }
+    var etaManual by remember(existing?.id) { mutableStateOf(existing?.etaManuallyOverridden ?: false) }
+    var calendarSyncEnabled by remember(existing?.id) { mutableStateOf(existing?.calendarSyncEnabled ?: true) }
+    var showEtaPicker by remember { mutableStateOf(false) }
     var notes by remember(existing?.id) { mutableStateOf(existing?.notes.orEmpty()) }
     var showDatePicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val autoTier = remember(origin, destinationProvince, distanceTierOverride) {
+        distanceTierOverride ?: DeliveryEtaEstimator.tierOf(origin, destinationProvince)
+    }
+    val autoEta = remember(shipDateEpochDay, courier, autoTier) {
+        val ship = shipDateEpochDay
+        val type = courier
+        if (ship != null && type != null && autoTier != null) {
+            DeliveryEtaEstimator.estimate(ship, type, autoTier)
+        } else {
+            null
+        }
+    }
+    val effectiveEtaStart = if (etaManual) etaStartEpochDay else autoEta?.startEpochDay
+    val effectiveEtaEnd = if (etaManual) etaEndEpochDay else autoEta?.endEpochDay
 
     val autoTotalCents = rows.sumOf { it.toItem().subtotalCents }
 
@@ -218,13 +246,84 @@ fun GroupBuyOrderEditorDialog(
                 OutlinedTextField(
                     value = origin,
                     onValueChange = { origin = it },
-                    label = { Text("发货地（可选）") },
-                    placeholder = { Text("如：杭州 / 广州天河") },
+                    label = { Text("发货地（城市或省份）") },
+                    placeholder = { Text("如：杭州 / 广州天河 / 浙江") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("order_origin"),
                 )
+
+                OutlinedTextField(
+                    value = destinationProvince,
+                    onValueChange = { destinationProvince = it },
+                    label = { Text("收货省份（默认来自「我的」设置）") },
+                    placeholder = { Text("如：广东") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("order_dest_province"),
+                )
+
+                Text("距离档位", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = distanceTierOverride == null,
+                        onClick = { distanceTierOverride = null },
+                        label = { Text("自动判断") },
+                        modifier = Modifier.testTag("order_distance_auto"),
+                    )
+                    DistanceTier.entries.forEach { tier ->
+                        FilterChip(
+                            selected = distanceTierOverride == tier,
+                            onClick = { distanceTierOverride = tier },
+                            label = { Text(tier.displayName) },
+                            modifier = Modifier.testTag("order_distance_${tier.name}"),
+                        )
+                    }
+                }
+
+                Text(
+                    text = when {
+                        effectiveEtaStart == null ->
+                            "预计收货：补全发货日、快递类型与距离后可自动推演"
+                        etaManual ->
+                            "预计收货（手动）：${etaLabel(effectiveEtaStart, effectiveEtaEnd)}"
+                        else ->
+                            "预计收货（${autoTier?.displayName ?: "自动"}）：${etaLabel(effectiveEtaStart, effectiveEtaEnd)}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("order_eta_text"),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = { showEtaPicker = true },
+                        modifier = Modifier.testTag("order_eta_pick"),
+                    ) { Text("手动设置预计收货日") }
+                    if (etaManual) {
+                        TextButton(
+                            onClick = {
+                                etaManual = false
+                                etaStartEpochDay = null
+                                etaEndEpochDay = null
+                            },
+                            modifier = Modifier.testTag("order_eta_reset"),
+                        ) { Text("恢复自动推演") }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("同步预计收货到系统日历", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        checked = calendarSyncEnabled,
+                        onCheckedChange = { calendarSyncEnabled = it },
+                        modifier = Modifier.testTag("order_calendar_sync"),
+                    )
+                }
 
                 OutlinedTextField(
                     value = notes,
@@ -259,6 +358,12 @@ fun GroupBuyOrderEditorDialog(
                             shipDateEpochDay = shipDateEpochDay,
                             courier = courier,
                             origin = origin,
+                            destinationProvince = destinationProvince,
+                            distanceTierOverride = distanceTierOverride,
+                            etaStartEpochDay = effectiveEtaStart,
+                            etaEndEpochDay = effectiveEtaEnd,
+                            etaManuallyOverridden = etaManual,
+                            calendarSyncEnabled = calendarSyncEnabled,
                             notes = notes,
                         )
                     )
@@ -278,6 +383,33 @@ fun GroupBuyOrderEditorDialog(
             }
         },
     )
+
+    if (showEtaPicker) {
+        val initialMillis = (effectiveEtaStart?.let { LocalDate.ofEpochDay(it) } ?: today)
+            .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val etaState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showEtaPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        etaState.selectedDateMillis?.let { millis ->
+                            val day = Instant.ofEpochMilli(millis)
+                                .atZone(ZoneOffset.UTC).toLocalDate().toEpochDay()
+                            etaStartEpochDay = day
+                            etaEndEpochDay = day
+                            etaManual = true
+                        }
+                        showEtaPicker = false
+                    },
+                    modifier = Modifier.testTag("order_eta_confirm"),
+                ) { Text("确定") }
+            },
+            dismissButton = { TextButton(onClick = { showEtaPicker = false }) { Text("取消") } },
+        ) {
+            DatePicker(state = etaState)
+        }
+    }
 
     if (showDatePicker) {
         val initialMillis = (shipDateEpochDay?.let { LocalDate.ofEpochDay(it) } ?: today)
@@ -302,4 +434,11 @@ fun GroupBuyOrderEditorDialog(
             DatePicker(state = dateState)
         }
     }
+}
+
+private fun etaLabel(start: Long?, end: Long?): String {
+    val formatter = DateTimeFormatter.ofPattern("M/d")
+    val first = start?.let { LocalDate.ofEpochDay(it).format(formatter) } ?: return "待定"
+    val last = end?.let { LocalDate.ofEpochDay(it).format(formatter) } ?: first
+    return if (first == last) first else "$first–$last"
 }

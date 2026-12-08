@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 fun ProfileTabBody(
     contentPadding: PaddingValues,
     keepAlivePending: Boolean = false,
+    defaultProvince: String? = null,
+    onOpenProvince: () -> Unit = {},
     onOpenMerchants: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenNotifySettings: () -> Unit,
@@ -62,6 +64,13 @@ fun ProfileTabBody(
             description = "导出 / 导入本地 JSON，换机或分享给同学。",
             tag = "profile_backup",
             onClick = onOpenBackup,
+        )
+        ProfileEntry(
+            title = "默认收货省份",
+            description = defaultProvince?.let { "当前：$it，用于跟团订单预计收货推演。" }
+                ?: "未设置，跟团订单无法自动推演跨省时效。",
+            tag = "profile_province",
+            onClick = onOpenProvince,
         )
         Text(
             "自动捕获与解析",
