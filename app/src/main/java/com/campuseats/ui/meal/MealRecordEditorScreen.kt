@@ -21,10 +21,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -34,8 +36,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -53,11 +59,11 @@ import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.ui.components.StatusPill
 import kotlinx.coroutines.launch
 import java.time.Instant
-import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -78,6 +84,7 @@ fun MealRecordEditorScreen(
 ) {
     val baseKey = existing?.id ?: prefill?.id ?: "new"
     val baseEatenAt = existing?.eatenAtEpochMillis ?: prefill?.eatenAtEpochMillis
+    val baseSlot = existing?.mealSlot ?: prefill?.mealSlot
     val baseItems = existing?.itemNames ?: prefill?.itemNames
     val basePrice = existing?.paidPriceCents ?: prefill?.paidPriceCents
     val baseCoupon = existing?.couponNote ?: prefill?.couponNote
@@ -86,7 +93,14 @@ fun MealRecordEditorScreen(
     val baseChannelId = existing?.channelEntryId ?: prefill?.channelEntryId
     val basePhotos = existing?.photoPaths ?: prefill?.photoPaths.orEmpty()
 
-    var eatenAt by remember(baseKey) { mutableStateOf(baseEatenAt ?: nowEpochMillis) }
+    val nowHour = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).hour
+    var eatenAt: Long? by remember(baseKey) { mutableStateOf(baseEatenAt ?: nowEpochMillis) }
+    var mealSlot by remember(baseKey) {
+        mutableStateOf(baseSlot ?: MealSlot.slotForHour(nowHour))
+    }
+    // 餐段一旦手动选择就不再随时间自动覆盖；已有记录自带餐段时视为已手动选定。
+    var slotManual by remember(baseKey) { mutableStateOf(baseSlot != null) }
+    var showDateTimePicker by remember { mutableStateOf(false) }
     var priceText by remember(baseKey) { mutableStateOf(basePrice?.let { Money.formatYuanPlain(it) } ?: "") }
     var itemsText by remember(baseKey) { mutableStateOf(baseItems?.joinToString("、").orEmpty()) }
     var couponText by remember(baseKey) { mutableStateOf(baseCoupon.orEmpty()) }
@@ -96,6 +110,19 @@ fun MealRecordEditorScreen(
     val photoPaths = remember(baseKey) { mutableStateListOf<String>().apply { addAll(basePhotos) } }
     var photoHint by remember { mutableStateOf<String?>(null) }
     var priceError by remember { mutableStateOf<String?>(null) }
+
+    fun applyTimed(millis: Long) {
+        eatenAt = millis
+        if (!slotManual) {
+            val hour = Instant.ofEpochMilli(millis).atZone(zoneId).hour
+            mealSlot = MealSlot.slotForHour(hour)
+        }
+    }
+
+    fun pickSlot(slot: MealSlot?) {
+        slotManual = true
+        mealSlot = slot
+    }
 
     val scope = rememberCoroutineScope()
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -159,41 +186,51 @@ fun MealRecordEditorScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = Instant.ofEpochMilli(eatenAt).atZone(zoneId).format(MEAL_TIME_FORMATTER),
+                        text = eatenAt?.let {
+                            Instant.ofEpochMilli(it).atZone(zoneId).format(MEAL_TIME_FORMATTER)
+                        } ?: "未记时间",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AssistChip(
-                            onClick = { eatenAt = nowEpochMillis },
+                            onClick = { applyTimed(nowEpochMillis) },
                             label = { Text("刚刚") },
+                            modifier = Modifier.testTag("meal_time_now"),
                         )
                         AssistChip(
-                            onClick = {
-                                eatenAt = Instant.ofEpochMilli(nowEpochMillis)
-                                    .atZone(zoneId)
-                                    .toLocalDate()
-                                    .atTime(LocalTime.of(12, 0))
-                                    .atZone(zoneId)
-                                    .toInstant()
-                                    .toEpochMilli()
-                            },
-                            label = { Text("今天午餐") },
-                            modifier = Modifier.testTag("meal_time_lunch"),
+                            onClick = { showDateTimePicker = true },
+                            label = { Text("选择日期时间") },
+                            modifier = Modifier.testTag("meal_time_pick"),
                         )
-                        AssistChip(
-                            onClick = {
-                                eatenAt = Instant.ofEpochMilli(nowEpochMillis)
-                                    .atZone(zoneId)
-                                    .toLocalDate()
-                                    .atTime(LocalTime.of(18, 0))
-                                    .atZone(zoneId)
-                                    .toInstant()
-                                    .toEpochMilli()
-                            },
-                            label = { Text("今天晚餐") },
-                            modifier = Modifier.testTag("meal_time_dinner"),
+                        FilterChip(
+                            selected = eatenAt == null,
+                            onClick = { eatenAt = null },
+                            label = { Text("不记时间") },
+                            modifier = Modifier.testTag("meal_time_none"),
                         )
+                    }
+
+                    Text(
+                        text = "餐段（可留空）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = mealSlot == null,
+                            onClick = { pickSlot(null) },
+                            label = { Text("留空") },
+                            modifier = Modifier.testTag("meal_slot_NONE"),
+                        )
+                        MealSlot.entries.forEach { slot ->
+                            FilterChip(
+                                selected = mealSlot == slot,
+                                onClick = { pickSlot(slot) },
+                                label = { Text(slot.displayName) },
+                                modifier = Modifier.testTag("meal_slot_${slot.name}"),
+                            )
+                        }
                     }
                 }
             }
@@ -324,6 +361,7 @@ fun MealRecordEditorScreen(
                             merchantId = merchant.merchant.id,
                             channelEntryId = channelId,
                             eatenAtEpochMillis = eatenAt,
+                            mealSlot = mealSlot,
                             itemNames = splitItems(itemsText),
                             paidPriceCents = cents,
                             couponNote = couponText,
@@ -355,6 +393,42 @@ fun MealRecordEditorScreen(
 
             Spacer(Modifier.height(48.dp))
         }
+    }
+
+    if (showDateTimePicker) {
+        val initial = eatenAt ?: nowEpochMillis
+        val initialZoned = Instant.ofEpochMilli(initial).atZone(zoneId)
+        val dateState = rememberDatePickerState(initialSelectedDateMillis = initial)
+        val timeState = rememberTimePickerState(
+            initialHour = initialZoned.hour,
+            initialMinute = initialZoned.minute,
+            is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { showDateTimePicker = false },
+            title = { Text("选择用餐时间") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DatePicker(state = dateState)
+                    TimePicker(state = timeState)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val dateMillis = dateState.selectedDateMillis ?: initial
+                        val zoned = Instant.ofEpochMilli(dateMillis).atZone(zoneId).toLocalDate()
+                            .atTime(timeState.hour, timeState.minute)
+                            .atZone(zoneId)
+                        applyTimed(zoned.toInstant().toEpochMilli())
+                        showDateTimePicker = false
+                    },
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDateTimePicker = false }) { Text("取消") }
+            },
+        )
     }
 }
 

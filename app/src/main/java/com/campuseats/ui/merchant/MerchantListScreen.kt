@@ -225,7 +225,7 @@ fun MerchantListScreen(
                 }
             }
 
-            // 店铺立场 + 自定义分组 + 归档 filter row
+            // 商家印象 + 自定义分组 + 归档 filter row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

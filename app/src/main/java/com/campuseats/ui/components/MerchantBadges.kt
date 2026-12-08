@@ -56,6 +56,7 @@ fun StancePill(stance: MerchantStance, modifier: Modifier = Modifier) {
     val semantic = LocalSemanticColors.current
     val (bg, fg) = when (stance) {
         MerchantStance.TO_EXPLORE -> colors.surfaceVariant to colors.onSurfaceVariant
+        MerchantStance.NEUTRAL -> colors.surfaceVariant to colors.onSurfaceVariant
         MerchantStance.FAVORITE -> colors.secondaryContainer to colors.onSecondaryContainer
         MerchantStance.AVOID -> semantic.urgentContainer to semantic.urgent
     }

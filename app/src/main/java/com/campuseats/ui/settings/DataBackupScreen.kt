@@ -78,7 +78,7 @@ fun DataBackupScreen(
             BackupCard(
                 icon = Icons.Default.Share,
                 title = "同校清单模板",
-                description = "仅导出商家、渠道入口与自定义分组；自动剥离用餐记录、店铺立场与私人备注，不含本机配图与任何密钥，可分享给同校同学。",
+                description = "仅导出商家、渠道入口与自定义分组；自动剥离用餐记录、商家印象与私人备注，不含本机配图与任何密钥，可分享给同校同学。",
                 exportLabel = "导出同校清单",
                 importLabel = "导入同校清单",
                 onExport = onExportTemplate,

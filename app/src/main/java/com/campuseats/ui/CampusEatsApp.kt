@@ -793,7 +793,7 @@ fun CampusEatsApp(
                 onAcceptSuggestion = { suggestion ->
                     scope.launch {
                         container.merchantRepository.updateStance(suggestion.merchantId, suggestion.suggestedStance)
-                        showMessage("已更新店铺立场为「${suggestion.suggestedStance.displayName}」")
+                        showMessage("已更新商家印象为「${suggestion.suggestedStance.displayName}」")
                     }
                 },
             )
@@ -1087,7 +1087,7 @@ fun CampusEatsApp(
                             onUpdateStance = { newStance ->
                                 scope.launch {
                                     container.merchantRepository.updateStance(merchantId, newStance)
-                                    showMessage("已更新店铺立场为「${newStance.displayName}」")
+                                    showMessage("已更新商家印象为「${newStance.displayName}」")
                                 }
                             },
                             onToggleArchive = { archived ->

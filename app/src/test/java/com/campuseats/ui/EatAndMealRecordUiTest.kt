@@ -30,6 +30,7 @@ import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
@@ -257,6 +258,31 @@ class EatAndMealRecordUiTest {
     }
 
     @Test
+    fun mealForm_untimedRecordKeepsSelectedSlot() {
+        val merchant = profile(id = "m-untimed", name = "补录商家")
+        var saved: MealRecordDraft? = null
+
+        composeRule.setContent {
+            MealRecordEditorScreen(
+                merchant = merchant,
+                existing = null,
+                nowEpochMillis = now,
+                zoneId = zone,
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        composeRule.onNodeWithTag("meal_time_none").performScrollTo().performClick()
+        composeRule.onNodeWithTag("meal_slot_DINNER").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_meal_button").performScrollTo().performClick()
+
+        assertThat(saved).isNotNull()
+        assertThat(saved!!.eatenAtEpochMillis).isNull()
+        assertThat(saved!!.mealSlot).isEqualTo(MealSlot.DINNER)
+    }
+
+    @Test
     fun mealForm_keepsEditablePrefillAndAllowsPostMealSentimentUpdate() {
         val merchant = profile(id = "m-e", name = "打卡商家E")
         val existing = MealRecord(
@@ -264,6 +290,7 @@ class EatAndMealRecordUiTest {
             merchantId = "m-e",
             channelEntryId = null,
             eatenAtEpochMillis = now - 3_600_000L,
+            mealSlot = null,
             itemNames = listOf("招牌菜A"),
             paidPriceCents = 1800,
             couponNote = null,
@@ -288,6 +315,7 @@ class EatAndMealRecordUiTest {
         }
 
         composeRule.onNodeWithText("18.00").assertIsDisplayed()
+        composeRule.onNodeWithTag("meal_items_input").performScrollTo()
         composeRule.onAllNodesWithText("招牌菜A").onFirst().assertIsDisplayed()
         composeRule.onNodeWithTag("meal_sentiment_NEUTRAL").performScrollTo().performClick()
         composeRule.onNodeWithTag("save_meal_button").performScrollTo().performClick()
@@ -307,6 +335,7 @@ class EatAndMealRecordUiTest {
                 merchantId = "m-f",
                 channelEntryId = null,
                 eatenAtEpochMillis = now - 3_600_000L,
+                mealSlot = null,
                 itemNames = listOf("招牌菜A"),
                 paidPriceCents = 1250,
                 couponNote = "神券¥5",
@@ -362,6 +391,7 @@ class EatAndMealRecordUiTest {
             merchantId = "m-g",
             channelEntryId = null,
             eatenAtEpochMillis = now,
+            mealSlot = null,
             itemNames = emptyList(),
             paidPriceCents = 2800,
             couponNote = null,

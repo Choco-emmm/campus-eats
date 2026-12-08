@@ -64,7 +64,7 @@ private const val FLIP_TRANSITION_MILLIS = 180
 
 /**
  * 「今天吃什么」大翻牌抽签卡片：
- * 展示商家名、自定义分组、历史参考价与透明推荐理由，支持按分组/店铺立场筛选候选池。
+ * 展示商家名、自定义分组、历史参考价与透明推荐理由，支持按分组/商家印象筛选候选池。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -99,7 +99,7 @@ fun EatDecisionSection(
                 description = if (filters.stance == null && filters.groupId == null) {
                     "候选商家都在 3 天避腻期内，或都被标记为「避雷」。可以放宽筛选，或去商家管理里补充新店。"
                 } else {
-                    "当前筛选条件下没有符合条件的商家，换个分组或店铺立场看看。"
+                    "当前筛选条件下没有符合条件的商家，换个分组或商家印象看看。"
                 },
                 actionText = "去商家管理",
                 onAction = onOpenMerchantList,
@@ -303,7 +303,7 @@ private fun EatFilterRow(
             FilterChip(
                 selected = filters.stance == null,
                 onClick = { onFiltersChange(filters.copy(stance = null)) },
-                label = { Text("全部立场") },
+                label = { Text("全部印象") },
                 modifier = Modifier.testTag("eat_filter_stance_ALL"),
             )
             MerchantStance.entries.forEach { stance ->

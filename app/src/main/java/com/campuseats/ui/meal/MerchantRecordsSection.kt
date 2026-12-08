@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.core.Money
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.ui.components.StatusPill
@@ -48,7 +49,7 @@ private val RECORD_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPatte
 
 /**
  * 商家详情页的用餐记录区块：好评/踩雷品名汇总 + 历史参考价 + 记录列表 +
- * 保存后非侵入式「店铺立场」流转建议（只在用户点击确认时修改立场）。
+ * 保存后非侵入式「商家印象」流转建议（只在用户点击确认时修改印象）。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -64,6 +65,13 @@ fun MerchantRecordsSection(
 ) {
     var dismissedSuggestionId by rememberSaveable(profile.merchant.id) { mutableStateOf<String?>(null) }
     val visibleSuggestion = suggestion?.takeIf { it.sourceRecordId != dismissedSuggestionId }
+    val orderedRecords = run {
+        val timed = records.filter { it.eatenAtEpochMillis != null }
+            .sortedByDescending { it.eatenAtEpochMillis!! }
+        val untimed = records.filter { it.eatenAtEpochMillis == null }
+            .sortedByDescending { it.createdAtEpochMillis }
+        timed + untimed
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -205,7 +213,7 @@ fun MerchantRecordsSection(
                 )
             }
         } else {
-            records.forEachIndexed { index, record ->
+            orderedRecords.forEachIndexed { index, record ->
                 Card(
                     onClick = { onEditRecord(record) },
                     shape = RoundedCornerShape(16.dp),
@@ -224,11 +232,22 @@ fun MerchantRecordsSection(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = Instant.ofEpochMilli(record.eatenAtEpochMillis).atZone(zoneId).format(RECORD_TIME_FORMATTER),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = record.eatenAtEpochMillis?.let {
+                                        Instant.ofEpochMilli(it).atZone(zoneId).format(RECORD_TIME_FORMATTER)
+                                    } ?: "未记时间",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                record.mealSlot?.let { slot ->
+                                    Text(
+                                        text = slot.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SentimentPill(record.sentiment)
                                 if (record.paidPriceCents != null) {

@@ -237,8 +237,8 @@ fun MerchantEditorScreen(
                 }
             }
 
-            // 店铺立场
-            SectionHeader("店铺立场")
+            // 商家印象
+            SectionHeader("商家印象")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MerchantStance.entries.forEach { item ->
                     FilterChip(

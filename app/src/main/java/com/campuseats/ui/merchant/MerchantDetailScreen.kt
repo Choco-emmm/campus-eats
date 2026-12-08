@@ -165,9 +165,9 @@ fun MerchantDetailScreen(
                         )
                     }
 
-                    // Quick 店铺立场 switcher
+                    // Quick 商家印象 switcher
                     Text(
-                        text = "店铺立场",
+                        text = "商家印象",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

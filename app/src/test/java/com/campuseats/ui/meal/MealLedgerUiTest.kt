@@ -55,22 +55,24 @@ class MealLedgerUiTest {
     private fun record(
         id: String,
         merchantId: String,
-        eatenAt: Long,
+        eatenAt: Long?,
         priceCents: Long?,
         sentiment: MealSentiment? = null,
+        createdAt: Long? = eatenAt,
     ) = MealRecord(
         id = id,
         merchantId = merchantId,
         channelEntryId = null,
         eatenAtEpochMillis = eatenAt,
+        mealSlot = null,
         itemNames = listOf("双拼"),
         paidPriceCents = priceCents,
         couponNote = null,
         sentiment = sentiment,
         reviewNote = null,
         photoPaths = emptyList(),
-        createdAtEpochMillis = eatenAt,
-        updatedAtEpochMillis = eatenAt,
+        createdAtEpochMillis = createdAt ?: 1L,
+        updatedAtEpochMillis = createdAt ?: 1L,
     )
 
     private val records = listOf(
@@ -98,6 +100,27 @@ class MealLedgerUiTest {
 
         composeRule.onNodeWithTag("ledger_record_r-1").performScrollTo().performClick()
         assertThat(edited?.id).isEqualTo("r-1")
+    }
+
+    @Test
+    fun ledgerPlacesUntimedRecordsInBottomGroupOrderedByCreatedAt() {
+        val untimed1 = record("u-1", "m-a", null, 1000, createdAt = 2000L)
+        val untimed2 = record("u-2", "m-b", null, null, createdAt = 1000L)
+        val timed = record("t-1", "m-a", at(9, 12, 0), 1380)
+
+        composeRule.setContent {
+            MealLedgerSection(
+                records = listOf(untimed1, untimed2, timed),
+                merchantNames = mapOf("m-a" to "甜品商家A", "m-b" to "面包商家B"),
+                zoneId = zone,
+                onEditRecord = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("ledger_day_unscheduled").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ledger_record_u-1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ledger_record_u-2").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ledger_record_t-1").performScrollTo().assertIsDisplayed()
     }
 
     @Test
