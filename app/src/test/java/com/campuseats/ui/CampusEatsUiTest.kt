@@ -1,6 +1,9 @@
 package com.campuseats.ui
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -29,11 +32,13 @@ import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
+import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
@@ -174,6 +179,69 @@ class CampusEatsUiTest {
         // Assert thin ExternalLaunchPort received clipboard copy + Taobao launch
         assertThat(launchPort.clipboardCopies.map { it.text }).contains("￥DEMO_UI_CODE￥")
         assertThat(launchPort.launchedPackages).contains("com.taobao.taobao")
+    }
+
+    @Test
+    fun merchantEditor_persistsWechatMiniProgramChannelAndLaunchesWithPasteHint() {
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        composeRule.onNodeWithText("添加第一家商家").performClick()
+        composeRule.onNodeWithTag("merchant_name_input").performTextInput("小程序面包C")
+        composeRule.onNodeWithTag("channel_0_platform_WECHAT_MINI_PROGRAM").performScrollTo().performClick()
+        composeRule.onNodeWithTag("channel_0_target_input").performScrollTo()
+            .performTextInput("#小程序://面包店/demoC")
+
+        composeRule.onNodeWithTag("save_merchant_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("tab_PROFILE")).fetchSemanticsNodes().isNotEmpty()
+        }
+        // 让保存成功的 Snackbar 消失，避免遮住底部导航栏
+        composeRule.mainClock.advanceTimeBy(5_000L)
+        composeRule.waitForIdle()
+
+        val stored = runBlocking { container.merchantRepository.observeMerchants().first() }
+        assertThat(stored.single().channels.single().platform)
+            .isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(stored.single().channels.single().rawTarget)
+            .isEqualTo("#小程序://面包店/demoC")
+
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_merchants").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("小程序面包C").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("launch_preferred_button").performClick()
+
+        assertThat(launchPort.clipboardCopies.map { it.text }).contains("#小程序://面包店/demoC")
+        assertThat(launchPort.launchedPackages).contains("com.tencent.mm")
+    }
+
+    @Test
+    fun sharedImage_routesStraightToMealRecordOcrWithoutChooser() {
+        val ocr = FakeOcrEngine(text = "")
+        val imageContainer = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = container.preferencesRepository,
+            externalLaunchPort = launchPort,
+            ocrEngine = ocr,
+        )
+        var sharedImage by mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            CampusEatsApp(container = imageContainer, sharedImageUri = sharedImage)
+        }
+        composeRule.waitForIdle()
+
+        sharedImage = "content://demo/meal-order.png"
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("capture_no_orders")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertThat(ocr.requestedUris).containsExactly("content://demo/meal-order.png")
+        assertThat(composeRule.onAllNodesWithText("导入分享的商家").fetchSemanticsNodes()).isEmpty()
     }
 
     @Test
