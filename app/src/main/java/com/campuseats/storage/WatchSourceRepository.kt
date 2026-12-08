@@ -63,21 +63,25 @@ class WatchSourceRepository(
     ): WatchSource {
         val cleaned = sourceName.trim()
         require(cleaned.isNotEmpty()) { "发团来源名不能为空" }
-        val keywords = ignoredKeywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val keywords = normalizeWatchKeywords(ignoredKeywords)
         // 同一商家 + 规范化同名来源视为重复绑定：更新既有行，避免重复保存产生多条。
         val existing = dao.listEnabled().firstOrNull {
             it.merchantId == merchantId && normalize(it.sourceName) == normalize(cleaned)
         } ?: dao.getAll().firstOrNull {
             it.merchantId == merchantId && normalize(it.sourceName) == normalize(cleaned)
         }
-        val entity = WatchSourceEntity(
-            id = existing?.id ?: id ?: UUID.randomUUID().toString(),
+        // 命中既有行时只同步名称 / 类型，保留既有启停态与专属屏蔽词，不被默认值覆盖。
+        val entity = existing?.copy(
+            sourceName = cleaned,
+            sourceType = sourceType,
+        ) ?: WatchSourceEntity(
+            id = id ?: UUID.randomUUID().toString(),
             merchantId = merchantId,
             sourceName = cleaned,
             sourceType = sourceType,
             enabled = enabled,
             ignoredKeywords = keywords,
-            createdAtEpochMillis = existing?.createdAtEpochMillis ?: clock.nowEpochMillis(),
+            createdAtEpochMillis = clock.nowEpochMillis(),
         )
         dao.upsert(entity)
         return entity.toDomain()
@@ -85,7 +89,7 @@ class WatchSourceRepository(
 
     suspend fun updateIgnoredKeywords(id: String, keywords: List<String>) {
         val existing = dao.get(id) ?: return
-        dao.upsert(existing.copy(ignoredKeywords = keywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()))
+        dao.upsert(existing.copy(ignoredKeywords = normalizeWatchKeywords(keywords)))
     }
 
     /** 编辑弹窗内改名并更新专属屏蔽词。 */
@@ -96,7 +100,7 @@ class WatchSourceRepository(
         dao.upsert(
             existing.copy(
                 sourceName = cleaned,
-                ignoredKeywords = ignoredKeywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+                ignoredKeywords = normalizeWatchKeywords(ignoredKeywords),
             )
         )
     }

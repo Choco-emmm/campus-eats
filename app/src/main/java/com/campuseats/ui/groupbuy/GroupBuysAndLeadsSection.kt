@@ -120,6 +120,7 @@ fun GroupBuysAndLeadsSection(
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
+    var rebindBindAsSource by remember { mutableStateOf(true) }
     var quickChooserOpen by remember { mutableStateOf(false) }
     var quickActivityPickerOpen by remember { mutableStateOf(false) }
     var quickMerchantPickerOpen by remember { mutableStateOf(false) }
@@ -168,22 +169,12 @@ fun GroupBuysAndLeadsSection(
                     l2NeedsConfig = lead.id in leadL2NeedsConfig,
                     onAssist = { onAssistLead(lead) },
                     onOpenSettings = onOpenByokSettings,
-                    onConvert = {
-                        if (effectiveSlots(lead, outcome).size > 1) {
-                            convertingLead = lead
-                        } else {
-                            onConvertLead(
-                                lead,
-                                null,
-                                effectiveSlots(lead, outcome).firstOrNull()
-                                    ?.let { LeadSlotSelection.single(it) } ?: emptyList(),
-                                outcome?.draft?.summary,
-                                false,
-                            )
-                        }
-                    },
+                    onConvert = { convertingLead = lead },
                     onBatchConvert = { convertingLead = lead },
-                    onBindMerchant = { bindingLead = lead },
+                    onBindMerchant = {
+                        rebindBindAsSource = true
+                        bindingLead = lead
+                    },
                     onDiscard = { onDiscardLead(lead) },
                     onIgnoreSource = sourceName?.let { source -> { onIgnoreSource(source) } },
                 )
@@ -280,13 +271,15 @@ fun GroupBuysAndLeadsSection(
                     merchantId,
                     bindTarget.slots.firstOrNull()?.let { LeadSlotSelection.single(it) } ?: emptyList(),
                     null,
-                    false,
+                    rebindBindAsSource,
                 )
             },
             onDismiss = { bindingLead = null },
             quickCreate = onQuickCreateMerchant,
             tagPrefix = "lead_merchant_picker",
             title = if (bindTarget.merchantId == null) "绑定到哪个商家？" else "改绑到哪个商家？",
+            bindAsSource = rebindBindAsSource,
+            onBindAsSourceChange = { rebindBindAsSource = it },
         )
     }
 
@@ -582,13 +575,6 @@ private fun LeadCard(
             }
         }
     }
-}
-
-/** L2 草稿带场次时优先用草稿场次，否则回退线索自身场次。 */
-private fun effectiveSlots(lead: CaptureLead, outcome: L2AssistOutcome?): List<LeadSlot> {
-    val draftSlots = outcome?.draft?.slots
-    if (!draftSlots.isNullOrEmpty()) return draftSlots.map { it.toLeadSlot() }
-    return lead.slots
 }
 
 private fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
