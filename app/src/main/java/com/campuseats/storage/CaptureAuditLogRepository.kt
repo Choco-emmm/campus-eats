@@ -78,6 +78,14 @@ class CaptureAuditLogRepository(
         dao.deleteOlderThan(cutoff)
     }
 
+    /**
+     * 清理旧版本写入的 `Rejected` 行：这些行可能含普通私聊正文，
+     * 与「私聊不落日志」的隐私边界冲突，升级后应尽快从本机抹掉。
+     */
+    suspend fun purgeLegacyRejections() {
+        dao.deleteByOutcome(LEGACY_REJECTED_OUTCOME)
+    }
+
     suspend fun clearAll() {
         dao.clearAll()
     }
