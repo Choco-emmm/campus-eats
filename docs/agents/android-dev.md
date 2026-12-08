@@ -19,6 +19,20 @@ Enable the tracked pre-push verification hook once per clone:
 git config core.hooksPath .githooks
 ```
 
+## Git remote transport
+
+`git push` to github.com can fail with `Failed to connect to github.com port 443` while `gh api` and `api.github.com` keep working. Push with the OpenSSL TLS backend instead:
+
+```powershell
+git -c http.sslBackend=openssl push
+```
+
+For a pure network retry, add `--no-verify` **only** after `.\scripts\gradle.ps1` has already passed in the same working tree — otherwise the hook re-runs the whole verification suite on every retry.
+
+## Worktrees
+
+Building several worktrees at once contends over their own `app/build` intermediates. On a file-lock error such as `classes.jar` in use, wait a few seconds and retry; do not change build configuration to work around it.
+
 ## Windows PowerShell 5.1 conventions
 
 - Use PowerShell syntax (`;` + `$LASTEXITCODE`), never bash `&&` or bash heredocs.

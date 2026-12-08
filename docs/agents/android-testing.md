@@ -30,3 +30,4 @@ When a test fails, narrow immediately with `--tests "com.campuseats.<pkg>.<TestC
 - Production source contains hardcoded OpenAI-style secret keys (`sk-...`).
 - Production comments reference ephemeral tickets/specs/sessions (`Ticket #N`, `Spec #N`, `User Story N`, `PR #N`, `Issue #N`, or placeholder-for-next-ticket notes); permanent `ADR-NNNN` and `GLOSSARY.md` references remain allowed.
 - Production code outside `core/PlatformLaunchSpecs.kt` duplicates third-party package names (`com.tencent.mm`, `com.sankuai.meituan`, `com.taobao.taobao`, `com.koudai.weidian.buyer`, `com.tencent.wework`) or deep-link URI schemes (`imeituan://`, `meituanwaimai://`, `tbopen://`, `weidian://`).
+- Compose UI outside `ui/theme/` hardcodes colors (`Color(0x…)` or `Color.White`/`Black`/`Gray`/primaries) instead of `MaterialTheme.colorScheme` / `LocalSemanticColors`, which silently breaks the dark scheme.
