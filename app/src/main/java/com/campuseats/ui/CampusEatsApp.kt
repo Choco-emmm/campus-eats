@@ -78,6 +78,10 @@ import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.settings.KeepAliveHintBar
 import com.campuseats.ui.settings.KeywordLexiconScreen
 import com.campuseats.ui.settings.ProvinceDialog
+import com.campuseats.ui.update.AppUpdateLaunchEffect
+import com.campuseats.ui.update.AppUpdateRoute
+import com.campuseats.ui.update.HomeUpdateBanner
+import com.campuseats.ui.update.ProfileUpdateEntry
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
 import com.campuseats.notify.toLocalCaptureRules
@@ -106,6 +110,7 @@ object AppRoutes {
     const val BYOK_SETTINGS = "settings/l2"
     const val SETTINGS_NOTIFY = "settings/notify"
     const val SETTINGS_KEYWORDS = "settings/keywords"
+    const val UPDATE = "settings/update"
     const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
@@ -257,6 +262,8 @@ fun CampusEatsApp(
                 navController.navigate(AppRoutes.mealCapture(sharedImageUri))
             }
         }
+
+        AppUpdateLaunchEffect(container.appUpdateService)
 
         val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
@@ -469,6 +476,18 @@ fun CampusEatsApp(
 
         val defaultSlots = HomeScreenSlots(
             keepAliveHint = keepAliveHintSlot,
+            updateBanner = {
+                HomeUpdateBanner(
+                    service = container.appUpdateService,
+                    onOpenUpdate = { navController.navigate(AppRoutes.UPDATE) },
+                )
+            },
+            profileUpdateEntry = {
+                ProfileUpdateEntry(
+                    service = container.appUpdateService,
+                    onOpenUpdate = { navController.navigate(AppRoutes.UPDATE) },
+                )
+            },
             eatQuickCapture = {
                 EatQuickCaptureBar(
                     onPickImage = {
@@ -1178,6 +1197,19 @@ fun CampusEatsApp(
                                 container.l2SecretStore.clear()
                                 keyConfigured = false
                                 showMessage("已清除本机 API Key")
+                            },
+                        )
+                    }
+
+                    composable(AppRoutes.UPDATE) {
+                        AppUpdateRoute(
+                            service = container.appUpdateService,
+                            onBack = { navController.popBackStack() },
+                            onOpenBrowserDownload = { url ->
+                                val outcome = container.externalLaunchPort.openUri(url)
+                                if (outcome != com.campuseats.core.LaunchAttemptResult.LAUNCHED) {
+                                    showMessage("没有可用的浏览器，请手动复制下载地址")
+                                }
                             },
                         )
                     }
