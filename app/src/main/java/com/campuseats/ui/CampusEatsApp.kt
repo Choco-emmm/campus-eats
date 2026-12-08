@@ -40,6 +40,7 @@ import com.campuseats.parser.L2Draft
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
@@ -52,7 +53,9 @@ import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferences
+import java.time.Instant
 import com.campuseats.ui.capture.EatQuickCaptureBar
+import com.campuseats.ui.components.MerchantPickerSheet
 import com.campuseats.ui.capture.QuickImportDialog
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
@@ -66,6 +69,7 @@ import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
+import com.campuseats.ui.home.TodayCampusMealsSection
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.merchant.MerchantDetailScreen
@@ -165,6 +169,9 @@ fun CampusEatsApp(
         val groupBuyActivities by remember {
             container.groupBuyRepository.observeActivities()
         }.collectAsState(initial = emptyList())
+        val mealRecords by remember {
+            container.mealRecordRepository.observeAllRecords()
+        }.collectAsState(initial = emptyList())
         val groupBuyOrders by remember {
             container.groupBuyOrderRepository.observeOrders()
         }.collectAsState(initial = emptyList())
@@ -197,6 +204,7 @@ fun CampusEatsApp(
         var quickImportText by rememberSaveable { mutableStateOf<String?>(null) }
         var showQuickImportDialog by rememberSaveable { mutableStateOf(false) }
         var showProvinceDialog by rememberSaveable { mutableStateOf(false) }
+        var mealMerchantPickerVisible by rememberSaveable { mutableStateOf(false) }
         var locatingProvince by remember { mutableStateOf(false) }
         var batteryOptimizationIgnored by remember {
             mutableStateOf(container.batteryOptimizationPort.isIgnoringBatteryOptimizations())
@@ -256,6 +264,27 @@ fun CampusEatsApp(
         }
 
         val merchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name }
+
+        // 首页「当日校园团餐」联动：只挑今天有开团 / 截单 / 取餐时刻的校园团餐活动。
+        val todayCampusMeals = remember(groupBuyActivities) {
+            val zoneId = container.clock.zoneId()
+            val today = container.clock.today().toEpochDay()
+            groupBuyActivities
+                .filter { activity ->
+                    activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL &&
+                        activity.acceptsReminders &&
+                        listOfNotNull(
+                            activity.openAtEpochMillis,
+                            activity.cutoffAtEpochMillis,
+                            activity.pickupAtEpochMillis,
+                        ).any { millis ->
+                            Instant.ofEpochMilli(millis).atZone(zoneId).toLocalDate().toEpochDay() == today
+                        }
+                }
+                .sortedBy {
+                    it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: it.pickupAtEpochMillis ?: Long.MAX_VALUE
+                }
+        }
 
         // 统一「面板内极简新建商家」：创建成功返回新 id，供选择器自动选中回填。
         val quickCreateMerchant: suspend (String, SupplyMode) -> String? = { name, mode ->
@@ -690,6 +719,16 @@ fun CampusEatsApp(
                     },
                 )
             },
+            todayCampusMeals = {
+                TodayCampusMealsSection(
+                    activities = todayCampusMeals,
+                    merchantNames = merchantNames,
+                    zoneId = container.clock.zoneId(),
+                    onOpenActivity = { activity ->
+                        navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                    },
+                )
+            },
         )
 
         val defaultRecordsSlot: @Composable (String) -> Unit = { merchantId ->
@@ -789,6 +828,12 @@ fun CampusEatsApp(
                             keepAlivePending = keepAlivePending,
                             defaultProvince = preferences.defaultProvince,
                             onOpenProvince = { showProvinceDialog = true },
+                            mealRecords = mealRecords,
+                            onEditMealRecord = { record ->
+                                navController.navigate(AppRoutes.editMealRecord(record.id, record.merchantId))
+                            },
+                            onCreateMealRecord = { mealMerchantPickerVisible = true },
+                            zoneId = container.clock.zoneId(),
                         )
                     }
 
@@ -820,6 +865,12 @@ fun CampusEatsApp(
                                 scope.launch {
                                     container.merchantRepository.deleteGroup(groupId)
                                 }
+                            },
+                            records = mealRecords,
+                            merchantNames = merchantNames,
+                            zoneId = container.clock.zoneId(),
+                            onEditRecord = { record ->
+                                navController.navigate(AppRoutes.editMealRecord(record.id, record.merchantId))
                             },
                             onImportFavorites = {
                                 favoritesImportPicker.launch(
@@ -1594,6 +1645,21 @@ fun CampusEatsApp(
                             )
                         }
                     }
+                }
+
+                if (mealMerchantPickerVisible) {
+                    MerchantPickerSheet(
+                        merchants = activeMerchants,
+                        selectedMerchantId = null,
+                        onSelect = { merchantId ->
+                            mealMerchantPickerVisible = false
+                            navController.navigate(AppRoutes.newMealRecord(merchantId))
+                        },
+                        onDismiss = { mealMerchantPickerVisible = false },
+                        quickCreate = quickCreateMerchant,
+                        tagPrefix = "meal_merchant_picker",
+                        title = "这餐吃的是哪家？",
+                    )
                 }
             }
         }

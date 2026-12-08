@@ -11,6 +11,7 @@ import com.campuseats.recommend.Recommendation
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.recommend.RecommendationReason
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
@@ -175,6 +176,48 @@ class HomeHierarchyUiTest {
 
         composeRule.onNodeWithTag("eat_recommendation_card").assertDoesNotExist()
         assertRenderedAbove("eat_empty_guide", "eat_quick_capture")
+    }
+
+    @Test
+    fun home_rendersTodayCampusMealsAboveEatDecision() {
+        composeRule.setContent {
+            HomeScreen(
+                merchants = listOf(profile("m-a", "一号食堂")),
+                slots = HomeScreenSlots(
+                    todayCampusMeals = {
+                        TodayCampusMealsSection(
+                            activities = listOf(urgentActivity().copy(activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL)),
+                            merchantNames = mapOf("m-a" to "一号食堂"),
+                            zoneId = zone,
+                            onOpenActivity = {},
+                        )
+                    },
+                    eatDecisionContent = { pool ->
+                        EatDecisionSection(
+                            recommendations = pool.map(::recommendation),
+                            groups = emptyList(),
+                            filters = RecommendationFilters(),
+                            merchants = pool,
+                            onFiltersChange = {},
+                            onLaunch = {},
+                            onOpenMerchant = {},
+                            onAddMerchant = {},
+                            onOpenMerchantList = {},
+                        )
+                    },
+                ),
+                onOpenMerchants = {},
+                onCreateMerchant = {},
+                onOpenMerchantDetail = {},
+                onLaunchPreferred = {},
+                onOpenBackup = {},
+                onOpenByokSettings = {},
+                onOpenNotifySettings = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("today_campus_meals").assertExists()
+        assertRenderedAbove("today_campus_meals", "eat_recommendation_card")
     }
 
     @Test

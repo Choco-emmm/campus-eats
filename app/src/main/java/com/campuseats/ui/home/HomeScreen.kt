@@ -1,6 +1,7 @@
 package com.campuseats.ui.home
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -33,9 +35,11 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,16 +50,27 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.SupplyModePill
+import com.campuseats.ui.meal.MealLedgerSection
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
+/**
+ * 四 Tab 信息架构（ADR-0007）：首页 = 今天吃什么 + 当日校园团餐；开团 = 开团活动与线索；
+ * 用餐记录 = 全部吃过 / 下单记录账本；我的 = 设置与数据。
+ */
 enum class HomeTab(val label: String, val subtitle: String) {
-    WHAT_TO_EAT("今天吃什么", "本地优先 · 今天吃点什么好"),
-    GROUP_BUYS_AND_LEADS("开团与线索", "群消息与截屏捕获 · 待核实后转开团"),
-    PROFILE("我的", "商家、备份与解析设置"),
+    HOME("首页", "今天吃什么 · 当日校园团餐"),
+    GROUP_BUYS("开团", "开团活动与捕获线索"),
+    MEALS("用餐记录", "吃过的店与花费账本"),
+    PROFILE("我的", "设置、备份与解析偏好"),
 }
 
 data class HomeScreenSlots(
@@ -68,6 +83,7 @@ data class HomeScreenSlots(
     val priceCheckSection: @Composable () -> Unit = {},
     val groupQuickCapture: @Composable () -> Unit = {},
     val groupActivityContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
+    val todayCampusMeals: @Composable () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,8 +101,12 @@ fun HomeScreen(
     keepAlivePending: Boolean = false,
     defaultProvince: String? = null,
     onOpenProvince: () -> Unit = {},
+    mealRecords: List<MealRecord> = emptyList(),
+    onEditMealRecord: (MealRecord) -> Unit = {},
+    onCreateMealRecord: () -> Unit = {},
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(HomeTab.WHAT_TO_EAT) }
+    var selectedTab by rememberSaveable { mutableStateOf(HomeTab.HOME) }
 
     val dailyMerchants = merchants.filter {
         it.merchant.supplyMode == SupplyMode.DELIVERY ||
@@ -95,6 +115,9 @@ fun HomeScreen(
     val groupBuyMerchants = merchants.filter {
         it.merchant.supplyMode == SupplyMode.ONLINE_BAKERY ||
             it.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
+    }
+    val merchantNames = remember(merchants) {
+        merchants.associate { it.merchant.id to it.merchant.name }
     }
 
     Scaffold(
@@ -129,18 +152,25 @@ fun HomeScreen(
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(
-                    selected = selectedTab == HomeTab.WHAT_TO_EAT,
-                    onClick = { selectedTab = HomeTab.WHAT_TO_EAT },
+                    selected = selectedTab == HomeTab.HOME,
+                    onClick = { selectedTab = HomeTab.HOME },
                     icon = { Icon(Icons.Default.Restaurant, contentDescription = null) },
-                    label = { Text(HomeTab.WHAT_TO_EAT.label) },
-                    modifier = Modifier.testTag("tab_WHAT_TO_EAT"),
+                    label = { Text(HomeTab.HOME.label) },
+                    modifier = Modifier.testTag("tab_HOME"),
                 )
                 NavigationBarItem(
-                    selected = selectedTab == HomeTab.GROUP_BUYS_AND_LEADS,
-                    onClick = { selectedTab = HomeTab.GROUP_BUYS_AND_LEADS },
+                    selected = selectedTab == HomeTab.GROUP_BUYS,
+                    onClick = { selectedTab = HomeTab.GROUP_BUYS },
                     icon = { Icon(Icons.AutoMirrored.Filled.EventNote, contentDescription = null) },
-                    label = { Text(HomeTab.GROUP_BUYS_AND_LEADS.label) },
-                    modifier = Modifier.testTag("tab_GROUP_BUYS_AND_LEADS"),
+                    label = { Text(HomeTab.GROUP_BUYS.label) },
+                    modifier = Modifier.testTag("tab_GROUP_BUYS"),
+                )
+                NavigationBarItem(
+                    selected = selectedTab == HomeTab.MEALS,
+                    onClick = { selectedTab = HomeTab.MEALS },
+                    icon = { Icon(Icons.Default.ReceiptLong, contentDescription = null) },
+                    label = { Text(HomeTab.MEALS.label) },
+                    modifier = Modifier.testTag("tab_MEALS"),
                 )
                 NavigationBarItem(
                     selected = selectedTab == HomeTab.PROFILE,
@@ -153,7 +183,7 @@ fun HomeScreen(
         },
     ) { innerPadding ->
         when (selectedTab) {
-            HomeTab.WHAT_TO_EAT -> WhatToEatTabBody(
+            HomeTab.HOME -> WhatToEatTabBody(
                 merchants = dailyMerchants,
                 slots = slots,
                 contentPadding = innerPadding,
@@ -162,7 +192,7 @@ fun HomeScreen(
                 onOpenMerchantDetail = onOpenMerchantDetail,
                 onLaunchPreferred = onLaunchPreferred,
             )
-            HomeTab.GROUP_BUYS_AND_LEADS -> GroupBuysAndLeadsTabBody(
+            HomeTab.GROUP_BUYS -> GroupBuysAndLeadsTabBody(
                 merchants = groupBuyMerchants,
                 slots = slots,
                 contentPadding = innerPadding,
@@ -171,18 +201,88 @@ fun HomeScreen(
                 onOpenMerchantDetail = onOpenMerchantDetail,
                 onLaunchPreferred = onLaunchPreferred,
             )
+            HomeTab.MEALS -> MealRecordsTabBody(
+                records = mealRecords,
+                merchantNames = merchantNames,
+                zoneId = zoneId,
+                contentPadding = innerPadding,
+                onEditMealRecord = onEditMealRecord,
+                onCreateMealRecord = onCreateMealRecord,
+                onOpenMerchants = onOpenMerchants,
+            )
             HomeTab.PROFILE -> ProfileTabBody(
                 contentPadding = innerPadding,
                 keepAlivePending = keepAlivePending,
                 defaultProvince = defaultProvince,
                 onOpenProvince = onOpenProvince,
-                onOpenMerchants = onOpenMerchants,
                 onOpenBackup = onOpenBackup,
                 onOpenNotifySettings = onOpenNotifySettings,
                 onOpenByokSettings = onOpenByokSettings,
                 updateEntry = slots.profileUpdateEntry,
             )
         }
+    }
+}
+
+@Composable
+private fun MealRecordsTabBody(
+    records: List<MealRecord>,
+    merchantNames: Map<String, String>,
+    zoneId: ZoneId,
+    contentPadding: PaddingValues,
+    onEditMealRecord: (MealRecord) -> Unit,
+    onCreateMealRecord: () -> Unit,
+    onOpenMerchants: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    text = "共 ${records.size} 餐",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("meal_tab_summary"),
+                )
+                Text(
+                    text = "按日分段，点任意一餐可补录价格与体感",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FilledTonalButton(
+                onClick = onCreateMealRecord,
+                modifier = Modifier.testTag("meal_tab_add"),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("记一餐")
+            }
+        }
+        TextButton(
+            onClick = onOpenMerchants,
+            modifier = Modifier
+                .padding(horizontal = 8.dp)
+                .testTag("meal_tab_merchants"),
+        ) {
+            Text("商家库与账本")
+        }
+        MealLedgerSection(
+            records = records,
+            merchantNames = merchantNames,
+            zoneId = zoneId,
+            onEditRecord = onEditMealRecord,
+            contentPadding = PaddingValues(16.dp),
+        )
     }
 }
 
@@ -206,6 +306,7 @@ private fun WhatToEatTabBody(
         slots.keepAliveHint?.let { hint -> item { hint() } }
         slots.updateBanner?.let { banner -> item { banner() } }
         slots.urgentBanner?.let { banner -> item { banner() } }
+        item { slots.todayCampusMeals() }
 
         if (slots.eatDecisionContent != null) {
             item { slots.eatDecisionContent.invoke(merchants) }
@@ -365,7 +466,10 @@ private fun HomeOverviewBanner(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            OutlinedButton(onClick = onManageClick) {
+            OutlinedButton(
+                onClick = onManageClick,
+                modifier = Modifier.testTag("home_manage_merchants"),
+            ) {
                 Text("全部")
             }
         }
@@ -426,3 +530,98 @@ private fun HomeQuickMerchantCard(
     }
 }
 
+
+/**
+ * 首页「今日校园团餐」联动卡：只列今天有开团 / 截单 / 取餐时刻的校园团餐活动，
+ * 点击直达活动详情，避免用户再从「开团」Tab 里翻找。
+ */
+@Composable
+fun TodayCampusMealsSection(
+    activities: List<GroupBuyActivity>,
+    merchantNames: Map<String, String>,
+    zoneId: ZoneId,
+    onOpenActivity: (GroupBuyActivity) -> Unit,
+) {
+    val timeFormat = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("today_campus_meals"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "今日校园团餐",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (activities.isEmpty()) "今天暂无" else "${activities.size} 场",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (activities.isEmpty()) {
+                Text(
+                    text = "群消息或截屏捕获到校园团餐后，会自动汇总到这里。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                activities.take(3).forEach { activity ->
+                    val times = buildList {
+                        activity.openAtEpochMillis?.let { add("开团 " + Instant.ofEpochMilli(it).atZone(zoneId).format(timeFormat)) }
+                        activity.cutoffAtEpochMillis?.let { add("截单 " + Instant.ofEpochMilli(it).atZone(zoneId).format(timeFormat)) }
+                        activity.pickupAtEpochMillis?.let { add("取餐 " + Instant.ofEpochMilli(it).atZone(zoneId).format(timeFormat)) }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenActivity(activity) }
+                            .padding(vertical = 6.dp)
+                            .testTag("today_meal_${activity.id}"),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = times.joinToString(" · ").ifEmpty { "今日" },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = merchantNames[activity.merchantId] ?: "商家已删除",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (activity.summary.isNotBlank()) {
+                                Text(
+                                    text = activity.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Text(
+                            text = activity.disposition.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

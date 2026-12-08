@@ -15,7 +15,7 @@ Single-module Android app (`:app`, Kotlin + Jetpack Compose Material 3 + Room + 
 | `recommend/` & `groupbuy/` | Flip-card recommendation engine (`RecommendationEngine`, `RecommendationService`) and urgent group-meal banner provider |
 | `reminder/` | Price-check & group-buy `AlarmManager` schedulers, triggers, receivers, and `CalendarContract` fallback |
 | `notify/` | `CampusEatsNotificationListenerService`, default-capture + source-blocklist `NotificationChannelPolicy`, `NotificationOrchestrator`, `NotificationGateway` |
-| `ui/` | Root shell & routes (`CampusEatsApp.kt`), 3-tab `home/HomeScreen.kt` + `home/ProfileTab.kt`, feature screens (`merchant/`, `eat/`, `meal/`, `groupbuy/`, `pricecheck/`, `capture/`, `share/`, `settings/`), shared `components/` & `theme/` |
+| `ui/` | Root shell & routes (`CampusEatsApp.kt`), 4-tab `home/HomeScreen.kt` + `home/ProfileTab.kt`, feature screens (`merchant/`, `eat/`, `meal/`, `groupbuy/`, `pricecheck/`, `capture/`, `share/`, `settings/`), shared `components/` & `theme/` |
 
 ## Injectable seams (`core/AppContainer.kt`)
 

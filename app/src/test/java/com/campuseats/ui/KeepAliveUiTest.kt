@@ -65,7 +65,6 @@ class KeepAliveUiTest {
             ProfileTabBody(
                 contentPadding = PaddingValues(0.dp),
                 keepAlivePending = true,
-                onOpenMerchants = {},
                 onOpenBackup = {},
                 onOpenNotifySettings = {},
                 onOpenByokSettings = {},
