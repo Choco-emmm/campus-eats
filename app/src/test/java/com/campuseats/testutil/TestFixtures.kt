@@ -84,6 +84,7 @@ object TestFixtures {
         sentiment: MealSentiment? = MealSentiment.GOOD,
         reviewNote: String? = null,
         photoPaths: List<String> = emptyList(),
+        excludeFromTasteProfile: Boolean = false,
         now: Long = DEFAULT_NOW_EPOCH_MILLIS,
     ): MealRecord = MealRecord(
         id = id,
@@ -97,6 +98,7 @@ object TestFixtures {
         sentiment = sentiment,
         reviewNote = reviewNote,
         photoPaths = photoPaths,
+        excludeFromTasteProfile = excludeFromTasteProfile,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
     )

@@ -74,6 +74,59 @@ class TasteProfileRepository(
         }
     }
 
+    /** 忽略某个 AI 标签：移出 AI 区并加入已忽略列表，后续提炼硬拦截不复活。 */
+    suspend fun dismissAiTag(tag: String) {
+        val key = tag.trim()
+        if (key.isEmpty()) return
+        database.withTransaction {
+            val current = readCurrent()
+            val ai = removeTag(current.aiInferred, key)
+            val suppressed = (current.suppressedTags.filterNot { it.equals(key, ignoreCase = true) } + key)
+                .take(TasteProfile.MAX_SUPPRESSED_TAGS)
+            write(current.copy(aiInferred = ai, suppressedTags = suppressed))
+        }
+    }
+
+    /** 升格某个 AI 标签到用户锁定偏好：移出 AI 区，进入锁定偏好且不随衰减失效。 */
+    suspend fun promoteAiTag(tag: String) {
+        val key = tag.trim()
+        if (key.isEmpty()) return
+        database.withTransaction {
+            val current = readCurrent()
+            val lockedLikes = normalizeTags(
+                current.userLocked.lockedLikes + key,
+                TasteProfile.MAX_LOCKED_LIKES,
+            )
+            write(
+                current.copy(
+                    userLocked = current.userLocked.copy(lockedLikes = lockedLikes),
+                    aiInferred = removeTag(current.aiInferred, key),
+                ),
+            )
+        }
+    }
+
+    /** 恢复某个已忽略标签：仅移出已忽略列表，不自动回灌 AI 提炼区。 */
+    suspend fun restoreSuppressedTag(tag: String) {
+        val key = tag.trim()
+        if (key.isEmpty()) return
+        database.withTransaction {
+            val current = readCurrent()
+            write(
+                current.copy(
+                    suppressedTags = current.suppressedTags.filterNot {
+                        it.equals(key, ignoreCase = true)
+                    },
+                ),
+            )
+        }
+    }
+
+    private fun removeTag(ai: AiInferredProfile, key: String): AiInferredProfile = ai.copy(
+        inferredLikes = ai.inferredLikes.filterNot { it.tag.equals(key, ignoreCase = true) },
+        softDislikes = ai.softDislikes.filterNot { it.tag.equals(key, ignoreCase = true) },
+    )
+
     /**
      * 备份恢复整行覆写画像；由备份服务在恢复事务内调用，不经过手改归一化流程。
      */

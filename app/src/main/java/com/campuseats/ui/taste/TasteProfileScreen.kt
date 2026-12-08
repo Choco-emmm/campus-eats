@@ -1,5 +1,6 @@
 package com.campuseats.ui.taste
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -52,20 +54,24 @@ import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TemporaryStatus
 import com.campuseats.storage.UserLockedProfile
+import com.campuseats.taste.DistillOutcome
+import com.campuseats.taste.TasteProfileService
 import kotlinx.coroutines.launch
 
 /**
  * 口味画像页：「我的主控区」手改偏好、忌口、阶段性临时状态、探索欲、预算与备注；
- * AI 提炼区在后续票据落地前只展示未提炼空态。
+ * 「AI 提炼区」展示本地统计之上的增量提炼结果，支持忽略、升格锁定、撤销与安全重置。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TasteProfileScreen(
     repository: TasteProfileRepository,
+    service: TasteProfileService,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val profile by repository.observeProfile().collectAsState(initial = null)
+    val dashboard by service.observeDashboard().collectAsState(initial = null)
 
     var draft by androidx.compose.runtime.remember { mutableStateOf<UserLockedProfile?>(null) }
     val source = profile?.userLocked
@@ -74,6 +80,9 @@ fun TasteProfileScreen(
     var slotBudgetTexts by androidx.compose.runtime.remember {
         mutableStateOf<Map<MealSlot, String>>(emptyMap())
     }
+    var message by remember { mutableStateOf<String?>(null) }
+    var showSuppressed by remember { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
 
     LaunchedEffect(source) {
         if (draft == null && source != null) {
@@ -90,6 +99,17 @@ fun TasteProfileScreen(
     fun save(next: UserLockedProfile) {
         draft = next
         scope.launch { repository.updateUserLocked(next) }
+    }
+
+    fun refresh() {
+        scope.launch {
+            when (val outcome = service.distill()) {
+                DistillOutcome.Success -> message = null
+                DistillOutcome.SkippedColdStart -> message = "记录不足 10 条，暂不进行 AI 提炼。"
+                DistillOutcome.NotConfigured -> message = "尚未配置 AI 模型，已保留原有画像。"
+                is DistillOutcome.Failed -> message = outcome.message
+            }
+        }
     }
 
     Scaffold(
@@ -207,7 +227,287 @@ fun TasteProfileScreen(
                 },
             )
 
-            AiPlaceholderCard()
+            AiZoneSection(
+                profile = profile,
+                gate = dashboard?.gate,
+                message = message,
+                onRefresh = { refresh() },
+                onDismiss = { tag -> scope.launch { service.dismissAiTag(tag) } },
+                onPromote = { tag -> scope.launch { service.promoteAiTag(tag) } },
+                onUndo = { scope.launch { service.undoAiInferred() } },
+                onReset = { confirmReset = true },
+                suppressedExpanded = showSuppressed,
+                onToggleSuppressed = { showSuppressed = !showSuppressed },
+                onRestore = { tag -> scope.launch { service.restoreSuppressedTag(tag) } },
+            )
+        }
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("重置 AI 提炼区？") },
+            text = { Text("仅清空 AI 推测的偏好、软避雷、餐段习惯与摘要，并清除提炼水位线；你的忌口、锁定偏好与临时状态会保留。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmReset = false
+                        message = null
+                        scope.launch { service.resetAiZone() }
+                    },
+                    modifier = Modifier.testTag("taste_ai_reset_confirm_button"),
+                ) { Text("确认重置") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiZoneSection(
+    profile: TasteProfile?,
+    gate: com.campuseats.taste.DistillGate?,
+    message: String?,
+    onRefresh: () -> Unit,
+    onDismiss: (String) -> Unit,
+    onPromote: (String) -> Unit,
+    onUndo: () -> Unit,
+    onReset: () -> Unit,
+    suppressedExpanded: Boolean,
+    onToggleSuppressed: () -> Unit,
+    onRestore: (String) -> Unit,
+) {
+    if (gate?.coldStart == true) {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("taste_ai_coldstart"),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "AI 推测 · 随时可改",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Text(
+                    "已记录 ${gate.validRecordCount} 条有效用餐记录，满 10 条后 AI 可提炼长期偏好；现在可先在上方维护忌口与偏好。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
+
+    val ai = profile?.aiInferred
+    val hasSnapshot = profile?.previousAiSnapshot != null
+
+    if (hasSnapshot) {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            modifier = Modifier.fillMaxWidth().testTag("taste_ai_change_bar"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "本次 AI 画像已更新",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onUndo,
+                    modifier = Modifier.testTag("taste_ai_undo"),
+                ) { Text("撤销本次更新") }
+            }
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (gate?.eligible == true) {
+            Text(
+                "已有新记录，建议更新画像。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Text(
+                "AI 提炼区",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        FilledTonalButton(
+            onClick = onRefresh,
+            modifier = Modifier.testTag("taste_ai_refresh"),
+        ) { Text("立即更新") }
+    }
+
+    message?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("taste_ai_zone"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "AI 推测 · 随时可改",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+
+            if (ai == null || (ai.inferredLikes.isEmpty() && ai.softDislikes.isEmpty() &&
+                ai.slotHabits.isEmpty() && ai.summary.isBlank())
+            ) {
+                Text(
+                    "尚未提炼，点击「立即更新」生成推测偏好与软避雷。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                if (ai.inferredLikes.isNotEmpty()) {
+                    Text("推测偏好", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ai.inferredLikes.forEach { tag ->
+                            AiTagChip(
+                                label = tag.tag,
+                                chipTag = "taste_ai_like_${tag.tag.hashCode()}",
+                                onPromote = { onPromote(tag.tag) },
+                                onDismiss = { onDismiss(tag.tag) },
+                            )
+                        }
+                    }
+                }
+                if (ai.softDislikes.isNotEmpty()) {
+                    Text("软避雷", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ai.softDislikes.forEach { tag ->
+                            AiTagChip(
+                                label = tag.tag,
+                                chipTag = "taste_ai_dislike_${tag.tag.hashCode()}",
+                                onPromote = { onPromote(tag.tag) },
+                                onDismiss = { onDismiss(tag.tag) },
+                            )
+                        }
+                    }
+                }
+                if (ai.slotHabits.isNotEmpty()) {
+                    Text("餐段习惯", style = MaterialTheme.typography.titleSmall)
+                    ai.slotHabits.forEach { (slot, habit) ->
+                        Text(
+                            "${slot.displayName}：$habit",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (ai.summary.isNotBlank()) {
+                    Text(ai.summary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+
+    SuppressedSection(
+        tags = profile?.suppressedTags.orEmpty(),
+        expanded = suppressedExpanded,
+        onToggle = onToggleSuppressed,
+        onRestore = onRestore,
+    )
+
+    OutlinedButton(
+        onClick = onReset,
+        modifier = Modifier.testTag("taste_ai_reset"),
+    ) { Text("重置 AI 提炼区") }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiTagChip(
+    label: String,
+    chipTag: String,
+    onPromote: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AssistChip(
+        onClick = onPromote,
+        label = { Text(label, style = MaterialTheme.typography.bodySmall) },
+        modifier = Modifier.testTag(chipTag),
+        trailingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onPromote,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .testTag("${chipTag}_promote"),
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = "锁定 $label", modifier = Modifier.size(14.dp))
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .testTag("${chipTag}_remove"),
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "忽略 $label", modifier = Modifier.size(14.dp))
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SuppressedSection(
+    tags: List<String>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onRestore: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TextButton(onClick = onToggle, modifier = Modifier.testTag("taste_ai_suppressed_toggle")) {
+            Text(if (expanded) "收起已忽略的 AI 标签（${tags.size}）" else "已忽略的 AI 标签（${tags.size}）")
+        }
+        if (expanded) {
+            if (tags.isEmpty()) {
+                Text("暂无已忽略的标签。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                tags.forEach { tag ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(tag, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        TextButton(
+                            onClick = { onRestore(tag) },
+                            modifier = Modifier.testTag("taste_suppressed_${tag.hashCode()}_restore"),
+                        ) { Text("恢复") }
+                    }
+                }
+            }
         }
     }
 }
@@ -515,32 +815,5 @@ private fun ClearUserArea(onConfirm: () -> Unit) {
                 TextButton(onClick = { showConfirm = false }) { Text("取消") }
             },
         )
-    }
-}
-
-@Composable
-private fun AiPlaceholderCard() {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("taste_ai_empty"),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                "AI 推测 · 随时可改",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            Text(
-                "尚未提炼。积累足够有效用餐记录后，AI 会在这里给出推测偏好与软避雷，可随时修改。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }

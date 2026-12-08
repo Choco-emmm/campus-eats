@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.TasteProfileRepository
+import com.campuseats.taste.TasteProfileService
 
 /**
  * 「我的」Tab 顶部高优先级入口卡片：摘要或空态引导 + 生效中阶段性临时状态胶囊。
@@ -32,10 +33,16 @@ import com.campuseats.storage.TasteProfileRepository
 fun TasteProfileEntryCard(
     repository: TasteProfileRepository,
     onClick: () -> Unit,
+    service: TasteProfileService? = null,
 ) {
     val profile by repository.observeProfile().collectAsState(initial = null)
+    val dashboardState = service?.let {
+        it.observeDashboard().collectAsState(initial = null)
+    }
+    val dashboard = dashboardState?.value
     val locked = profile?.userLocked
     val activeStatuses = profile?.let { repository.activeStatuses(it) }.orEmpty()
+    val updateEligible = dashboard?.gate?.eligible == true
 
     val hasContent = !locked?.hardTaboos.isNullOrEmpty() ||
         !locked?.lockedLikes.isNullOrEmpty() ||
@@ -79,6 +86,14 @@ fun TasteProfileEntryCard(
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (updateEligible) {
+                Text(
+                    "已有新的用餐记录，可进入更新 AI 画像。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.testTag("taste_entry_update_hint"),
                 )
             }
             if (activeStatuses.isNotEmpty()) {
