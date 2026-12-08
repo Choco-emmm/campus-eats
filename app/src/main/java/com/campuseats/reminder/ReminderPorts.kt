@@ -20,10 +20,7 @@ data class ReminderMessage(
     val payload: Map<String, String> = emptyMap(),
 )
 
-/**
- * Outer test seam (Spec #10): `AlarmManager` / 通知调度端口。
- * 业务侧只依赖本接口，单测用 `FakeReminderPort` 断言「排了什么、取消了什么、是否静默」。
- */
+/** `AlarmManager` / 通知调度端口。 */
 interface ReminderPort {
     fun schedule(triggerAtEpochMillis: Long, message: ReminderMessage)
     fun cancel(reminderId: String)

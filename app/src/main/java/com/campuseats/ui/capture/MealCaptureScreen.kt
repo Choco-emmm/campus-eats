@@ -64,7 +64,7 @@ sealed interface MealCaptureUiState {
 }
 
 /**
- * L2 手动辅助解析的界面状态（Spec #19）：未触发 / 未配置 / 进行中 / 失败 / 已出草稿。
+ * L2 手动辅助解析的界面状态：未触发 / 未配置 / 进行中 / 失败 / 已出草稿。
  */
 sealed interface MealL2AssistUi {
     data object Idle : MealL2AssistUi
@@ -75,7 +75,7 @@ sealed interface MealL2AssistUi {
 }
 
 /**
- * 截屏 OCR 预填页（Spec #15）：多单勾选 → 商家匹配 / 一键新建并记住别名 → 交给用餐记录编辑器。
+ * 截屏 OCR 预填页：多单勾选 → 商家匹配 / 一键新建并记住别名 → 交给用餐记录编辑器。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

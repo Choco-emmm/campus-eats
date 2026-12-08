@@ -63,7 +63,7 @@ data class GroupBuyActivityDraft(
 )
 
 /**
- * 捕获线索来源（Spec #10）。
+ * 捕获线索来源。
  */
 enum class CaptureLeadSource(val displayName: String) {
     NOTIFICATION("通知监听"),

@@ -1,7 +1,7 @@
 package com.campuseats.notify
 
 /**
- * 通知来源（Spec #18）：按平台与会话形态区分，白名单与自动清理开关均按来源分别配置。
+ * 通知来源：按平台与会话形态区分，白名单与自动清理开关均按来源分别配置。
  */
 enum class NotifySource(val displayName: String) {
     WECHAT_GROUP("微信群"),
@@ -35,7 +35,7 @@ data class NotificationSnapshot(
 }
 
 /**
- * 用户在 DataStore 中配置的分来源白名单（Spec #18）。
+ * 用户在 DataStore 中配置的分来源白名单。
  * 名称匹配走规范化（去空白、忽略大小写），不硬编码任何真实群名 / 商家名。
  */
 data class NotificationWhitelist(

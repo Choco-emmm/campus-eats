@@ -37,7 +37,7 @@ import com.campuseats.capture.SharedChannelCandidate
 import com.campuseats.storage.MerchantProfile
 
 /**
- * 系统分享导入确认页（Spec #14）：把分享文本里的渠道入口挂到已有商家，或一键新建商家。
+ * 系统分享导入确认页：把分享文本里的渠道入口挂到已有商家，或一键新建商家。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

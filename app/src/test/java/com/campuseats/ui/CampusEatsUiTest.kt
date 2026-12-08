@@ -3,6 +3,7 @@ package com.campuseats.ui
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -145,7 +146,7 @@ class CampusEatsUiTest {
         // Save merchant and wait for async Room insert + popBackStack to Home
         composeRule.onNodeWithTag("save_merchant_button").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasText("商家管理")).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("open_merchants_button")).fetchSemanticsNodes().isNotEmpty()
         }
 
         // Open 商家管理 from home

@@ -1,7 +1,7 @@
 package com.campuseats.notify
 
 /**
- * 通知系统交互薄端口（Spec #18 防误清红线）。
+ * 通知系统交互薄端口（防误清红线）。
  *
  * 业务编排层只依赖本接口：权限查询、跳系统设置、`cancelNotification` 全部经此接缝；
  * JVM / Robolectric 测试用 Fake 记录调用，不 mock NotificationManager。

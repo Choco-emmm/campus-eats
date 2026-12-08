@@ -1,0 +1,41 @@
+# Coding Standards (Code Review)
+
+Consulted during `/code-review`. Mechanical rules (wall-clock calls, Room schema export, secret patterns, ephemeral ticket/spec comments, duplicated platform package/URI-scheme literals, Android Lint) are enforced automatically by `ArchitectureGuardrailTest` and `lintDebug`; this document covers **judgement calls** reviewers must verify on every diff.
+
+## 1. Spec-to-test traceability (green suite is not enough)
+
+- Read the originating ticket/spec via `gh issue view <n> --json body`.
+- Map every acceptance criterion and edge case in the ticket to a named test in the diff.
+- Reject if any criterion is untested or only superficially covered, even when the full test suite passes.
+
+## 2. Contain central-file growth
+
+- `ui/CampusEatsApp.kt` and `core/AppContainer.kt` are merge-conflict hotspots.
+- Reject adding new feature-level `collectAsState` orchestration, dialog state, or multi-step callbacks inline inside `CampusEatsApp.kt`; extract feature coordinators or NavGraph extensions into the feature's `ui/<feature>/` package.
+- Group new DI bindings by feature module helper rather than expanding flat constructor/property lists unnecessarily.
+
+## 3. Port boundaries & deterministic testability
+
+- Any Android framework or I/O side effect (intents, alarms, calendar, notifications, OCR, network, filesystem, Keystore) must cross an explicit port injected via `AppContainer`, with a corresponding fake in `testutil/`.
+- Pure parsing, scoring, deduplication, and planning logic under `parser/` and `recommend/` stays free of Android framework dependencies.
+
+## 4. Privacy, offline-first & safety invariants (ADR-0002)
+
+- Zero outbound network requests unless the user explicitly configured BYOK L2 and manually triggered it.
+- BYOK API keys stay strictly inside `SecretStore` (Android Keystore in production); verify keys never enter Room, DataStore preferences, JSON exports, error strings, or logs.
+- Notification auto-dismissal runs only for explicitly whitelisted sources after persistence succeeds, and preserves the rolling local audit log.
+- Backup/restore imports create a readable rollback snapshot before mutating user data in both merge and full-restore modes.
+
+## 5. Domain vocabulary
+
+- Types, UI labels, and test names use canonical terms from `GLOSSARY.md` (for example「商家」「供给形态」「渠道入口」「店铺立场」「自定义分组」「开团活动」「开团处置」「用餐记录」「查价计划」「捕获线索」) rather than avoided synonyms.
+
+## 6. Named constants over inline magic literals
+
+- Centralize identifiers reused across branches or files (third-party package names, deep-link URI schemes, route argument keys, Compose `testTag`s, user-facing status/label templates) into enum properties, dedicated constant objects (such as `core/PlatformLaunchSpecs.kt`), or `strings.xml`.
+- Keep business control flow reading in named domain constants rather than scattered inline strings.
+
+## 7. Purposeful comments (explain why, not what)
+
+- Let clear type names, function names, and control flow express *what* the code does.
+- Reserve comments for non-obvious *why* (external platform quirks, invariants, ordering constraints, or architectural trade-offs that code cannot state on its own); remove KDoc and inline comments that merely narrate self-explanatory code.

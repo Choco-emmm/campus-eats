@@ -1,9 +1,7 @@
-## Agent skills
+## Agent navigation
 
-### Issue tracker
-
-Issues and specs are tracked in GitHub Issues (`Choco-emmm/campus-eats`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Domain docs
-
-Single-context repo (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+- **Issue tracker** (reading, claiming, linking, or closing GitHub issues/specs in `Choco-emmm/campus-eats`): see `docs/agents/issue-tracker.md`.
+- **Domain vocabulary & ADRs** (before exploring or naming domain concepts): read `GLOSSARY.md`, `docs/adr/`, and `docs/agents/domain.md`.
+- **Architecture & seams** (locating packages, `AppContainer` ports, UI routes, or bumping Room schema versions): see `docs/architecture.md`.
+- **Build, lint & Windows CLI** (running Gradle, ADB, git hooks, or PowerShell commands): see `docs/agents/android-dev.md`.
+- **Testing & Robolectric/Compose** (writing or debugging JVM, Room, DataStore, or Compose UI tests): see `docs/agents/android-testing.md`.

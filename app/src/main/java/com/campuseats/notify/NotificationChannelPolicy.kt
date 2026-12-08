@@ -1,10 +1,9 @@
 package com.campuseats.notify
 
+import com.campuseats.core.PlatformPackages
 import com.campuseats.parser.OrderStatusKeywords
 
-/**
- * 渠道拒绝原因（Spec #18）。每条都对应一条「绝不清通知」红线。
- */
+/** 渠道拒绝原因；每条都对应「绝不清通知」红线。 */
 enum class RejectReason {
     /** 非已收录的监听平台。 */
     UNKNOWN_PACKAGE,
@@ -44,7 +43,7 @@ sealed interface ChannelDecision {
 }
 
 /**
- * 渠道匹配纯策略（Spec #18 验收标准 2 / 3 / 4）。
+ * 渠道匹配纯策略。
  *
  * 全部规则集中在本对象，零 Android 依赖、可在 JVM 直接测试：
  * - 微信按动态前缀 `message_channel_*` 或 `category == "msg"` 命中，`voip_*` / `call` 绝对排除；
@@ -164,17 +163,14 @@ class NotificationChannelPolicy {
         raw?.trim()?.lowercase()?.replace(Regex("\\s+"), "").orEmpty()
 
     companion object {
-        const val WECHAT_PACKAGE = "com.tencent.mm"
-        const val WEWORK_PACKAGE = "com.tencent.wework"
-        const val WEIDIAN_PACKAGE = "com.koudai.weidian.buyer"
+        const val WECHAT_PACKAGE = PlatformPackages.WECHAT
+        const val WEWORK_PACKAGE = PlatformPackages.WEWORK
+        const val WEIDIAN_PACKAGE = PlatformPackages.WEIDIAN
 
         private const val WECHAT_SERVICE_NOTICE_TITLE = "服务通知"
         private const val WEIDIAN_PUSH_CHANNEL = "channel_push"
 
-        /** 履约送达关键词（与 L1 噪声过滤共用 [OrderStatusKeywords.FULFILLMENT] 单一来源）。 */
         private val FULFILLMENT_KEYWORDS = OrderStatusKeywords.FULFILLMENT
-
-        /** 微店订单 / 物流状态关键词（共用 [OrderStatusKeywords.LOGISTICS] 单一来源）。 */
         private val LOGISTICS_KEYWORDS = OrderStatusKeywords.LOGISTICS
     }
 }

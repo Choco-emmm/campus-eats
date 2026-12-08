@@ -4,9 +4,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-/**
- * Outer test seam #1 (ADR-0002 / Spec #10): deterministic time source.
- */
+/** Deterministic time source injected across repositories, parsers, and schedulers (ADR-0002). */
 interface Clock {
     fun nowEpochMillis(): Long
     fun zoneId(): ZoneId

@@ -1,0 +1,44 @@
+# Campus Eats Architecture Map
+
+Single-module Android app (`:app`, Kotlin + Jetpack Compose Material 3 + Room + DataStore, `minSdk = 29`, `targetSdk = 35`). See `docs/adr/` for architectural decisions and `GLOSSARY.md` for domain terms.
+
+## Package layout (`app/src/main/java/com/campuseats/`)
+
+| Package | Responsibility |
+|---|---|
+| `core/` | Manual DI container (`AppContainer.kt`), `Clock`, `Money`, `ChannelLauncher`, `PlatformBridge` |
+| `storage/` | Domain models (`DomainModels`, `MealModels`, `GroupBuyModels`, `PriceCheckModels`) and repositories (`Merchant`, `MealRecord`, `GroupBuy`, `CaptureLead`, `PriceCheckPlan`, `CaptureAuditLog`, `UserPreferences`) |
+| `storage/db/` | Room `CampusEatsDatabase` + entities + DAOs + `RoomConverters`; exported schemas live in `app/schemas/` |
+| `storage/backup/` | Dual-mode JSON export/import (`BackupService`, `BackupDtos`, `BackupStore`, `AndroidBackupDocumentStore`) |
+| `capture/` | Offline OCR (`OcrEngine`, `MlKitChineseOcrEngine`), `BillParser`, `MealCaptureService`, `GroupBuyCaptureService`, `ShareTextParser`, `MerchantShareImporter`, `L2AssistedParseService`, `MealPhotoStore` |
+| `parser/` | Pure-Kotlin L1 rules (`GroupBuyL1Parser`, `GroupBuyTimeParser`, `MerchantMatcher`, `MessageAggregator`, `SoftDeduplicator`, `Redactor`) + optional BYOK L2 (`OpenAiCompatibleL2Client`, `AndroidSecretStore`) |
+| `recommend/` & `groupbuy/` | Flip-card recommendation engine (`RecommendationEngine`, `RecommendationService`) and urgent group-meal banner provider |
+| `reminder/` | Price-check & group-buy `AlarmManager` schedulers, triggers, receivers, and `CalendarContract` fallback |
+| `notify/` | `CampusEatsNotificationListenerService`, whitelist `NotificationChannelPolicy`, `NotificationOrchestrator` |
+| `ui/` | Root shell & routes (`CampusEatsApp.kt`), dual-tab `home/HomeScreen.kt`, feature screens (`merchant/`, `eat/`, `meal/`, `groupbuy/`, `pricecheck/`, `capture/`, `share/`, `settings/`), shared `components/` & `theme/` |
+
+## Injectable seams (`core/AppContainer.kt`)
+
+All external side effects are injected through `AppContainer` constructor parameters and have deterministic doubles in `app/src/test/java/com/campuseats/testutil/`:
+- `Clock` (`FakeClock`)
+- `ExternalLaunchPort` (`FakeExternalLaunchPort`)
+- `ReminderPort` / `GroupBuyReminderPort` / `CalendarPort` (`FakeReminderPort`, `FakeGroupBuyReminderPort`, `FakeCalendarPort`)
+- `NotificationGateway` (`FakeNotificationGateway`)
+- `OcrEngine` (`FakeOcrEngine`)
+- `SecretStore` / `L2Transport` / `L2ParserClient` (`FakeSecretStore`, `FakeL2Transport`, `FakeL2ParserClient`)
+- `MealPhotoPort` / `BackupFileStore` / `AndroidBackupDocumentStore`
+
+## UI routing & slots
+
+- `ui/CampusEatsApp.kt` owns `AppRoutes` and the `NavHost`, passing `HomeScreenSlots` into `ui/home/HomeScreen.kt`.
+- Keep new feature state and route subgraphs extracted into their feature packages rather than growing `CampusEatsApp.kt`.
+
+## Room schema rule for parallel branches
+
+Parallel feature branches must not pre-allocate competing final `CampusEatsDatabase` version numbers. When merging branches that both alter Room tables, the integrator assigns `version = max + 1` once on the integration branch and exports a single consolidated schema JSON under `app/schemas/com.campuseats.storage.db.CampusEatsDatabase/`.
+
+## Historical design artifacts
+
+- Anonymized device samples: `docs/samples/device-capture-samples.md`
+- Approved home-screen HTML prototype: git branch `prototype/home-interaction` (`prototypes/home-interaction-prototype.html`)
+- Feasibility research notes: git branches `research/wechat-capture-feasibility` and `research/meituan-taobao-deals-feasibility`

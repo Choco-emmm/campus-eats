@@ -22,7 +22,7 @@ import com.campuseats.storage.ChannelEntryDraft
 import kotlinx.coroutines.flow.first
 
 /**
- * 自动捕获编排结果（Spec #16）。
+ * 自动捕获编排结果。
  */
 sealed interface GroupBuyCaptureOutcome {
     /** 满足自动晋升门槛，已生成 / 合并正式开团活动。 */
@@ -111,7 +111,7 @@ class GroupBuyCaptureService(
                     dateEpochDay,
                 )
                 if (closed.isNotEmpty()) {
-                    // 关单后立即撤回这些活动尚未触发的闹钟，并删除已同步的日历事件（Spec #17）。
+                    // 关单后立即撤回这些活动尚未触发的闹钟，并删除已同步的日历事件。
                     closed.forEach { dismissalPort.dismissActivity(it.id) }
                     return GroupBuyCaptureOutcome.ClosedExisting(closed)
                 }

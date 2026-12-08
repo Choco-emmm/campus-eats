@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * OpenAI 兼容 `/chat/completions` 的 L2 客户端（ADR-0002 / Spec #19）。
+ * OpenAI 兼容 `/chat/completions` 的 L2 客户端（ADR-0002）。
  *
  * - 仅在用户手动触发、且 BYOK 三项配齐时才经 [L2Transport] 发起请求；未配置直接失败，不构造请求；
  * - 外发文本已是 [Redactor] 脱敏后的纯文本，`imageUri` 为预留 Vision 扩展点，V1 不上传图片；

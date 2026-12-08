@@ -1,36 +1,29 @@
 package com.campuseats.storage
 
-/**
- * 供给形态 — 决定商家默认进入每日推荐池还是开团追踪池（GLOSSARY.md）。
- */
+import com.campuseats.core.PlatformPackages
+
 enum class SupplyMode(val displayName: String) {
     DELIVERY("常驻外卖"),
     CAMPUS_GROUP_MEAL("校园团餐"),
     ONLINE_BAKERY("线上面包"),
 }
 
-/**
- * 店铺立场 — 用户对某个商家的互斥态度判定（GLOSSARY.md）。
- */
 enum class MerchantStance(val displayName: String) {
     TO_EXPLORE("待探"),
     FAVORITE("收藏"),
     AVOID("避雷"),
 }
 
-/**
- * 渠道入口平台类型（GLOSSARY.md / Spec #10）。
- */
 enum class ChannelPlatform(
     val displayName: String,
     val targetPackage: String?,
 ) {
-    MEITUAN("美团", "com.sankuai.meituan"),
-    TAOBAO_SHANGOU("淘宝闪购", "com.taobao.taobao"),
-    WECHAT_GROUP("微信群", "com.tencent.mm"),
-    WEIDIAN("微店", "com.koudai.weidian.buyer"),
-    KUAITUANTUAN("快团团", "com.tencent.mm"),
-    QUNJIELONG("群接龙", "com.tencent.mm"),
+    MEITUAN("美团", PlatformPackages.MEITUAN),
+    TAOBAO_SHANGOU("淘宝闪购", PlatformPackages.TAOBAO),
+    WECHAT_GROUP("微信群", PlatformPackages.WECHAT),
+    WEIDIAN("微店", PlatformPackages.WEIDIAN),
+    KUAITUANTUAN("快团团", PlatformPackages.WECHAT),
+    QUNJIELONG("群接龙", PlatformPackages.WECHAT),
     CUSTOM_LINK("自定义备注外链", null),
 }
 
@@ -104,9 +97,6 @@ data class MerchantDraft(
     val channels: List<ChannelEntryDraft>,
 )
 
-/**
- * 三级商家匹配阶梯（Spec #16）：① 渠道入口精确绑定；② 主名 / 别名命中；③ 相似度模糊候选。
- */
 enum class MerchantMatchTier {
     CHANNEL_BINDING,
     NAME_ALIAS,

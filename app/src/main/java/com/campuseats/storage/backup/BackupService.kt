@@ -190,7 +190,7 @@ class BackupService(
         return summary
     }
 
-    /** 全量备份导入：增量合并或清空恢复；两种模式执行前都强制在本地留存可读回的回滚快照（Spec #20）。 */
+    /** 全量备份导入：增量合并或清空恢复；两种模式执行前都强制在本地留存可读回的回滚快照。 */
     suspend fun importFull(
         file: BackupFile,
         mode: FullImportMode,

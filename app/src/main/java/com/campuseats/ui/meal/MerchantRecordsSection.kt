@@ -45,7 +45,7 @@ import java.time.format.DateTimeFormatter
 private val RECORD_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-M-d HH:mm")
 
 /**
- * 商家详情页的用餐记录区块（Ticket #12）：好评/踩雷品名汇总 + 历史参考价 + 记录列表 +
+ * 商家详情页的用餐记录区块：好评/踩雷品名汇总 + 历史参考价 + 记录列表 +
  * 保存后非侵入式「店铺立场」流转建议（只在用户点击确认时修改立场）。
  */
 @OptIn(ExperimentalLayoutApi::class)

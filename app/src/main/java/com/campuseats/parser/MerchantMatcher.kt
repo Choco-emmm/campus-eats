@@ -4,7 +4,7 @@ import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantProfile
 
 /**
- * 三级商家匹配阶梯（ADR-0003 / Spec #16）：
+ * 三级商家匹配阶梯（ADR-0003）：
  * ① 渠道入口精确绑定；② 清洗括号分店后缀与群尾缀后命中主名 / 别名；③ 字符相似度模糊匹配（仅线索候选）。
  */
 data class MerchantMatch(

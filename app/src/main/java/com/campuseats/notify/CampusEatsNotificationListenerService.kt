@@ -10,7 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * 系统通知监听薄适配（Spec #18）：只负责把 [StatusBarNotification] 拆成纯数据
+ * 系统通知监听薄适配：只负责把 [StatusBarNotification] 拆成纯数据
  * [NotificationSnapshot] 交给编排层；渠道判定、白名单、落盘与防误清红线全部在纯 Kotlin
  * 编排层，本类不写任何业务规则。
  */

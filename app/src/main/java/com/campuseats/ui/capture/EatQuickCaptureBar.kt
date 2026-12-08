@@ -21,7 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * 「今天吃什么」顶部的截屏快捷入库条（Spec #15）。
+ * 「今天吃什么」顶部的截屏快捷入库条。
  */
 @Composable
 fun EatQuickCaptureBar(
