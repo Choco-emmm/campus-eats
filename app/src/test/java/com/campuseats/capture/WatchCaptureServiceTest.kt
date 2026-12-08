@@ -7,7 +7,9 @@ import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
@@ -94,6 +96,11 @@ class WatchCaptureServiceTest {
             .atTime(minuteOfDay / 60, minuteOfDay % 60)
             .atZone(zone).toInstant().toEpochMilli()
 
+    private fun yesterdayMillis(minuteOfDay: Int): Long =
+        java.time.LocalDate.ofInstant(Instant.ofEpochMilli(now), zone).minusDays(1)
+            .atTime(minuteOfDay / 60, minuteOfDay % 60)
+            .atZone(zone).toInstant().toEpochMilli()
+
     @Test
     fun watchGroupAtAllBypassesOpenKeywordAndCreatesTodayActivity() = runTest {
         val target = merchant("甜品商家A")
@@ -167,7 +174,7 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun watchCampusMealReusesLastActivityTimesAndMarksIt() = runTest {
+    fun watchCampusMealReusesSameSessionLastActivityTimesAndMarksIt() = runTest {
         val target = merchant("甜品商家A")
         watchSources.save(target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT)
         groupBuys.upsert(
@@ -180,6 +187,7 @@ class WatchCaptureServiceTest {
             )
         )
 
+        clock.setMillis(todayMillis(10 * 60))
         service.ingestNotification(
             groupKey = "甜品商家A团购群",
             messageId = "m1",
@@ -271,6 +279,166 @@ class WatchCaptureServiceTest {
         assertThat(groupBuys.observeActivities().first()).hasSize(1)
         assertThat(alerts.shown).isEmpty()
     }
+
+    @Test
+    fun campusMealMorningReusesMorningHistoryAndAfternoonReusesEveningHistory() = runTest {
+        val target = merchant("校园小馆")
+        watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = target.merchant.id,
+                openAtEpochMillis = yesterdayMillis(11 * 60),
+                cutoffAtEpochMillis = yesterdayMillis(11 * 60 + 30),
+                pickupAtEpochMillis = yesterdayMillis(12 * 60),
+                summary = "昨天午团",
+            )
+        )
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = target.merchant.id,
+                openAtEpochMillis = yesterdayMillis(17 * 60),
+                cutoffAtEpochMillis = yesterdayMillis(17 * 60 + 30),
+                pickupAtEpochMillis = yesterdayMillis(18 * 60),
+                summary = "昨天晚团",
+            )
+        )
+
+        clock.setMillis(todayMillis(10 * 60))
+        service.ingestNotification("校园小馆团购群", "m1", "校园小馆：@所有人 今天继续团", now)
+        val morning = groupBuys.observeActivities().first()
+            .single { it.pickupAtEpochMillis == todayMillis(12 * 60) }
+        assertThat(morning.openAtEpochMillis).isEqualTo(todayMillis(11 * 60))
+        assertThat(morning.cutoffAtEpochMillis).isEqualTo(todayMillis(11 * 60 + 30))
+
+        clock.setMillis(todayMillis(14 * 60 + 30))
+        service.ingestNotification("校园小馆团购群", "m2", "校园小馆：@所有人 今晚继续团", now)
+        val evening = groupBuys.observeActivities().first()
+            .single { it.pickupAtEpochMillis == todayMillis(18 * 60) }
+        assertThat(evening.openAtEpochMillis).isEqualTo(todayMillis(17 * 60))
+        assertThat(evening.cutoffAtEpochMillis).isEqualTo(todayMillis(17 * 60 + 30))
+
+        assertThat(groupBuys.observeActivities().first()).hasSize(4)
+    }
+
+    @Test
+    fun campusMealAfternoonWithoutSameSessionHistoryDoesNotReuseMorningTimes() = runTest {
+        val target = merchant("校园小馆")
+        watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = target.merchant.id,
+                openAtEpochMillis = yesterdayMillis(11 * 60),
+                cutoffAtEpochMillis = yesterdayMillis(11 * 60 + 30),
+                pickupAtEpochMillis = yesterdayMillis(12 * 60),
+                summary = "昨天午团",
+            )
+        )
+
+        clock.setMillis(todayMillis(14 * 60 + 30))
+        val outcome = service.ingestNotification("校园小馆团购群", "m1", "校园小馆：@所有人 今天继续团", now)
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single { it.summary != "昨天午团" }
+        assertThat(activity.pickupAtEpochMillis).isNull()
+        assertThat(activity.cutoffAtEpochMillis).isNull()
+        assertThat(activity.openAtEpochMillis).isEqualTo(now)
+        assertThat(activity.summary).contains("待补截单")
+        assertThat(activity.summary).doesNotContain("参考上次")
+    }
+
+    @Test
+    fun campusMealProtectedMorningActivityDoesNotBlockEveningCapture() = runTest {
+        val cases = listOf(
+            "已跟团" to GroupBuyDisposition.JOINED,
+            "已跳过" to GroupBuyDisposition.SKIPPED,
+            "手动编辑" to null,
+        )
+        cases.forEach { (label, disposition) ->
+            val target = merchant("校园小馆-$label")
+            watchSources.save(target.merchant.id, "群-$label", WatchSourceType.GROUP_CHAT)
+            val morning = groupBuys.upsert(
+                GroupBuyActivityDraft(
+                    merchantId = target.merchant.id,
+                    openAtEpochMillis = todayMillis(11 * 60),
+                    cutoffAtEpochMillis = todayMillis(11 * 60 + 30),
+                    pickupAtEpochMillis = todayMillis(12 * 60),
+                    summary = "上午午团-$label",
+                )
+            )
+            if (disposition != null) groupBuys.setDisposition(morning.id, disposition)
+
+            clock.setMillis(todayMillis(14 * 60 + 30))
+            val outcome = service.ingestNotification(
+                "群-$label", "m1", "校园小馆：@所有人 今晚继续团", now,
+                channelTarget = "campus-eats://group/校园小馆-$label",
+            )
+
+            assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+            val activities = groupBuys.observeActivities().first()
+                .filter { it.merchantId == target.merchant.id }
+            assertThat(activities).hasSize(2)
+            assertThat(activities.first { it.id == morning.id }.summary).isEqualTo("上午午团-$label")
+            val evening = activities.first { it.id != morning.id }
+            assertThat(evening.pickupAtEpochMillis).isNull()
+            assertThat(evening.cutoffAtEpochMillis).isNull()
+        }
+    }
+
+    @Test
+    fun campusMealRepeatedCaptureWithinSameSessionMergesIntoOneActivity() = runTest {
+        val target = merchant("校园小馆")
+        watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
+
+        clock.setMillis(todayMillis(10 * 60))
+        service.ingestNotification("校园小馆团购群", "m1", "校园小馆：@所有人 今天继续团", now)
+        val first = groupBuys.observeActivities().first().single()
+
+        clock.setMillis(todayMillis(11 * 30))
+        service.ingestNotification("校园小馆团购群", "m2", "校园小馆：@所有人 追加菜单", now)
+
+        val activities = groupBuys.observeActivities().first()
+        assertThat(activities).hasSize(1)
+        assertThat(activities.first().id).isEqualTo(first.id)
+    }
+
+    @Test
+    fun campusMealManualEditWithinSameSessionIsNeverOverwritten() = runTest {
+        val target = merchant("校园小馆")
+        watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
+        val manual = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = target.merchant.id,
+                openAtEpochMillis = todayMillis(11 * 60),
+                cutoffAtEpochMillis = todayMillis(11 * 60 + 30),
+                pickupAtEpochMillis = todayMillis(12 * 60),
+                summary = "人工调整过的午团",
+            )
+        )
+
+        clock.setMillis(todayMillis(11 * 30))
+        service.ingestNotification("校园小馆团购群", "m1", "校园小馆：@所有人 补菜单", now)
+
+        val activities = groupBuys.observeActivities().first()
+        assertThat(activities).hasSize(1)
+        assertThat(activities.first().id).isEqualTo(manual.id)
+        assertThat(activities.first().summary).isEqualTo("人工调整过的午团")
+    }
+
+    @Test
+    fun onlineGroupBuyMergesAcrossMorningAfternoonAndEveningIntoOneActivity() = runTest {
+        val target = merchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
+        watchSources.save(target.merchant.id, "线上吐司客服", WatchSourceType.MERCHANT_DM)
+
+        clock.setMillis(todayMillis(9 * 60))
+        service.ingestNotification("线上吐司客服", "m1", "线上吐司 [链接] 限量吐司", now)
+        clock.setMillis(todayMillis(14 * 60))
+        service.ingestNotification("线上吐司客服", "m2", "线上吐司 [链接] 追加贝果", now)
+        clock.setMillis(todayMillis(20 * 60))
+        service.ingestNotification("线上吐司客服", "m3", "线上吐司 [小程序] 晚上再上一批", now)
+
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+    }
+
 }
 
 class FakeCaptureAlertPort : CaptureAlertPort {

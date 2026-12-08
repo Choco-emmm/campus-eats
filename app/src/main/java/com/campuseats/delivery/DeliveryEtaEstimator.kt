@@ -78,7 +78,10 @@ object DeliveryEtaEstimator {
         "海口" to "海南",
     )
 
-    private val PROVINCE_NAMES = listOf(
+    /**
+     * 34 个标准省级行政区（下拉选单与时效识别共用的单一事实来源）。
+     */
+    val STANDARD_PROVINCES: List<String> = listOf(
         "北京", "上海", "天津", "重庆", "广东", "浙江", "江苏", "四川", "湖南", "湖北",
         "陕西", "河南", "山东", "安徽", "福建", "江西", "云南", "贵州", "广西", "辽宁",
         "黑龙江", "吉林", "河北", "山西", "甘肃", "新疆", "西藏", "内蒙古", "宁夏", "青海",
@@ -91,7 +94,7 @@ object DeliveryEtaEstimator {
     fun provinceOf(raw: String?): String? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
-        PROVINCE_NAMES.firstOrNull { text.contains(it) }?.let { return it }
+        STANDARD_PROVINCES.firstOrNull { text.contains(it) }?.let { return it }
         val city = CITY_TO_PROVINCE.keys
             .filter { text.contains(it) }
             .maxByOrNull { it.length }

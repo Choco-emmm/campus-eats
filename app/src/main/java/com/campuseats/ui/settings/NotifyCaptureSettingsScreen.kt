@@ -50,11 +50,12 @@ import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.WatchSource
+import com.campuseats.storage.parseWatchKeywords
 import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 通知捕获设置页：权限引导、特别关注来源、已屏蔽来源管理、识别词表入口、7 天捕获日志查看与一键清空。
+ * 通知捕获设置页：权限引导、发团来源、已屏蔽来源管理、识别词表入口、7 天捕获日志查看与一键清空。
  * 系统交互全部经端口，本页只做动作分发。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -276,14 +277,14 @@ private fun WatchSourceCard(
     var ignoredKeywordsText by remember { mutableStateOf("") }
     var editingKeywordsFor by remember { mutableStateOf<WatchSource?>(null) }
 
-    SettingsCard(title = "特别关注") {
+    SettingsCard(title = "发团来源") {
         Text(
-            "特别关注",
+            "发团来源",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            "特别关注的微信群收到 @所有人 / 活动等词，或商家私聊发来小程序 / 链接 / 时间，即使没写「开团」也会直接建今日活动；普通群友闲聊不误建。",
+            "绑定为发团来源的微信群收到 @所有人 / 活动等词，或商家私聊发来小程序 / 链接 / 时间，即使没写「开团」也会直接建今日活动；普通群友闲聊不误建。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -333,19 +334,19 @@ private fun WatchSourceCard(
                         onCheckedChange = { onToggleWatchSource(source.id, it) },
                         modifier = Modifier.testTag("watch_toggle_${source.id.hashCode()}"),
                     )
-                    Text("特别关注", style = MaterialTheme.typography.labelSmall)
+                    Text("启用", style = MaterialTheme.typography.labelSmall)
                 }
                 IconButton(
                     onClick = { onRemoveWatchSource(source.id) },
                     modifier = Modifier.testTag("watch_remove_${source.id.hashCode()}"),
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = "移除特别关注 ${source.sourceName}")
+                    Icon(Icons.Default.Delete, contentDescription = "移除发团来源 ${source.sourceName}")
                 }
             }
         }
         if (watchSources.isEmpty()) {
             Text(
-                "还没有特别关注来源，先在下面添加一个。",
+                "还没有发团来源，先在下面添加一个。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -413,7 +414,7 @@ private fun WatchSourceCard(
             },
             modifier = Modifier.testTag("watch_add"),
         ) {
-            Text("添加特别关注")
+            Text("添加发团来源")
         }
     }
 
@@ -460,11 +461,7 @@ private fun WatchSourceCard(
 }
 
 /** 把「甲,乙 丙、丁」这类输入切成去重词表。 */
-private fun parseKeywordText(raw: String): List<String> =
-    raw.split(',', '，', '、', ' ', '\n', ';', '；')
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .distinct()
+private fun parseKeywordText(raw: String): List<String> = parseWatchKeywords(raw)
 
 @Composable
 private fun KeywordLexiconEntryCard(

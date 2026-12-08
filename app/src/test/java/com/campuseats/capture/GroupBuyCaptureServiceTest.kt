@@ -80,11 +80,12 @@ class GroupBuyCaptureServiceTest {
         name: String,
         rawTarget: String = "campus-eats://group/$name",
         aliases: List<String> = emptyList(),
+        supplyMode: SupplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
     ): MerchantProfile = merchants.createMerchant(
         MerchantDraft(
             name = name,
             aliases = aliases,
-            supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+            supplyMode = supplyMode,
             stance = MerchantStance.TO_EXPLORE,
             channels = listOf(
                 ChannelEntryDraft(
@@ -315,11 +316,11 @@ class GroupBuyCaptureServiceTest {
     }
 
     @Test
-    fun dedup_mergesSameMerchantSameDayWithinThreeHours() = runTest {
-        val merchant = createMerchant("甜品商家A")
+    fun onlineGroupBuyMergesSameDayAcrossTimeBuckets() = runTest {
+        val merchant = createMerchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
 
-        service.ingestNotification("g1", "m1", "甜品商家A：明天 11:40 开团下单", now)
-        val outcome = service.ingestNotification("g2", "m2", "甜品商家A：明天 13:00 开团下单", now)
+        service.ingestNotification("g1", "m1", "线上吐司：明天 11:40 开团下单", now)
+        val outcome = service.ingestNotification("g2", "m2", "线上吐司：明天 13:00 开团下单", now)
 
         assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
         val activities = groupBuys.observeActivities().first()

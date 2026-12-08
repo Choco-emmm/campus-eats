@@ -1,7 +1,9 @@
 package com.campuseats.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -26,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -38,6 +41,7 @@ import com.campuseats.core.AppContainer
 import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
@@ -76,6 +80,7 @@ import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
+import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
 import com.campuseats.ui.merchant.MerchantManagementTab
 import com.campuseats.ui.merchant.FavoritesAiUi
 import com.campuseats.ui.merchant.FavoritesImportScreen
@@ -88,6 +93,7 @@ import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.settings.KeepAliveHintBar
 import com.campuseats.ui.settings.KeywordLexiconScreen
 import com.campuseats.ui.settings.ProvinceDialog
+import com.campuseats.ui.settings.rememberProvincePickerController
 import com.campuseats.ui.update.AppUpdateLaunchEffect
 import com.campuseats.ui.update.AppUpdateRoute
 import com.campuseats.ui.update.HomeUpdateBanner
@@ -209,9 +215,7 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyList())
         var quickImportText by rememberSaveable { mutableStateOf<String?>(null) }
         var showQuickImportDialog by rememberSaveable { mutableStateOf(false) }
-        var showProvinceDialog by rememberSaveable { mutableStateOf(false) }
         var mealMerchantPickerVisible by rememberSaveable { mutableStateOf(false) }
-        var locatingProvince by remember { mutableStateOf(false) }
         var batteryOptimizationIgnored by remember {
             mutableStateOf(container.batteryOptimizationPort.isIgnoringBatteryOptimizations())
         }
@@ -244,23 +248,26 @@ fun CampusEatsApp(
             onMessage = { showMessage(it) },
         )
 
+        val watchSourceBinding = rememberWatchSourceBindingCoordinator(
+            repository = container.watchSourceRepository,
+            scope = scope,
+            onMessage = { showMessage(it) },
+        )
+
+        val provincePicker = rememberProvincePickerController(
+            locator = container.provinceLocatorPort,
+            preferences = container.preferencesRepository,
+            scope = scope,
+            onMessage = { showMessage(it) },
+        )
+
         val provincePermissionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-            if (!granted) {
-                showMessage("未授权定位，仍可手动填写省份")
+            if (granted) {
+                provincePicker.locate()
             } else {
-                scope.launch {
-                    locatingProvince = true
-                    val province = container.provinceLocatorPort.locateProvince()
-                    locatingProvince = false
-                    if (province != null) {
-                        container.preferencesRepository.setDefaultProvince(province)
-                        showMessage("已定位到：$province")
-                    } else {
-                        showMessage("定位失败，请手动填写省份")
-                    }
-                }
+                provincePicker.onPermissionDenied()
             }
         }
 
@@ -630,7 +637,7 @@ fun CampusEatsApp(
                     recentMerchantIds = recentMerchantIds,
                     zoneId = container.clock.zoneId(),
                     nowEpochMillis = container.clock.nowEpochMillis(),
-                    onConvertLead = { lead, merchantIdOverride, selections, summary ->
+                    onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource ->
                         scope.launch {
                             runCatching {
                                 val targetId = merchantIdOverride ?: lead.merchantId
@@ -643,6 +650,16 @@ fun CampusEatsApp(
                                     container.captureLeadRepository.convertSingle(lead.id, targetId)
                                 } else {
                                     container.captureLeadRepository.convert(lead.id, targetId, selections, summary)
+                                }
+                                if (bindAsSource) {
+                                    val sourceName = leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }
+                                    if (!sourceName.isNullOrBlank()) {
+                                        container.watchSourceRepository.save(
+                                            merchantId = targetId,
+                                            sourceName = sourceName,
+                                            sourceType = WatchSourceType.GROUP_CHAT,
+                                        )
+                                    }
                                 }
                             }
                                 .onSuccess {
@@ -816,46 +833,38 @@ fun CampusEatsApp(
             )
         }
 
-        if (showProvinceDialog) {
+        if (provincePicker.dialogOpen) {
             ProvinceDialog(
-                initialProvince = preferences.defaultProvince,
-                locating = locatingProvince,
+                selected = provincePicker.draft,
+                locating = provincePicker.locating,
+                locateMessage = provincePicker.message,
+                onSelectedChange = provincePicker::select,
                 onLocate = {
                     if (ContextCompat.checkSelfPermission(
                             context,
                             Manifest.permission.ACCESS_COARSE_LOCATION,
                         ) == PackageManager.PERMISSION_GRANTED
                     ) {
-                        scope.launch {
-                            locatingProvince = true
-                            val province = container.provinceLocatorPort.locateProvince()
-                            locatingProvince = false
-                            if (province != null) {
-                                container.preferencesRepository.setDefaultProvince(province)
-                                showMessage("已定位到：$province")
-                            } else {
-                                showMessage("定位失败，请手动填写省份")
-                            }
-                        }
+                        provincePicker.locate()
                     } else {
                         provincePermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                     }
                 },
-                onDismiss = { showProvinceDialog = false },
-                onSave = { province ->
-                    scope.launch {
-                        container.preferencesRepository.setDefaultProvince(province)
-                        showProvinceDialog = false
-                        showMessage(province?.let { "默认收货省份已设为 $it" } ?: "已清空默认收货省份")
-                    }
-                },
+                onDismiss = provincePicker::dismiss,
+                onSave = { provincePicker.save() },
             )
         }
 
         guide.Dialog()
 
         Scaffold(
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            contentWindowInsets = WindowInsets(0.dp),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.navigationBarsPadding(),
+                )
+            },
         ) { outerPadding ->
             Box(
                 modifier = Modifier
@@ -887,7 +896,9 @@ fun CampusEatsApp(
                             onResetCopyGuideDirectJump = {
                                 scope.launch { container.preferencesRepository.setCopyGuideDirectJump(false) }
                             },
-                            onOpenProvince = { showProvinceDialog = true },
+                            onOpenProvince = {
+                                provincePicker.open(preferences.defaultProvince)
+                            },
                             mealRecords = mealRecords,
                             onEditMealRecord = { record ->
                                 navController.navigate(AppRoutes.editMealRecord(record.id, record.merchantId))
@@ -1038,6 +1049,7 @@ fun CampusEatsApp(
                                 scope.launch {
                                     runCatching { container.merchantRepository.createMerchant(draft) }
                                         .onSuccess {
+                                            watchSourceBinding.bindFlagged(it.merchant.id, draft)
                                             withContext(Dispatchers.Main.immediate) {
                                                 navController.popBackStack()
                                             }
@@ -1101,6 +1113,30 @@ fun CampusEatsApp(
                                 val outcome = container.channelLauncher.launchNoteUrl(url)
                                 showMessage(outcome.message)
                             },
+                            watchSources = watchSources.filter { it.merchantId == merchantId },
+                            onAddWatchSource = { mid, name, type, keywords ->
+                                watchSourceBinding.addSource(mid, name, type, keywords)
+                            },
+                            onUpdateWatchSource = { id, name, keywords ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.updateSource(id, name, keywords)
+                                    }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
+                                }
+                            },
+                            onToggleWatchSource = { id, enabled ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.setEnabled(id, enabled)
+                                    }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
+                                }
+                            },
+                            onDeleteWatchSource = { id ->
+                                scope.launch {
+                                    runCatching { container.watchSourceRepository.delete(id) }
+                                        .onFailure { showMessage(it.message ?: "解绑发团来源失败") }
+                                }
+                            },
                             recordsSlot = merchantRecordsSlot ?: defaultRecordsSlot,
                         )
                     }
@@ -1131,6 +1167,7 @@ fun CampusEatsApp(
                                     scope.launch {
                                         runCatching { container.merchantRepository.updateMerchant(draft) }
                                             .onSuccess {
+                                                watchSourceBinding.bindFlagged(it.merchant.id, draft)
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -1489,17 +1526,7 @@ fun CampusEatsApp(
                                 scope.launch { container.preferencesRepository.setCaptureAlertsEnabled(enabled) }
                             },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
-                                scope.launch {
-                                    runCatching {
-                                        container.watchSourceRepository.save(
-                                            merchantId = merchantId,
-                                            sourceName = name,
-                                            sourceType = type,
-                                            ignoredKeywords = ignoredKeywords,
-                                        )
-                                    }.onSuccess { showMessage("已添加特别关注：$name") }
-                                        .onFailure { showMessage(it.message ?: "添加特别关注失败") }
-                                }
+                                watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords)
                             },
                             onRemoveWatchSource = { id ->
                                 scope.launch { container.watchSourceRepository.delete(id) }

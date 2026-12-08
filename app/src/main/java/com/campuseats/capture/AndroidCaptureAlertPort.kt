@@ -48,7 +48,7 @@ class AndroidCaptureAlertPort(
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "开团捕获提醒", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "特别关注来源捕获到新开团 / 新线索时立即提示，可单独关闭"
+                description = "发团来源捕获到新开团 / 新线索时立即提示，可单独关闭"
             }
         )
     }

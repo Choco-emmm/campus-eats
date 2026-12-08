@@ -12,7 +12,7 @@ import com.campuseats.parser.WatchSourceType
 import kotlinx.coroutines.flow.Flow
 
 /**
- * 「特别关注」来源：把某个微信群 / 商家私聊名称绑定到商家，命中后放宽动作信号要求。
+ * 发团来源：把某个微信群 / 商家私聊名称绑定到商家，命中后放宽动作信号要求。
  */
 @Entity(
     tableName = "watch_sources",
@@ -45,6 +45,9 @@ interface WatchSourceDao {
 
     @Query("SELECT * FROM watch_sources WHERE enabled = 1")
     suspend fun listEnabled(): List<WatchSourceEntity>
+
+    @Query("SELECT * FROM watch_sources")
+    suspend fun getAll(): List<WatchSourceEntity>
 
     @Query("SELECT * FROM watch_sources WHERE id = :id")
     suspend fun get(id: String): WatchSourceEntity?

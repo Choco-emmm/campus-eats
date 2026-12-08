@@ -1,7 +1,6 @@
 package com.campuseats.storage
 
 import com.campuseats.core.Clock
-import com.campuseats.parser.SoftDeduplicator
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.CaptureLeadDao
 import com.campuseats.storage.db.CaptureLeadEntity
@@ -138,10 +137,21 @@ class GroupBuyRepository(
     suspend fun listActivitiesForMerchant(merchantId: String): List<GroupBuyActivity> =
         activityDao.listByMerchant(merchantId).map { it.toDomain() }
 
-    /** 最近一次活动：用于「特别关注」自动建今日活动时沿用上次时刻。 */
-    suspend fun latestActivityForMerchant(merchantId: String): GroupBuyActivity? =
-        listActivitiesForMerchant(merchantId)
-            .maxByOrNull { it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: it.pickupAtEpochMillis ?: 0L }
+    /**
+     * 最近一次同场次历史活动：校园团餐无时刻消息沿用上次同场次开团 / 截单 / 取餐时刻。
+     */
+    suspend fun latestActivityForMerchantInSession(
+        merchantId: String,
+        session: MealSession,
+    ): GroupBuyActivity? {
+        val zone = clock.zoneId()
+        return listActivitiesForMerchant(merchantId)
+            .filter { activity ->
+                val anchor = MealSession.anchorOf(activity) ?: return@filter false
+                MealSession.sessionOf(anchor, zone) == session
+            }
+            .maxByOrNull { MealSession.anchorOf(it) ?: 0L }
+    }
 
     /**
      * 停接联动：命中「停接 / 截单 / 满员 / 截团」且当日存在该商家未结束活动时，
@@ -171,31 +181,38 @@ class GroupBuyRepository(
     }
 
     /**
-     * 自动捕获写入：先按「商家 + 日期 + 时段桶 / 3 小时内」软去重；
+     * 自动捕获写入：先按供给形态的作用域软去重；
      * 既有活动若被人工编辑或已是「已跟团 / 本期跳过」，绝不被自动捕获覆盖。
      */
     suspend fun upsertAutoCaptured(draft: GroupBuyActivityDraft): GroupBuyActivity? {
         require(draft.merchantId.trim().isNotEmpty()) { "开团活动必须归属一个商家" }
-        requireNotNull(merchantDao.getMerchantWithRelations(draft.merchantId)) { "商家不存在，无法创建开团活动" }
+        val profile = requireNotNull(merchantDao.getMerchantWithRelations(draft.merchantId)) {
+            "商家不存在，无法创建开团活动"
+        }
+        val mode = draft.activityMode ?: GroupBuyActivityMode.fromSupplyMode(profile.merchant.supplyMode)
 
-        // 人工编辑或已有「已跟团 / 本期跳过」处置的同日活动，任何情况下都不被自动捕获覆盖。
-        findProtected(draft)?.let { return it }
+        // 人工编辑或已有「已跟团 / 本期跳过」处置的同范围活动，任何情况下都不被自动捕获覆盖。
+        findProtected(draft, mode)?.let { return it }
 
-        val existing = findMergeable(draft)
+        val existing = findMergeable(draft, mode)
         if (existing != null) return mergeCaptured(existing, draft)
-        return upsert(draft.copy(autoCaptured = true))
+        return upsert(draft.copy(autoCaptured = true, activityMode = mode))
     }
 
     /**
-     * 「特别关注」来源的自动写入：同日只要存在该商家未结束且未被人工保护的活动就直接合并，
-     * 不受时段桶 / 3 小时窗口限制（群消息可能整天多次补发）。
+     * 已绑定发团来源的自动写入：作用域与普通自动捕获一致——校园团餐限同场次，
+     * 线上团购及常驻外卖按同日合并；群消息可能整天多次补发，不另设时段桶 / 时间窗限制。
      */
     suspend fun upsertWatchCaptured(draft: GroupBuyActivityDraft): GroupBuyActivity? {
         require(draft.merchantId.trim().isNotEmpty()) { "开团活动必须归属一个商家" }
-        requireNotNull(merchantDao.getMerchantWithRelations(draft.merchantId)) { "商家不存在，无法创建开团活动" }
-        findProtected(draft)?.let { return it }
-        findSameDay(draft)?.let { return mergeCaptured(it, draft) }
-        return upsert(draft.copy(autoCaptured = true))
+        val profile = requireNotNull(merchantDao.getMerchantWithRelations(draft.merchantId)) {
+            "商家不存在，无法创建开团活动"
+        }
+        val mode = draft.activityMode ?: GroupBuyActivityMode.fromSupplyMode(profile.merchant.supplyMode)
+
+        findProtected(draft, mode)?.let { return it }
+        findMergeable(draft, mode)?.let { return mergeCaptured(it, draft) }
+        return upsert(draft.copy(autoCaptured = true, activityMode = mode))
     }
 
     private suspend fun mergeCaptured(existing: GroupBuyActivity, draft: GroupBuyActivityDraft): GroupBuyActivity {
@@ -226,35 +243,15 @@ class GroupBuyRepository(
         return merged
     }
 
-    private suspend fun findSameDay(draft: GroupBuyActivityDraft): GroupBuyActivity? {
+    private suspend fun findProtected(
+        draft: GroupBuyActivityDraft,
+        mode: GroupBuyActivityMode,
+    ): GroupBuyActivity? {
         val zone = clock.zoneId()
-        val draftAnchor = draft.openAtEpochMillis ?: draft.cutoffAtEpochMillis ?: draft.pickupAtEpochMillis
-            ?: return null
-        val draftDate = Instant.ofEpochMilli(draftAnchor).atZone(zone).toLocalDate().toEpochDay()
         return activityDao.listByMerchant(draft.merchantId)
             .map { it.toDomain() }
             .firstOrNull { activity ->
-                if (activity.isClosed) return@firstOrNull false
-                val anchor = activity.openAtEpochMillis
-                    ?: activity.cutoffAtEpochMillis ?: activity.pickupAtEpochMillis ?: return@firstOrNull false
-                Instant.ofEpochMilli(anchor).atZone(zone).toLocalDate().toEpochDay() == draftDate
-            }
-    }
-
-    private suspend fun findProtected(draft: GroupBuyActivityDraft): GroupBuyActivity? {
-        val zone = clock.zoneId()
-        val draftAnchor = draft.openAtEpochMillis ?: draft.cutoffAtEpochMillis ?: draft.pickupAtEpochMillis
-        val draftDate = draftAnchor?.let {
-            Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay()
-        } ?: return null
-        return activityDao.listByMerchant(draft.merchantId)
-            .map { it.toDomain() }
-            .firstOrNull { activity ->
-                val activityAnchor = activity.openAtEpochMillis
-                    ?: activity.cutoffAtEpochMillis ?: activity.pickupAtEpochMillis ?: return@firstOrNull false
-                val activityDate = Instant.ofEpochMilli(activityAnchor).atZone(zone)
-                    .toLocalDate().toEpochDay()
-                draftDate == activityDate && (
+                matchesScope(draft, mode, activity, zone) && (
                     activity.manuallyEdited ||
                         activity.disposition == GroupBuyDisposition.JOINED ||
                         activity.disposition == GroupBuyDisposition.SKIPPED
@@ -262,29 +259,41 @@ class GroupBuyRepository(
             }
     }
 
-    private suspend fun findMergeable(draft: GroupBuyActivityDraft): GroupBuyActivity? {
+    private suspend fun findMergeable(
+        draft: GroupBuyActivityDraft,
+        mode: GroupBuyActivityMode,
+    ): GroupBuyActivity? {
         val zone = clock.zoneId()
-        val draftAnchor = draft.openAtEpochMillis ?: draft.cutoffAtEpochMillis ?: draft.pickupAtEpochMillis
-        val draftDate = draftAnchor?.let {
-            Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay()
-        }
         return activityDao.listByMerchant(draft.merchantId)
             .map { it.toDomain() }
             .firstOrNull { activity ->
-                val activityAnchor = activity.openAtEpochMillis
-                    ?: activity.cutoffAtEpochMillis ?: activity.pickupAtEpochMillis
-                if (draftAnchor == null || activityAnchor == null) return@firstOrNull false
-                val activityDate = Instant.ofEpochMilli(activityAnchor).atZone(zone)
-                    .toLocalDate().toEpochDay()
-                val sameDay = draftDate != null && draftDate == activityDate
-                val sameBucket = bucketOf(draftAnchor, zone) == bucketOf(activityAnchor, zone)
-                sameDay && (sameBucket || SoftDeduplicator.withinMergeWindow(draftAnchor, activityAnchor))
+                !activity.isClosed && matchesScope(draft, mode, activity, zone)
             }
     }
 
-    private fun bucketOf(anchor: Long, zone: java.time.ZoneId): com.campuseats.parser.TimeBucket {
-        val zdt = Instant.ofEpochMilli(anchor).atZone(zone)
-        return com.campuseats.parser.TimeBucket.ofMinuteOfDay(zdt.hour * 60 + zdt.minute)
+    /**
+     * 去重 / 人工保护作用域：校园团餐按「同一商家 + 同一日期 + 同一场次」；
+     * 线上团购及常驻外卖按「同一商家 + 同一日期」，跨过 13:00 仍合并为同一张当日卡。
+     */
+    private fun matchesScope(
+        draft: GroupBuyActivityDraft,
+        mode: GroupBuyActivityMode,
+        activity: GroupBuyActivity,
+        zone: java.time.ZoneId,
+    ): Boolean {
+        val draftAnchor = MealSession.anchorOf(
+            draft.openAtEpochMillis,
+            draft.cutoffAtEpochMillis,
+            draft.pickupAtEpochMillis,
+        ) ?: return false
+        val activityAnchor = MealSession.anchorOf(activity) ?: return false
+        val draftDate = Instant.ofEpochMilli(draftAnchor).atZone(zone).toLocalDate().toEpochDay()
+        val activityDate = Instant.ofEpochMilli(activityAnchor).atZone(zone).toLocalDate().toEpochDay()
+        if (draftDate != activityDate) return false
+        if (mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+            return MealSession.sessionOf(draftAnchor, zone) == MealSession.sessionOf(activityAnchor, zone)
+        }
+        return true
     }
 
     private fun activityDateEpochDay(activity: GroupBuyActivity, zone: java.time.ZoneId): Long? {

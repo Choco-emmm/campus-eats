@@ -26,6 +26,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -66,7 +67,12 @@ private data class EditableChannelRow(
     val label: String = "",
     val rawTarget: String = "",
     val isPreferred: Boolean = false,
+    val bindAsSource: Boolean = false,
 )
+
+/** 纯群名微信群入口默认勾选绑定发团来源；小程序口令 / 网址口令不自动勾选。 */
+private fun defaultBindAsSource(platform: ChannelPlatform, target: String): Boolean =
+    platform == ChannelPlatform.WECHAT_GROUP && PlatformSchemes.isPlainWechatGroupTarget(target)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -122,7 +128,13 @@ fun MerchantEditorScreen(
                     SupplyMode.CAMPUS_GROUP_MEAL -> ChannelPlatform.WECHAT_GROUP
                     SupplyMode.ONLINE_BAKERY -> ChannelPlatform.WEIDIAN
                 }
-                add(EditableChannelRow(platform = defaultPlatform, isPreferred = true))
+                add(
+                    EditableChannelRow(
+                        platform = defaultPlatform,
+                        isPreferred = true,
+                        bindAsSource = defaultBindAsSource(defaultPlatform, ""),
+                    )
+                )
             }
         }
     }
@@ -175,6 +187,7 @@ fun MerchantEditorScreen(
                                                     label = row.label,
                                                     rawTarget = row.rawTarget,
                                                     isPreferred = row.isPreferred,
+                                                    bindAsWatchSource = row.bindAsSource,
                                                 )
                                             },
                                         )
@@ -440,7 +453,12 @@ fun MerchantEditorScreen(
                             ChannelPlatform.entries.forEach { platform ->
                                 FilterChip(
                                     selected = row.platform == platform,
-                                    onClick = { channelRows[index] = row.copy(platform = platform) },
+                                    onClick = {
+                                        channelRows[index] = row.copy(
+                                            platform = platform,
+                                            bindAsSource = defaultBindAsSource(platform, row.rawTarget),
+                                        )
+                                    },
                                     label = { Text(platform.displayName) },
                                     modifier = Modifier.testTag("channel_${index}_platform_${platform.name}"),
                                 )
@@ -449,7 +467,12 @@ fun MerchantEditorScreen(
 
                         OutlinedTextField(
                             value = row.rawTarget,
-                            onValueChange = { channelRows[index] = row.copy(rawTarget = it) },
+                            onValueChange = {
+                                channelRows[index] = row.copy(
+                                    rawTarget = it,
+                                    bindAsSource = defaultBindAsSource(row.platform, it),
+                                )
+                            },
                             label = { Text("链接 / 口令 / 群名 *") },
                             placeholder = { Text(channelHint(row.platform)) },
                             singleLine = true,
@@ -482,6 +505,20 @@ fun MerchantEditorScreen(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+
+                        if (row.platform == ChannelPlatform.WECHAT_GROUP) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = row.bindAsSource,
+                                    onCheckedChange = { channelRows[index] = row.copy(bindAsSource = it) },
+                                    modifier = Modifier.testTag("channel_${index}_bind_source"),
+                                )
+                                Text(
+                                    "同时绑定为发团来源",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
                     }
                 }
             }
