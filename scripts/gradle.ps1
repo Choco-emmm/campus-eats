@@ -103,6 +103,11 @@ if ($GradleArgs -notcontains "--console=plain") {
     $GradleArgs += "--console=plain"
 }
 
+# 调用前记录启动时间：成功分支据此判断测试结果是否真的在本次运行中重新生成。
+$startTime = Get-Date
+# 仅当参数里确实含测试任务（任务名含 test，如 testDebugUnitTest、:release-tools:test）才做测试统计。
+$isTestRun = $GradleArgs | Where-Object { $_ -notlike "-*" -and $_ -match "test" }
+
 Push-Location $repoRoot
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
@@ -112,6 +117,41 @@ try {
 } finally {
     $ErrorActionPreference = $prevEap
     Pop-Location
+}
+
+# 2. On success, surface aggregated test evidence when the run includes a test task.
+if ($exitCode -eq 0) {
+    if ($isTestRun) {
+        $resultsDir = Join-Path $repoRoot "app\build\test-results\testDebugUnitTest"
+        Write-Host "`n=== Gradle 测试证据 ==="
+        Write-Host ("命令启动时间: {0}" -f $startTime.ToString("yyyy-MM-dd HH:mm:ss"))
+
+        $xmlFiles = @()
+        if (Test-Path $resultsDir) {
+            $xmlFiles = Get-ChildItem $resultsDir -Filter "TEST-*.xml" -ErrorAction SilentlyContinue
+        }
+        $tests = 0; $failCount = 0; $errCount = 0; $skipCount = 0
+        foreach ($xmlFile in $xmlFiles) {
+            try {
+                [xml]$doc = Get-Content $xmlFile.FullName -Raw -Encoding UTF8
+                $suite = $doc.testsuite
+                $tests += [int]$suite.tests
+                $failCount += [int]$suite.failures
+                $errCount += [int]$suite.errors
+                $skipCount += [int]$suite.skipped
+            } catch {
+                # 忽略无法解析的临时 XML
+            }
+        }
+        Write-Host ("用例合计: {0} | 失败: {1} | 错误: {2} | 跳过: {3}" -f $tests, $failCount, $errCount, $skipCount)
+
+        $latest = $xmlFiles | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($null -ne $latest -and $latest.LastWriteTime -lt $startTime) {
+            Write-Host "警告: 测试结果早于本次启动时间，测试未真正重跑，建议加 --rerun-tasks" -ForegroundColor Red
+        }
+    } else {
+        Write-Host "Gradle 任务成功完成（未包含测试任务）"
+    }
 }
 
 # 3. On failure, surface concise JUnit failure details automatically
