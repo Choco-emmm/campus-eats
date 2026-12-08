@@ -357,7 +357,7 @@ class BackupService(
                 id = dto.id,
                 merchantId = targetMerchantId,
                 platform = parsePlatform(dto.platform),
-                label = dto.label.trim().ifEmpty { parsePlatform(dto.platform).displayName },
+                label = channelLabel(dto.platform, dto.label),
                 rawTarget = dto.rawTarget.trim(),
                 isPreferred = dto.isPreferred,
                 createdAtEpochMillis = clock.nowEpochMillis(),
@@ -540,7 +540,7 @@ class BackupService(
                         id = dto.id,
                         merchantId = dto.merchantId,
                         platform = parsePlatform(dto.platform),
-                        label = dto.label.trim().ifEmpty { parsePlatform(dto.platform).displayName },
+                        label = channelLabel(dto.platform, dto.label),
                         rawTarget = dto.rawTarget.trim(),
                         isPreferred = dto.isPreferred,
                         createdAtEpochMillis = clock.nowEpochMillis(),
@@ -661,6 +661,12 @@ class BackupService(
 
     private fun parsePlatform(raw: String): ChannelPlatform =
         runCatching { ChannelPlatform.fromRaw(raw) }.getOrDefault(ChannelPlatform.CUSTOM_LINK)
+
+    /** 空别名回填：遗留小程序平台先保留旧展示名，其余回落到收拢后平台的默认名。 */
+    private fun channelLabel(rawPlatform: String, label: String): String =
+        label.trim().ifEmpty {
+            ChannelPlatform.legacyDisplayName(rawPlatform) ?: parsePlatform(rawPlatform).displayName
+        }
 
     private fun parseActivityMode(raw: String): GroupBuyActivityMode =
         runCatching { GroupBuyActivityMode.valueOf(raw) }.getOrDefault(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)

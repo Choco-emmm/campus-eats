@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.campuseats.storage.ChannelPlatform
 
 @Database(
     entities = [
@@ -151,14 +152,22 @@ abstract class CampusEatsDatabase : RoomDatabase() {
         }
 
         /**
-         * 13 → 14：旧「群接龙 / 快团团 / 微信小程序」渠道入口收拢为统一「小程序」，
-         * 原名称保留在入口别名（label）中，跳转能力不变（#80）。
+         * 13 → 14：旧「群接龙 / 快团团 / 微信小程序」渠道入口收拢为统一「小程序」；
+         * 别名（label）为空的旧行先用旧平台展示名回填，避免升级后名称丢失，跳转能力不变（#80）。
          */
         internal val MIGRATION_13_14 = object : Migration(13, 14) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                ChannelPlatform.LEGACY_MINI_PROGRAM.forEach { (raw, displayName) ->
+                    db.execSQL(
+                        "UPDATE `channel_entries` SET `label` = '$displayName' " +
+                            "WHERE `platform` = '$raw' AND (TRIM(`label`) IS NULL OR TRIM(`label`) = '')"
+                    )
+                }
+                val legacyIn = ChannelPlatform.LEGACY_MINI_PROGRAM.keys
+                    .joinToString(",") { "'$it'" }
                 db.execSQL(
                     "UPDATE `channel_entries` SET `platform` = 'MINI_PROGRAM' " +
-                        "WHERE `platform` IN ('KUAITUANTUAN', 'QUNJIELONG', 'WECHAT_MINI_PROGRAM')"
+                        "WHERE `platform` IN ($legacyIn)"
                 )
             }
         }

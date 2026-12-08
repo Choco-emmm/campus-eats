@@ -313,6 +313,59 @@ class BackupServiceTest {
     }
 
     @Test
+    fun importFull_legacyMiniProgramWithEmptyLabel_backfillsLegacyDisplayName() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-legacy-2",
+                    name = "接龙面包店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.ONLINE_BAKERY.name,
+                    stance = null,
+                )
+            ),
+            channels = listOf(
+                ChannelDto(
+                    id = "c-4",
+                    merchantId = "m-legacy-2",
+                    platform = "QUNJIELONG",
+                    label = "",
+                    rawTarget = "#小程序://群接龙/demoD",
+                    isPreferred = true,
+                ),
+                ChannelDto(
+                    id = "c-5",
+                    merchantId = "m-legacy-2",
+                    platform = "KUAITUANTUAN",
+                    label = "   ",
+                    rawTarget = "#小程序://快团团/demoE",
+                    isPreferred = false,
+                ),
+                ChannelDto(
+                    id = "c-6",
+                    merchantId = "m-legacy-2",
+                    platform = "WECHAT_MINI_PROGRAM",
+                    label = "",
+                    rawTarget = "#小程序://面包店/demoF",
+                    isPreferred = false,
+                ),
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val profile = requireNotNull(merchants.observeMerchant("m-legacy-2").first())
+        val byId = profile.channels.associateBy { it.id }
+        assertThat(byId["c-4"]!!.label).isEqualTo("群接龙")
+        assertThat(byId["c-5"]!!.label).isEqualTo("快团团")
+        assertThat(byId["c-6"]!!.label).isEqualTo("微信小程序")
+        assertThat(profile.channels.all { it.platform == ChannelPlatform.MINI_PROGRAM }).isTrue()
+    }
+
+    @Test
     fun importFull_legacyMealWithoutSlotAndUntimedRoundTripsSafely() = runTest {
         val legacy = BackupFile(
             schemaVersion = BACKUP_SCHEMA_VERSION,

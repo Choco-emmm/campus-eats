@@ -31,13 +31,23 @@ enum class ChannelPlatform(
 
     companion object {
         /**
-         * 旧版枚举值平滑映射：群接龙 / 快团团 / 微信小程序统一收拢为 [MINI_PROGRAM]，
-         * 原名称保留在入口别名（label）中。
+         * 旧版收拢为小程序的平台枚举原始值及其旧展示名：迁移回填、备份导入与
+         * 枚举反序列化共用同一份映射，避免新增遗留值时两处不同步。
          */
+        val LEGACY_MINI_PROGRAM: Map<String, String> = mapOf(
+            "KUAITUANTUAN" to "快团团",
+            "QUNJIELONG" to "群接龙",
+            "WECHAT_MINI_PROGRAM" to "微信小程序",
+        )
+
+        /** 旧版枚举值平滑映射：群接龙 / 快团团 / 微信小程序统一收拢为 [MINI_PROGRAM]。 */
         fun fromRaw(raw: String): ChannelPlatform = when (raw) {
-            "KUAITUANTUAN", "QUNJIELONG", "WECHAT_MINI_PROGRAM" -> MINI_PROGRAM
+            in LEGACY_MINI_PROGRAM -> MINI_PROGRAM
             else -> ChannelPlatform.valueOf(raw)
         }
+
+        /** 遗留小程序平台原始值对应的旧展示名；非遗留值返回 null。 */
+        fun legacyDisplayName(raw: String): String? = LEGACY_MINI_PROGRAM[raw]
     }
 }
 

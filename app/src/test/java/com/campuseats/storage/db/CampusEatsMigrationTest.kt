@@ -194,27 +194,46 @@ class CampusEatsMigrationTest {
     }
 
     @Test
-    fun migration13To14_remapsLegacyMiniProgramPlatformsAndKeepsLabel() {
-        val db = helper.createDatabase(DB_NAME_13_14, 13)
-        db.execSQL(
-            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
-                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
-                "VALUES ('m-1', '接龙面包店', '[]', 'ONLINE_BAKERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
-        )
-        db.execSQL(
-            "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
-                "VALUES ('c-1', 'm-1', 'QUNJIELONG', '群接龙', '#小程序://群接龙/demoA', 1, 1)"
-        )
-        db.execSQL(
-            "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
-                "VALUES ('c-2', 'm-1', 'KUAITUANTUAN', '快团团', '#小程序://快团团/demoB', 0, 1)"
-        )
-        db.execSQL(
-            "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
-                "VALUES ('c-3', 'm-1', 'WECHAT_MINI_PROGRAM', '小程序店', '#小程序://面包店/demoC', 0, 1)"
-        )
+    fun migration13To14_remapsLegacyMiniProgramPlatformsAndBackfillsEmptyLabel() {
+        helper.createDatabase(DB_NAME_13_14, 13).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '接龙面包店', '[]', 'ONLINE_BAKERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-1', 'm-1', 'QUNJIELONG', '群接龙', '#小程序://群接龙/demoA', 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-2', 'm-1', 'KUAITUANTUAN', '快团团', '#小程序://快团团/demoB', 0, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-3', 'm-1', 'WECHAT_MINI_PROGRAM', '小程序店', '#小程序://面包店/demoC', 0, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-4', 'm-1', 'QUNJIELONG', '', '#小程序://群接龙/demoD', 0, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-5', 'm-1', 'KUAITUANTUAN', '', '#小程序://快团团/demoE', 0, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-6', 'm-1', 'WECHAT_MINI_PROGRAM', '   ', '#小程序://面包店/demoF', 0, 1)"
+            )
+            close()
+        }
 
-        CampusEatsDatabase.MIGRATION_13_14.migrate(db)
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_13_14,
+            14,
+            true,
+            CampusEatsDatabase.MIGRATION_13_14,
+        )
 
         db.query("SELECT id, platform, label FROM channel_entries ORDER BY id").use { cursor ->
             assertThat(cursor.moveToFirst()).isTrue()
@@ -230,6 +249,15 @@ class CampusEatsMigrationTest {
             cursor.moveToNext()
             assertThat(cursor.getString(0)).isEqualTo("c-3")
             assertThat(cursor.getString(2)).isEqualTo("小程序店")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-4")
+            assertThat(cursor.getString(2)).isEqualTo("群接龙")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-5")
+            assertThat(cursor.getString(2)).isEqualTo("快团团")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-6")
+            assertThat(cursor.getString(2)).isEqualTo("微信小程序")
         }
         db.close()
     }
