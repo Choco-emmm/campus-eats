@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
@@ -110,7 +111,7 @@ class ProvincePickerUiTest {
     }
 
     @Test
-    fun dropdown_listsAllThirtyFourStandardProvinces() {
+    fun dropdownListsAllThirtyFourStandardProvinces() {
         mountApp(FakeProvinceLocatorPort(result = null))
         openProvinceDialog()
 
@@ -123,7 +124,21 @@ class ProvincePickerUiTest {
     }
 
     @Test
-    fun selectingProvince_andSave_persistsToPreferences() {
+    fun typingKeywordFiltersProvinceOptions() {
+        mountApp(FakeProvinceLocatorPort(result = null))
+        openProvinceDialog()
+
+        composeRule.onNodeWithTag("province_input").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("province_input").performTextInput("广东")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("province_input").assert(hasText("广东"))
+        composeRule.onNodeWithText("新疆").assertDoesNotExist()
+    }
+
+    @Test
+    fun selectingProvinceAndSavePersistsToPreferences() {
         mountApp(FakeProvinceLocatorPort(result = null))
         openProvinceDialog()
 
@@ -137,7 +152,7 @@ class ProvincePickerUiTest {
     }
 
     @Test
-    fun clearingSelection_andSave_persistsNull() {
+    fun clearingSelectionAndSavePersistsNull() {
         runBlocking { preferencesRepository.setDefaultProvince("湖南") }
         mountApp(FakeProvinceLocatorPort(result = null))
         openProvinceDialog()
@@ -150,7 +165,7 @@ class ProvincePickerUiTest {
     }
 
     @Test
-    fun locate_success_backfillsSelection_cancelKeepsPreference_savePersists() {
+    fun locateSuccessBackfillsSelectionCancelKeepsPreferenceSavePersists() {
         runBlocking { preferencesRepository.setDefaultProvince("湖南") }
         val locator = FakeProvinceLocatorPort(result = "广东")
         mountApp(locator)
@@ -179,7 +194,7 @@ class ProvincePickerUiTest {
     }
 
     @Test
-    fun locate_null_showsFailureAndKeepsExistingSelection() {
+    fun locateNullShowsFailureAndKeepsExistingSelection() {
         runBlocking { preferencesRepository.setDefaultProvince("湖南") }
         val locator = FakeProvinceLocatorPort(result = null)
         mountApp(locator)

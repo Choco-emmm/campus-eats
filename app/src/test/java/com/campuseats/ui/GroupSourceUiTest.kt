@@ -2,13 +2,18 @@ package com.campuseats.ui
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
@@ -27,6 +32,7 @@ import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
+import com.campuseats.testutil.waitForNode
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +54,7 @@ import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class FangtuanSourceUiTest {
+class GroupSourceUiTest {
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -71,7 +77,7 @@ class FangtuanSourceUiTest {
         clock = FakeClock(1_760_000_000_000L)
         launchPort = FakeExternalLaunchPort()
         prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val prefsDir = tempFolder.newFolder("fangtuan_prefs")
+        val prefsDir = tempFolder.newFolder("group_source_prefs")
         val dataStore = DataStoreFactory.create(
             storage = OkioStorage(
                 fileSystem = FileSystem.SYSTEM,
@@ -115,16 +121,20 @@ class FangtuanSourceUiTest {
         profile.merchant.id
     }
 
+    private fun openMerchantDetail(name: String) {
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(name).performScrollTo().performClick()
+    }
+
     @Test
-    fun detailSource_addToggleEditDelete_andSyncsToSettingsOverview() = runBlocking {
+    fun detailSourceAddsAndTogglesSource() = runBlocking {
         seedMerchant("团餐店", "栗子泥面包团")
 
         composeRule.setContent { CampusEatsApp(container = container) }
-        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("团餐店").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText("团餐店").performScrollTo().performClick()
+        openMerchantDetail("团餐店")
 
         // 空区块：发团来源（0）
         composeRule.onNodeWithTag("detail_source_section").assertIsDisplayed()
@@ -144,13 +154,90 @@ class FangtuanSourceUiTest {
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
         assertThat(sources().single().enabled).isFalse()
-
-        // 编辑（改名 / 屏蔽词）与解绑删除的回调接线由隔离组件测试覆盖，
-        // 仓库层 updateSource / delete 往返由 WatchSourceRepositoryTest 覆盖。
     }
 
     @Test
-    fun editor_plainGroupChannelDefaultsChecked_andBindsOnSave() {
+    fun detailSourceEditRenamesAndUpdatesKeywords(): Unit = runBlocking {
+        seedMerchant("团餐店", "栗子泥面包团")
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        openMerchantDetail("团餐店")
+
+        composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_source_name_input").performTextInput("午团群")
+        composeRule.onNodeWithTag("detail_source_add_confirm").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("午团群").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 点卡片打开编辑弹窗：改名 + 专属屏蔽词
+        composeRule.onNodeWithTag("detail_source_card_0").performScrollTo()
+        composeRule.onNodeWithTag("detail_source_card_0").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_source_edit_name_input")
+            .performTextReplacement("晚团群")
+        composeRule.onNodeWithTag("detail_source_edit_keywords_input")
+            .performTextReplacement("外卖红包")
+        composeRule.onNodeWithTag("detail_source_edit_save").performClick()
+        composeRule.waitForIdle()
+
+        val source = sources().single()
+        assertThat(source.sourceName).isEqualTo("晚团群")
+        assertThat(source.ignoredKeywords).containsExactly("外卖红包")
+    }
+
+    @Test
+    fun detailSourceDeleteRemovesSource() = runBlocking {
+        seedMerchant("团餐店", "栗子泥面包团")
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        openMerchantDetail("团餐店")
+
+        composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_source_name_input").performTextInput("午团群")
+        composeRule.onNodeWithTag("detail_source_add_confirm").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("午团群").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("detail_source_card_0").performScrollTo()
+        composeRule.onNodeWithTag("detail_source_card_0").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_source_edit_delete").performClick()
+        composeRule.waitForIdle()
+
+        assertThat(sources()).isEmpty()
+    }
+
+    @Test
+    fun detailSourceAddedSyncsToSettingsOverview(): Unit = runBlocking {
+        seedMerchant("团餐店", "栗子泥面包团")
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        openMerchantDetail("团餐店")
+
+        composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_source_name_input").performTextInput("午团群")
+        composeRule.onNodeWithTag("detail_source_add_confirm").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("午团群").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 确认新增弹窗已关闭，再返回我的 → 通知监听设置
+        composeRule.onNodeWithTag("detail_source_add_confirm").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_PROFILE").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
+        // 总览与详情页共享同一仓库，新增来源应同步出现在总览列表
+        composeRule.waitForNode(hasText("午团群"), timeoutMillis = 5_000L)
+        assertThat(sources().map { it.sourceName }).contains("午团群")
+    }
+
+    @Test
+    fun editorPlainGroupChannelDefaultsCheckedAndBindsOnSave() {
         composeRule.setContent { CampusEatsApp(container = container) }
         composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
         composeRule.onNodeWithTag("merchant_name_input").performTextInput("新店团餐")
@@ -176,7 +263,7 @@ class FangtuanSourceUiTest {
     }
 
     @Test
-    fun editor_miniProgramToken_isNotAutoChecked() {
+    fun editorMiniProgramTokenIsNotAutoChecked() {
         composeRule.setContent { CampusEatsApp(container = container) }
         composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
         composeRule.onNodeWithTag("merchant_name_input").performTextInput("口令面包店")
@@ -195,7 +282,26 @@ class FangtuanSourceUiTest {
     }
 
     @Test
-    fun isolatedDetailSwitch_firesToggleCallback() {
+    fun editorHttpUrlIsNotAutoChecked() {
+        composeRule.setContent { CampusEatsApp(container = container) }
+        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
+        composeRule.onNodeWithTag("merchant_name_input").performTextInput("网址面包店")
+
+        composeRule.onNodeWithTag("channel_0_platform_WECHAT_GROUP").performScrollTo().performClick()
+        composeRule.onNodeWithTag("channel_0_target_input")
+            .performTextInput("https://example.com/group/123")
+
+        composeRule.onNodeWithTag("save_merchant_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking { container.merchantRepository.observeMerchants().first().isNotEmpty() }
+        }
+
+        // http(s) 网址不自动勾选联动：保存后不产生发团来源
+        assertThat(sources()).isEmpty()
+    }
+
+    @Test
+    fun isolatedDetailSwitchFiresToggleCallback() {
         var toggled: Pair<String, Boolean>? = null
         val source = WatchSource(
             id = "w-1",
@@ -225,12 +331,11 @@ class FangtuanSourceUiTest {
     }
 
     @Test
-    fun shell_showsNoLegacyWatchLabel() = runBlocking {
+    fun shellShowsNoLegacyWatchLabel() = runBlocking {
         seedMerchant("老店", "旧群名")
         composeRule.setContent { CampusEatsApp(container = container) }
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
         assertThat(composeRule.onAllNodesWithText("特别关注").fetchSemanticsNodes()).isEmpty()
     }
-
 }

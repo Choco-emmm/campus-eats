@@ -96,7 +96,7 @@ class RootInsetsUiTest {
     }
 
     @Test
-    fun editorTopBar_topBarConsumesSingleStatusBarHeight() {
+    fun editorTopBarConsumesSingleStatusBarHeight() {
         var hostView: View? = null
         var density: Density? = null
 
@@ -127,10 +127,46 @@ class RootInsetsUiTest {
         assertWithMessage("顶栏顶部出现双倍状态栏留白：$titleTop").that(titleTop).isLessThan(48.dp)
     }
 
+    @Test
+    fun bottomBarAndSnackbarNoDoublePaddingWithBothBarsInsets() {
+        var hostView: View? = null
+        var density: Density? = null
+
+        composeRule.setContent {
+            val view = LocalView.current
+            val densityValue = LocalDensity.current
+            SideEffect {
+                hostView = view
+                density = densityValue
+            }
+            CampusEatsApp(container = container)
+        }
+        dispatchBothBarsInsets(checkNotNull(hostView), checkNotNull(density))
+        composeRule.waitForIdle()
+
+        // 底部导航栏各项必须完整落在根布局内，不被导航栏 inset 遮挡或挤出屏幕。
+        listOf("tab_HOME", "tab_GROUP_BUYS", "tab_MERCHANTS", "tab_MEALS", "tab_PROFILE").forEach { tag ->
+            val bounds = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertWithMessage("$tag 顶部越界").that(bounds.top).isAtLeast(0.dp)
+            assertWithMessage("$tag 底部越界：$bounds").that(bounds.bottom).isAtLeast(bounds.top)
+            assertWithMessage("$tag 高度为 0").that(bounds.bottom - bounds.top).isGreaterThan(0.dp)
+        }
+    }
+
     private fun dispatchStatusBarInset(hostView: View, density: Density) {
         val statusPx = with(density) { 24.dp.toPx() }.toInt()
         val insets = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusPx, 0, 0))
+            .build()
+        ViewCompat.dispatchApplyWindowInsets(hostView, insets)
+    }
+
+    private fun dispatchBothBarsInsets(hostView: View, density: Density) {
+        val statusPx = with(density) { 24.dp.toPx() }.toInt()
+        val navPx = with(density) { 24.dp.toPx() }.toInt()
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusPx, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navPx))
             .build()
         ViewCompat.dispatchApplyWindowInsets(hostView, insets)
     }

@@ -316,7 +316,7 @@ class GroupBuyCaptureServiceTest {
     }
 
     @Test
-    fun onlineGroupBuy_mergesSameDayAcrossTimeBuckets() = runTest {
+    fun onlineGroupBuyMergesSameDayAcrossTimeBuckets() = runTest {
         val merchant = createMerchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
 
         service.ingestNotification("g1", "m1", "线上吐司：明天 11:40 开团下单", now)

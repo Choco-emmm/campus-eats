@@ -351,7 +351,7 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun rootShellScaffold_doesNotConsumeSystemBarWindowInsets() {
+    fun rootShellScaffoldDoesNotConsumeSystemBarWindowInsets() {
         val appDir = resolveAppDir()
         val appFile = File(appDir, "src/main/java/com/campuseats/ui/CampusEatsApp.kt")
         assertWithMessage("CampusEatsApp.kt not found at ${appFile.path}").that(appFile.isFile).isTrue()
