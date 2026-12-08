@@ -194,7 +194,8 @@ class NotifySettingsUiTest {
         )
 
         composeRule.setContent { CampusEatsApp(container = container) }
-        composeRule.onNodeWithTag("open_notify_settings_button").performClick()
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
 
         composeRule.onNodeWithText("明天 11:40 开团").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("已捕获线索", substring = true).performScrollTo().assertIsDisplayed()
@@ -206,7 +207,8 @@ class NotifySettingsUiTest {
     fun permissionButton_opensSystemSettingsThroughGateway() {
         composeRule.setContent { CampusEatsApp(container = container) }
 
-        composeRule.onNodeWithTag("open_notify_settings_button").performClick()
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
         composeRule.onNodeWithTag("notify_permission_button").performClick()
 
         assertThat(gateway.settingsOpened).isTrue()

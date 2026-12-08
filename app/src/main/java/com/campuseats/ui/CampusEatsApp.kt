@@ -70,6 +70,7 @@ import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.ui.settings.ByokL2SettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
+import com.campuseats.notify.NotifySource
 import com.campuseats.ui.share.ShareImportScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
@@ -141,17 +142,6 @@ fun CampusEatsApp(
         val urgentActivities by remember {
             container.groupBuyRepository.observeUrgentActivities()
         }.collectAsState(initial = emptyList())
-
-        // 捕获日志的 leadId → 来源名（群 / 客服 / 小程序），供线索卡片一键屏蔽来源。
-        val leadSourceNames = remember(auditLogs) {
-            auditLogs
-                .sortedBy { it.createdAtEpochMillis }
-                .mapNotNull { log ->
-                    val source = log.title?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    log.leadId?.let { it to source }
-                }
-                .toMap()
-        }
 
         val priceCheckPlans by remember {
             container.priceCheckPlanRepository.observePlans()
@@ -233,7 +223,7 @@ fun CampusEatsApp(
                 mealL2State = MealL2AssistUi.Running
                 val result = container.l2AssistedParseService.assist(rawText)
                 result.onSuccess { mealL2State = MealL2AssistUi.Ready(it) }
-                    .onFailure { mealL2State = MealL2AssistUi.Failed(it.message ?: "L2 解析失败") }
+                    .onFailure { mealL2State = MealL2AssistUi.Failed(it.message ?: "AI 辅助解析失败") }
             }
         }
 
@@ -244,7 +234,7 @@ fun CampusEatsApp(
                 val config = container.l2AssistedParseService.currentConfig()
                 if (!config.isConfigured) {
                     leadL2NeedsConfig = leadL2NeedsConfig + lead.id
-                    showMessage("尚未配置 BYOK L2 端点，请先前往设置")
+                    showMessage("尚未配置 AI 辅助解析端点，请先前往设置")
                     return@launch
                 }
                 val result = container.l2AssistedParseService.assist(rawText)
@@ -253,7 +243,7 @@ fun CampusEatsApp(
                     leadL2Errors = leadL2Errors - lead.id
                     leadL2NeedsConfig = leadL2NeedsConfig - lead.id
                 }.onFailure {
-                    leadL2Errors = leadL2Errors + (lead.id to (it.message ?: "L2 解析失败"))
+                    leadL2Errors = leadL2Errors + (lead.id to (it.message ?: "AI 辅助解析失败"))
                 }
             }
         }
@@ -362,6 +352,17 @@ fun CampusEatsApp(
                     showMessage("已新建商家，记得补上真实渠道入口")
                 }.onFailure { showMessage(it.message ?: "新建商家失败") }
             }
+        }
+
+        // 捕获日志的 leadId → 来源名（群 / 客服 / 小程序），供线索卡片一键屏蔽来源。
+        val leadSourceNames = remember(auditLogs) {
+            auditLogs
+                .sortedBy { it.createdAtEpochMillis }
+                .mapNotNull { log ->
+                    val source = log.title?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    log.leadId?.let { it to source }
+                }
+                .toMap()
         }
 
         val defaultSlots = HomeScreenSlots(
@@ -984,7 +985,7 @@ fun CampusEatsApp(
                                         if (key.isNotBlank()) container.l2SecretStore.write(key)
                                     }.onSuccess {
                                         keyConfigured = true
-                                        showMessage("L2 配置已保存")
+                                        showMessage("AI 辅助解析配置已保存")
                                     }.onFailure { showMessage(it.message ?: "保存失败") }
                                 }
                             },

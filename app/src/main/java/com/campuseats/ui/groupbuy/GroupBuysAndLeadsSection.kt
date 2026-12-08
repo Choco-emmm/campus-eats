@@ -392,7 +392,7 @@ private fun LeadCard(
                     onClick = onOpenSettings,
                     modifier = Modifier.testTag("lead_l2_settings_$index"),
                 ) {
-                    Text("前往配置 BYOK")
+                    Text("前往配置 AI 辅助解析")
                 }
             }
 
@@ -415,7 +415,7 @@ private fun LeadCard(
                 ) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("L2 解析")
+                    Text("AI 辅助解析")
                 }
                 Button(
                     onClick = if (merchantName == null) onBindMerchant else onConvert,
@@ -481,7 +481,7 @@ private fun L2LeadDraftCard(index: Int, outcome: L2AssistOutcome, zoneId: ZoneId
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                "L2 草稿 · 待确认，不会自动转活动",
+                "AI 草稿 · 待确认，不会自动转活动",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
