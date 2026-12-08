@@ -139,6 +139,18 @@ open class AppContainer(
         TasteProfileRepository(database, clock)
     }
 
+    val tasteProfileService: com.campuseats.taste.TasteProfileService by lazy {
+        com.campuseats.taste.TasteProfileService(
+            profileRepository = tasteProfileRepository,
+            mealRecordRepository = mealRecordRepository,
+            merchantRepository = merchantRepository,
+            preferences = preferencesRepository,
+            secretStore = l2SecretStore,
+            l2Client = l2Client,
+            clock = clock,
+        )
+    }
+
     val recommendationService: RecommendationService by lazy {
         RecommendationService(
             merchantRepository = merchantRepository,
