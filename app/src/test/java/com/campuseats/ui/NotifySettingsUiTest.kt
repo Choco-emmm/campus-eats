@@ -2,7 +2,6 @@ package com.campuseats.ui
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -15,13 +14,12 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
-import com.campuseats.storage.UserPreferences
-import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.FakeNotificationGateway
+import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,14 +90,6 @@ class NotifySettingsUiTest {
         database.close()
     }
 
-    private suspend fun waitPrefs(predicate: (UserPreferences) -> Boolean) {
-        repeat(30) {
-            if (predicate(container.preferencesRepository.observePreferences().first())) return
-            delay(100)
-        }
-        error("偏好条件未满足")
-    }
-
     private suspend fun waitLogsEmpty() {
         repeat(30) {
             if (container.captureAuditLogRepository.observeLogs().first().isEmpty()) return
@@ -109,43 +99,90 @@ class NotifySettingsUiTest {
     }
 
     @Test
-    fun component_addsWhitelistChip_andInvokesCallbacks() {
-        var groups: List<String> = emptyList()
-        var autoClean = false
+    fun component_listsIgnoredSources_andInvokesCallbacks() {
+        var removed: String? = null
         var cleared = false
         composeRule.setContent {
             NotifyCaptureSettingsScreen(
                 permissionGranted = false,
-                preferences = UserPreferences(wechatGroupWhitelist = groups),
+                ignoredSources = listOf("甜品团"),
+                customOpenKeywords = emptyList(),
+                customIgnoreKeywords = emptyList(),
                 auditLogs = emptyList(),
                 zoneId = ZoneId.of("Asia/Shanghai"),
                 onBack = {},
                 onOpenPermissionSettings = {},
-                onUpdateWechatGroups = { groups = it },
-                onUpdateWecomServices = {},
-                onUpdateServiceNoticeMiniPrograms = {},
-                onUpdateWeidianMerchants = {},
-                onToggleWeidianPushChannel = {},
-                onToggleAutoClean = { _, enabled -> autoClean = enabled },
-                onToggleForceCleanFoldedGroup = { _, _ -> },
+                onRemoveIgnoredSource = { removed = it },
+                onAddCustomOpenKeyword = {},
+                onRemoveCustomOpenKeyword = {},
+                onAddCustomIgnoreKeyword = {},
+                onRemoveCustomIgnoreKeyword = {},
+                onResetCustomKeywords = {},
                 onClearAuditLogs = { cleared = true },
             )
         }
 
-        composeRule.onNodeWithTag("wechat_group_input").performTextInput("甜品团")
-        composeRule.onNodeWithTag("wechat_group_add").performClick()
-        assertThat(groups).containsExactly("甜品团")
-
-        composeRule.onNodeWithTag("auto_clean_wechat_group").performClick()
-        assertThat(autoClean).isTrue()
+        composeRule.onNodeWithText("已屏蔽来源").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("remove_ignored_source_${"甜品团".hashCode()}")
+            .performScrollTo()
+            .performClick()
+        assertThat(removed).isEqualTo("甜品团")
 
         composeRule.onNodeWithTag("notify_clear_audit_button").performScrollTo().performClick()
         assertThat(cleared).isTrue()
     }
 
     @Test
+    fun component_showsBuiltInKeywords_andManagesCustomKeywords() {
+        var addedOpen: String? = null
+        var addedIgnore: String? = null
+        var removedOpen: String? = null
+        var reset = false
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = true,
+                ignoredSources = emptyList(),
+                customOpenKeywords = listOf("出炉"),
+                customIgnoreKeywords = listOf("广告"),
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onAddCustomOpenKeyword = { addedOpen = it },
+                onRemoveCustomOpenKeyword = { removedOpen = it },
+                onAddCustomIgnoreKeyword = { addedIgnore = it },
+                onRemoveCustomIgnoreKeyword = {},
+                onResetCustomKeywords = { reset = true },
+                onClearAuditLogs = {},
+            )
+        }
+
+        // 内置默认词只读展示，用户无需猜测规则
+        composeRule.onNodeWithTag("builtin_open_keywords").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("内置开团词：开团、开啦、正在开团、参团、跟团、下单、接龙、上新、开售、报名、团啦")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("builtin_stop_keywords").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("custom_open_input").performScrollTo().performTextInput("补货")
+        composeRule.onNodeWithTag("custom_open_add").performClick()
+        assertThat(addedOpen).isEqualTo("补货")
+
+        composeRule.onNodeWithTag("custom_ignore_input").performScrollTo().performTextInput("拼多多")
+        composeRule.onNodeWithTag("custom_ignore_add").performClick()
+        assertThat(addedIgnore).isEqualTo("拼多多")
+
+        composeRule.onNodeWithTag("remove_custom_open_${"出炉".hashCode()}")
+            .performScrollTo()
+            .performClick()
+        assertThat(removedOpen).isEqualTo("出炉")
+
+        composeRule.onNodeWithTag("reset_custom_keywords").performScrollTo().performClick()
+        assertThat(reset).isTrue()
+    }
+
+    @Test
     fun appPage_showsSeededAuditLog_andClearsThroughRepository() = runBlocking {
-        container.preferencesRepository.setWechatGroupWhitelist(listOf("甜品团"))
         container.captureAuditLogRepository.record(
             sourceName = "WECHAT_GROUP",
             channelId = "message_channel_1751631527047",
@@ -157,9 +194,11 @@ class NotifySettingsUiTest {
         )
 
         composeRule.setContent { CampusEatsApp(container = container) }
-        composeRule.onNodeWithTag("open_notify_settings_button").performClick()
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
 
         composeRule.onNodeWithText("明天 11:40 开团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("已捕获线索", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("notify_clear_audit_button").performScrollTo().performClick()
         waitLogsEmpty()
     }
@@ -168,7 +207,8 @@ class NotifySettingsUiTest {
     fun permissionButton_opensSystemSettingsThroughGateway() {
         composeRule.setContent { CampusEatsApp(container = container) }
 
-        composeRule.onNodeWithTag("open_notify_settings_button").performClick()
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
         composeRule.onNodeWithTag("notify_permission_button").performClick()
 
         assertThat(gateway.settingsOpened).isTrue()

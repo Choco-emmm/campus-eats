@@ -3,19 +3,19 @@ package com.campuseats.notify
 import com.campuseats.core.PlatformPackages
 import com.campuseats.parser.OrderStatusKeywords
 
-/** 渠道拒绝原因；每条都对应「绝不清通知」红线。 */
+/** 渠道拒绝原因；每条都只做静默丢弃，绝不清除用户系统通知。 */
 enum class RejectReason {
     /** 非已收录的监听平台。 */
     UNKNOWN_PACKAGE,
 
-    /** `voip_*` 音视频通话通道 / `call` 类别：绝对忽略且禁清。 */
+    /** `voip_*` 音视频通话通道 / `call` 类别：绝对忽略。 */
     VOIP_CALL_CHANNEL,
 
-    /** 不属于可监听的消息渠道（如微信其他通知渠道、微店未开启的推送渠道）。 */
+    /** 不属于可监听的消息渠道（如微信提醒渠道、微店运营推送通道）。 */
     NOT_MESSAGE_CHANNEL,
 
-    /** 会话 / 小程序 / 商家名不在用户白名单内。 */
-    NOT_WHITELISTED,
+    /** 用户已一键「忽略此来源」的群 / 客服 / 小程序。 */
+    IGNORED_SOURCE,
 
     /** 微店平台运营消息渠道（`mipush|...|default`）。 */
     WEIDIAN_OPS_MESSAGE,
@@ -28,14 +28,14 @@ enum class RejectReason {
 }
 
 /**
- * 渠道匹配结果：[ChannelDecision.Accepted] 表示来源、渠道与会话均命中白名单，
- * 可进入解析入库管线；[ChannelDecision.Rejected] 表示按红线忽略，绝不清理。
+ * 渠道匹配结果：[ChannelDecision.Accepted] 表示来源与渠道均命中，可进入本地规则识别；
+ * [ChannelDecision.Rejected] 表示按噪声静默丢弃，不落线索、不写捕获日志。
  */
 sealed interface ChannelDecision {
     data class Accepted(
         val source: NotifySource,
-        /** 白名单命中的名称（群名 / 客服名 / 小程序名 / 商家名），同时作为单群强制清理折叠的键。 */
-        val matchedName: String,
+        /** 规范化前的来源名（群名 / 客服名 / 小程序名 / 商家名），用于按来源屏蔽。 */
+        val sourceKey: String,
         val channelTarget: String? = null,
     ) : ChannelDecision
 
@@ -47,25 +47,32 @@ sealed interface ChannelDecision {
  *
  * 全部规则集中在本对象，零 Android 依赖、可在 JVM 直接测试：
  * - 微信按动态前缀 `message_channel_*` 或 `category == "msg"` 命中，`voip_*` / `call` 绝对排除；
- * - 微店默认排除运营渠道与订单 / 物流关键词，推送消息渠道需显式开启；
- * - 履约通知、非白名单会话不落线索；
- * - `[N条]` 多条折叠前缀识别供防误清红线使用。
+ * - 企微、微店默认监听，微店排除运营渠道与订单 / 物流关键词；
+ * - 用户屏蔽过的来源直接拒绝，不再触发关键词识别；
+ * - `[N条]` 折叠前缀识别供正文清洗使用。
  */
 class NotificationChannelPolicy {
 
     /** 识别微信折叠通知前缀，如 `[3条]张三: ...`。 */
     private val foldedPrefix = Regex("""^\s*\[\s*\d+\s*条\]""")
 
-    fun decide(snapshot: NotificationSnapshot, whitelist: NotificationWhitelist): ChannelDecision {
-        return when (snapshot.packageName) {
-            WECHAT_PACKAGE -> decideWechat(snapshot, whitelist)
-            WEWORK_PACKAGE -> decideWecom(snapshot, whitelist)
-            WEIDIAN_PACKAGE -> decideWeidian(snapshot, whitelist)
+    fun decide(
+        snapshot: NotificationSnapshot,
+        policy: NotificationPolicy = NotificationPolicy(),
+    ): ChannelDecision {
+        val decision = when (snapshot.packageName) {
+            WECHAT_PACKAGE -> decideWechat(snapshot)
+            WEWORK_PACKAGE -> decideWecom(snapshot)
+            WEIDIAN_PACKAGE -> decideWeidian(snapshot)
             else -> ChannelDecision.Rejected(RejectReason.UNKNOWN_PACKAGE)
         }
+        if (decision is ChannelDecision.Accepted && isIgnored(decision.sourceKey, policy)) {
+            return ChannelDecision.Rejected(RejectReason.IGNORED_SOURCE)
+        }
+        return decision
     }
 
-    /** 是否为微信 `[N条]` 多条折叠通知（默认只抓不清，除非该群显式开启强制清理）。 */
+    /** 是否为微信 `[N条]` 多条折叠通知（只抓不清）。 */
     fun isFolded(snapshot: NotificationSnapshot): Boolean =
         foldedPrefix.containsMatchIn(snapshot.text ?: "")
 
@@ -73,14 +80,11 @@ class NotificationChannelPolicy {
     fun stripFoldedPrefix(text: String): String =
         foldedPrefix.replaceFirst(text.trim(), "").trim()
 
-    /** 是否为履约送达通知（防误清红线之一）。 */
+    /** 是否为履约送达通知（噪声，不应生成线索）。 */
     fun isFulfillment(snapshot: NotificationSnapshot): Boolean =
         FULFILLMENT_KEYWORDS.any { snapshot.displayText.contains(it) }
 
-    private fun decideWechat(
-        snapshot: NotificationSnapshot,
-        whitelist: NotificationWhitelist,
-    ): ChannelDecision {
+    private fun decideWechat(snapshot: NotificationSnapshot): ChannelDecision {
         val channelId = snapshot.channelId.orEmpty()
         val category = snapshot.category.orEmpty()
         if (channelId.startsWith("voip_") ||
@@ -98,52 +102,38 @@ class NotificationChannelPolicy {
 
         val title = snapshot.title?.trim().orEmpty()
         if (title == WECHAT_SERVICE_NOTICE_TITLE) {
-            val miniProgram = prefixName(snapshot.text)
-            val matched = match(miniProgram, whitelist.wechatServiceNoticeMiniPrograms)
-                ?: return ChannelDecision.Rejected(RejectReason.NOT_WHITELISTED)
-            return ChannelDecision.Accepted(NotifySource.WECHAT_SERVICE_NOTICE, matched)
+            val sourceKey = prefixName(snapshot.text) ?: title
+            return ChannelDecision.Accepted(NotifySource.WECHAT_SERVICE_NOTICE, sourceKey)
         }
 
-        val matched = match(title, whitelist.wechatGroupNames)
-            ?: return ChannelDecision.Rejected(RejectReason.NOT_WHITELISTED)
         if (isFulfillment(snapshot)) {
             return ChannelDecision.Rejected(RejectReason.FULFILLMENT_NOTICE)
         }
-        return ChannelDecision.Accepted(NotifySource.WECHAT_GROUP, matched)
+        val sourceKey = title.ifBlank { NotifySource.WECHAT_GROUP.displayName }
+        return ChannelDecision.Accepted(NotifySource.WECHAT_GROUP, sourceKey)
     }
 
-    private fun decideWecom(
-        snapshot: NotificationSnapshot,
-        whitelist: NotificationWhitelist,
-    ): ChannelDecision {
-        val matched = match(snapshot.title, whitelist.wecomServiceNames)
-            ?: return ChannelDecision.Rejected(RejectReason.NOT_WHITELISTED)
+    private fun decideWecom(snapshot: NotificationSnapshot): ChannelDecision {
         if (isFulfillment(snapshot)) {
             return ChannelDecision.Rejected(RejectReason.FULFILLMENT_NOTICE)
         }
-        return ChannelDecision.Accepted(NotifySource.WECOM_SERVICE, matched)
+        val sourceKey = snapshot.title?.trim().orEmpty()
+            .ifBlank { NotifySource.WECOM_SERVICE.displayName }
+        return ChannelDecision.Accepted(NotifySource.WECOM_SERVICE, sourceKey)
     }
 
-    private fun decideWeidian(
-        snapshot: NotificationSnapshot,
-        whitelist: NotificationWhitelist,
-    ): ChannelDecision {
+    private fun decideWeidian(snapshot: NotificationSnapshot): ChannelDecision {
         val channelId = snapshot.channelId.orEmpty()
         if (channelId.endsWith("|default")) {
             return ChannelDecision.Rejected(RejectReason.WEIDIAN_OPS_MESSAGE)
-        }
-        if (channelId == WEIDIAN_PUSH_CHANNEL && !whitelist.weidianPushChannelEnabled) {
-            return ChannelDecision.Rejected(RejectReason.NOT_MESSAGE_CHANNEL)
         }
         if (LOGISTICS_KEYWORDS.any { snapshot.displayText.contains(it) }) {
             return ChannelDecision.Rejected(RejectReason.WEIDIAN_LOGISTICS)
         }
 
-        val candidate = prefixName(snapshot.text) ?: snapshot.title?.trim().orEmpty()
-        val matched = match(candidate, whitelist.weidianMerchantNames)
-            ?: match(snapshot.title, whitelist.weidianMerchantNames)
-            ?: return ChannelDecision.Rejected(RejectReason.NOT_WHITELISTED)
-        return ChannelDecision.Accepted(NotifySource.WEIDIAN, matched)
+        val sourceKey = prefixName(snapshot.text)
+            ?: snapshot.title?.trim().orEmpty().ifBlank { NotifySource.WEIDIAN.displayName }
+        return ChannelDecision.Accepted(NotifySource.WEIDIAN, sourceKey)
     }
 
     /** 取 `<名称>: <正文>` 冒号前的名称段；无冒号时返回 null。 */
@@ -153,13 +143,14 @@ class NotificationChannelPolicy {
         return if (idx > 0) raw.substring(0, idx).trim().ifBlank { null } else null
     }
 
-    private fun match(candidate: String?, whitelist: List<String>): String? {
-        val normalizedCandidate = normalize(candidate)
-        if (normalizedCandidate.isEmpty()) return null
-        return whitelist.firstOrNull { normalize(it) == normalizedCandidate }
+    private fun isIgnored(sourceKey: String, policy: NotificationPolicy): Boolean {
+        val normalized = normalize(sourceKey)
+        if (normalized.isEmpty()) return false
+        return policy.ignoredSources.any { normalize(it) == normalized }
     }
 
-    private fun normalize(raw: String?): String =
+    /** 来源名规范化：去空白、忽略大小写，避免同一群因空格差异绕开屏蔽。 */
+    fun normalize(raw: String?): String =
         raw?.trim()?.lowercase()?.replace(Regex("\\s+"), "").orEmpty()
 
     companion object {
@@ -168,7 +159,6 @@ class NotificationChannelPolicy {
         const val WEIDIAN_PACKAGE = PlatformPackages.WEIDIAN
 
         private const val WECHAT_SERVICE_NOTICE_TITLE = "服务通知"
-        private const val WEIDIAN_PUSH_CHANNEL = "channel_push"
 
         private val FULFILLMENT_KEYWORDS = OrderStatusKeywords.FULFILLMENT
         private val LOGISTICS_KEYWORDS = OrderStatusKeywords.LOGISTICS

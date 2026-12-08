@@ -20,7 +20,6 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
-import com.campuseats.testutil.FakeNotificationGateway
 import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -42,8 +41,8 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * #18 端到端防误清闭环：薄通知端口 Fake + 真实 Room 内存库 + FakeClock。
- * 覆盖动态渠道匹配、噪声过滤、停接联动，以及每条 `cancelNotification` 红线反例。
+ * 端到端捕获闭环：薄通知端口 Fake + 真实 Room 内存库 + FakeClock。
+ * 覆盖免白名单默认捕获、私聊静默丢弃、屏蔽来源、捕获日志边界与「绝不清通知」。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -58,7 +57,6 @@ class NotificationOrchestratorTest {
     private lateinit var groupBuys: GroupBuyRepository
     private lateinit var leads: CaptureLeadRepository
     private lateinit var auditRepository: CaptureAuditLogRepository
-    private lateinit var gateway: FakeNotificationGateway
     private lateinit var prefsScope: CoroutineScope
     private lateinit var preferences: UserPreferencesRepository
     private lateinit var sink: GroupBuyCaptureService
@@ -77,7 +75,6 @@ class NotificationOrchestratorTest {
         groupBuys = GroupBuyRepository(database, clock)
         leads = CaptureLeadRepository(database, clock, groupBuys)
         auditRepository = CaptureAuditLogRepository(database, clock)
-        gateway = FakeNotificationGateway()
 
         prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val prefsDir = tempFolder.newFolder("notify_prefs")
@@ -97,13 +94,12 @@ class NotificationOrchestratorTest {
             leadRepository = leads,
             groupBuyRepository = groupBuys,
             clock = clock,
+            rulesProvider = { preferences.observePreferences().first().toLocalCaptureRules() },
         )
         orchestrator = NotificationCaptureOrchestrator(
             sink = sink,
             auditRepository = auditRepository,
             preferences = preferences,
-            gateway = gateway,
-            clock = clock,
         )
     }
 
@@ -111,11 +107,6 @@ class NotificationOrchestratorTest {
     fun tearDown() {
         prefsScope.cancel()
         database.close()
-    }
-
-    private suspend fun setupWhitelist(autoCleanWechatGroup: Boolean = false) {
-        preferences.setWechatGroupWhitelist(listOf("甜品团"))
-        preferences.setAutoCleanWechatGroup(autoCleanWechatGroup)
     }
 
     private suspend fun createMerchant(name: String = "甜品商家A") = merchants.createMerchant(
@@ -155,124 +146,92 @@ class NotificationOrchestratorTest {
     )
 
     @Test
-    fun singlePersistedMessage_isCleaned_onlyWhenAutoCleanEnabled() = runTest {
-        setupWhitelist(autoCleanWechatGroup = true)
+    fun defaultCapture_withoutWhitelist_promotesAndLogsLeadSource() = runTest {
         createMerchant()
 
-        val result = orchestrator.handle(
-            snap(text = "甜品商家A：明天 11:40 开团下单", id = 7, tag = "tag-7"),
-        )
+        val result = orchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团下单", id = 7))
 
         assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
-        assertThat(result.cleaned).isTrue()
-        assertThat(gateway.cancelled).hasSize(1)
-        assertThat(gateway.cancelled.first().id).isEqualTo(7)
-        assertThat(gateway.cancelled.first().tag).isEqualTo("tag-7")
-
         val logs = auditRepository.observeLogs().first()
         assertThat(logs).hasSize(1)
         val log = logs.first()
-        assertThat(log.cleaned).isTrue()
+        assertThat(log.sourceName).isEqualTo(NotifySource.WECHAT_GROUP.name)
+        assertThat(log.title).isEqualTo("甜品团")
         assertThat(log.activityId).isNotNull()
         assertThat(log.leadId).isNull()
     }
 
     @Test
-    fun redLine_autoCleanDisabled_doesNotCleanPersistedMessage() = runTest {
-        setupWhitelist(autoCleanWechatGroup = false)
+    fun privateChatWithoutGroupBuySignal_isDroppedWithoutLeadOrAuditLog() = runTest {
         createMerchant()
 
-        val result = orchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团下单"))
+        val result = orchestrator.handle(snap(text = "妈：明天 11:40 回家吃饭"))
 
-        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
-        assertThat(result.cleaned).isFalse()
-        assertThat(gateway.cancelled).isEmpty()
-        assertThat(auditRepository.observeLogs().first().first().cleaned).isFalse()
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
     }
 
     @Test
-    fun redLine_foldedNotification_defaultOnlyCapturesDoesNotClean() = runTest {
-        setupWhitelist(autoCleanWechatGroup = true)
-        createMerchant()
-
+    fun nonTargetPackage_isDroppedWithoutAuditLog() = runTest {
         val result = orchestrator.handle(
-            snap(text = "[3条]甜品商家A：明天 11:40 开团下单"),
+            snap(packageName = "com.some.chat.app", title = "闲聊", text = "明天 11:40 开团")
         )
 
-        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
-        assertThat(result.cleaned).isFalse()
-        assertThat(gateway.cancelled).isEmpty()
+        assertThat((result.decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.UNKNOWN_PACKAGE)
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
     }
 
     @Test
-    fun foldedNotification_isCleaned_whenGroupForceCleanEnabled() = runTest {
-        setupWhitelist(autoCleanWechatGroup = true)
-        preferences.setForceCleanFoldedGroup("甜品团", enabled = true)
+    fun ignoredSource_isDropped_untilRestored() = runTest {
         createMerchant()
+        preferences.addIgnoredSource("甜品团")
 
-        val result = orchestrator.handle(
-            snap(text = "[3条]甜品商家A：明天 11:40 开团下单"),
-        )
+        val blocked = orchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团下单"))
 
-        assertThat(result.cleaned).isTrue()
-        assertThat(gateway.cancelled).hasSize(1)
+        assertThat((blocked.decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.IGNORED_SOURCE)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+
+        preferences.removeIgnoredSource("甜品团")
+        val restored = orchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团下单", id = 2))
+
+        assertThat(restored.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
     }
 
     @Test
-    fun redLine_voipChannel_isIgnoredAndNeverCleaned() = runTest {
-        setupWhitelist(autoCleanWechatGroup = true)
-
+    fun voipChannel_isDroppedWithoutAuditLog() = runTest {
         val result = orchestrator.handle(
             snap(
                 channelId = "voip_norify_channel_silent1751631527047",
                 category = "call",
                 title = "通话邀请",
                 text = "语音通话",
-            ),
+            )
         )
 
-        assertThat(result.decision).isInstanceOf(ChannelDecision.Rejected::class.java)
         assertThat((result.decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.VOIP_CALL_CHANNEL)
-        assertThat(result.cleaned).isFalse()
-        assertThat(gateway.cancelled).isEmpty()
-        val log = auditRepository.observeLogs().first().first()
-        assertThat(log.rejectReason).isEqualTo(RejectReason.VOIP_CALL_CHANNEL.name)
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
     }
 
     @Test
-    fun redLine_callCategory_isNeverCleaned() = runTest {
-        setupWhitelist(autoCleanWechatGroup = true)
-
-        val result = orchestrator.handle(snap(category = "call", text = "通话"))
-
-        assertThat((result.decision as ChannelDecision.Rejected).reason)
-            .isEqualTo(RejectReason.VOIP_CALL_CHANNEL)
-        assertThat(gateway.cancelled).isEmpty()
-    }
-
-    @Test
-    fun redLine_fulfillmentNotice_isNotCleaned() = runTest {
-        setupWhitelist(autoCleanWechatGroup = true)
-
+    fun fulfillmentNotice_isDroppedWithoutAuditLog() = runTest {
         val result = orchestrator.handle(snap(text = "商家X: @所有人 到了"))
 
-        assertThat((result.decision as ChannelDecision.Rejected).reason)
-            .isEqualTo(RejectReason.FULFILLMENT_NOTICE)
-        assertThat(gateway.cancelled).isEmpty()
+        assertThat((result.decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.FULFILLMENT_NOTICE)
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
     }
 
     @Test
-    fun redLine_weidianOpsAndLogistics_areNeverCleaned() = runTest {
-        preferences.setWeidianMerchantWhitelist(listOf("面包商家B"))
-        preferences.setAutoCleanWeidian(true)
-
+    fun weidianOpsAndLogistics_areDroppedWithoutAuditLog() = runTest {
         val ops = orchestrator.handle(
             snap(
                 packageName = "com.koudai.weidian.buyer",
                 channelId = "mipush|com.koudai.weidian.buyer|default",
                 title = "微店小游戏",
                 text = "大包菜驾到！",
-            ),
+            )
         )
         assertThat((ops.decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.WEIDIAN_OPS_MESSAGE)
 
@@ -282,16 +241,35 @@ class NotificationOrchestratorTest {
                 channelId = "mipush|com.koudai.weidian.buyer|101688",
                 title = "面包商家B",
                 text = "面包商家B: 付款成功！你购买的面包",
-            ),
+            )
         )
         assertThat((logistics.decision as ChannelDecision.Rejected).reason).isEqualTo(RejectReason.WEIDIAN_LOGISTICS)
 
-        assertThat(gateway.cancelled).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
     }
 
     @Test
-    fun redLine_sinkThrows_doesNotCleanAndRecordsFailure() = runTest {
-        setupWhitelist(autoCleanWechatGroup = true)
+    fun weidianMerchant_isCapturedByDefault() = runTest {
+        createMerchant("面包商家B")
+
+        val result = orchestrator.handle(
+            snap(
+                packageName = "com.koudai.weidian.buyer",
+                channelId = "mipush|com.koudai.weidian.buyer|101688",
+                category = null,
+                title = "面包商家B",
+                text = "面包商家B: 明天 12:00 开团",
+            )
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val log = auditRepository.observeLogs().first().first()
+        assertThat(log.sourceName).isEqualTo(NotifySource.WEIDIAN.name)
+        assertThat(log.title).isEqualTo("面包商家B")
+    }
+
+    @Test
+    fun sinkThrows_recordsFailureWithoutBodyPreview() = runTest {
         val failingSink = object : NotificationCaptureSink {
             override suspend fun ingestNotification(
                 groupKey: String,
@@ -305,47 +283,30 @@ class NotificationOrchestratorTest {
             sink = failingSink,
             auditRepository = auditRepository,
             preferences = preferences,
-            gateway = gateway,
-            clock = clock,
         )
 
         val result = failingOrchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团下单"))
 
-        assertThat(result.cleaned).isFalse()
-        assertThat(gateway.cancelled).isEmpty()
+        assertThat(result.outcome).isNull()
         val log = auditRepository.observeLogs().first().first()
         assertThat(log.outcome).isEqualTo("Failed")
-        assertThat(log.cleaned).isFalse()
+        assertThat(log.bodyPreview).isNull()
     }
 
     @Test
-    fun redLine_noiseIgnoredByParser_isNotCleaned() = runTest {
-        setupWhitelist(autoCleanWechatGroup = true)
-
-        val result = orchestrator.handle(snap(text = "[转账] 已收款"))
-
-        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
-        assertThat(result.cleaned).isFalse()
-        assertThat(gateway.cancelled).isEmpty()
-    }
-
-    @Test
-    fun leadCreated_auditLinksLeadId_andIsNotCleanedWithoutAutoClean() = runTest {
-        setupWhitelist(autoCleanWechatGroup = false)
+    fun leadCreated_auditLinksLeadId() = runTest {
         createMerchant()
 
         val result = orchestrator.handle(snap(text = "甜品商家A：明天中午菜单 开团"))
 
         assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
-        assertThat(result.cleaned).isFalse()
         val log = auditRepository.observeLogs().first().first()
         assertThat(log.leadId).isNotNull()
         assertThat(log.activityId).isNull()
     }
 
     @Test
-    fun closedExisting_countsAsPersisted_andCanCleanWhenEligible() = runTest {
-        setupWhitelist(autoCleanWechatGroup = true)
+    fun closedExisting_linksActivityId() = runTest {
         val merchant = createMerchant()
         groupBuys.upsert(
             GroupBuyActivityDraft(
@@ -359,9 +320,35 @@ class NotificationOrchestratorTest {
         val result = orchestrator.handle(snap(text = "甜品商家A：以上接龙都有，现在停接"))
 
         assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
-        assertThat(result.cleaned).isTrue()
-        assertThat(gateway.cancelled).hasSize(1)
         val log = auditRepository.observeLogs().first().first()
         assertThat(log.activityId).isNotNull()
+    }
+
+    @Test
+    fun customOpenKeyword_capturesMessageThatDefaultsDrop() = runTest {
+        createMerchant("面包商家B")
+        val text = "面包商家B：明天 11:40 出炉"
+
+        val dropped = orchestrator.handle(snap(text = text, id = 1))
+        assertThat(dropped.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+
+        preferences.addCustomOpenKeyword("出炉")
+        val captured = orchestrator.handle(snap(text = text, id = 2))
+
+        assertThat(captured.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(auditRepository.observeLogs().first()).hasSize(1)
+    }
+
+    @Test
+    fun customIgnoreKeyword_blocksCaptureWithoutLeadOrAuditLog() = runTest {
+        createMerchant()
+        preferences.addCustomIgnoreKeyword("广告")
+
+        val result = orchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团 广告位招租"))
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
     }
 }

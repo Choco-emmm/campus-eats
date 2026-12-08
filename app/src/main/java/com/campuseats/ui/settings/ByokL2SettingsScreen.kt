@@ -37,7 +37,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 /**
- * 可选 BYOK OpenAI 兼容 L2 配置页（ADR-0002）。
+ * 可选的 AI 辅助解析配置页（ADR-0002）：自填 OpenAI 兼容端点与模型，
+ * 仅在用户手动点击时调用。
  *
  * 端点 URL 与模型名存非敏感 DataStore；API Key 只经 Keystore 端口加密落本机，
  * 本页不展示已保存的明文 Key，也不提供 Key 的导出入口。
@@ -71,11 +72,18 @@ fun ByokL2SettingsScreen(
                     }
                 },
                 title = {
-                    Text(
-                        text = "L2 智能解析（BYOK）",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Column {
+                        Text(
+                            text = "AI 辅助解析",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "自填大模型 API Key，仅手动点击时调用，不填也可离线使用",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 },
             )
         },
@@ -102,7 +110,7 @@ fun ByokL2SettingsScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "未配置、或未在捕获页面手动点击「用 L2 辅助解析」时，App 全程不发起任何外网请求。" +
+                        "未配置、或未在捕获页面手动点击「用 AI 辅助解析」时，App 全程不发起任何外网请求。" +
                             "外发文本会先在本机做正则脱敏（手机号、订单号、楼栋宿舍号等），可在发送前展开预览。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

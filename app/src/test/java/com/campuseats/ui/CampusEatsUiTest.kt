@@ -101,14 +101,15 @@ class CampusEatsUiTest {
     }
 
     @Test
-    fun homeShell_showsDualTabsAndEmptyStatesAndSwitchesBetweenTabs() {
+    fun homeShell_showsThreeTabsAndProfileEntries() {
         composeRule.setContent {
             CampusEatsApp(container = container)
         }
 
-        // Both tabs are visible in navigation bar
+        // Three tabs are visible in navigation bar
         composeRule.onNodeWithTag("tab_WHAT_TO_EAT").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_GROUP_BUYS_AND_LEADS").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_PROFILE").assertIsDisplayed()
 
         // Default tab is 今天吃什么 with empty guidance
         composeRule.onNodeWithText("还没有常吃或团餐商家").assertIsDisplayed()
@@ -116,6 +117,13 @@ class CampusEatsUiTest {
         // Switch to 开团与线索 tab
         composeRule.onNodeWithTag("tab_GROUP_BUYS_AND_LEADS").performClick()
         composeRule.onNodeWithText("捕获线索收件箱").assertIsDisplayed()
+
+        // Switch to 我的 tab: all management entries are grouped there
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_merchants").assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_backup").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_notify").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_byok").performScrollTo().assertIsDisplayed()
 
         // Switch back to 今天吃什么
         composeRule.onNodeWithTag("tab_WHAT_TO_EAT").performClick()
@@ -151,11 +159,15 @@ class CampusEatsUiTest {
         // Save merchant and wait for async Room insert + popBackStack to Home
         composeRule.onNodeWithTag("save_merchant_button").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("open_merchants_button")).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("tab_PROFILE")).fetchSemanticsNodes().isNotEmpty()
         }
+        // 让保存成功的 Snackbar 消失，避免遮住底部导航栏
+        composeRule.mainClock.advanceTimeBy(5_000L)
+        composeRule.waitForIdle()
 
-        // Open 商家管理 from home
-        composeRule.onNodeWithTag("open_merchants_button").performClick()
+        // Open 商家管理 from 我的
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_merchants").performClick()
 
         // Wait for Room Flow emission and verify merchant is displayed
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -260,8 +272,9 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
-        // Open 商家管理 and click into merchant detail
-        composeRule.onNodeWithTag("open_merchants_button").performClick()
+        // Open 商家管理 from 我的 and click into merchant detail
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_merchants").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes().isNotEmpty()
         }

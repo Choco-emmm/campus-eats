@@ -223,7 +223,7 @@ fun CampusEatsApp(
                 mealL2State = MealL2AssistUi.Running
                 val result = container.l2AssistedParseService.assist(rawText)
                 result.onSuccess { mealL2State = MealL2AssistUi.Ready(it) }
-                    .onFailure { mealL2State = MealL2AssistUi.Failed(it.message ?: "L2 解析失败") }
+                    .onFailure { mealL2State = MealL2AssistUi.Failed(it.message ?: "AI 辅助解析失败") }
             }
         }
 
@@ -234,7 +234,7 @@ fun CampusEatsApp(
                 val config = container.l2AssistedParseService.currentConfig()
                 if (!config.isConfigured) {
                     leadL2NeedsConfig = leadL2NeedsConfig + lead.id
-                    showMessage("尚未配置 BYOK L2 端点，请先前往设置")
+                    showMessage("尚未配置 AI 辅助解析端点，请先前往设置")
                     return@launch
                 }
                 val result = container.l2AssistedParseService.assist(rawText)
@@ -243,7 +243,7 @@ fun CampusEatsApp(
                     leadL2Errors = leadL2Errors - lead.id
                     leadL2NeedsConfig = leadL2NeedsConfig - lead.id
                 }.onFailure {
-                    leadL2Errors = leadL2Errors + (lead.id to (it.message ?: "L2 解析失败"))
+                    leadL2Errors = leadL2Errors + (lead.id to (it.message ?: "AI 辅助解析失败"))
                 }
             }
         }
@@ -352,6 +352,17 @@ fun CampusEatsApp(
                     showMessage("已新建商家，记得补上真实渠道入口")
                 }.onFailure { showMessage(it.message ?: "新建商家失败") }
             }
+        }
+
+        // 捕获日志的 leadId → 来源名（群 / 客服 / 小程序），供线索卡片一键屏蔽来源。
+        val leadSourceNames = remember(auditLogs) {
+            auditLogs
+                .sortedBy { it.createdAtEpochMillis }
+                .mapNotNull { log ->
+                    val source = log.title?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    log.leadId?.let { it to source }
+                }
+                .toMap()
         }
 
         val defaultSlots = HomeScreenSlots(
@@ -498,6 +509,13 @@ fun CampusEatsApp(
                     leadL2Errors = leadL2Errors,
                     leadL2NeedsConfig = leadL2NeedsConfig,
                     onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                    leadSourceNames = leadSourceNames,
+                    onIgnoreSource = { source ->
+                        scope.launch {
+                            container.preferencesRepository.addIgnoredSource(source)
+                            showMessage("已忽略「$source」，后续不再捕获")
+                        }
+                    },
                 )
             },
         )
@@ -967,7 +985,7 @@ fun CampusEatsApp(
                                         if (key.isNotBlank()) container.l2SecretStore.write(key)
                                     }.onSuccess {
                                         keyConfigured = true
-                                        showMessage("L2 配置已保存")
+                                        showMessage("AI 辅助解析配置已保存")
                                     }.onFailure { showMessage(it.message ?: "保存失败") }
                                 }
                             },
@@ -982,46 +1000,32 @@ fun CampusEatsApp(
                     composable(AppRoutes.SETTINGS_NOTIFY) {
                         NotifyCaptureSettingsScreen(
                             permissionGranted = container.notificationGateway.isPermissionGranted(),
-                            preferences = preferences,
+                            ignoredSources = preferences.ignoredSources,
+                            customOpenKeywords = preferences.customOpenKeywords,
+                            customIgnoreKeywords = preferences.customIgnoreKeywords,
                             auditLogs = auditLogs,
                             zoneId = container.clock.zoneId(),
                             onBack = { navController.popBackStack() },
                             onOpenPermissionSettings = {
                                 container.notificationGateway.openPermissionSettings()
                             },
-                            onUpdateWechatGroups = { names ->
-                                scope.launch { container.preferencesRepository.setWechatGroupWhitelist(names) }
+                            onRemoveIgnoredSource = { source ->
+                                scope.launch { container.preferencesRepository.removeIgnoredSource(source) }
                             },
-                            onUpdateWecomServices = { names ->
-                                scope.launch { container.preferencesRepository.setWecomServiceWhitelist(names) }
+                            onAddCustomOpenKeyword = { keyword ->
+                                scope.launch { container.preferencesRepository.addCustomOpenKeyword(keyword) }
                             },
-                            onUpdateServiceNoticeMiniPrograms = { names ->
-                                scope.launch { container.preferencesRepository.setWechatServiceNoticeWhitelist(names) }
+                            onRemoveCustomOpenKeyword = { keyword ->
+                                scope.launch { container.preferencesRepository.removeCustomOpenKeyword(keyword) }
                             },
-                            onUpdateWeidianMerchants = { names ->
-                                scope.launch { container.preferencesRepository.setWeidianMerchantWhitelist(names) }
+                            onAddCustomIgnoreKeyword = { keyword ->
+                                scope.launch { container.preferencesRepository.addCustomIgnoreKeyword(keyword) }
                             },
-                            onToggleWeidianPushChannel = { enabled ->
-                                scope.launch { container.preferencesRepository.setWeidianPushChannelEnabled(enabled) }
+                            onRemoveCustomIgnoreKeyword = { keyword ->
+                                scope.launch { container.preferencesRepository.removeCustomIgnoreKeyword(keyword) }
                             },
-                            onToggleAutoClean = { source, enabled ->
-                                scope.launch {
-                                    when (source) {
-                                        NotifySource.WECHAT_GROUP ->
-                                            container.preferencesRepository.setAutoCleanWechatGroup(enabled)
-                                        NotifySource.WECHAT_SERVICE_NOTICE ->
-                                            container.preferencesRepository.setAutoCleanServiceNotice(enabled)
-                                        NotifySource.WECOM_SERVICE ->
-                                            container.preferencesRepository.setAutoCleanWecomService(enabled)
-                                        NotifySource.WEIDIAN ->
-                                            container.preferencesRepository.setAutoCleanWeidian(enabled)
-                                    }
-                                }
-                            },
-                            onToggleForceCleanFoldedGroup = { group, enabled ->
-                                scope.launch {
-                                    container.preferencesRepository.setForceCleanFoldedGroup(group, enabled)
-                                }
+                            onResetCustomKeywords = {
+                                scope.launch { container.preferencesRepository.resetCustomKeywords() }
                             },
                             onClearAuditLogs = {
                                 scope.launch { container.captureAuditLogRepository.clearAll() }

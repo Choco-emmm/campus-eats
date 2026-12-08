@@ -1,9 +1,9 @@
 package com.campuseats.notify
 
 import com.campuseats.capture.GroupBuyCaptureOutcome
-import com.campuseats.core.Clock
 import com.campuseats.storage.CaptureAuditLogRepository
 import com.campuseats.storage.UserPreferencesRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 /**
@@ -12,128 +12,85 @@ import kotlinx.coroutines.flow.first
 data class NotificationHandleResult(
     val decision: ChannelDecision,
     val outcome: GroupBuyCaptureOutcome?,
-    /** 是否已调用端口清理该通知（仅在全部防误清红线通过后为 true）。 */
-    val cleaned: Boolean,
 )
 
 /**
- * 通知监听编排：渠道策略判定 → 入库管线 → 审计落盘 → 防误清红线 → 按需清理。
+ * 通知监听编排：渠道策略判定 → 本地规则识别入库 → 捕获日志。
  *
- * 红线顺序（不可颠倒）：
- * 1. 先 [NotificationCaptureSink.ingestNotification] 落盘（线索 / 活动 / 停接联动）；
- * 2. 写本地 7 天滚动审计日志；
- * 3. 全部红线通过后才经 [NotificationGateway.cancel] 清理通知；
- * 任一环节失败 / 异常一律不清。
+ * 隐私边界：
+ * 1. 非目标应用、用户屏蔽来源与不可监听渠道直接静默丢弃，不留任何日志；
+ * 2. 命中开团 / 接龙 / 截单特征的消息才落「捕获线索」，普通私聊连同正文一起丢弃；
+ * 3. 应用永不调用系统接口清除用户通知（ADR-0002 已收敛为「绝不清通知」）。
  */
 class NotificationCaptureOrchestrator(
     private val sink: NotificationCaptureSink,
     private val auditRepository: CaptureAuditLogRepository,
     private val preferences: UserPreferencesRepository,
-    private val gateway: NotificationGateway,
-    private val clock: Clock,
     private val policy: NotificationChannelPolicy = NotificationChannelPolicy(),
 ) {
 
     suspend fun handle(snapshot: NotificationSnapshot): NotificationHandleResult {
         val prefs = preferences.observePreferences().first()
-        val decision = policy.decide(snapshot, prefs.toNotificationWhitelist())
+        val decision = policy.decide(snapshot, prefs.toNotificationPolicy())
 
-        when (decision) {
-            is ChannelDecision.Rejected -> {
+        val accepted = decision as? ChannelDecision.Accepted
+            ?: return NotificationHandleResult(decision, outcome = null)
+
+        // 标题是会话名（群名 / 客服名 / 小程序名），只用于来源标识；
+        // 解析入库只取通知正文，避免会话名污染候选商家名提取。
+        val rawBody = snapshot.text?.trim().orEmpty().ifEmpty { snapshot.title.orEmpty() }
+        val bodyText = policy.stripFoldedPrefix(rawBody)
+        val outcome = try {
+            sink.ingestNotification(
+                groupKey = accepted.sourceKey,
+                messageId = snapshot.key,
+                text = bodyText,
+                epochMillis = snapshot.postTimeMillis,
+                channelTarget = accepted.channelTarget,
+            )
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            // 写库 / 解析异常：只留失败标记，不落正文，也不触碰系统通知。
+            runCatching {
                 auditRepository.record(
-                    sourceName = null,
+                    sourceName = accepted.source.name,
                     channelId = snapshot.channelId,
-                    title = snapshot.title,
-                    bodyPreview = snapshot.text,
-                    outcome = REJECTED_OUTCOME,
+                    title = accepted.sourceKey,
+                    bodyPreview = null,
+                    outcome = FAILED_OUTCOME,
                     cleaned = false,
-                    rejectReason = decision.reason.name,
+                    rejectReason = t.message,
                 )
-                return NotificationHandleResult(decision, outcome = null, cleaned = false)
             }
-
-            is ChannelDecision.Accepted -> {
-                val groupKey = decision.matchedName.ifBlank { snapshot.title ?: snapshot.key }
-                // 标题是会话名（群名 / 客服名 / 小程序名），只用于白名单与审计；
-                // 解析入库只取通知正文，避免会话名污染候选商家名提取。
-                val rawBody = snapshot.text?.trim().orEmpty().ifEmpty { snapshot.title.orEmpty() }
-                val bodyText = policy.stripFoldedPrefix(rawBody)
-                val outcome = try {
-                    sink.ingestNotification(
-                        groupKey = groupKey,
-                        messageId = snapshot.key,
-                        text = bodyText,
-                        epochMillis = snapshot.postTimeMillis,
-                        channelTarget = decision.channelTarget,
-                    )
-                } catch (t: Throwable) {
-                    // 写库 / 解析异常：绝不清；尽力落一条失败审计。
-                    runCatching {
-                        auditRepository.record(
-                            sourceName = decision.source.name,
-                            channelId = snapshot.channelId,
-                            title = snapshot.title,
-                            bodyPreview = snapshot.text,
-                            outcome = FAILED_OUTCOME,
-                            cleaned = false,
-                            rejectReason = t.message,
-                        )
-                    }
-                    return NotificationHandleResult(decision, outcome = null, cleaned = false)
-                }
-
-                val persisted = outcome is GroupBuyCaptureOutcome.AutoPromoted ||
-                    outcome is GroupBuyCaptureOutcome.LeadCreated ||
-                    outcome is GroupBuyCaptureOutcome.ClosedExisting
-                val leadId = (outcome as? GroupBuyCaptureOutcome.LeadCreated)?.lead?.id
-                val activityId = when (outcome) {
-                    is GroupBuyCaptureOutcome.AutoPromoted -> outcome.activities.firstOrNull()?.id
-                    is GroupBuyCaptureOutcome.ClosedExisting -> outcome.activities.firstOrNull()?.id
-                    else -> null
-                }
-
-                val cleaned = shouldClean(decision, snapshot, persisted, prefs)
-                // 审计日志先落盘（含清理决策与关联线索 / 活动 id），成功后再执行清理。
-                auditRepository.record(
-                    sourceName = decision.source.name,
-                    channelId = snapshot.channelId,
-                    title = snapshot.title,
-                    bodyPreview = snapshot.text,
-                    outcome = outcome::class.simpleName ?: UNKNOWN_OUTCOME,
-                    cleaned = cleaned,
-                    leadId = leadId,
-                    activityId = activityId,
-                )
-                if (cleaned) {
-                    gateway.cancel(snapshot.packageName, snapshot.tag, snapshot.id)
-                }
-                return NotificationHandleResult(decision, outcome, cleaned)
-            }
+            return NotificationHandleResult(decision, outcome = null)
         }
-    }
 
-    /**
-     * 防误清红线，全部满足才允许清理：
-     * - 来源已开启自动清理；
-     * - 通知已确认写入 Room（晋升活动 / 线索 / 停接联动）；
-     * - 非履约送达通知；
-     * - 非 `[N条]` 折叠通知，或该群显式开启了「强制清理折叠通知」。
-     */
-    private fun shouldClean(
-        decision: ChannelDecision.Accepted,
-        snapshot: NotificationSnapshot,
-        persisted: Boolean,
-        prefs: com.campuseats.storage.UserPreferences,
-    ): Boolean {
-        if (!persisted) return false
-        if (!prefs.autoCleanFor(decision.source)) return false
-        if (policy.isFulfillment(snapshot)) return false
-        if (policy.isFolded(snapshot) && decision.matchedName !in prefs.forceCleanFoldedGroups) return false
-        return true
+        // 未命中开团 / 接龙 / 截单特征：静默丢弃，不写线索也不写捕获日志。
+        if (outcome == GroupBuyCaptureOutcome.Ignored) {
+            return NotificationHandleResult(decision, outcome)
+        }
+
+        val leadId = (outcome as? GroupBuyCaptureOutcome.LeadCreated)?.lead?.id
+        val activityId = when (outcome) {
+            is GroupBuyCaptureOutcome.AutoPromoted -> outcome.activities.firstOrNull()?.id
+            is GroupBuyCaptureOutcome.ClosedExisting -> outcome.activities.firstOrNull()?.id
+            else -> null
+        }
+        auditRepository.record(
+            sourceName = accepted.source.name,
+            channelId = snapshot.channelId,
+            title = accepted.sourceKey,
+            bodyPreview = snapshot.text,
+            outcome = outcome::class.simpleName ?: UNKNOWN_OUTCOME,
+            cleaned = false,
+            leadId = leadId,
+            activityId = activityId,
+        )
+        return NotificationHandleResult(decision, outcome)
     }
 
     private companion object {
-        const val REJECTED_OUTCOME = "Rejected"
         const val FAILED_OUTCOME = "Failed"
         const val UNKNOWN_OUTCOME = "Unknown"
     }

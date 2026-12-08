@@ -23,6 +23,7 @@ import com.campuseats.notify.AndroidNotificationGateway
 import com.campuseats.notify.NoOpNotificationGateway
 import com.campuseats.notify.NotificationCaptureOrchestrator
 import com.campuseats.notify.NotificationGateway
+import com.campuseats.notify.toLocalCaptureRules
 import com.campuseats.reminder.AndroidCalendarPort
 import com.campuseats.reminder.AndroidGroupBuyReminderPort
 import com.campuseats.reminder.AndroidReminderPort
@@ -139,6 +140,9 @@ open class AppContainer(
                     groupBuyReminderScheduler.onActivityDismissed(activityId)
                 }
             },
+            rulesProvider = {
+                preferencesRepository.observePreferences().first().toLocalCaptureRules()
+            },
         )
     }
 
@@ -153,8 +157,6 @@ open class AppContainer(
             sink = groupBuyCaptureService,
             auditRepository = captureAuditLogRepository,
             preferences = preferencesRepository,
-            gateway = notificationGateway,
-            clock = clock,
         )
     }
 
