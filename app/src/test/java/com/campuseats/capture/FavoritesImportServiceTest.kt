@@ -173,6 +173,27 @@ class FavoritesImportServiceTest {
     }
 
     @Test
+    fun ocrThrowsInsteadOfReturningFailure_isDegradedPerScreenshot() = runTest {
+        val throwingEngine = object : OcrEngine {
+            override suspend fun recognizeText(imageUri: String): Result<String> =
+                if (imageUri == "denied") throw SecurityException("no access to $imageUri")
+                else Result.success("美团收藏\n半糖烘焙")
+        }
+        val throwingService = FavoritesImportService(
+            ocrEngine = throwingEngine,
+            merchants = repository,
+            preferences = preferences,
+            secretStore = secretStore,
+            l2Client = l2Client,
+        )
+
+        val analysis = throwingService.analyze(listOf("ok", "denied")).getOrThrow()
+
+        assertThat(analysis.candidates.map { it.name }).containsExactly("半糖烘焙")
+        assertThat(analysis.warnings).isNotEmpty()
+    }
+
+    @Test
     fun assistWithAi_withoutConfig_failsBeforeAnyRequest() = runTest {
         val result = service.assistWithAi("美团收藏\n半糖烘焙", null)
 

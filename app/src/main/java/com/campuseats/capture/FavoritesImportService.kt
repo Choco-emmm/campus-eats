@@ -37,7 +37,9 @@ class FavoritesImportService(
         val texts = mutableListOf<String>()
         val warnings = mutableListOf<String>()
         imageUris.forEachIndexed { index, uri ->
-            ocrEngine.recognizeText(uri)
+            // 任何 OCR 实现的异常（含 content:// 授权失效）都只降级为「这张失败」，不能让整页崩掉。
+            runCatching { ocrEngine.recognizeText(uri) }
+                .getOrElse { Result.failure(it) }
                 .onSuccess { text -> if (text.isNotBlank()) texts += text }
                 .onFailure { warnings += "第 ${index + 1} 张截图识别失败" }
         }
