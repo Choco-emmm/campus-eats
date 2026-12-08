@@ -313,4 +313,29 @@ class MerchantRepositoryTest {
         assertThat(repository.observeMerchant(m3.merchant.id).first()).isNull()
         assertThat(repository.observeMerchants(MerchantFilter(includeArchived = true)).first()).hasSize(2)
     }
+
+    @Test
+    fun wechatMiniProgramChannel_persistsThroughStringEnumConverterWithoutSchemaChange() = runTest {
+        val created = repository.createMerchant(
+            MerchantDraft(
+                name = "小程序面包C",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                stance = MerchantStance.FAVORITE,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.WECHAT_MINI_PROGRAM,
+                        label = "微信小程序店",
+                        rawTarget = "#小程序://面包店/demoC",
+                        isPreferred = true,
+                    ),
+                ),
+            )
+        )
+
+        val fetched = repository.observeMerchant(created.merchant.id).first()
+
+        assertThat(fetched?.channels?.single()?.platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(fetched?.channels?.single()?.rawTarget).isEqualTo("#小程序://面包店/demoC")
+        assertThat(fetched?.preferredChannel?.platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+    }
 }

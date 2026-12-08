@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.core.PlatformSchemes
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CustomGroup
@@ -526,8 +527,12 @@ private fun channelHint(platform: ChannelPlatform): String = when (platform) {
     ChannelPlatform.MEITUAN -> "https://dpurl.cn/... 或美团口令"
     ChannelPlatform.TAOBAO_SHANGOU -> "淘宝闪购口令或分享链接"
     ChannelPlatform.WECHAT_GROUP -> "微信群名称（跳转时自动复制）"
+    ChannelPlatform.WECHAT_MINI_PROGRAM ->
+        "${PlatformSchemes.WECHAT_SCHEME_PREFIX}... / ${PlatformSchemes.HTTPS}" +
+            "${PlatformSchemes.WECHAT_BRIDGE_HOST}/... / " +
+            "${PlatformSchemes.WECHAT_MINI_PROGRAM_TOKEN_PREFIX}... 或小程序名"
     ChannelPlatform.WEIDIAN -> "https://weidian.com/?userid=..."
-    ChannelPlatform.KUAITUANTUAN -> "#小程序://快团团/... 或 H5 链接"
-    ChannelPlatform.QUNJIELONG -> "#小程序://群接龙/... 或 H5 链接"
+    ChannelPlatform.KUAITUANTUAN -> "${PlatformSchemes.WECHAT_MINI_PROGRAM_TOKEN_PREFIX}快团团/... 或 H5 链接"
+    ChannelPlatform.QUNJIELONG -> "${PlatformSchemes.WECHAT_MINI_PROGRAM_TOKEN_PREFIX}群接龙/... 或 H5 链接"
     ChannelPlatform.CUSTOM_LINK -> "任意外链或备注文字"
 }

@@ -21,7 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * 「今天吃什么」顶部快捷区：截屏记一餐 + 快捷入库（粘贴团购口令或手动新建商家）。
+ * 「今天吃什么」翻牌主卡下方的次级快捷区：截屏记一餐 + 快捷入库（扁平表面，不与主卡争夺视觉重量）。
  */
 @Composable
 fun EatQuickCaptureBar(
@@ -30,6 +30,7 @@ fun EatQuickCaptureBar(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("eat_quick_capture"),

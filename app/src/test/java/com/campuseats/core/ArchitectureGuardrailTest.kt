@@ -1,5 +1,6 @@
 package com.campuseats.core
 
+import com.campuseats.storage.ChannelPlatform
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Test
@@ -135,12 +136,40 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
+    fun androidManifest_declaresQueryVisibilityForEveryLaunchTarget() {
+        val appDir = resolveAppDir()
+        val manifest = File(appDir, "src/main/AndroidManifest.xml")
+        assertWithMessage("AndroidManifest.xml not found at ${manifest.path}").that(manifest.isFile).isTrue()
+
+        val source = manifest.readText()
+
+        val declaredSchemes = Regex("""android:scheme="([^"]+)"""")
+            .findAll(source)
+            .map { it.groupValues[1].lowercase() }
+            .toSet()
+        assertWithMessage(
+            "Android 11+ <queries> must declare schemes ${PlatformSchemes.QUERY_SCHEMES} so " +
+                "resolveActivity can detect installed checkout apps; declared: $declaredSchemes",
+        ).that(declaredSchemes).containsAtLeastElementsIn(PlatformSchemes.QUERY_SCHEMES)
+
+        val declaredPackages = Regex("""<package\s+android:name="([^"]+)"""")
+            .findAll(source)
+            .map { it.groupValues[1] }
+            .toSet()
+        val launchPackages = ChannelPlatform.entries.mapNotNull { it.targetPackage }.toSet()
+        assertWithMessage(
+            "Every 渠道入口 platform target package must be visible in <queries>; missing: " +
+                (launchPackages - declaredPackages),
+        ).that(declaredPackages).containsAtLeastElementsIn(launchPackages)
+    }
+
+    @Test
     fun productionCode_centralizesPlatformPackagesAndSchemes() {
         val appDir = resolveAppDir()
         val mainJavaDir = File(appDir, "src/main/java")
         val allowedOwner = "com/campuseats/core/PlatformLaunchSpecs.kt"
         val forbidden = Regex(
-            """(?i)"(?:com\.tencent\.mm|com\.tencent\.wework|com\.sankuai\.meituan|com\.taobao\.taobao|com\.koudai\.weidian\.buyer|(?:imeituan|meituanwaimai|tbopen|weidian)://[^"]*)"""",
+            """(?i)"(?:com\.tencent\.mm|com\.tencent\.wework|com\.sankuai\.meituan|com\.taobao\.taobao|com\.koudai\.weidian\.buyer|(?:imeituan|meituanwaimai|tbopen|taobao|weidian|weixin)://[^"]*)"""",
         )
 
         val violations = mutableListOf<String>()
@@ -159,6 +188,37 @@ class ArchitectureGuardrailTest {
 
         assertWithMessage(
             "Third-party package names and deep-link URI schemes must be defined once in $allowedOwner:\n" +
+                violations.joinToString("\n"),
+        ).that(violations).isEmpty()
+    }
+
+    @Test
+    fun composeUi_keepsHardcodedColorsInsideThemePackage() {
+        val appDir = resolveAppDir()
+        val uiDir = File(appDir, "src/main/java/com/campuseats/ui")
+        assertThat(uiDir.isDirectory).isTrue()
+        // 字面色值会绕过深浅色方案；主题包之外只引用 colorScheme / 语义色令牌。
+        val forbidden = Regex(
+            """\bColor\s*\(\s*0x|\bColor\.(?:White|Black|Gray|LightGray|DarkGray|Red|Green|Blue|Yellow|Cyan|Magenta)\b""",
+        )
+
+        val violations = mutableListOf<String>()
+        uiDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val rel = file.relativeTo(uiDir).invariantSeparatorsPath
+                if (rel.startsWith("theme/")) return@forEach
+                file.readLines().forEachIndexed { idx, line ->
+                    val code = line.substringBefore("//")
+                    if (forbidden.containsMatchIn(code)) {
+                        violations += "com/campuseats/ui/$rel:${idx + 1}: ${line.trim()}"
+                    }
+                }
+            }
+
+        assertWithMessage(
+            "Compose UI outside com/campuseats/ui/theme must not hardcode colors " +
+                "(use MaterialTheme.colorScheme or LocalSemanticColors so light and dark both work):\n" +
                 violations.joinToString("\n"),
         ).that(violations).isEmpty()
     }

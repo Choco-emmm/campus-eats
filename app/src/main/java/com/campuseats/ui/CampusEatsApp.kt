@@ -428,28 +428,24 @@ fun CampusEatsApp(
                 .toMap()
         }
 
-        val defaultSlots = HomeScreenSlots(
-            keepAliveHint = {
-                if (keepAlivePending) {
-                    KeepAliveHintBar(
-                        onOpenSettings = {
-                            refreshBatteryState()
-                            navController.navigate(AppRoutes.SETTINGS_NOTIFY)
-                        },
-                    )
-                }
-            },
-            eatQuickCapture = {
-                EatQuickCaptureBar(
-                    onPickImage = {
-                        imagePicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+        val keepAliveHintSlot: (@Composable () -> Unit)? = if (!keepAlivePending) {
+            null
+        } else {
+            {
+                KeepAliveHintBar(
+                    onOpenSettings = {
+                        refreshBatteryState()
+                        navController.navigate(AppRoutes.SETTINGS_NOTIFY)
                     },
-                    onQuickImport = { showQuickImportDialog = true },
                 )
-            },
-            urgentBanner = {
+            }
+        }
+
+        // 紧急截单条只在真有临期开团活动时占位，避免首页首屏留出空白条目。
+        val urgentBannerSlot: (@Composable () -> Unit)? = if (urgentActivities.isEmpty()) {
+            null
+        } else {
+            {
                 UrgentGroupMealBanner(
                     activities = urgentActivities,
                     merchantNames = merchantNames,
@@ -465,7 +461,22 @@ fun CampusEatsApp(
                         }
                     },
                 )
+            }
+        }
+
+        val defaultSlots = HomeScreenSlots(
+            keepAliveHint = keepAliveHintSlot,
+            eatQuickCapture = {
+                EatQuickCaptureBar(
+                    onPickImage = {
+                        imagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onQuickImport = { showQuickImportDialog = true },
+                )
             },
+            urgentBanner = urgentBannerSlot,
             priceCheckSection = {
                 PriceCheckSection(
                     plans = priceCheckPlans,

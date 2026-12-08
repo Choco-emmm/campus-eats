@@ -3,9 +3,13 @@ package com.campuseats.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -152,6 +156,49 @@ class EatAndMealRecordUiTest {
         // 筛选按店铺立场下探
         composeRule.onNodeWithTag("eat_filter_stance_AVOID").performScrollTo().performClick()
         assertThat(filters.stance).isEqualTo(MerchantStance.AVOID)
+    }
+
+    @Test
+    fun flipCard_switchesThroughTransitionAndFiresLightHapticOnEachFlip() {
+        val a = profile(id = "m-a", name = "翻牌商家A")
+        val b = profile(id = "m-b", name = "翻牌商家B")
+        val c = profile(id = "m-c", name = "翻牌商家C")
+        val recommendations = listOf(
+            rec(a, listOf(RecommendationReason.NeverEaten)),
+            rec(b, listOf(RecommendationReason.NeverEaten)),
+            rec(c, listOf(RecommendationReason.NeverEaten)),
+        )
+        val haptics = RecordingHapticFeedback()
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    EatDecisionSection(
+                        recommendations = recommendations,
+                        groups = emptyList(),
+                        filters = RecommendationFilters(),
+                        merchants = listOf(a, b, c),
+                        onFiltersChange = {},
+                        onLaunch = {},
+                        onOpenMerchant = {},
+                        onAddMerchant = {},
+                        onOpenMerchantList = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("1 / 3").assertIsDisplayed()
+        composeRule.onNodeWithText("翻牌商家A").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("eat_next_button").performScrollTo().performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("2 / 3").assertIsDisplayed()
+        composeRule.onNodeWithText("翻牌商家B").assertIsDisplayed()
+        composeRule.onNodeWithText("翻牌商家A").assertDoesNotExist()
+        assertThat(haptics.performed).containsExactly(HapticFeedbackType.SegmentTick)
     }
 
     @Test
@@ -345,5 +392,13 @@ class EatAndMealRecordUiTest {
         composeRule.onNodeWithText("最近一餐踩雷了，要把这家流转为「避雷」吗？").assertIsDisplayed()
         composeRule.onNodeWithTag("accept_stance_suggestion_button").performClick()
         assertThat(accepted?.suggestedStance).isEqualTo(MerchantStance.AVOID)
+    }
+
+    private class RecordingHapticFeedback : HapticFeedback {
+        val performed = mutableListOf<HapticFeedbackType>()
+
+        override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+            performed += hapticFeedbackType
+        }
     }
 }

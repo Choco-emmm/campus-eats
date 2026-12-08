@@ -62,6 +62,7 @@ import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.theme.tabularNumerals
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -708,7 +709,7 @@ fun GroupQuickCaptureBar(
                 )
                 Text(
                     text = if (leadCount > 0) "$leadCount 条线索待核实" else "手动新建一场开团活动",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.tabularNumerals(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

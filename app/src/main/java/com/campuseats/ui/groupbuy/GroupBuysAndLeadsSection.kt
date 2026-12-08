@@ -58,6 +58,7 @@ import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.ui.components.StatusPill
+import com.campuseats.ui.theme.tabularNumerals
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -692,14 +693,14 @@ private fun ActivityCard(
                         append("取餐 ${GroupBuyTimes.instantText(it, zoneId)}")
                     }
                 },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.tabularNumerals(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders) {
                 Text(
                     text = "$minutesLeft 分钟后截单",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.tabularNumerals(),
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -1056,7 +1057,7 @@ fun UrgentGroupMealBanner(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "「$name」${if (minutesLeft <= 0) "正在截单" else "${minutesLeft} 分钟后截单"}",
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.tabularNumerals(),
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
