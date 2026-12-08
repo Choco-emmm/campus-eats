@@ -12,13 +12,46 @@ enum class MealSentiment(val displayName: String) {
 }
 
 /**
+ * 六档餐段（GLOSSARY.md「餐段」）：与具体用餐时间解耦，可留空；
+ * 不记具体时间时仍可保留餐段语义。
+ */
+enum class MealSlot(val displayName: String) {
+    BREAKFAST("早餐"),
+    BRUNCH("早午餐"),
+    LUNCH("午餐"),
+    SNACK("加餐"),
+    DINNER("晚餐"),
+    LATE_NIGHT("夜宵"),
+    ;
+
+    companion object {
+        /** 按一天中的小时自动预选餐段；无法归类时返回 null（由用户手动选择或留空）。 */
+        fun slotForHour(hour: Int): MealSlot? = when (hour) {
+            in 21..23, in 0..4 -> LATE_NIGHT
+            in 5..9 -> BREAKFAST
+            in 10..11 -> BRUNCH
+            in 12..13 -> LUNCH
+            in 14..16 -> SNACK
+            in 17..20 -> DINNER
+            else -> null
+        }
+
+        /** 备份 / 旧数据回退：未知枚举值返回 null，不抛异常。 */
+        fun fromRaw(raw: String?): MealSlot? =
+            raw?.let { runCatching { valueOf(it) }.getOrNull() }
+    }
+}
+
+/**
  * 用餐记录 — 强制归属某个商家的单次吃过或下单打卡（GLOSSARY.md）。
+ * 用餐时间可选：留空表示「不记时间」，餐段仍可单独保留。
  */
 data class MealRecord(
     val id: String,
     val merchantId: String,
     val channelEntryId: String?,
-    val eatenAtEpochMillis: Long,
+    val eatenAtEpochMillis: Long?,
+    val mealSlot: MealSlot?,
     val itemNames: List<String>,
     val paidPriceCents: Long?,
     val couponNote: String?,
@@ -36,6 +69,7 @@ data class MealRecordDraft(
     val merchantId: String,
     val channelEntryId: String? = null,
     val eatenAtEpochMillis: Long? = null,
+    val mealSlot: MealSlot? = null,
     val itemNames: List<String> = emptyList(),
     val paidPriceCents: Long? = null,
     val couponNote: String? = null,
@@ -62,7 +96,7 @@ data class MealInsights(
         const val MAX_PHOTOS = 3
 
         fun from(merchantId: String, records: List<MealRecord>): MealInsights {
-            val ordered = records.sortedByDescending { it.eatenAtEpochMillis }
+            val ordered = records.orderedTimedThenUntimed()
             val liked = LinkedHashSet<String>()
             val disliked = LinkedHashSet<String>()
             ordered.forEach { record ->
@@ -82,7 +116,7 @@ data class MealInsights(
                 likedItems = liked.toList(),
                 dislikedItems = disliked.toList(),
                 referencePriceCents = ordered.firstOrNull { it.paidPriceCents != null }?.paidPriceCents,
-                lastEatenAtEpochMillis = ordered.maxOfOrNull { it.eatenAtEpochMillis },
+                lastEatenAtEpochMillis = records.mapNotNull { it.eatenAtEpochMillis }.maxOrNull(),
                 totalRecords = records.size,
                 latestSentiment = ordered.firstOrNull()?.sentiment,
             )
@@ -91,7 +125,7 @@ data class MealInsights(
 }
 
 /**
- * 保存用餐记录后的非侵入式立场流转建议：只建议、绝不静默修改店铺立场。
+ * 保存用餐记录后的非侵入式印象流转建议：只建议、绝不静默修改商家印象。
  */
 data class StanceSuggestion(
     val merchantId: String,
@@ -119,4 +153,15 @@ data class StanceSuggestion(
             }
         }
     }
+}
+
+/**
+ * 用餐记录统一排序：记了时间的按用餐时间倒序在前，不记时间的按录入时间倒序补在后。
+ */
+fun List<MealRecord>.orderedTimedThenUntimed(): List<MealRecord> {
+    val timed = filter { it.eatenAtEpochMillis != null }
+        .sortedByDescending { it.eatenAtEpochMillis ?: 0L }
+    val untimed = filter { it.eatenAtEpochMillis == null }
+        .sortedByDescending { it.createdAtEpochMillis }
+    return timed + untimed
 }

@@ -55,22 +55,24 @@ class MealLedgerUiTest {
     private fun record(
         id: String,
         merchantId: String,
-        eatenAt: Long,
+        eatenAt: Long?,
         priceCents: Long?,
         sentiment: MealSentiment? = null,
+        createdAt: Long? = eatenAt,
     ) = MealRecord(
         id = id,
         merchantId = merchantId,
         channelEntryId = null,
         eatenAtEpochMillis = eatenAt,
+        mealSlot = null,
         itemNames = listOf("双拼"),
         paidPriceCents = priceCents,
         couponNote = null,
         sentiment = sentiment,
         reviewNote = null,
         photoPaths = emptyList(),
-        createdAtEpochMillis = eatenAt,
-        updatedAtEpochMillis = eatenAt,
+        createdAtEpochMillis = createdAt ?: 1L,
+        updatedAtEpochMillis = createdAt ?: 1L,
     )
 
     private val records = listOf(
@@ -101,33 +103,48 @@ class MealLedgerUiTest {
     }
 
     @Test
-    fun merchantManagementSwitchesBetweenMerchantListAndLedger() {
+    fun ledgerPlacesUntimedRecordsInBottomGroupOrderedByCreatedAt() {
+        val untimed1 = record("u-1", "m-a", null, 1000, createdAt = 2000L)
+        val untimed2 = record("u-2", "m-b", null, null, createdAt = 1000L)
+        val timed = record("t-1", "m-a", at(9, 12, 0), 1380)
+
+        composeRule.setContent {
+            MealLedgerSection(
+                records = listOf(untimed1, untimed2, timed),
+                merchantNames = mapOf("m-a" to "甜品商家A", "m-b" to "面包商家B"),
+                zoneId = zone,
+                onEditRecord = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("ledger_day_unscheduled").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ledger_record_u-1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ledger_record_u-2").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ledger_record_t-1").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun merchantLibraryShowsSearchAndImportWithoutLedgerToggle() {
         composeRule.setContent {
             MerchantListScreen(
                 merchants = listOf(profile("m-a", "甜品商家A")),
                 groups = emptyList<CustomGroup>(),
                 filter = MerchantFilter(),
                 onFilterChange = {},
-                onBack = {},
                 onCreateMerchant = {},
                 onOpenDetail = {},
                 onLaunchPreferred = {},
+                onEditMerchant = {},
                 onCreateGroup = {},
                 onDeleteGroup = {},
-                records = records,
-                merchantNames = mapOf("m-a" to "甜品商家A", "m-b" to "面包商家B"),
-                zoneId = zone,
+                onImportFavorites = {},
             )
         }
 
         composeRule.onNodeWithTag("merchant_search_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("merchant_section_LEDGER").performClick()
-
-        composeRule.onNodeWithTag("merchant_ledger").assertIsDisplayed()
-        composeRule.onNodeWithTag("merchant_search_input").assertDoesNotExist()
-        composeRule.onNodeWithText("2 餐 · ¥33.80").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("merchant_section_MERCHANTS").performClick()
-        composeRule.onNodeWithTag("merchant_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_section_LEDGER").assertDoesNotExist()
+        composeRule.onNodeWithTag("merchant_ledger").assertDoesNotExist()
+        composeRule.onNodeWithText("用餐账本").assertDoesNotExist()
     }
 }

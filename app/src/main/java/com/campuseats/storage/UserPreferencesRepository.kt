@@ -53,6 +53,8 @@ data class UserPreferences(
     val orderVisionDirectEnabled: Boolean = false,
     /** 首次开启多模态时的隐私提示是否已确认（只弹一次）。 */
     val orderVisionPrivacyAcknowledged: Boolean = false,
+    /** 复制跳转引导：开启后需手动粘贴 / 搜索的渠道不再弹引导窗，直接复制并跳转（默认关闭）。 */
+    val copyGuideDirectJump: Boolean = false,
     /** 上次成功检查更新的时间戳（毫秒），用于 24 小时静默冷却。 */
     val lastUpdateCheckEpochMillis: Long? = null,
     /** 用户已忽略提示的远端 versionCode，只对该版本生效。 */
@@ -82,6 +84,7 @@ class UserPreferencesRepository(
             captureAlertsEnabled = prefs[KEY_CAPTURE_ALERTS] ?: true,
             orderVisionDirectEnabled = prefs[KEY_ORDER_VISION_ENABLED] ?: false,
             orderVisionPrivacyAcknowledged = prefs[KEY_ORDER_VISION_ACK] ?: false,
+            copyGuideDirectJump = prefs[KEY_COPY_GUIDE_DIRECT_JUMP] ?: false,
             lastUpdateCheckEpochMillis = prefs[KEY_LAST_UPDATE_CHECK],
             dismissedUpdateVersionCode = prefs[KEY_DISMISSED_UPDATE_VERSION_CODE],
             cachedUpdateManifestJson = prefs[KEY_CACHED_UPDATE_MANIFEST]?.takeIf { it.isNotBlank() },
@@ -112,6 +115,11 @@ class UserPreferencesRepository(
             it[KEY_ORDER_VISION_ENABLED] = enabled
             if (acknowledged) it[KEY_ORDER_VISION_ACK] = true
         }
+    }
+
+    /** 复制跳转引导直跳开关：开启后跳过引导确认窗直接跳转；设置页可还原为每次引导。 */
+    suspend fun setCopyGuideDirectJump(enabled: Boolean) {
+        dataStore.edit { it[KEY_COPY_GUIDE_DIRECT_JUMP] = enabled }
     }
 
     /** 手动选择或定位回填默认收货省份；传 null 清空。 */
@@ -271,6 +279,7 @@ class UserPreferencesRepository(
         private val KEY_CAPTURE_ALERTS = booleanPreferencesKey("capture_alerts_enabled")
         private val KEY_ORDER_VISION_ENABLED = booleanPreferencesKey("order_vision_direct_enabled")
         private val KEY_ORDER_VISION_ACK = booleanPreferencesKey("order_vision_privacy_acknowledged")
+        private val KEY_COPY_GUIDE_DIRECT_JUMP = booleanPreferencesKey("copy_guide_direct_jump")
         private val KEY_LAST_UPDATE_CHECK = longPreferencesKey("last_update_check_epoch_millis")
         private val KEY_DISMISSED_UPDATE_VERSION_CODE = intPreferencesKey("dismissed_update_version_code")
         private val KEY_CACHED_UPDATE_MANIFEST = stringPreferencesKey("cached_update_manifest_json")

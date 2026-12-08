@@ -79,6 +79,10 @@ object LaunchCopy {
     const val TAOBAO_LINK_LABEL = "淘宝链接"
     const val WEIDIAN_ENTRY_LABEL = "微店入口"
 
+    /** 引导弹窗确认按钮动作文案。 */
+    const val ACTION_OPEN_MEITUAN = "前往美团"
+    const val ACTION_OPEN_WECHAT = "前往微信"
+
     const val MINI_PROGRAM_TOKEN_COPIED = "已复制小程序口令，在微信聊天框粘贴发送即可点击进入"
 
     fun shareCodeLabel(platformName: String): String = "${platformName}口令"
@@ -88,6 +92,7 @@ object LaunchCopy {
     fun copiedAndOpening(label: String, appName: String): String = "已复制$label，正在打开$appName"
     fun copiedMissingApp(label: String, appName: String): String = "已复制$label，未检测到$appName"
     fun copiedManualOpen(label: String, appName: String): String = "已复制$label，请手动打开$appName"
+    fun awaitingConfirm(appName: String): String = "已复制，确认后前往$appName"
     fun copiedWechatSearchHint(name: String): String = "已复制「$name」，请在微信顶部搜索粘贴"
     fun copiedMeituanStoreHint(name: String): String = "已复制店名「$name」，正在打开美团，粘贴搜索即可直达"
     fun copiedTaobaoStoreHint(name: String): String = "已复制店名「$name」，正在打开淘宝，粘贴搜索即可直达"

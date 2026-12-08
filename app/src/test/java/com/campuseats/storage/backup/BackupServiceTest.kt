@@ -255,6 +255,167 @@ class BackupServiceTest {
         assertThat(after.disabledBuiltInStop).containsExactly("截单")
     }
 
+    @Test
+    fun importFull_legacyMiniProgramPlatforms_mapToMiniProgramAndKeepAlias() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-legacy-1",
+                    name = "接龙面包店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.ONLINE_BAKERY.name,
+                    stance = null,
+                )
+            ),
+            channels = listOf(
+                ChannelDto(
+                    id = "c-1",
+                    merchantId = "m-legacy-1",
+                    platform = "QUNJIELONG",
+                    label = "群接龙",
+                    rawTarget = "#小程序://群接龙/demoA",
+                    isPreferred = true,
+                ),
+                ChannelDto(
+                    id = "c-2",
+                    merchantId = "m-legacy-1",
+                    platform = "KUAITUANTUAN",
+                    label = "快团团",
+                    rawTarget = "#小程序://快团团/demoB",
+                    isPreferred = false,
+                ),
+                ChannelDto(
+                    id = "c-3",
+                    merchantId = "m-legacy-1",
+                    platform = "WECHAT_MINI_PROGRAM",
+                    label = "小程序店",
+                    rawTarget = "#小程序://面包店/demoC",
+                    isPreferred = false,
+                ),
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val profile = merchants.observeMerchant("m-legacy-1").first()
+        assertThat(profile).isNotNull()
+        val channels = profile!!.channels
+        assertThat(channels).hasSize(3)
+        assertThat(channels.all { it.platform == ChannelPlatform.MINI_PROGRAM }).isTrue()
+        val byId = channels.associateBy { it.id }
+        assertThat(byId["c-1"]!!.label).isEqualTo("群接龙")
+        assertThat(byId["c-1"]!!.rawTarget).isEqualTo("#小程序://群接龙/demoA")
+        assertThat(byId["c-2"]!!.label).isEqualTo("快团团")
+        assertThat(byId["c-3"]!!.label).isEqualTo("小程序店")
+    }
+
+    @Test
+    fun importFull_legacyMiniProgramWithEmptyLabel_backfillsLegacyDisplayName() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-legacy-2",
+                    name = "接龙面包店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.ONLINE_BAKERY.name,
+                    stance = null,
+                )
+            ),
+            channels = listOf(
+                ChannelDto(
+                    id = "c-4",
+                    merchantId = "m-legacy-2",
+                    platform = "QUNJIELONG",
+                    label = "",
+                    rawTarget = "#小程序://群接龙/demoD",
+                    isPreferred = true,
+                ),
+                ChannelDto(
+                    id = "c-5",
+                    merchantId = "m-legacy-2",
+                    platform = "KUAITUANTUAN",
+                    label = "   ",
+                    rawTarget = "#小程序://快团团/demoE",
+                    isPreferred = false,
+                ),
+                ChannelDto(
+                    id = "c-6",
+                    merchantId = "m-legacy-2",
+                    platform = "WECHAT_MINI_PROGRAM",
+                    label = "",
+                    rawTarget = "#小程序://面包店/demoF",
+                    isPreferred = false,
+                ),
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val profile = requireNotNull(merchants.observeMerchant("m-legacy-2").first())
+        val byId = profile.channels.associateBy { it.id }
+        assertThat(byId["c-4"]!!.label).isEqualTo("群接龙")
+        assertThat(byId["c-5"]!!.label).isEqualTo("快团团")
+        assertThat(byId["c-6"]!!.label).isEqualTo("微信小程序")
+        assertThat(profile.channels.all { it.platform == ChannelPlatform.MINI_PROGRAM }).isTrue()
+    }
+
+    @Test
+    fun importFull_legacyMealWithoutSlotAndUntimedRoundTripsSafely() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-legacy-meal",
+                    name = "旧版小馆",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.DELIVERY.name,
+                    stance = "FAVORITE",
+                )
+            ),
+            meals = listOf(
+                MealDto(
+                    id = "r-legacy",
+                    merchantId = "m-legacy-meal",
+                    channelEntryId = null,
+                    eatenAtEpochMillis = null,
+                    itemNames = listOf("双拼"),
+                    paidPriceCents = 1200,
+                    // 旧备份缺 mealSlot 字段，反序列化应为 null。
+                )
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val records = meals.observeRecords("m-legacy-meal").first()
+        assertThat(records).hasSize(1)
+        val restored = records.single()
+        assertThat(restored.eatenAtEpochMillis).isNull()
+        assertThat(restored.mealSlot).isNull()
+        assertThat(restored.paidPriceCents).isEqualTo(1200L)
+
+        val profile = merchants.observeMerchant("m-legacy-meal").first()
+        assertThat(profile!!.merchant.stance).isEqualTo(MerchantStance.FAVORITE)
+
+        // 全量导出回带餐段枚举名；带餐段的记录可再次往返。
+        val withSlot = MealRecordDraft(
+            merchantId = "m-legacy-meal",
+            mealSlot = com.campuseats.storage.MealSlot.DINNER,
+            itemNames = listOf("串"),
+        )
+        meals.upsert(withSlot)
+        val text = service.encode(service.exportFull())
+        assertThat(text).contains("DINNER")
+    }
+
     // ---------------------------------------------------------------------
     // 验收 2：模板增量合并去重幂等、保留本地编辑
     // ---------------------------------------------------------------------

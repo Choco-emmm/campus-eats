@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.campuseats.storage.ChannelPlatform
 
 @Database(
     entities = [
@@ -23,7 +24,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WatchSourceEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
-    version = 13,
+    // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
+    version = 15,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -149,6 +151,78 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 13 → 14：旧「群接龙 / 快团团 / 微信小程序」渠道入口收拢为统一「小程序」；
+         * 别名（label）为空的旧行先用旧平台展示名回填，避免升级后名称丢失，跳转能力不变（#80）。
+         */
+        internal val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ChannelPlatform.LEGACY_MINI_PROGRAM.forEach { (raw, displayName) ->
+                    db.execSQL(
+                        "UPDATE `channel_entries` SET `label` = '$displayName' " +
+                            "WHERE `platform` = '$raw' AND (TRIM(`label`) IS NULL OR TRIM(`label`) = '')"
+                    )
+                }
+                val legacyIn = ChannelPlatform.LEGACY_MINI_PROGRAM.keys
+                    .joinToString(",") { "'$it'" }
+                db.execSQL(
+                    "UPDATE `channel_entries` SET `platform` = 'MINI_PROGRAM' " +
+                        "WHERE `platform` IN ($legacyIn)"
+                )
+            }
+        }
+
+        /**
+         * 14 → 15：用餐记录用餐时间放宽为可空并新增可空餐段列（#83）；
+         * 旧三档商家印象值仍是四档枚举的合法取值，无需回填。
+         */
+        internal val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `meal_records_new` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `channelEntryId` TEXT,
+                        `eatenAtEpochMillis` INTEGER,
+                        `mealSlot` TEXT,
+                        `itemNames` TEXT NOT NULL,
+                        `paidPriceCents` INTEGER,
+                        `couponNote` TEXT,
+                        `sentiment` TEXT,
+                        `reviewNote` TEXT,
+                        `photoPaths` TEXT NOT NULL,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `meal_records_new`
+                        (id, merchantId, channelEntryId, eatenAtEpochMillis, itemNames, paidPriceCents,
+                         couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis)
+                    SELECT id, merchantId, channelEntryId, eatenAtEpochMillis, itemNames, paidPriceCents,
+                         couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis
+                    FROM `meal_records`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `meal_records`")
+                db.execSQL("ALTER TABLE `meal_records_new` RENAME TO `meal_records`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_meal_records_merchantId` " +
+                        "ON `meal_records` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_meal_records_eatenAtEpochMillis` " +
+                        "ON `meal_records` (`eatenAtEpochMillis`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -162,6 +236,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
+                    MIGRATION_13_14,
+                    MIGRATION_14_15,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

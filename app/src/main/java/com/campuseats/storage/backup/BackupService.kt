@@ -8,6 +8,7 @@ import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -356,7 +357,7 @@ class BackupService(
                 id = dto.id,
                 merchantId = targetMerchantId,
                 platform = parsePlatform(dto.platform),
-                label = dto.label.trim().ifEmpty { parsePlatform(dto.platform).displayName },
+                label = channelLabel(dto.platform, dto.label),
                 rawTarget = dto.rawTarget.trim(),
                 isPreferred = dto.isPreferred,
                 createdAtEpochMillis = clock.nowEpochMillis(),
@@ -398,14 +399,15 @@ class BackupService(
                 merchantId = targetMerchantId,
                 channelEntryId = dto.channelEntryId,
                 eatenAtEpochMillis = dto.eatenAtEpochMillis,
+                mealSlot = MealSlot.fromRaw(dto.mealSlot),
                 itemNames = dto.itemNames,
                 paidPriceCents = dto.paidPriceCents,
                 couponNote = dto.couponNote,
                 sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
                 reviewNote = dto.reviewNote,
                 photoPaths = emptyList(),
-                createdAtEpochMillis = dto.eatenAtEpochMillis,
-                updatedAtEpochMillis = dto.eatenAtEpochMillis,
+                createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
+                updatedAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
             )
             mealDao.upsert(entity)
             summary.mealsAdded++
@@ -538,7 +540,7 @@ class BackupService(
                         id = dto.id,
                         merchantId = dto.merchantId,
                         platform = parsePlatform(dto.platform),
-                        label = dto.label.trim().ifEmpty { parsePlatform(dto.platform).displayName },
+                        label = channelLabel(dto.platform, dto.label),
                         rawTarget = dto.rawTarget.trim(),
                         isPreferred = dto.isPreferred,
                         createdAtEpochMillis = clock.nowEpochMillis(),
@@ -560,14 +562,15 @@ class BackupService(
                     merchantId = dto.merchantId,
                     channelEntryId = dto.channelEntryId,
                     eatenAtEpochMillis = dto.eatenAtEpochMillis,
+                    mealSlot = MealSlot.fromRaw(dto.mealSlot),
                     itemNames = dto.itemNames,
                     paidPriceCents = dto.paidPriceCents,
                     couponNote = dto.couponNote,
                     sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
                     reviewNote = dto.reviewNote,
                     photoPaths = emptyList(),
-                    createdAtEpochMillis = clock.nowEpochMillis(),
-                    updatedAtEpochMillis = clock.nowEpochMillis(),
+                    createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
+                    updatedAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
                 )
             )
         }
@@ -657,7 +660,13 @@ class BackupService(
         raw?.let { runCatching { MerchantStance.valueOf(it) }.getOrNull() } ?: MerchantStance.TO_EXPLORE
 
     private fun parsePlatform(raw: String): ChannelPlatform =
-        runCatching { ChannelPlatform.valueOf(raw) }.getOrDefault(ChannelPlatform.CUSTOM_LINK)
+        runCatching { ChannelPlatform.fromRaw(raw) }.getOrDefault(ChannelPlatform.CUSTOM_LINK)
+
+    /** 空别名回填：遗留小程序平台先保留旧展示名，其余回落到收拢后平台的默认名。 */
+    private fun channelLabel(rawPlatform: String, label: String): String =
+        label.trim().ifEmpty {
+            ChannelPlatform.legacyDisplayName(rawPlatform) ?: parsePlatform(rawPlatform).displayName
+        }
 
     private fun parseActivityMode(raw: String): GroupBuyActivityMode =
         runCatching { GroupBuyActivityMode.valueOf(raw) }.getOrDefault(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
@@ -682,6 +691,7 @@ class BackupService(
         merchantId = merchantId,
         channelEntryId = channelEntryId,
         eatenAtEpochMillis = eatenAtEpochMillis,
+        mealSlot = mealSlot?.name,
         itemNames = itemNames,
         paidPriceCents = paidPriceCents,
         couponNote = couponNote,

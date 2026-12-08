@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.core.Money
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MealSlot
+import com.campuseats.storage.orderedTimedThenUntimed
 import com.campuseats.ui.components.StatusPill
 import java.time.Instant
 import java.time.ZoneId
@@ -31,7 +33,7 @@ private val DAY_LABEL = DateTimeFormatter.ofPattern("M月d日")
 private val TIME_LABEL = DateTimeFormatter.ofPattern("HH:mm")
 
 /**
- * 用餐账本（来自 ADR-0007「用餐记录」Tab / 商家管理页账本分段）：
+ * 用餐记录分段（ADR-0008「用餐记录」Tab）：
  * 按日分段列出每餐，段头给出当天餐数与花费合计，行内可点开补录。
  */
 @Composable
@@ -61,17 +63,19 @@ fun MealLedgerSection(
         return
     }
 
-    val grouped = records
-        .sortedByDescending { it.eatenAtEpochMillis }
-        .groupBy { Instant.ofEpochMilli(it.eatenAtEpochMillis).atZone(zoneId).toLocalDate() }
+    val ordered = records.orderedTimedThenUntimed()
+    val timed = ordered.filter { it.eatenAtEpochMillis != null }
+    val timedGroups = timed
+        .groupBy { Instant.ofEpochMilli(it.eatenAtEpochMillis!!).atZone(zoneId).toLocalDate() }
         .toSortedMap(compareByDescending { it })
+    val untimed = ordered.filter { it.eatenAtEpochMillis == null }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        grouped.forEach { (date, dayRecords) ->
+        timedGroups.forEach { (date, dayRecords) ->
             item(key = "day-$date") {
                 val priced = dayRecords.mapNotNull { it.paidPriceCents }
                 val totalText = if (priced.isEmpty()) "—" else Money.formatYuan(priced.sum())
@@ -95,6 +99,38 @@ fun MealLedgerSection(
                 }
             }
             items(dayRecords, key = { it.id }) { record ->
+                MealLedgerRow(
+                    record = record,
+                    merchantName = merchantNames[record.merchantId] ?: "商家已删除",
+                    zoneId = zoneId,
+                    onClick = { onEditRecord(record) },
+                )
+            }
+        }
+        if (untimed.isNotEmpty()) {
+            item(key = "day-unscheduled") {
+                val priced = untimed.mapNotNull { it.paidPriceCents }
+                val totalText = if (priced.isEmpty()) "—" else Money.formatYuan(priced.sum())
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ledger_day_unscheduled"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "未记时间",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "${untimed.size} 餐 · $totalText",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(untimed, key = { it.id }) { record ->
                 MealLedgerRow(
                     record = record,
                     merchantName = merchantNames[record.merchantId] ?: "商家已删除",
@@ -127,11 +163,22 @@ private fun MealLedgerRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = Instant.ofEpochMilli(record.eatenAtEpochMillis).atZone(zoneId).format(TIME_LABEL),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = record.eatenAtEpochMillis?.let {
+                        Instant.ofEpochMilli(it).atZone(zoneId).format(TIME_LABEL)
+                    } ?: "未记时间",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                record.mealSlot?.let { slot ->
+                    Text(
+                        text = slot.displayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),

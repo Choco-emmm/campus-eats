@@ -8,8 +8,12 @@ enum class SupplyMode(val displayName: String) {
     ONLINE_BAKERY("线上团购"),
 }
 
+/**
+ * 商家印象（GLOSSARY.md「商家印象」）：互斥四档，仅「避雷」排除出日常推荐，「收藏」加权。
+ */
 enum class MerchantStance(val displayName: String) {
     TO_EXPLORE("待探"),
+    NEUTRAL("一般"),
     FAVORITE("收藏"),
     AVOID("避雷"),
 }
@@ -21,11 +25,30 @@ enum class ChannelPlatform(
     MEITUAN("美团", PlatformPackages.MEITUAN),
     TAOBAO_SHANGOU("淘宝闪购", PlatformPackages.TAOBAO),
     WECHAT_GROUP("微信群", PlatformPackages.WECHAT),
-    WECHAT_MINI_PROGRAM("微信小程序", PlatformPackages.WECHAT),
+    MINI_PROGRAM("小程序", PlatformPackages.WECHAT),
     WEIDIAN("微店", PlatformPackages.WEIDIAN),
-    KUAITUANTUAN("快团团", PlatformPackages.WECHAT),
-    QUNJIELONG("群接龙", PlatformPackages.WECHAT),
-    CUSTOM_LINK("自定义备注外链", null),
+    CUSTOM_LINK("自定义备注外链", null);
+
+    companion object {
+        /**
+         * 旧版收拢为小程序的平台枚举原始值及其旧展示名：迁移回填、备份导入与
+         * 枚举反序列化共用同一份映射，避免新增遗留值时两处不同步。
+         */
+        val LEGACY_MINI_PROGRAM: Map<String, String> = mapOf(
+            "KUAITUANTUAN" to "快团团",
+            "QUNJIELONG" to "群接龙",
+            "WECHAT_MINI_PROGRAM" to "微信小程序",
+        )
+
+        /** 旧版枚举值平滑映射：群接龙 / 快团团 / 微信小程序统一收拢为 [MINI_PROGRAM]。 */
+        fun fromRaw(raw: String): ChannelPlatform = when (raw) {
+            in LEGACY_MINI_PROGRAM -> MINI_PROGRAM
+            else -> ChannelPlatform.valueOf(raw)
+        }
+
+        /** 遗留小程序平台原始值对应的旧展示名；非遗留值返回 null。 */
+        fun legacyDisplayName(raw: String): String? = LEGACY_MINI_PROGRAM[raw]
+    }
 }
 
 /**
@@ -47,7 +70,7 @@ data class Merchant(
 )
 
 /**
- * 渠道入口领域模型（强归属商家，1..N）。
+ * 渠道入口领域模型（强归属商家，0..N）。
  */
 data class ChannelEntry(
     val id: String,
@@ -60,7 +83,20 @@ data class ChannelEntry(
 )
 
 /**
- * 自定义分组领域模型（与店铺立场正交，可多选）。
+ * 展示标题：别名与平台默认名一致时去重，避免出现「小程序 · 小程序」。
+ * 别名保留群接龙 / 快团团等旧名称时仍以「平台名 · 别名」展示。
+ */
+fun ChannelEntry.displayTitle(): String {
+    val alias = label.trim()
+    return if (alias.isEmpty() || alias == platform.displayName) {
+        platform.displayName
+    } else {
+        "${platform.displayName} · $alias"
+    }
+}
+
+/**
+ * 自定义分组领域模型（与商家印象正交，可多选）。
  */
 data class CustomGroup(
     val id: String,
@@ -70,7 +106,7 @@ data class CustomGroup(
 )
 
 /**
- * 聚合视图：商家 + 1..N 渠道入口 + 0..N 自定义分组。
+ * 聚合视图：商家 + 0..N 渠道入口 + 0..N 自定义分组。
  */
 data class MerchantProfile(
     val merchant: Merchant,

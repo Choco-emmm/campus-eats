@@ -34,7 +34,7 @@ object ShareTextParser {
         ChannelPlatform.MEITUAN to listOf("美团", "外卖"),
         ChannelPlatform.TAOBAO_SHANGOU to listOf("淘宝", "闪购"),
         ChannelPlatform.WEIDIAN to listOf("微店"),
-        ChannelPlatform.WECHAT_MINI_PROGRAM to listOf("微信小程序", "小程序"),
+        ChannelPlatform.MINI_PROGRAM to listOf("微信小程序", "小程序"),
     )
     private val NOISE_LINE_HINTS = listOf(
         "复制", "打开", "点击", "分享", "口令", "领券", "优惠", "邀请你", "发现好物", "立即查看", "看看",
@@ -65,9 +65,9 @@ object ShareTextParser {
         MINI_PROGRAM_TOKEN_REGEX.findAll(normalized).forEach { match ->
             val token = match.value.trimEnd('.', '。', '，', ',')
             candidates += SharedChannelCandidate(
-                platform = ChannelPlatform.WECHAT_MINI_PROGRAM,
+                platform = ChannelPlatform.MINI_PROGRAM,
                 rawTarget = token,
-                label = ChannelPlatform.WECHAT_MINI_PROGRAM.displayName,
+                label = ChannelPlatform.MINI_PROGRAM.displayName,
                 candidateMerchantName = fallbackName,
                 isCode = true,
             )
@@ -98,7 +98,7 @@ object ShareTextParser {
                 ChannelPlatform.TAOBAO_SHANGOU
             "weidian" in lower || "koudai" in lower -> ChannelPlatform.WEIDIAN
             lower.startsWith(PlatformSchemes.WECHAT_SCHEME_PREFIX) ||
-                PlatformSchemes.WECHAT_BRIDGE_HOST in lower -> ChannelPlatform.WECHAT_MINI_PROGRAM
+                PlatformSchemes.WECHAT_BRIDGE_HOST in lower -> ChannelPlatform.MINI_PROGRAM
             else -> null
         }
     }
@@ -110,7 +110,7 @@ object ShareTextParser {
                 "weidian" in lower -> ChannelPlatform.WEIDIAN
                 "taobao" in lower -> ChannelPlatform.TAOBAO_SHANGOU
                 "meituan" in lower -> ChannelPlatform.MEITUAN
-                "weixin" in lower -> ChannelPlatform.WECHAT_MINI_PROGRAM
+                "weixin" in lower -> ChannelPlatform.MINI_PROGRAM
                 else -> null
             }
     }

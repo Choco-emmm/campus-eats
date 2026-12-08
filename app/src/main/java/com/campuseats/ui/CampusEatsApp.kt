@@ -35,6 +35,7 @@ import androidx.navigation.navArgument
 import com.campuseats.capture.ShareTextParser
 import com.campuseats.capture.FavoritesImportAnalysis
 import com.campuseats.core.AppContainer
+import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.recommend.RecommendationFilters
@@ -44,7 +45,6 @@ import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
-import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.FullImportMode
@@ -56,6 +56,7 @@ import com.campuseats.storage.UserPreferences
 import java.time.Instant
 import com.campuseats.ui.capture.EatQuickCaptureBar
 import com.campuseats.ui.components.MerchantPickerSheet
+import com.campuseats.ui.components.rememberChannelGuideCoordinator
 import com.campuseats.ui.capture.QuickImportDialog
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
@@ -75,7 +76,7 @@ import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
-import com.campuseats.ui.merchant.MerchantListScreen
+import com.campuseats.ui.merchant.MerchantManagementTab
 import com.campuseats.ui.merchant.FavoritesAiUi
 import com.campuseats.ui.merchant.FavoritesImportScreen
 import com.campuseats.ui.merchant.FavoritesImportUiState
@@ -236,6 +237,13 @@ fun CampusEatsApp(
             }
         }
 
+        val guide = rememberChannelGuideCoordinator(
+            launcher = container.channelLauncher,
+            preferences = container.preferencesRepository,
+            scope = scope,
+            onMessage = { showMessage(it) },
+        )
+
         val provincePermissionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
@@ -263,7 +271,12 @@ fun CampusEatsApp(
                 return
             }
             scope.launch {
-                chainLauncher.launchChain(targets)
+                val outcomes = chainLauncher.launchChain(
+                    targets,
+                    skipGuide = preferences.copyGuideDirectJump,
+                )
+                outcomes.firstOrNull { it.status == ChannelLaunchStatus.AWAITING_CONFIRMATION }
+                    ?.let { guide.presentOutcome(it) }
                 showMessage("已按顺序拉起 ${targets.size} 家商家")
             }
         }
@@ -531,8 +544,7 @@ fun CampusEatsApp(
                     onClick = { activity ->
                         val profile = activeMerchants.firstOrNull { it.merchant.id == activity.merchantId }
                         if (profile != null) {
-                            val outcome = container.channelLauncher.launchPreferred(profile)
-                            showMessage(outcome.message)
+                            guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump)
                         } else {
                             showMessage("该商家已不存在")
                         }
@@ -592,10 +604,7 @@ fun CampusEatsApp(
                     filters = eatFilters,
                     merchants = merchants,
                     onFiltersChange = { eatFilters = it },
-                    onLaunch = { profile ->
-                        val outcome = container.channelLauncher.launchPreferred(profile)
-                        showMessage(outcome.message)
-                    },
+                    onLaunch = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
                     onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
                     onAddMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
                     onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
@@ -712,6 +721,16 @@ fun CampusEatsApp(
                                 .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
                         }
                     },
+                    onSaveQuickOrder = { draft, merchantId ->
+                        scope.launch {
+                            val merchantName = merchantNames[merchantId] ?: "商家"
+                            runCatching {
+                                container.groupBuyOrderFulfillmentService.save(draft, merchantName, merchantId)
+                            }
+                                .onSuccess { showMessage("已保存跟团订单") }
+                                .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
+                        }
+                    },
                     onDeleteOrder = { order ->
                         scope.launch {
                             runCatching { container.groupBuyOrderFulfillmentService.delete(order) }
@@ -739,6 +758,30 @@ fun CampusEatsApp(
                     },
                 )
             },
+            merchantManagementBody = {
+                MerchantManagementTab(
+                    container = container,
+                    groups = groups,
+                    onOpenDetail = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
+                    onLaunchPreferred = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
+                    onEditMerchant = { id -> navController.navigate(AppRoutes.merchantEdit(id)) },
+                    onCreateMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
+                    onCreateGroup = { groupName ->
+                        scope.launch {
+                            runCatching { container.merchantRepository.createGroup(groupName) }
+                                .onFailure { showMessage(it.message ?: "创建分组失败") }
+                        }
+                    },
+                    onDeleteGroup = { groupId ->
+                        scope.launch { container.merchantRepository.deleteGroup(groupId) }
+                    },
+                    onImportFavorites = {
+                        favoritesImportPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                )
+            },
         )
 
         val defaultRecordsSlot: @Composable (String) -> Unit = { merchantId ->
@@ -752,7 +795,7 @@ fun CampusEatsApp(
                 onAcceptSuggestion = { suggestion ->
                     scope.launch {
                         container.merchantRepository.updateStance(suggestion.merchantId, suggestion.suggestedStance)
-                        showMessage("已更新店铺立场为「${suggestion.suggestedStance.displayName}」")
+                        showMessage("已更新商家印象为「${suggestion.suggestedStance.displayName}」")
                     }
                 },
             )
@@ -809,6 +852,8 @@ fun CampusEatsApp(
             )
         }
 
+        guide.Dialog()
+
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { outerPadding ->
@@ -828,15 +873,20 @@ fun CampusEatsApp(
                             onOpenMerchants = { navController.navigate(AppRoutes.MERCHANTS) },
                             onCreateMerchant = { mode -> navController.navigate(AppRoutes.newMerchant(mode)) },
                             onOpenMerchantDetail = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
-                            onLaunchPreferred = { profile ->
-                                val outcome = container.channelLauncher.launchPreferred(profile)
-                                showMessage(outcome.message)
-                            },
+                            onLaunchPreferred = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
+                            onEditMerchant = { id -> navController.navigate(AppRoutes.merchantEdit(id)) },
                             onOpenBackup = { navController.navigate(AppRoutes.BACKUP) },
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                             onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
                             keepAlivePending = keepAlivePending,
                             defaultProvince = preferences.defaultProvince,
+                            copyGuideDirectJump = preferences.copyGuideDirectJump,
+                            onToggleCopyGuideDirectJump = { enabled ->
+                                scope.launch { container.preferencesRepository.setCopyGuideDirectJump(enabled) }
+                            },
+                            onResetCopyGuideDirectJump = {
+                                scope.launch { container.preferencesRepository.setCopyGuideDirectJump(false) }
+                            },
                             onOpenProvince = { showProvinceDialog = true },
                             mealRecords = mealRecords,
                             onEditMealRecord = { record ->
@@ -848,23 +898,13 @@ fun CampusEatsApp(
                     }
 
                     composable(AppRoutes.MERCHANTS) {
-                        var filter by remember { mutableStateOf(MerchantFilter()) }
-                        val filteredMerchants by remember(filter) {
-                            container.merchantRepository.observeMerchants(filter)
-                        }.collectAsState(initial = emptyList())
-
-                        MerchantListScreen(
-                            merchants = filteredMerchants,
+                        MerchantManagementTab(
+                            container = container,
                             groups = groups,
-                            filter = filter,
-                            onFilterChange = { filter = it },
-                            onBack = { navController.popBackStack() },
-                            onCreateMerchant = { navController.navigate(AppRoutes.newMerchant()) },
                             onOpenDetail = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
-                            onLaunchPreferred = { profile ->
-                                val outcome = container.channelLauncher.launchPreferred(profile)
-                                showMessage(outcome.message)
-                            },
+                            onLaunchPreferred = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
+                            onEditMerchant = { id -> navController.navigate(AppRoutes.merchantEdit(id)) },
+                            onCreateMerchant = { navController.navigate(AppRoutes.newMerchant()) },
                             onCreateGroup = { groupName ->
                                 scope.launch {
                                     runCatching { container.merchantRepository.createGroup(groupName) }
@@ -876,17 +916,12 @@ fun CampusEatsApp(
                                     container.merchantRepository.deleteGroup(groupId)
                                 }
                             },
-                            records = mealRecords,
-                            merchantNames = merchantNames,
-                            zoneId = container.clock.zoneId(),
-                            onEditRecord = { record ->
-                                navController.navigate(AppRoutes.editMealRecord(record.id, record.merchantId))
-                            },
                             onImportFavorites = {
                                 favoritesImportPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
+                            onBack = { navController.popBackStack() },
                         )
                     }
 
@@ -1030,7 +1065,7 @@ fun CampusEatsApp(
                             onUpdateStance = { newStance ->
                                 scope.launch {
                                     container.merchantRepository.updateStance(merchantId, newStance)
-                                    showMessage("已更新店铺立场为「${newStance.displayName}」")
+                                    showMessage("已更新商家印象为「${newStance.displayName}」")
                                 }
                             },
                             onToggleArchive = { archived ->
@@ -1056,11 +1091,11 @@ fun CampusEatsApp(
                                 }
                             },
                             onLaunchChannel = { entry ->
-                                val outcome = container.channelLauncher.launch(
+                                guide.launchChannel(
                                     entry,
-                                    merchantName = profile?.merchant?.name,
+                                    profile?.merchant?.name,
+                                    skipGuide = preferences.copyGuideDirectJump,
                                 )
-                                showMessage(outcome.message)
                             },
                             onLaunchNoteUrl = { url ->
                                 val outcome = container.channelLauncher.launchNoteUrl(url)

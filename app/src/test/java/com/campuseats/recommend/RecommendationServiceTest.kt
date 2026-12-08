@@ -239,6 +239,63 @@ class RecommendationServiceTest {
     }
 
     @Test
+    fun untimedRecordDoesNotTriggerAntiRepeatAndStillFeedsReferencePrice() = runTest {
+        val untimed = merchant("补录商家Q")
+        val plain = merchant("普通商家R")
+
+        // 不记时间的补录记录不触发 72 小时防重复，但仍纳入参考价。
+        records.upsert(
+            MealRecordDraft(
+                merchantId = untimed.merchant.id,
+                eatenAtEpochMillis = null,
+                paidPriceCents = 1500,
+                sentiment = MealSentiment.GOOD,
+            )
+        )
+
+        val result = service.observeRecommendations().first()
+        assertThat(result.map { it.profile.merchant.id }).contains(untimed.merchant.id)
+        val untimedRec = result.first { it.profile.merchant.id == untimed.merchant.id }
+        assertThat(untimedRec.referencePriceCents).isEqualTo(1500L)
+        assertThat(result.map { it.merchantName }).contains("普通商家R")
+    }
+
+    @Test
+    fun untimedRecordIsExcludedFromFourteenDayRecentSentimentWeight() = runTest {
+        val untimed = merchant("补录好评商家S")
+        val timed = merchant("近期好评商家T")
+
+        records.upsert(
+            MealRecordDraft(
+                merchantId = untimed.merchant.id,
+                eatenAtEpochMillis = null,
+                sentiment = MealSentiment.GOOD,
+            )
+        )
+        records.upsert(
+            MealRecordDraft(
+                merchantId = timed.merchant.id,
+                eatenAtEpochMillis = clock.nowEpochMillis() - 5 * day,
+                sentiment = MealSentiment.GOOD,
+            )
+        )
+
+        val result = service.observeRecommendations().first()
+        val untimedRec = result.first { it.profile.merchant.id == untimed.merchant.id }
+        val timedRec = result.first { it.profile.merchant.id == timed.merchant.id }
+        assertThat(untimedRec.recentGoodCount).isEqualTo(0)
+        assertThat(timedRec.recentGoodCount).isEqualTo(1)
+    }
+
+    @Test
+    fun neutralImpressionMerchantParticipatesNormallyInPool() = runTest {
+        val neutral = merchant("一般商家U", stance = MerchantStance.NEUTRAL)
+
+        val result = service.observeRecommendations().first()
+        assertThat(result.map { it.profile.merchant.id }).contains(neutral.merchant.id)
+    }
+
+    @Test
     fun flipOrderIsStableWithinTheSameMomentAndReasonsCarryReferencePrice() = runTest {
         val a = merchant("翻牌商家P1")
         val b = merchant("翻牌商家P2")

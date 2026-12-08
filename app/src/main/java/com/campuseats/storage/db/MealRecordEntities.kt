@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MealSlot
 import kotlinx.coroutines.flow.Flow
 
 @Entity(
@@ -31,7 +32,8 @@ data class MealRecordEntity(
     @PrimaryKey val id: String,
     val merchantId: String,
     val channelEntryId: String?,
-    val eatenAtEpochMillis: Long,
+    val eatenAtEpochMillis: Long?,
+    val mealSlot: MealSlot?,
     val itemNames: List<String>,
     val paidPriceCents: Long?,
     val couponNote: String?,
@@ -46,6 +48,7 @@ data class MealRecordEntity(
         merchantId = merchantId,
         channelEntryId = channelEntryId,
         eatenAtEpochMillis = eatenAtEpochMillis,
+        mealSlot = mealSlot,
         itemNames = itemNames,
         paidPriceCents = paidPriceCents,
         couponNote = couponNote,

@@ -7,9 +7,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -27,6 +31,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -108,11 +113,17 @@ fun GroupBuysAndLeadsSection(
     orderVisionDirectEnabled: Boolean = false,
     onOpenAiSettings: () -> Unit = {},
     onSaveOrder: (GroupBuyOrderDraft) -> Unit = {},
+    /** 顶栏直录：未绑定既有活动，按所选商家保存并由后台补建已跟团活动。 */
+    onSaveQuickOrder: (GroupBuyOrderDraft, String) -> Unit = { draft, _ -> onSaveOrder(draft) },
     onDeleteOrder: (GroupBuyOrder) -> Unit = {},
     onCheckInOrder: (GroupBuyActivity, GroupBuyOrder, String, Long) -> Unit = { _, _, _, _ -> },
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
+    var quickChooserOpen by remember { mutableStateOf(false) }
+    var quickActivityPickerOpen by remember { mutableStateOf(false) }
+    var quickMerchantPickerOpen by remember { mutableStateOf(false) }
+    var quickEditor by remember { mutableStateOf<QuickOrderTarget?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ReminderSettingsCard(
@@ -185,13 +196,23 @@ fun GroupBuysAndLeadsSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionHeader(title = "开团活动时间线", subtitle = "共 ${activities.size} 场")
-            FilledTonalButton(
-                onClick = onCreateActivity,
-                modifier = Modifier.testTag("create_group_activity_button"),
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("新建")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { quickChooserOpen = true },
+                    modifier = Modifier.testTag("quick_record_order"),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("＋ 记跟团")
+                }
+                FilledTonalButton(
+                    onClick = onCreateActivity,
+                    modifier = Modifier.testTag("create_group_activity_button"),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("新建")
+                }
             }
         }
 
@@ -264,6 +285,74 @@ fun GroupBuysAndLeadsSection(
             quickCreate = onQuickCreateMerchant,
             tagPrefix = "lead_merchant_picker",
             title = if (bindTarget.merchantId == null) "绑定到哪个商家？" else "改绑到哪个商家？",
+        )
+    }
+
+    if (quickChooserOpen) {
+        QuickOrderEntryDialog(
+            onDismiss = { quickChooserOpen = false },
+            onPickActivity = {
+                quickChooserOpen = false
+                quickActivityPickerOpen = true
+            },
+            onPickMerchant = {
+                quickChooserOpen = false
+                quickMerchantPickerOpen = true
+            },
+        )
+    }
+
+    if (quickActivityPickerOpen) {
+        ActivityPickerSheet(
+            activities = activities,
+            merchants = merchants,
+            onDismiss = { quickActivityPickerOpen = false },
+            onSelect = { activity ->
+                quickActivityPickerOpen = false
+                quickEditor = QuickOrderTarget.Existing(activity)
+            },
+        )
+    }
+
+    if (quickMerchantPickerOpen) {
+        MerchantPickerSheet(
+            merchants = merchants,
+            selectedMerchantId = null,
+            onSelect = { merchantId ->
+                quickMerchantPickerOpen = false
+                quickEditor = QuickOrderTarget.Merchant(merchantId)
+            },
+            onDismiss = { quickMerchantPickerOpen = false },
+            quickCreate = onQuickCreateMerchant,
+            tagPrefix = "quick_order_merchant",
+            title = "选择商家",
+        )
+    }
+
+    quickEditor?.let { target ->
+        GroupBuyOrderEditorDialog(
+            activityId = when (target) {
+                is QuickOrderTarget.Existing -> target.activity.id
+                is QuickOrderTarget.Merchant -> ""
+            },
+            existing = null,
+            zoneId = zoneId,
+            nowEpochMillis = nowEpochMillis,
+            defaultDestinationProvince = defaultDestinationProvince,
+            photoPort = orderPhotoPort,
+            recognition = orderRecognition,
+            aiConfigured = orderAiConfigured,
+            visionDirectEnabled = orderVisionDirectEnabled,
+            onOpenAiSettings = onOpenAiSettings,
+            onDismiss = { quickEditor = null },
+            onSave = { draft ->
+                quickEditor = null
+                when (target) {
+                    is QuickOrderTarget.Existing -> onSaveOrder(draft)
+                    is QuickOrderTarget.Merchant -> onSaveQuickOrder(draft, target.merchantId)
+                }
+            },
+            onDelete = { onDeleteOrder(it) },
         )
     }
 }
@@ -741,6 +830,21 @@ private fun ActivityCard(
                 )
             }
 
+            // 非「已跟团」活动也可直接记跟团：保存后由服务流转为已跟团并挂载订单。
+            if (activity.disposition != GroupBuyDisposition.JOINED) {
+                FilledTonalButton(
+                    onClick = {
+                        editingOrder = null
+                        orderDialogOpen = true
+                    },
+                    modifier = Modifier.testTag("record_order_${activity.id}"),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("记跟团")
+                }
+            }
+
             if (activity.disposition == GroupBuyDisposition.JOINED) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -1028,6 +1132,112 @@ private fun parseMinuteOfDay(raw: String): Int? {
     val minute = parts[1].toIntOrNull() ?: return null
     if (hour !in 0..23 || minute !in 0..59) return null
     return hour * 60 + minute
+}
+
+@Composable
+private fun QuickOrderEntryDialog(
+    onDismiss: () -> Unit,
+    onPickActivity: () -> Unit,
+    onPickMerchant: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("记跟团", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "可以挂到已有开团活动，也可以直接选一家商家记一笔；未绑定活动时会自动补建当日已跟团活动。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onPickActivity,
+                modifier = Modifier.testTag("quick_order_pick_activity"),
+            ) { Text("选择已有活动") }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onPickMerchant,
+                modifier = Modifier.testTag("quick_order_pick_merchant"),
+            ) { Text("选商家直接记") }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActivityPickerSheet(
+    activities: List<GroupBuyActivity>,
+    merchants: List<MerchantProfile>,
+    onDismiss: () -> Unit,
+    onSelect: (GroupBuyActivity) -> Unit,
+) {
+    val nameById = merchants.associate { it.merchant.id to it.merchant.name }
+    // 只能挂到进行中的开团活动：已跳过 / 已关闭的场次不进入选择列表。
+    val selectable = activities.filter { !it.isClosed && it.disposition != GroupBuyDisposition.SKIPPED }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("quick_activity_sheet"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "选择已有开团活动",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items(selectable, key = { it.id }) { activity ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(activity) }
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .testTag("quick_activity_row_${activity.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = nameById[activity.merchantId] ?: "未知商家",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "${activity.activityMode.title} · ${activity.disposition.displayName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        StatusPill(
+                            text = activity.disposition.displayName,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 顶栏直录目标：既有活动挂单，或仅选商家由后台补建活动。 */
+private sealed interface QuickOrderTarget {
+    data class Existing(val activity: GroupBuyActivity) : QuickOrderTarget
+    data class Merchant(val merchantId: String) : QuickOrderTarget
 }
 
 /**

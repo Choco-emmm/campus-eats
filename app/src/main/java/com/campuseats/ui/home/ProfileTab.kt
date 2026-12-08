@@ -3,19 +3,28 @@ package com.campuseats.ui.home
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
  * 「我的」Tab：只保留设置与数据动作（备份、默认省份、捕获设置、AI 辅助、关于）。
- * 商家库与用餐账本已迁到「商家管理」页（首页概览卡进入），避免与首页 / 用餐记录重复。
+ * 商家库在一级「商家」Tab，用餐记录在一级「用餐记录」Tab，避免与「我的」重复。
  */
 @Composable
 fun ProfileTabBody(
@@ -27,6 +36,9 @@ fun ProfileTabBody(
     onOpenNotifySettings: () -> Unit,
     onOpenByokSettings: () -> Unit,
     updateEntry: (@Composable () -> Unit)? = null,
+    copyGuideDirectJump: Boolean = false,
+    onToggleCopyGuideDirectJump: (Boolean) -> Unit = {},
+    onResetCopyGuideDirectJump: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -73,6 +85,50 @@ fun ProfileTabBody(
             tag = "profile_byok",
             onClick = onOpenByokSettings,
         )
+        Card(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("profile_copy_guide"),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        "外链跳转引导",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (copyGuideDirectJump) {
+                            "已跳过引导：点击需粘贴 / 搜索的渠道时直接复制并跳转。"
+                        } else {
+                            "点击需粘贴 / 搜索的渠道时，先复制并弹出引导确认窗。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = onResetCopyGuideDirectJump) {
+                        Text("恢复每次引导")
+                    }
+                }
+                Switch(
+                    checked = copyGuideDirectJump,
+                    onCheckedChange = onToggleCopyGuideDirectJump,
+                    modifier = Modifier.testTag("profile_copy_guide_switch"),
+                )
+            }
+        }
         if (updateEntry != null) {
             Text(
                 "关于",

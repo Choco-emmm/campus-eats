@@ -193,6 +193,161 @@ class CampusEatsMigrationTest {
         }
     }
 
+    @Test
+    fun migration13To14_remapsLegacyMiniProgramPlatformsAndBackfillsEmptyLabel() {
+        helper.createDatabase(DB_NAME_13_14, 13).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '接龙面包店', '[]', 'ONLINE_BAKERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-1', 'm-1', 'QUNJIELONG', '群接龙', '#小程序://群接龙/demoA', 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-2', 'm-1', 'KUAITUANTUAN', '快团团', '#小程序://快团团/demoB', 0, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-3', 'm-1', 'WECHAT_MINI_PROGRAM', '小程序店', '#小程序://面包店/demoC', 0, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-4', 'm-1', 'QUNJIELONG', '', '#小程序://群接龙/demoD', 0, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-5', 'm-1', 'KUAITUANTUAN', '', '#小程序://快团团/demoE', 0, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-6', 'm-1', 'WECHAT_MINI_PROGRAM', '   ', '#小程序://面包店/demoF', 0, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_13_14,
+            14,
+            true,
+            CampusEatsDatabase.MIGRATION_13_14,
+        )
+
+        db.query("SELECT id, platform, label FROM channel_entries ORDER BY id").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            do {
+                assertThat(cursor.getString(1)).isEqualTo("MINI_PROGRAM")
+            } while (cursor.moveToNext())
+            cursor.moveToFirst()
+            assertThat(cursor.getString(0)).isEqualTo("c-1")
+            assertThat(cursor.getString(2)).isEqualTo("群接龙")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-2")
+            assertThat(cursor.getString(2)).isEqualTo("快团团")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-3")
+            assertThat(cursor.getString(2)).isEqualTo("小程序店")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-4")
+            assertThat(cursor.getString(2)).isEqualTo("群接龙")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-5")
+            assertThat(cursor.getString(2)).isEqualTo("快团团")
+            cursor.moveToNext()
+            assertThat(cursor.getString(0)).isEqualTo("c-6")
+            assertThat(cursor.getString(2)).isEqualTo("微信小程序")
+        }
+        db.close()
+    }
+
+    @Test
+    fun migration14To15_keepsLegacyTimedRowAndAllowsUntimedRecord() {
+        val db = helper.createDatabase(DB_NAME_14_15, 13)
+        db.execSQL(
+            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('m-1', '旧小馆', '[]', 'DELIVERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, itemNames, " +
+                "paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('r-1', 'm-1', NULL, 1760000000000, '[\"双拼\"]', 1800, NULL, 'GOOD', NULL, '[]', 1, 1)"
+        )
+
+        CampusEatsDatabase.MIGRATION_14_15.migrate(db)
+
+        // 旧的非空时间戳记录原样保留，旧三档印象值仍是合法枚举。
+        db.query("SELECT eatenAtEpochMillis, mealSlot FROM meal_records WHERE id = 'r-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getLong(0)).isEqualTo(1760000000000L)
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        // 迁移后允许插入不记时间、带餐段的新记录。
+        db.execSQL(
+            "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, itemNames, " +
+                "paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('r-2', 'm-1', NULL, NULL, 'DINNER', '[\"串\"]', NULL, NULL, NULL, NULL, '[]', 2, 2)"
+        )
+        db.query("SELECT eatenAtEpochMillis, mealSlot FROM meal_records WHERE id = 'r-2'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.isNull(0)).isTrue()
+            assertThat(cursor.getString(1)).isEqualTo("DINNER")
+        }
+        db.close()
+    }
+
+    @Test
+    fun migrationFrom13To15_validatesFinalSchemaAndPreservesLegacyRows() {
+        helper.createDatabase(DB_NAME_13_15, 13).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '接龙面包店', '[]', 'ONLINE_BAKERY', 'FAVORITE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO channel_entries (id, merchantId, platform, label, rawTarget, isPreferred, createdAtEpochMillis) " +
+                    "VALUES ('c-1', 'm-1', 'QUNJIELONG', '群接龙', '#小程序://群接龙/demoA', 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, itemNames, " +
+                    "paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('r-1', 'm-1', NULL, 1760000000000, '[\"双拼\"]', 1800, NULL, 'GOOD', NULL, '[]', 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_13_15,
+            15,
+            true,
+            CampusEatsDatabase.MIGRATION_13_14,
+            CampusEatsDatabase.MIGRATION_14_15,
+        )
+
+        db.query("SELECT platform, label FROM channel_entries WHERE id = 'c-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("MINI_PROGRAM")
+            assertThat(cursor.getString(1)).isEqualTo("群接龙")
+        }
+        db.query("SELECT eatenAtEpochMillis, mealSlot FROM meal_records WHERE id = 'r-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getLong(0)).isEqualTo(1760000000000L)
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.execSQL(
+            "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, itemNames, " +
+                "paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('r-2', 'm-1', NULL, NULL, 'BREAKFAST', '[\"豆浆\"]', NULL, NULL, NULL, NULL, '[]', 2, 2)"
+        )
+        db.query("SELECT mealSlot FROM meal_records WHERE id = 'r-2'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("BREAKFAST")
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -200,5 +355,8 @@ class CampusEatsMigrationTest {
         const val DB_NAME_10_11 = "migration-10-11-test"
         const val DB_NAME_11_12 = "migration-11-12-test"
         const val DB_NAME_12_13 = "migration-12-13-test"
+        const val DB_NAME_13_14 = "migration-13-14-test"
+        const val DB_NAME_14_15 = "migration-14-15-test"
+        const val DB_NAME_13_15 = "migration-13-15-test"
     }
 }

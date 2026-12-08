@@ -110,7 +110,9 @@ open class AppContainer(
 
     val groupBuyOrderFulfillmentService: GroupBuyOrderFulfillmentService by lazy {
         GroupBuyOrderFulfillmentService(
+            database = database,
             orders = groupBuyOrderRepository,
+            activities = groupBuyRepository,
             calendarPort = calendarPort,
             clock = clock,
         )

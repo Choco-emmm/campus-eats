@@ -52,7 +52,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantStance
+import com.campuseats.ui.components.AddChannelEntryButton
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.ui.components.SupplyModePill
@@ -164,9 +166,9 @@ fun MerchantDetailScreen(
                         )
                     }
 
-                    // Quick 店铺立场 switcher
+                    // Quick 商家印象 switcher
                     Text(
-                        text = "店铺立场",
+                        text = "商家印象",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -213,12 +215,37 @@ fun MerchantDetailScreen(
                 }
             }
 
-            // 1..N 渠道入口 section
+            // 0..N 渠道入口 section
             Text(
                 text = "渠道入口（${profile.channels.size}）",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
+
+            if (profile.channels.isEmpty()) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "尚未配置渠道入口，补充后可一键直达",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        AddChannelEntryButton(onEdit = onEdit)
+                    }
+                }
+            }
 
             profile.channels.forEachIndexed { index, channel ->
                 Card(
@@ -243,7 +270,7 @@ fun MerchantDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = channel.label,
+                                    text = channel.displayTitle(),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                 )

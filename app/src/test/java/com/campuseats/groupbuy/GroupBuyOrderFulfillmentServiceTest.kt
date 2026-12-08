@@ -10,6 +10,7 @@ import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyOrderItem
@@ -19,6 +20,7 @@ import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.db.CampusEatsDatabase
+import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -39,9 +41,13 @@ class GroupBuyOrderFulfillmentServiceTest {
     private lateinit var database: CampusEatsDatabase
     private lateinit var clock: FakeClock
     private lateinit var orders: GroupBuyOrderRepository
+    private lateinit var activities: GroupBuyRepository
+    private lateinit var merchants: MerchantRepository
     private lateinit var service: GroupBuyOrderFulfillmentService
     private lateinit var calendar: FakeCalendarPort
     private lateinit var activityId: String
+    private lateinit var onlineMerchantId: String
+    private lateinit var campusMerchantId: String
 
     @Before
     fun setUp() = runTest {
@@ -50,12 +56,12 @@ class GroupBuyOrderFulfillmentServiceTest {
             .allowMainThreadQueries()
             .build()
         clock = FakeClock(1_760_000_000_000L)
-        val merchants = MerchantRepository(database, clock)
-        val activities = GroupBuyRepository(database, clock)
+        merchants = MerchantRepository(database, clock)
+        activities = GroupBuyRepository(database, clock)
         orders = GroupBuyOrderRepository(database, clock)
         calendar = FakeCalendarPort()
 
-        val merchant = merchants.createMerchant(
+        val online = merchants.createMerchant(
             MerchantDraft(
                 name = "吐司店",
                 supplyMode = SupplyMode.ONLINE_BAKERY,
@@ -68,15 +74,30 @@ class GroupBuyOrderFulfillmentServiceTest {
                 ),
             )
         )
+        onlineMerchantId = online.merchant.id
+        val campus = merchants.createMerchant(
+            MerchantDraft(
+                name = "校园小馆",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.WEIDIAN,
+                        label = "微店",
+                        rawTarget = "campus-eats://shop/campus",
+                    )
+                ),
+            )
+        )
+        campusMerchantId = campus.merchant.id
         val activity = activities.upsert(
             GroupBuyActivityDraft(
-                merchantId = merchant.merchant.id,
+                merchantId = onlineMerchantId,
                 summary = "周五吐司团",
                 disposition = GroupBuyDisposition.JOINED,
             )
         )
         activityId = activity.id
-        service = GroupBuyOrderFulfillmentService(orders, calendar, clock)
+        service = GroupBuyOrderFulfillmentService(database, orders, activities, calendar, clock)
     }
 
     @After
@@ -84,15 +105,16 @@ class GroupBuyOrderFulfillmentServiceTest {
         database.close()
     }
 
-    private fun draft(calendarSyncEnabled: Boolean = true) = GroupBuyOrderDraft(
-        activityId = activityId,
-        items = listOf(GroupBuyOrderItem("生吐司", 2, 1800)),
-        courier = CourierType.SF_EXPRESS_COLD,
-        origin = "杭州",
-        destinationProvince = "广东",
-        shipDateEpochDay = 20_000L,
-        calendarSyncEnabled = calendarSyncEnabled,
-    )
+    private fun draft(calendarSyncEnabled: Boolean = true, activityId: String = this.activityId) =
+        GroupBuyOrderDraft(
+            activityId = activityId,
+            items = listOf(GroupBuyOrderItem("生吐司", 2, 1800)),
+            courier = CourierType.SF_EXPRESS_COLD,
+            origin = "杭州",
+            destinationProvince = "广东",
+            shipDateEpochDay = 20_000L,
+            calendarSyncEnabled = calendarSyncEnabled,
+        )
 
     @Test
     fun saveWritesAllDayEventAndStoresItsId() = runTest {
@@ -150,6 +172,63 @@ class GroupBuyOrderFulfillmentServiceTest {
         assertTrue(saved.etaManuallyOverridden)
         assertEquals(java.time.LocalDate.ofEpochDay(20_010L), java.time.Instant.ofEpochMilli(calendar.written.single().startEpochMillis).atZone(java.time.ZoneId.of("Asia/Shanghai")).toLocalDate())
     }
+
+    @Test
+    fun savingOrderToPendingActivity_flipsItToJoined() = runTest {
+        val pending = activities.upsert(
+            GroupBuyActivityDraft(merchantId = campusMerchantId, summary = "待处理场次")
+        )
+
+        service.save(draft(activityId = pending.id), merchantName = "校园小馆")
+
+        val reloaded = requireNotNull(activities.getActivity(pending.id))
+        assertThat(reloaded.disposition).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(reloaded.isClosed).isTrue()
+        val order = orders.observeOrders().first().single()
+        assertThat(order.activityId).isEqualTo(pending.id)
+    }
+
+    @Test
+    fun merchantOnlySave_autoCreatesJoinedActivityInheritingOnlineMode() = runTest {
+        val saved = service.save(
+            draft(activityId = "", calendarSyncEnabled = false),
+            merchantName = "吐司店",
+            merchantId = onlineMerchantId,
+        )
+
+        val activity = requireNotNull(activities.getActivity(saved.activityId))
+        assertThat(activity.merchantId).isEqualTo(onlineMerchantId)
+        assertThat(activity.disposition).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(activity.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+        assertThat(saved.activityId).isEqualTo(activity.id)
+        val order = orders.observeOrders().first().single()
+        assertThat(order.activityId).isEqualTo(activity.id)
+    }
+
+    @Test
+    fun merchantOnlySave_campusMerchantBuildsCampusModeActivity() = runTest {
+        val saved = service.save(
+            draft(activityId = "", calendarSyncEnabled = false),
+            merchantName = "校园小馆",
+            merchantId = campusMerchantId,
+        )
+
+        val activity = requireNotNull(activities.getActivity(saved.activityId))
+        assertThat(activity.activityMode).isEqualTo(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
+    }
+
+    @Test
+    fun merchantOnlySave_withoutMerchantId_failsWithoutPersistingOrder() = runTest {
+        val activityCountBefore = activities.observeActivities().first().size
+        val result = runCatching {
+            service.save(draft(activityId = "", calendarSyncEnabled = false), merchantName = "商家")
+        }
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(orders.observeOrders().first()).isEmpty()
+        assertThat(activities.observeActivities().first()).hasSize(activityCountBefore)
+    }
+
 }
 
 private class FakeCalendarPort : CalendarPort {

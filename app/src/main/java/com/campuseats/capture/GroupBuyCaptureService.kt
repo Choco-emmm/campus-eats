@@ -3,6 +3,7 @@ package com.campuseats.capture
 import com.campuseats.core.Clock
 import com.campuseats.notify.NotificationCaptureSink
 import com.campuseats.parser.CaptureAction
+import com.campuseats.parser.GenericShellTemplates
 import com.campuseats.parser.GroupBuyL1Parser
 import com.campuseats.parser.LocalCaptureRules
 import com.campuseats.parser.MerchantMatch
@@ -144,6 +145,16 @@ class GroupBuyCaptureService(
 
         val allMerchants = merchants.observeMerchants().first()
         val match = matcher.match(result.candidateMerchantName, channelTarget, allMerchants)
+
+        // 空壳上新模板：无匹配 / 候选商家、无时间槽位且正文只剩通用模板文案时直接丢弃，
+        // 不落捕获线索（ADR-0008 通知降噪）；携带商家名 / 开团词 / 时间槽位的推送不受影响。
+        if (match == null &&
+            result.candidateMerchantName.isNullOrBlank() &&
+            result.slots.isEmpty() &&
+            GenericShellTemplates.isGenericShellBody(text)
+        ) {
+            return GroupBuyCaptureOutcome.Ignored
+        }
 
         // 残缺片段（无场次、无动作、未命中商家，如无时间的小程序卡片）先不落线索，
         // 等窗口内的正文消息合并后再解析，避免拆成两条残缺记录。
