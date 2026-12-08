@@ -1,5 +1,6 @@
 package com.campuseats.taste
 
+import com.campuseats.core.DAY_MILLIS
 import com.campuseats.storage.AiInferredProfile
 
 /**
@@ -26,8 +27,6 @@ object TasteDistillGate {
     const val WATERMARK_NEW_RECORDS = 8
     const val WATERMARK_NEW_RECORDS_LOW = 3
     const val WATERMARK_MIN_DAYS = 14
-
-    private const val DAY_MILLIS = 86_400_000L
 
     fun evaluate(
         validRecordCount: Int,

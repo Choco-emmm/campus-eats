@@ -59,7 +59,7 @@ import com.campuseats.taste.TasteProfileService
 import kotlinx.coroutines.launch
 
 /**
- * 口味画像页：「我的主控区」手改偏好、忌口、阶段性临时状态、探索欲、预算与备注；
+ * 口味画像页：「用户锁定区」手改偏好、忌口、阶段性临时状态、探索欲、预算与备注；
  * 「AI 提炼区」展示本地统计之上的增量提炼结果，支持忽略、升格锁定、撤销与安全重置。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -108,11 +108,22 @@ fun TasteProfileScreen(
     fun refresh() {
         scope.launch {
             when (val outcome = service.distill()) {
-                DistillOutcome.Success -> message = null
+                DistillOutcome.Success -> {
+                    message = null
+                    onDirty()
+                }
                 DistillOutcome.SkippedColdStart -> message = "记录不足 10 条，暂不进行 AI 提炼。"
                 DistillOutcome.NotConfigured -> message = "尚未配置 AI 模型，已保留原有画像。"
                 is DistillOutcome.Failed -> message = outcome.message
             }
+        }
+    }
+
+    /** AI 区变更动作：提交后标脏当前餐段推荐缓存，与用户区保存口径一致。 */
+    fun launchAiAction(action: suspend () -> Unit) {
+        scope.launch {
+            action()
+            onDirty()
         }
     }
 
@@ -148,7 +159,7 @@ fun TasteProfileScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "我的主控区",
+                "用户锁定区",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -239,13 +250,13 @@ fun TasteProfileScreen(
                 gate = dashboard?.gate,
                 message = message,
                 onRefresh = { refresh() },
-                onDismiss = { tag -> scope.launch { service.dismissAiTag(tag) } },
-                onPromote = { tag -> scope.launch { service.promoteAiTag(tag) } },
-                onUndo = { scope.launch { service.undoAiInferred() } },
+                onDismiss = { tag -> launchAiAction { service.dismissAiTag(tag) } },
+                onPromote = { tag -> launchAiAction { service.promoteAiTag(tag) } },
+                onUndo = { launchAiAction { service.undoAiInferred() } },
                 onReset = { confirmReset = true },
                 suppressedExpanded = showSuppressed,
                 onToggleSuppressed = { showSuppressed = !showSuppressed },
-                onRestore = { tag -> scope.launch { service.restoreSuppressedTag(tag) } },
+                onRestore = { tag -> launchAiAction { service.restoreSuppressedTag(tag) } },
             )
         }
     }
@@ -260,7 +271,10 @@ fun TasteProfileScreen(
                     onClick = {
                         confirmReset = false
                         message = null
-                        scope.launch { service.resetAiZone() }
+                        scope.launch {
+                            service.resetAiZone()
+                            onDirty()
+                        }
                     },
                     modifier = Modifier.testTag("taste_ai_reset_confirm_button"),
                 ) { Text("确认重置") }
@@ -403,7 +417,7 @@ private fun AiZoneSection(
                         ai.inferredLikes.forEach { tag ->
                             AiTagChip(
                                 label = tag.tag,
-                                chipTag = "taste_ai_like_${tag.tag.hashCode()}",
+                                chipTag = "taste_ai_like_${stableTagId(tag.tag)}",
                                 onPromote = { onPromote(tag.tag) },
                                 onDismiss = { onDismiss(tag.tag) },
                             )
@@ -416,7 +430,7 @@ private fun AiZoneSection(
                         ai.softDislikes.forEach { tag ->
                             AiTagChip(
                                 label = tag.tag,
-                                chipTag = "taste_ai_dislike_${tag.tag.hashCode()}",
+                                chipTag = "taste_ai_dislike_${stableTagId(tag.tag)}",
                                 onPromote = { onPromote(tag.tag) },
                                 onDismiss = { onDismiss(tag.tag) },
                             )
@@ -510,7 +524,7 @@ private fun SuppressedSection(
                         Text(tag, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         TextButton(
                             onClick = { onRestore(tag) },
-                            modifier = Modifier.testTag("taste_suppressed_${tag.hashCode()}_restore"),
+                            modifier = Modifier.testTag("taste_suppressed_${stableTagId(tag)}_restore"),
                         ) { Text("恢复") }
                     }
                 }
@@ -550,7 +564,7 @@ private fun TagEditorCard(
                     tags.forEach { tag ->
                         TagChip(
                             label = tag,
-                            tag = "${chipPrefix}_chip_${tag.hashCode()}",
+                            tag = "${chipPrefix}_chip_${stableTagId(tag)}",
                             onRemove = { onRemove(tag) },
                         )
                     }
@@ -647,7 +661,7 @@ private fun StatusCard(
                 Text("暂无生效中的临时状态。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(3, 7, 14).forEach { days ->
+                TasteProfile.TEMPORARY_EXPIRY_DAYS.forEach { days ->
                     FilterChip(
                         selected = expiryDays == days,
                         onClick = { expiryDays = days },
@@ -797,17 +811,28 @@ private fun NoteCard(
     }
 }
 
+/** 标签的稳定测试标识：可 Slug 文本直接规范化；纯中文等文本用 FNV-1a 散列，避免依赖运行时 hashCode。 */
+private fun stableTagId(tag: String): String {
+    val slug = tag.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+    if (slug.isNotEmpty()) return slug
+    var hash = 2166136265u
+    tag.trim().encodeToByteArray().forEach { byte ->
+        hash = (hash xor byte.toUInt()) * 16777619u
+    }
+    return hash.toString(16)
+}
+
 @Composable
 private fun ClearUserArea(onConfirm: () -> Unit) {
     var showConfirm by androidx.compose.runtime.remember { mutableStateOf(false) }
     OutlinedButton(
         onClick = { showConfirm = true },
         modifier = Modifier.testTag("taste_clear_user"),
-    ) { Text("清空我的主控区") }
+    ) { Text("清空用户锁定区") }
     if (showConfirm) {
         AlertDialog(
             onDismissRequest = { showConfirm = false },
-            title = { Text("清空我的主控区？") },
+            title = { Text("清空用户锁定区？") },
             text = { Text("将删除你维护的硬性忌口、锁定偏好、临时状态、预算与备注，此操作需要二次确认。") },
             confirmButton = {
                 TextButton(
