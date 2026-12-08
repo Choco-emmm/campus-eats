@@ -1,5 +1,6 @@
 package com.campuseats.ui.home
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -58,7 +59,7 @@ enum class HomeTab(val label: String, val subtitle: String) {
 }
 
 data class HomeScreenSlots(
-    val urgentBanner: @Composable () -> Unit = {},
+    val urgentBanner: (@Composable () -> Unit)? = null,
     val eatQuickCapture: @Composable () -> Unit = {},
     val eatDecisionContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
     val priceCheckSection: @Composable () -> Unit = {},
@@ -105,6 +106,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("home_top_bar_title"),
                         )
                         Text(
                             text = selectedTab.subtitle,
@@ -112,6 +114,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("home_top_bar_subtitle"),
                         )
                     }
                 },
@@ -190,8 +193,7 @@ private fun WhatToEatTabBody(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { slots.urgentBanner() }
-        item { slots.eatQuickCapture() }
+        slots.urgentBanner?.let { banner -> item { banner() } }
 
         if (slots.eatDecisionContent != null) {
             item { slots.eatDecisionContent.invoke(merchants) }
@@ -202,6 +204,7 @@ private fun WhatToEatTabBody(
                     description = "先把常点的美团 / 淘宝闪购外卖店或校园团餐团长录入商家库，配置首选渠道入口后即可一键直达点单。",
                     actionText = "添加第一家商家",
                     onAction = onCreateMerchant,
+                    tag = "eat_empty_guide",
                 )
             }
         } else {
@@ -222,6 +225,7 @@ private fun WhatToEatTabBody(
             }
         }
 
+        item { slots.eatQuickCapture() }
         item { slots.priceCheckSection() }
     }
 }
@@ -254,6 +258,7 @@ private fun GroupBuysAndLeadsTabBody(
                     description = "添加关注的线上面包店（微店 / 快团团 / 群接龙）或校园团餐群，后续可统一汇总开团活动与捕获线索。",
                     actionText = "添加开团商家",
                     onAction = onCreateMerchant,
+                    tag = "group_empty_guide",
                 )
             }
         } else {
@@ -281,12 +286,16 @@ private fun HomeEmptyGuideCard(
     description: String,
     actionText: String,
     onAction: () -> Unit,
+    tag: String,
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(tag),
     ) {
         Column(
             modifier = Modifier.padding(24.dp),

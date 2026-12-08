@@ -30,3 +30,32 @@ val AccentBlue = Color(0xFF1565C0)
 val AccentBlueContainer = Color(0xFFE3F2FD)
 val AccentPurple = Color(0xFF6A1B9A)
 val AccentPurpleContainer = Color(0xFFF3E5F5)
+
+// Material 3 Warm Roasted-Coffee Dark Palette
+val DarkBackground = Color(0xFF15100D)
+val DarkSurface = Color(0xFF231B17)
+val DarkSurfaceVariant = Color(0xFF2E2520)
+val DarkSurfaceContainer = Color(0xFF1C1512)
+val DarkOutline = Color(0xFF4A3C34)
+val DarkOnSurface = Color(0xFFF2E7DF)
+val DarkOnSurfaceVariant = Color(0xFFC0AEA2)
+
+val DarkPrimary = Color(0xFFE8825A)
+val DarkOnPrimary = Color(0xFF3B1204)
+val DarkPrimaryContainer = Color(0xFF6B2A11)
+val DarkOnPrimaryContainer = Color(0xFFFFDCCB)
+
+val DarkSecondary = Color(0xFFBFCBA6)
+val DarkOnSecondary = Color(0xFF2A3320)
+val DarkSecondaryContainer = Color(0xFF3E4A2D)
+val DarkOnSecondaryContainer = Color(0xFFDBE7C6)
+
+// Dark Semantic Accents
+val DarkAccentUrgent = Color(0xFFFFB4AB)
+val DarkAccentUrgentContainer = Color(0xFF5C1A14)
+val DarkAccentAmber = Color(0xFFF5B971)
+val DarkAccentAmberContainer = Color(0xFF4A2E0B)
+val DarkAccentBlue = Color(0xFF9ECBFF)
+val DarkAccentBlueContainer = Color(0xFF14405F)
+val DarkAccentPurple = Color(0xFFD9B8F0)
+val DarkAccentPurpleContainer = Color(0xFF3E1F55)

@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.PriceCheckPlan
+import com.campuseats.ui.theme.tabularNumerals
 import java.time.Instant
 import java.time.ZoneId
 
@@ -55,6 +56,7 @@ fun PriceCheckSection(
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("price_check_section"),
@@ -72,7 +74,7 @@ fun PriceCheckSection(
                     Text("今日查价计划", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
                         text = if (todayPlans.isEmpty()) "还没有今天的查价计划" else "${todayPlans.size} 场待查价",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tabularNumerals(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -109,7 +111,7 @@ fun PriceCheckSection(
                                 Text(plan.name, style = MaterialTheme.typography.bodyMedium)
                                 Text(
                                     text = "${plan.triggerText} · ${plan.repeatLabel} · ${plan.scopeLabel}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.tabularNumerals(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
