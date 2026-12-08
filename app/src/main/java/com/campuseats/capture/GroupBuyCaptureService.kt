@@ -106,6 +106,13 @@ class GroupBuyCaptureService(
             )
         )
         val watch = watchSources?.match(groupKey)
+        // 特别关注的来源可配置屏蔽词：命中即静默丢弃，不再进入关键词与模型识别。
+        if (watch != null && watch.ignoredKeywords.any { keyword ->
+                keyword.isNotBlank() && payload.text.contains(keyword, ignoreCase = true)
+            }
+        ) {
+            return GroupBuyCaptureOutcome.Ignored
+        }
         return process(
             text = payload.text,
             source = CaptureLeadSource.NOTIFICATION,

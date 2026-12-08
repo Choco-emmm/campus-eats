@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WatchSourceEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -140,6 +140,15 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /** 12 → 13：特别关注来源可配置本地屏蔽词，命中即静默丢弃。 */
+        internal val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `ignoredKeywords` TEXT NOT NULL DEFAULT '[]'"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -152,6 +161,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_9_10,
                     MIGRATION_10_11,
                     MIGRATION_11_12,
+                    MIGRATION_12_13,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

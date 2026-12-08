@@ -109,4 +109,50 @@ class GroupBuyTimeParserTest {
 
         assertThat(slots).isEmpty()
     }
+
+    @Test
+    fun parsesChineseHourWithAfternoonPeriod() {
+        val slots = GroupBuyTimeParser.parse("下午三点半截单", clock)
+
+        assertThat(slots).hasSize(1)
+        assertThat(slots.first().cutoffMinuteOfDay).isEqualTo(15 * 60 + 30)
+        assertThat(slots.first().bucket).isEqualTo(TimeBucket.NOON)
+    }
+
+    @Test
+    fun parsesChineseHourWithEveningPeriod() {
+        val slots = GroupBuyTimeParser.parse("明天晚上八点校门口取餐", clock)
+
+        assertThat(slots).hasSize(1)
+        assertThat(slots.first().dateEpochDay).isEqualTo(today.plusDays(1).toEpochDay())
+        assertThat(slots.first().pickupMinuteOfDay).isEqualTo(20 * 60)
+        assertThat(slots.first().bucket).isEqualTo(TimeBucket.EVENING)
+    }
+
+    @Test
+    fun parsesChineseTensMinute() {
+        val slots = GroupBuyTimeParser.parse("十一点四十自提", clock)
+
+        assertThat(slots).hasSize(1)
+        assertThat(slots.first().pickupMinuteOfDay).isEqualTo(11 * 60 + 40)
+    }
+
+    @Test
+    fun parsesChineseRange() {
+        val slots = GroupBuyTimeParser.parse("十二点到十二点半派送到寝", clock)
+
+        assertThat(slots).hasSize(1)
+        assertThat(slots.first().openMinuteOfDay).isEqualTo(12 * 60)
+        assertThat(slots.first().pickupMinuteOfDay).isEqualTo(12 * 60 + 30)
+    }
+
+    @Test
+    fun parseNumericHandlesArabicChineseAndTens() {
+        assertThat(GroupBuyTimeParser.parseNumeric("7")).isEqualTo(7)
+        assertThat(GroupBuyTimeParser.parseNumeric("九")).isEqualTo(9)
+        assertThat(GroupBuyTimeParser.parseNumeric("十")).isEqualTo(10)
+        assertThat(GroupBuyTimeParser.parseNumeric("十五")).isEqualTo(15)
+        assertThat(GroupBuyTimeParser.parseNumeric("二十一")).isEqualTo(21)
+        assertThat(GroupBuyTimeParser.parseNumeric("半")).isNull()
+    }
 }

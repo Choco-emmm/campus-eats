@@ -1347,10 +1347,15 @@ fun CampusEatsApp(
                             onToggleCaptureAlerts = { enabled ->
                                 scope.launch { container.preferencesRepository.setCaptureAlertsEnabled(enabled) }
                             },
-                            onAddWatchSource = { merchantId, name, type ->
+                            onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
                                 scope.launch {
                                     runCatching {
-                                        container.watchSourceRepository.save(merchantId, name, type)
+                                        container.watchSourceRepository.save(
+                                            merchantId = merchantId,
+                                            sourceName = name,
+                                            sourceType = type,
+                                            ignoredKeywords = ignoredKeywords,
+                                        )
                                     }.onSuccess { showMessage("已添加特别关注：$name") }
                                         .onFailure { showMessage(it.message ?: "添加特别关注失败") }
                                 }
@@ -1360,6 +1365,14 @@ fun CampusEatsApp(
                             },
                             onToggleWatchSource = { id, enabled ->
                                 scope.launch { container.watchSourceRepository.setEnabled(id, enabled) }
+                            },
+                            onUpdateWatchKeywords = { id, keywords ->
+                                scope.launch {
+                                    container.watchSourceRepository.updateIgnoredKeywords(id, keywords)
+                                    showMessage(
+                                        if (keywords.isEmpty()) "已清空该来源的屏蔽词" else "已保存 ${keywords.size} 个屏蔽词"
+                                    )
+                                }
                             },
                             captureRules = preferences.toLocalCaptureRules(),
                             auditLogs = auditLogs,

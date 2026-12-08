@@ -364,13 +364,36 @@ class CaptureLeadRepository(
         slots: List<LeadSlot> = emptyList(),
     ): CaptureLead {
         val now = clock.nowEpochMillis()
+        val cleanedName = candidateMerchantName?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanedText = rawText?.trim()?.takeIf { it.isNotEmpty() }
+        val pending = leadDao.observePending().first().map { it.toDomain() }
+
+        // 同一群同一团只留一条线索：同名商家 / 同绑定商家且场次落在同一天时，合并正文与场次。
+        val duplicate = pending.firstOrNull { existing ->
+            sameLeadIdentity(existing, merchantId, cleanedName) &&
+                sameLeadDay(existing.slots, slots)
+        }
+        if (duplicate != null) {
+            val merged = duplicate.copy(
+                rawText = mergeRawText(duplicate.rawText, cleanedText),
+                merchantId = duplicate.merchantId ?: merchantId?.takeIf { it.isNotBlank() },
+                candidateMerchantName = duplicate.candidateMerchantName ?: cleanedName,
+                matchTier = duplicate.matchTier ?: matchTier,
+                candidateMerchantIds = (duplicate.candidateMerchantIds + candidateMerchantIds).distinct(),
+                slots = mergeLeadSlots(duplicate.slots, slots),
+                updatedAtEpochMillis = now,
+            )
+            leadDao.upsert(merged.toEntity())
+            return merged
+        }
+
         val entity = CaptureLeadEntity(
             id = UUID.randomUUID().toString(),
             source = source,
-            rawText = rawText?.trim()?.takeIf { it.isNotEmpty() },
+            rawText = cleanedText,
             imageUri = imageUri,
             merchantId = merchantId?.takeIf { it.isNotBlank() },
-            candidateMerchantName = candidateMerchantName?.trim()?.takeIf { it.isNotEmpty() },
+            candidateMerchantName = cleanedName,
             matchTier = matchTier,
             candidateMerchantIds = candidateMerchantIds,
             status = CaptureLeadStatus.PENDING,
@@ -381,6 +404,81 @@ class CaptureLeadRepository(
         leadDao.upsert(entity)
         return entity.toDomain()
     }
+
+    private fun sameLeadIdentity(
+        existing: CaptureLead,
+        merchantId: String?,
+        candidateName: String?,
+    ): Boolean {
+        val existingMerchant = existing.merchantId
+        val incomingMerchant = merchantId?.takeIf { it.isNotBlank() }
+        if (existingMerchant != null && incomingMerchant != null) {
+            return existingMerchant == incomingMerchant
+        }
+        val a = normalizeLeadName(existing.candidateMerchantName)
+        val b = normalizeLeadName(candidateName)
+        return a.isNotEmpty() && a == b
+    }
+
+    private fun sameLeadDay(existing: List<LeadSlot>, incoming: List<LeadSlot>): Boolean {
+        if (existing.isEmpty() || incoming.isEmpty()) return true
+        val existingDays = existing.map { it.dateEpochDay }.toSet()
+        return incoming.any { it.dateEpochDay in existingDays }
+    }
+
+    private fun normalizeLeadName(raw: String?): String =
+        raw?.trim()?.lowercase()?.replace(Regex("\\s+"), "").orEmpty()
+
+    private fun mergeRawText(existing: String?, incoming: String?): String? = when {
+        existing.isNullOrBlank() -> incoming
+        incoming.isNullOrBlank() -> existing
+        existing.contains(incoming) -> existing
+        incoming.contains(existing) -> incoming
+        else -> "$existing\n$incoming"
+    }
+
+    /** 同一天互补场次合并（如一条给截单、一条给取餐），不同时刻保留为多个场次。 */
+    internal fun mergeLeadSlots(existing: List<LeadSlot>, incoming: List<LeadSlot>): List<LeadSlot> {
+        val merged = existing.toMutableList()
+        incoming.forEach { candidate ->
+            val index = merged.indexOfFirst { mergeSlot(it, candidate) != null }
+            if (index >= 0) {
+                merged[index] = mergeSlot(merged[index], candidate)!!
+            } else {
+                merged += candidate
+            }
+        }
+        return merged
+    }
+
+    private fun mergeSlot(a: LeadSlot, b: LeadSlot): LeadSlot? {
+        if (a.dateEpochDay != b.dateEpochDay) return null
+        fun conflict(x: Int?, y: Int?): Boolean = x != null && y != null && x != y
+        if (conflict(a.openMinuteOfDay, b.openMinuteOfDay)) return null
+        if (conflict(a.cutoffMinuteOfDay, b.cutoffMinuteOfDay)) return null
+        if (conflict(a.pickupMinuteOfDay, b.pickupMinuteOfDay)) return null
+        return LeadSlot(
+            dateEpochDay = a.dateEpochDay,
+            openMinuteOfDay = a.openMinuteOfDay ?: b.openMinuteOfDay,
+            cutoffMinuteOfDay = a.cutoffMinuteOfDay ?: b.cutoffMinuteOfDay,
+            pickupMinuteOfDay = a.pickupMinuteOfDay ?: b.pickupMinuteOfDay,
+        )
+    }
+
+    private fun CaptureLead.toEntity(): CaptureLeadEntity = CaptureLeadEntity(
+        id = id,
+        source = source,
+        rawText = rawText,
+        imageUri = imageUri,
+        merchantId = merchantId,
+        candidateMerchantName = candidateMerchantName,
+        matchTier = matchTier,
+        candidateMerchantIds = candidateMerchantIds,
+        status = status,
+        slots = slots,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
 
     suspend fun discard(leadId: String): CaptureLead {
         val existing = requireNotNull(leadDao.getById(leadId)) { "捕获线索不存在" }

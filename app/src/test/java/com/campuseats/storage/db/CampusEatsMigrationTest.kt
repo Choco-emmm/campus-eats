@@ -169,11 +169,36 @@ class CampusEatsMigrationTest {
         }
     }
 
+    @Test
+    fun migration12To13AddsWatchSourceIgnoredKeywordsWithEmptyDefault() {
+        helper.createDatabase(DB_NAME_12_13, 12).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) VALUES " +
+                    "('m-watch', '校园小馆', '[]', 'CAMPUS_GROUP_MEAL', 'FAVORITE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO watch_sources (id, merchantId, sourceName, sourceType, enabled, createdAtEpochMillis) " +
+                    "VALUES ('w-1', 'm-watch', '校园小馆福利群', 'GROUP_CHAT', 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(DB_NAME_12_13, 13, true, CampusEatsDatabase.MIGRATION_12_13)
+
+        db.query("SELECT id, ignoredKeywords FROM watch_sources").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("w-1")
+            assertThat(cursor.getString(1)).isEqualTo("[]")
+        }
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
         const val DB_NAME_9_10 = "migration-9-10-test"
         const val DB_NAME_10_11 = "migration-10-11-test"
         const val DB_NAME_11_12 = "migration-11-12-test"
+        const val DB_NAME_12_13 = "migration-12-13-test"
     }
 }

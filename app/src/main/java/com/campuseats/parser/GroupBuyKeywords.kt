@@ -23,6 +23,9 @@ object GroupBuyKeywords {
     val builtInNoiseActions: List<String> = listOf(
         "[转账]", "已收款", "邀请", "加入了群聊", "不是朋友关系", "服务通知",
         "大包菜驾到", "订单状态提醒",
+        // 食安通知与团购广告：与开团无关，命中即静默丢弃（ADR-0007）。
+        "已消毒", "食品安全", "食品留样", "留样", "餐具", "后厨",
+        "好评返现", "刷单", "招募代理", "招代理", "团购达人", "抽奖", "点赞",
     ) + OrderStatusKeywords.FULFILLMENT + OrderStatusKeywords.LOGISTICS
 
     /** 该类的内置默认词（只读常量，供管理页展示与恢复）。 */

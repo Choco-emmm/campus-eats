@@ -16,6 +16,7 @@ data class WatchSource(
     val sourceName: String,
     val sourceType: WatchSourceType,
     val enabled: Boolean,
+    val ignoredKeywords: List<String> = emptyList(),
     val createdAtEpochMillis: Long,
 ) {
     fun toEntity(): WatchSourceEntity = WatchSourceEntity(
@@ -24,6 +25,7 @@ data class WatchSource(
         sourceName = sourceName,
         sourceType = sourceType,
         enabled = enabled,
+        ignoredKeywords = ignoredKeywords,
         createdAtEpochMillis = createdAtEpochMillis,
     )
 }
@@ -34,6 +36,7 @@ private fun WatchSourceEntity.toDomain(): WatchSource = WatchSource(
     sourceName = sourceName,
     sourceType = sourceType,
     enabled = enabled,
+    ignoredKeywords = ignoredKeywords,
     createdAtEpochMillis = createdAtEpochMillis,
 )
 
@@ -56,6 +59,7 @@ class WatchSourceRepository(
         sourceType: WatchSourceType,
         id: String? = null,
         enabled: Boolean = true,
+        ignoredKeywords: List<String> = emptyList(),
     ): WatchSource {
         val cleaned = sourceName.trim()
         require(cleaned.isNotEmpty()) { "特别关注来源名不能为空" }
@@ -65,10 +69,16 @@ class WatchSourceRepository(
             sourceName = cleaned,
             sourceType = sourceType,
             enabled = enabled,
+            ignoredKeywords = ignoredKeywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             createdAtEpochMillis = clock.nowEpochMillis(),
         )
         dao.upsert(entity)
         return entity.toDomain()
+    }
+
+    suspend fun updateIgnoredKeywords(id: String, keywords: List<String>) {
+        val existing = dao.get(id) ?: return
+        dao.upsert(existing.copy(ignoredKeywords = keywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()))
     }
 
     suspend fun setEnabled(id: String, enabled: Boolean) {

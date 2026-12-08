@@ -64,6 +64,88 @@ class CaptureLeadRepositoryTest {
     )
 
     @Test
+    fun createLead_mergesSameMerchantSameDayIntoSingleLead() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val first = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+        val second = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "17:00 截单，别错过",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, cutoffMinuteOfDay = 17 * 60)),
+        )
+
+        val leads = repository.observePendingLeads().first()
+        assertThat(leads).hasSize(1)
+        assertThat(second.id).isEqualTo(first.id)
+        val merged = leads.single()
+        assertThat(merged.rawText).contains("双拼 13.8 元")
+        assertThat(merged.rawText).contains("17:00 截单")
+        // 同一天互补时刻合并成同一场次。
+        assertThat(merged.slots).hasSize(1)
+        assertThat(merged.slots.single().cutoffMinuteOfDay).isEqualTo(17 * 60)
+        assertThat(merged.slots.single().pickupMinuteOfDay).isEqualTo(18 * 60)
+    }
+
+    @Test
+    fun createLead_keepsSeparateLeadsForDifferentDays() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val first = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+        val second = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today + 1, pickupMinuteOfDay = 18 * 60)),
+        )
+
+        assertThat(second.id).isNotEqualTo(first.id)
+        assertThat(repository.observePendingLeads().first()).hasSize(2)
+    }
+
+    @Test
+    fun createLead_keepsTwoSlotsWhenSameDayHasDifferentTimes() = runTest {
+        val first = repository.createLead(
+            source = CaptureLeadSource.MANUAL,
+            candidateMerchantName = "甜品商家B",
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 11 * 60)),
+        )
+        val merged = repository.createLead(
+            source = CaptureLeadSource.MANUAL,
+            candidateMerchantName = "甜品商家B",
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+
+        assertThat(merged.id).isEqualTo(first.id)
+        assertThat(repository.observePendingLeads().first().single().slots)
+            .containsExactly(
+                LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 11 * 60),
+                LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60),
+            )
+    }
+
+    @Test
+    fun createLead_mergesPartialNameMatchCaseInsensitively() = runTest {
+        val first = repository.createLead(
+            source = CaptureLeadSource.MANUAL,
+            candidateMerchantName = " 小 甜 家 ",
+        )
+        val second = repository.createLead(
+            source = CaptureLeadSource.MANUAL,
+            candidateMerchantName = "小甜家",
+        )
+
+        assertThat(second.id).isEqualTo(first.id)
+        assertThat(repository.observePendingLeads().first()).hasSize(1)
+    }
+
+    @Test
     fun createLead_landsInPendingInboxAndDiscardTakesItOut() = runTest {
         val first = repository.createLead(
             source = CaptureLeadSource.SHARE_TEXT,
