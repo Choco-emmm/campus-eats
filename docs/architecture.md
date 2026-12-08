@@ -32,6 +32,8 @@ All external side effects are injected through `AppContainer` constructor parame
 
 - `ui/CampusEatsApp.kt` owns `AppRoutes` and the `NavHost`, passing `HomeScreenSlots` into `ui/home/HomeScreen.kt`.
 - Keep new feature state and route subgraphs extracted into their feature packages rather than growing `CampusEatsApp.kt`.
+- `WhatToEatTabBody` fixes the「今天吃什么」first-screen order: urgent cutoff banner (only when one exists) → flip card / empty guide → secondary quick-capture strip → price-check plans. Secondary sections stay on `surfaceContainer` without elevation; only the flip card uses `surface` + outline + elevation.
+- Theme tokens live in `ui/theme/`: warm light scheme plus a warm roasted-coffee dark scheme following `isSystemInDarkTheme()` (`CampusEatsTheme(darkTheme = …)` pins it for tests). Prices, countdowns and counters use `TextStyle.tabularNumerals()`.
 
 ## Room schema rule for parallel branches
 
