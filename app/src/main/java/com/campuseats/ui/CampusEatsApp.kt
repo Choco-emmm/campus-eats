@@ -712,6 +712,16 @@ fun CampusEatsApp(
                                 .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
                         }
                     },
+                    onSaveQuickOrder = { draft, merchantId ->
+                        scope.launch {
+                            val merchantName = merchantNames[merchantId] ?: "商家"
+                            runCatching {
+                                container.groupBuyOrderFulfillmentService.save(draft, merchantName, merchantId)
+                            }
+                                .onSuccess { showMessage("已保存跟团订单") }
+                                .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
+                        }
+                    },
                     onDeleteOrder = { order ->
                         scope.launch {
                             runCatching { container.groupBuyOrderFulfillmentService.delete(order) }
