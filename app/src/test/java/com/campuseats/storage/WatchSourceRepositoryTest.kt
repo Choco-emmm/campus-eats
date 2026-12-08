@@ -53,7 +53,7 @@ class WatchSourceRepositoryTest {
     }
 
     @Test
-    fun save_toggle_updateKeywords_delete_roundTrip() = runTest {
+    fun saveToggleUpdateKeywordsDeleteRoundTrip() = runTest {
         seedMerchant("m-1")
         val saved = repository.save(
             merchantId = "m-1",
@@ -75,10 +75,30 @@ class WatchSourceRepositoryTest {
     }
 
     @Test
-    fun save_dedupsSameMerchantAndNormalizedName() = runTest {
+    fun saveDedupsSameMerchantAndNormalizedName() = runTest {
         seedMerchant("m-1")
         repository.save("m-1", " 栗子泥面包团 ", WatchSourceType.GROUP_CHAT)
         repository.save("m-1", "栗子泥面包团", WatchSourceType.GROUP_CHAT)
         assertThat(repository.observeAll().first()).hasSize(1)
+    }
+
+    @Test
+    fun saveDedupKeepsEnabledStateAndIgnoredKeywords() = runTest {
+        seedMerchant("m-1")
+        val first = repository.save(
+            "m-1",
+            "栗子泥面包团",
+            WatchSourceType.GROUP_CHAT,
+            ignoredKeywords = listOf("广告"),
+        )
+        repository.setEnabled(first.id, false)
+
+        // 再次按同名保存：不带启停态与屏蔽词，不得把既有值覆盖回默认。
+        repository.save("m-1", "栗子泥面包团", WatchSourceType.MERCHANT_DM)
+
+        val row = repository.observeAll().first().single()
+        assertThat(row.enabled).isFalse()
+        assertThat(row.ignoredKeywords).containsExactly("广告")
+        assertThat(row.sourceType).isEqualTo(WatchSourceType.MERCHANT_DM)
     }
 }

@@ -50,6 +50,7 @@ import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.WatchSource
+import com.campuseats.storage.parseWatchKeywords
 import java.time.Instant
 import java.time.ZoneId
 
@@ -460,11 +461,7 @@ private fun WatchSourceCard(
 }
 
 /** 把「甲,乙 丙、丁」这类输入切成去重词表。 */
-private fun parseKeywordText(raw: String): List<String> =
-    raw.split(',', '，', '、', ' ', '\n', ';', '；')
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .distinct()
+private fun parseKeywordText(raw: String): List<String> = parseWatchKeywords(raw)
 
 @Composable
 private fun KeywordLexiconEntryCard(

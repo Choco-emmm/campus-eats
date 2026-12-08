@@ -19,7 +19,7 @@ import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.LeadSlot
-import com.campuseats.storage.MealSessions
+import com.campuseats.storage.MealSession
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
@@ -260,7 +260,7 @@ class GroupBuyCaptureService(
             (slot.openMinuteOfDay == null && slot.cutoffMinuteOfDay == null && slot.pickupMinuteOfDay == null)
 
         val history = if (isCampusMeal && reuse) {
-            val session = MealSessions.sessionOf(clock.nowEpochMillis(), zone)
+            val session = MealSession.sessionOf(clock.nowEpochMillis(), zone)
             groupBuyRepository.latestActivityForMerchantInSession(merchant.id, session)
         } else null
 

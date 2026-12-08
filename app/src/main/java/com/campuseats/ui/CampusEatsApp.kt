@@ -39,7 +39,6 @@ import com.campuseats.capture.ShareTextParser
 import com.campuseats.capture.FavoritesImportAnalysis
 import com.campuseats.core.AppContainer
 import com.campuseats.core.ChannelLaunchStatus
-import com.campuseats.delivery.DeliveryEtaEstimator
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.parser.WatchSourceType
@@ -50,7 +49,6 @@ import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
-import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.FullImportMode
@@ -82,6 +80,7 @@ import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
+import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
 import com.campuseats.ui.merchant.MerchantManagementTab
 import com.campuseats.ui.merchant.FavoritesAiUi
 import com.campuseats.ui.merchant.FavoritesImportScreen
@@ -94,6 +93,7 @@ import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.settings.KeepAliveHintBar
 import com.campuseats.ui.settings.KeywordLexiconScreen
 import com.campuseats.ui.settings.ProvinceDialog
+import com.campuseats.ui.settings.rememberProvincePickerController
 import com.campuseats.ui.update.AppUpdateLaunchEffect
 import com.campuseats.ui.update.AppUpdateRoute
 import com.campuseats.ui.update.HomeUpdateBanner
@@ -215,11 +215,7 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyList())
         var quickImportText by rememberSaveable { mutableStateOf<String?>(null) }
         var showQuickImportDialog by rememberSaveable { mutableStateOf(false) }
-        var showProvinceDialog by rememberSaveable { mutableStateOf(false) }
         var mealMerchantPickerVisible by rememberSaveable { mutableStateOf(false) }
-        var locatingProvince by remember { mutableStateOf(false) }
-        var provinceDraft by remember { mutableStateOf<String?>(null) }
-        var provinceMessage by remember { mutableStateOf<String?>(null) }
         var batteryOptimizationIgnored by remember {
             mutableStateOf(container.batteryOptimizationPort.isIgnoringBatteryOptimizations())
         }
@@ -245,40 +241,6 @@ fun CampusEatsApp(
             }
         }
 
-        fun addWatchSource(merchantId: String, name: String, type: WatchSourceType, ignoredKeywords: List<String>) {
-            scope.launch {
-                runCatching {
-                    container.watchSourceRepository.save(
-                        merchantId = merchantId,
-                        sourceName = name,
-                        sourceType = type,
-                        ignoredKeywords = ignoredKeywords,
-                    )
-                }.onSuccess { showMessage("已绑定发团来源：$name") }
-                    .onFailure { showMessage(it.message ?: "绑定发团来源失败") }
-            }
-        }
-
-        /** 商家编辑页保存时，把勾选「同时绑定为发团来源」的纯群名微信群入口一并绑定。 */
-        fun bindFlaggedWatchSources(merchantId: String, draft: MerchantDraft) {
-            draft.channels
-                .filter { it.bindAsWatchSource }
-                .forEach { channel ->
-                    val target = channel.rawTarget.trim()
-                    if (target.isNotEmpty()) {
-                        scope.launch {
-                            runCatching {
-                                container.watchSourceRepository.save(
-                                    merchantId = merchantId,
-                                    sourceName = target,
-                                    sourceType = WatchSourceType.GROUP_CHAT,
-                                )
-                            }
-                        }
-                    }
-                }
-        }
-
         val guide = rememberChannelGuideCoordinator(
             launcher = container.channelLauncher,
             preferences = container.preferencesRepository,
@@ -286,28 +248,26 @@ fun CampusEatsApp(
             onMessage = { showMessage(it) },
         )
 
-        fun locateProvinceDraft() {
-            scope.launch {
-                locatingProvince = true
-                val raw = container.provinceLocatorPort.locateProvince()
-                locatingProvince = false
-                val normalized = DeliveryEtaEstimator.provinceOf(raw)
-                if (normalized != null) {
-                    provinceDraft = normalized
-                    provinceMessage = "已定位到：$normalized"
-                } else {
-                    provinceMessage = "定位失败，请从列表手动选择省份"
-                }
-            }
-        }
+        val watchSourceBinding = rememberWatchSourceBindingCoordinator(
+            repository = container.watchSourceRepository,
+            scope = scope,
+            onMessage = { showMessage(it) },
+        )
+
+        val provincePicker = rememberProvincePickerController(
+            locator = container.provinceLocatorPort,
+            preferences = container.preferencesRepository,
+            scope = scope,
+            onMessage = { showMessage(it) },
+        )
 
         val provincePermissionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
             if (granted) {
-                locateProvinceDraft()
+                provincePicker.locate()
             } else {
-                provinceMessage = "未授权定位，仍可从列表手动选择省份"
+                provincePicker.onPermissionDenied()
             }
         }
 
@@ -873,31 +833,25 @@ fun CampusEatsApp(
             )
         }
 
-        if (showProvinceDialog) {
+        if (provincePicker.dialogOpen) {
             ProvinceDialog(
-                selected = provinceDraft,
-                locating = locatingProvince,
-                locateMessage = provinceMessage,
-                onSelectedChange = { provinceDraft = it },
+                selected = provincePicker.draft,
+                locating = provincePicker.locating,
+                locateMessage = provincePicker.message,
+                onSelectedChange = provincePicker::select,
                 onLocate = {
                     if (ContextCompat.checkSelfPermission(
                             context,
                             Manifest.permission.ACCESS_COARSE_LOCATION,
                         ) == PackageManager.PERMISSION_GRANTED
                     ) {
-                        locateProvinceDraft()
+                        provincePicker.locate()
                     } else {
                         provincePermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                     }
                 },
-                onDismiss = { showProvinceDialog = false },
-                onSave = { province ->
-                    scope.launch {
-                        container.preferencesRepository.setDefaultProvince(province)
-                        showProvinceDialog = false
-                        showMessage(province?.let { "默认收货省份已设为 $it" } ?: "已清空默认收货省份")
-                    }
-                },
+                onDismiss = provincePicker::dismiss,
+                onSave = { provincePicker.save() },
             )
         }
 
@@ -943,9 +897,7 @@ fun CampusEatsApp(
                                 scope.launch { container.preferencesRepository.setCopyGuideDirectJump(false) }
                             },
                             onOpenProvince = {
-                                provinceDraft = preferences.defaultProvince
-                                provinceMessage = null
-                                showProvinceDialog = true
+                                provincePicker.open(preferences.defaultProvince)
                             },
                             mealRecords = mealRecords,
                             onEditMealRecord = { record ->
@@ -1097,7 +1049,7 @@ fun CampusEatsApp(
                                 scope.launch {
                                     runCatching { container.merchantRepository.createMerchant(draft) }
                                         .onSuccess {
-                                            bindFlaggedWatchSources(it.merchant.id, draft)
+                                            watchSourceBinding.bindFlagged(it.merchant.id, draft)
                                             withContext(Dispatchers.Main.immediate) {
                                                 navController.popBackStack()
                                             }
@@ -1163,7 +1115,7 @@ fun CampusEatsApp(
                             },
                             watchSources = watchSources.filter { it.merchantId == merchantId },
                             onAddWatchSource = { mid, name, type, keywords ->
-                                addWatchSource(mid, name, type, keywords)
+                                watchSourceBinding.addSource(mid, name, type, keywords)
                             },
                             onUpdateWatchSource = { id, name, keywords ->
                                 scope.launch {
@@ -1215,7 +1167,7 @@ fun CampusEatsApp(
                                     scope.launch {
                                         runCatching { container.merchantRepository.updateMerchant(draft) }
                                             .onSuccess {
-                                                bindFlaggedWatchSources(it.merchant.id, draft)
+                                                watchSourceBinding.bindFlagged(it.merchant.id, draft)
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -1574,7 +1526,7 @@ fun CampusEatsApp(
                                 scope.launch { container.preferencesRepository.setCaptureAlertsEnabled(enabled) }
                             },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
-                                addWatchSource(merchantId, name, type, ignoredKeywords)
+                                watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords)
                             },
                             onRemoveWatchSource = { id ->
                                 scope.launch { container.watchSourceRepository.delete(id) }

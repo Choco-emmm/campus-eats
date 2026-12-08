@@ -9,24 +9,24 @@ import java.time.ZoneId
  */
 enum class MealSession {
     /** 午场：13:00 之前。 */
-    MORNING,
+    LUNCH,
 
     /** 晚场：13:00 及以后。 */
-    EVENING,
-}
+    EVENING;
 
-internal object MealSessions {
-    const val SESSION_BOUNDARY_MINUTE = 13 * 60
+    companion object {
+        const val SESSION_BOUNDARY_MINUTE = 13 * 60
 
-    fun sessionOf(epochMillis: Long, zone: ZoneId): MealSession {
-        val zdt = Instant.ofEpochMilli(epochMillis).atZone(zone)
-        val minuteOfDay = zdt.hour * 60 + zdt.minute
-        return if (minuteOfDay < SESSION_BOUNDARY_MINUTE) MealSession.MORNING else MealSession.EVENING
+        fun sessionOf(epochMillis: Long, zone: ZoneId): MealSession {
+            val zdt = Instant.ofEpochMilli(epochMillis).atZone(zone)
+            val minuteOfDay = zdt.hour * 60 + zdt.minute
+            return if (minuteOfDay < SESSION_BOUNDARY_MINUTE) LUNCH else EVENING
+        }
+
+        /** 活动归属时刻：开团时刻优先，缺失时依次回退截单 / 取餐时刻。 */
+        fun anchorOf(activity: GroupBuyActivity): Long? =
+            activity.openAtEpochMillis ?: activity.cutoffAtEpochMillis ?: activity.pickupAtEpochMillis
+
+        fun anchorOf(open: Long?, cutoff: Long?, pickup: Long?): Long? = open ?: cutoff ?: pickup
     }
-
-    /** 活动归属时刻：开团时刻优先，缺失时依次回退截单 / 取餐时刻。 */
-    fun anchorOf(activity: GroupBuyActivity): Long? =
-        activity.openAtEpochMillis ?: activity.cutoffAtEpochMillis ?: activity.pickupAtEpochMillis
-
-    fun anchorOf(open: Long?, cutoff: Long?, pickup: Long?): Long? = open ?: cutoff ?: pickup
 }

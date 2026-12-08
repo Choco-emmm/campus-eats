@@ -281,7 +281,7 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun campusMeal_morningReusesMorningHistory_andAfternoonReusesEveningHistory() = runTest {
+    fun campusMealMorningReusesMorningHistoryAndAfternoonReusesEveningHistory() = runTest {
         val target = merchant("校园小馆")
         watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
         groupBuys.upsert(
@@ -321,7 +321,7 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun campusMeal_afternoonWithoutSameSessionHistory_doesNotReuseMorningTimes() = runTest {
+    fun campusMealAfternoonWithoutSameSessionHistoryDoesNotReuseMorningTimes() = runTest {
         val target = merchant("校园小馆")
         watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
         groupBuys.upsert(
@@ -347,7 +347,7 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun campusMeal_protectedMorningActivity_doesNotBlockEveningCapture() = runTest {
+    fun campusMealProtectedMorningActivityDoesNotBlockEveningCapture() = runTest {
         val cases = listOf(
             "已跟团" to GroupBuyDisposition.JOINED,
             "已跳过" to GroupBuyDisposition.SKIPPED,
@@ -385,7 +385,7 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun campusMeal_repeatedCaptureWithinSameSessionMergesIntoOneActivity() = runTest {
+    fun campusMealRepeatedCaptureWithinSameSessionMergesIntoOneActivity() = runTest {
         val target = merchant("校园小馆")
         watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
 
@@ -402,7 +402,7 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun campusMeal_manualEditWithinSameSessionIsNeverOverwritten() = runTest {
+    fun campusMealManualEditWithinSameSessionIsNeverOverwritten() = runTest {
         val target = merchant("校园小馆")
         watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
         val manual = groupBuys.upsert(
@@ -425,7 +425,7 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun onlineGroupBuy_mergesAcrossMorningAfternoonAndEveningIntoOneActivity() = runTest {
+    fun onlineGroupBuyMergesAcrossMorningAfternoonAndEveningIntoOneActivity() = runTest {
         val target = merchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
         watchSources.save(target.merchant.id, "线上吐司客服", WatchSourceType.MERCHANT_DM)
 

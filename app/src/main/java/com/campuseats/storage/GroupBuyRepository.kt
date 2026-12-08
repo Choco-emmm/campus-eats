@@ -147,10 +147,10 @@ class GroupBuyRepository(
         val zone = clock.zoneId()
         return listActivitiesForMerchant(merchantId)
             .filter { activity ->
-                val anchor = MealSessions.anchorOf(activity) ?: return@filter false
-                MealSessions.sessionOf(anchor, zone) == session
+                val anchor = MealSession.anchorOf(activity) ?: return@filter false
+                MealSession.sessionOf(anchor, zone) == session
             }
-            .maxByOrNull { MealSessions.anchorOf(it) ?: 0L }
+            .maxByOrNull { MealSession.anchorOf(it) ?: 0L }
     }
 
     /**
@@ -281,17 +281,17 @@ class GroupBuyRepository(
         activity: GroupBuyActivity,
         zone: java.time.ZoneId,
     ): Boolean {
-        val draftAnchor = MealSessions.anchorOf(
+        val draftAnchor = MealSession.anchorOf(
             draft.openAtEpochMillis,
             draft.cutoffAtEpochMillis,
             draft.pickupAtEpochMillis,
         ) ?: return false
-        val activityAnchor = MealSessions.anchorOf(activity) ?: return false
+        val activityAnchor = MealSession.anchorOf(activity) ?: return false
         val draftDate = Instant.ofEpochMilli(draftAnchor).atZone(zone).toLocalDate().toEpochDay()
         val activityDate = Instant.ofEpochMilli(activityAnchor).atZone(zone).toLocalDate().toEpochDay()
         if (draftDate != activityDate) return false
         if (mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
-            return MealSessions.sessionOf(draftAnchor, zone) == MealSessions.sessionOf(activityAnchor, zone)
+            return MealSession.sessionOf(draftAnchor, zone) == MealSession.sessionOf(activityAnchor, zone)
         }
         return true
     }

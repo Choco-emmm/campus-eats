@@ -1,6 +1,5 @@
 package com.campuseats.ui.merchant
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -62,6 +61,7 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.parseWatchKeywords
 import com.campuseats.ui.components.AddChannelEntryButton
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.StatusPill
@@ -355,12 +355,12 @@ fun MerchantDetailScreen(
 
             watchSources.forEachIndexed { index, source ->
                 Card(
+                    onClick = { editingSource = source },
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { editingSource = source }
                         .testTag("detail_source_card_$index"),
                 ) {
                     Row(
@@ -384,14 +384,6 @@ fun MerchantDetailScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                        FilledTonalButton(
-                            onClick = { editingSource = source },
-                            modifier = Modifier.testTag("detail_source_edit_$index"),
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = "编辑发团来源", modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("编辑")
                         }
                         Checkbox(
                             checked = source.enabled,
@@ -621,8 +613,3 @@ private fun WatchSourceEditDialog(
     )
 }
 
-private fun parseWatchKeywords(raw: String): List<String> =
-    raw.split(',', '，', '、', ' ', '\n', ';', '；')
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .distinct()

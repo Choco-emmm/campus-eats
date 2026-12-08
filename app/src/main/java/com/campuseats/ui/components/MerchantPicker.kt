@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -128,6 +129,8 @@ fun MerchantPickerSheet(
     quickCreate: (suspend (name: String, supplyMode: SupplyMode) -> String?)? = null,
     tagPrefix: String = "merchant_picker",
     title: String = "选择商家",
+    bindAsSource: Boolean = false,
+    onBindAsSourceChange: ((Boolean) -> Unit)? = null,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showQuickCreate by rememberSaveable { mutableStateOf(false) }
@@ -171,6 +174,19 @@ fun MerchantPickerSheet(
                     .fillMaxWidth()
                     .testTag("${tagPrefix}_search"),
             )
+            if (onBindAsSourceChange != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = bindAsSource,
+                        onCheckedChange = onBindAsSourceChange,
+                        modifier = Modifier.testTag("${tagPrefix}_bind_source"),
+                    )
+                    Text("同时绑定为发团来源")
+                }
+            }
             if (filtered.isEmpty()) {
                 Text(
                     text = "没有匹配的商家，可直接新建。",
