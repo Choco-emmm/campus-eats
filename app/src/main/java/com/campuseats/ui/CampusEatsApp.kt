@@ -33,6 +33,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.campuseats.capture.ShareTextParser
+import com.campuseats.capture.FavoritesImportAnalysis
 import com.campuseats.core.AppContainer
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
@@ -70,6 +71,9 @@ import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.MerchantListScreen
+import com.campuseats.ui.merchant.FavoritesAiUi
+import com.campuseats.ui.merchant.FavoritesImportScreen
+import com.campuseats.ui.merchant.FavoritesImportUiState
 import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
 import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
@@ -102,6 +106,7 @@ object AppRoutes {
     const val GROUP_ACTIVITY_NEW = "groupbuy/new"
     const val GROUP_ACTIVITY_EDIT = "groupbuy/{activityId}/edit"
     const val SHARE_IMPORT = "share/import"
+    const val FAVORITES_IMPORT = "merchant/favorites-import"
     const val PRICE_CHECK_PLANS = "pricecheck/plans"
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
@@ -287,6 +292,16 @@ fun CampusEatsApp(
         val groupImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 navController.navigate(AppRoutes.groupCapture(uri.toString()))
+            }
+        }
+
+        var favoritesImportUris by remember { mutableStateOf<List<String>>(emptyList()) }
+        val favoritesImportPicker = rememberLauncherForActivityResult(
+            ActivityResultContracts.PickMultipleVisualMedia(9)
+        ) { uris ->
+            if (uris.isNotEmpty()) {
+                favoritesImportUris = uris.map { it.toString() }
+                navController.navigate(AppRoutes.FAVORITES_IMPORT)
             }
         }
 
@@ -806,6 +821,95 @@ fun CampusEatsApp(
                                     container.merchantRepository.deleteGroup(groupId)
                                 }
                             },
+                            onImportFavorites = {
+                                favoritesImportPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                        )
+                    }
+
+                    composable(AppRoutes.FAVORITES_IMPORT) {
+                        var retryToken by remember { mutableStateOf(0) }
+                        val imageUris = favoritesImportUris
+                        val baseState by produceState<FavoritesImportUiState>(
+                            initialValue = FavoritesImportUiState.Loading,
+                            imageUris,
+                            retryToken,
+                        ) {
+                            value = FavoritesImportUiState.Loading
+                            value = container.favoritesImportService.analyze(imageUris).fold(
+                                onSuccess = { analysis ->
+                                    FavoritesImportUiState.Ready(
+                                        items = container.favoritesImportService.buildPreview(analysis),
+                                        warnings = analysis.warnings,
+                                        rawText = analysis.rawText,
+                                    )
+                                },
+                                onFailure = { error ->
+                                    FavoritesImportUiState.Failed(error.message ?: "识别失败")
+                                },
+                            )
+                        }
+                        var aiItems by remember(imageUris) {
+                            mutableStateOf<List<com.campuseats.capture.FavoritesImportPreviewItem>>(emptyList())
+                        }
+                        var aiState by remember(imageUris) { mutableStateOf<FavoritesAiUi>(FavoritesAiUi.Idle) }
+                        val displayState = when (val current = baseState) {
+                            is FavoritesImportUiState.Ready ->
+                                current.copy(items = current.items + aiItems)
+                            else -> current
+                        }
+
+                        FavoritesImportScreen(
+                            state = displayState,
+                            aiState = aiState,
+                            onBack = { navController.popBackStack() },
+                            onRetry = { retryToken += 1 },
+                            onAssistAi = {
+                                val current = baseState
+                                if (current is FavoritesImportUiState.Ready) {
+                                    scope.launch {
+                                        aiState = FavoritesAiUi.Running
+                                        container.favoritesImportService
+                                            .assistWithAi(current.rawText, platformHint = null)
+                                            .onSuccess { candidates ->
+                                                val known = (current.items + aiItems)
+                                                    .map { com.campuseats.capture.FavoritesImportParser.normalizeName(it.name) }
+                                                    .toSet()
+                                                val extras = container.favoritesImportService.buildPreview(
+                                                    FavoritesImportAnalysis(
+                                                        candidates = candidates,
+                                                        warnings = emptyList(),
+                                                        rawText = "",
+                                                    )
+                                                ).filter {
+                                                    com.campuseats.capture.FavoritesImportParser.normalizeName(it.name) !in known
+                                                }
+                                                aiItems = aiItems + extras
+                                                aiState = FavoritesAiUi.Loaded(extras.size)
+                                            }
+                                            .onFailure {
+                                                aiState = FavoritesAiUi.Failed(it.message ?: "AI 辅助解析失败")
+                                            }
+                                    }
+                                }
+                            },
+                            onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onSave = { decisions ->
+                                scope.launch {
+                                    runCatching { container.favoritesImportService.save(decisions) }
+                                        .onSuccess { summary ->
+                                            withContext(Dispatchers.Main.immediate) {
+                                                navController.popBackStack()
+                                            }
+                                            showMessage(
+                                                "已导入 ${summary.total} 家（新建 ${summary.created}，合并 ${summary.merged}）"
+                                            )
+                                        }
+                                        .onFailure { showMessage(it.message ?: "导入失败") }
+                                }
+                            },
                         )
                     }
 
@@ -891,7 +995,10 @@ fun CampusEatsApp(
                                 }
                             },
                             onLaunchChannel = { entry ->
-                                val outcome = container.channelLauncher.launch(entry)
+                                val outcome = container.channelLauncher.launch(
+                                    entry,
+                                    merchantName = profile?.merchant?.name,
+                                )
                                 showMessage(outcome.message)
                             },
                             onLaunchNoteUrl = { url ->

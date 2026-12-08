@@ -3,8 +3,6 @@ package com.campuseats.core
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MerchantProfile
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 enum class ChannelLaunchStatus {
     OPENED_DIRECT_LINK,
@@ -25,7 +23,7 @@ class ChannelLauncher(
     fun launchPreferred(profile: MerchantProfile): ChannelLaunchOutcome {
         val preferred = profile.preferredChannel
             ?: return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, LaunchCopy.MISSING_PREFERRED_CHANNEL)
-        return launch(preferred)
+        return launch(preferred, merchantName = profile.merchant.name)
     }
 
     fun launchNoteUrl(noteUrl: String): ChannelLaunchOutcome {
@@ -36,15 +34,15 @@ class ChannelLauncher(
         return launchUrlOrCopy(target, LaunchCopy.NOTE_URL_LABEL)
     }
 
-    fun launch(entry: ChannelEntry): ChannelLaunchOutcome {
+    fun launch(entry: ChannelEntry, merchantName: String? = null): ChannelLaunchOutcome {
         val target = entry.rawTarget.trim()
         if (target.isEmpty()) {
             return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, LaunchCopy.EMPTY_CHANNEL_TARGET)
         }
 
         return when (entry.platform) {
-            ChannelPlatform.MEITUAN -> launchMeituan(target)
-            ChannelPlatform.TAOBAO_SHANGOU -> launchTaobao(target)
+            ChannelPlatform.MEITUAN -> launchMeituan(target, merchantName, entry.label)
+            ChannelPlatform.TAOBAO_SHANGOU -> launchTaobao(target, merchantName, entry.label)
             ChannelPlatform.WEIDIAN -> launchWeidian(target)
             ChannelPlatform.WECHAT_GROUP,
             ChannelPlatform.WECHAT_MINI_PROGRAM,
@@ -58,46 +56,71 @@ class ChannelLauncher(
         }
     }
 
-    private fun launchMeituan(target: String): ChannelLaunchOutcome {
+    /**
+     * 美团不支持剪贴板口令识别，内置 H5 桥接页又缺定位权限导致无法下单，
+     * 因此所有非直达协议的入口统一降级为「复制商家店名 + 唤起美团原生 App」。
+     */
+    private fun launchMeituan(target: String, merchantName: String?, label: String): ChannelLaunchOutcome {
         val appName = ChannelPlatform.MEITUAN.displayName
-        return when {
-            PlatformSchemes.isMeituanDirectUri(target) ->
-                openDirectOrFail(target, PlatformPackages.MEITUAN, appName)
-            PlatformSchemes.isHttpUrl(target) -> launchViaInAppBridge(
-                bridgeUri = PlatformSchemes.buildMeituanH5BridgeUri(encodeTarget(target)),
-                fallbackUrl = target,
-                targetPackage = PlatformPackages.MEITUAN,
-                appName = appName,
-                copyLabel = LaunchCopy.MEITUAN_LINK_LABEL,
-            )
-            else -> copyAndLaunchApp(
-                label = LaunchCopy.MEITUAN_CODE_LABEL,
-                text = target,
-                packageName = PlatformPackages.MEITUAN,
-                appName = appName,
-            )
+        if (PlatformSchemes.isMeituanDirectUri(target)) {
+            return openDirectOrFail(target, PlatformPackages.MEITUAN, appName)
         }
+        val storeName = merchantName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: label.trim().takeIf { it.isNotEmpty() && it != appName }
+        val text = storeName ?: target
+        return copyAndLaunchApp(
+            label = LaunchCopy.MEITUAN_STORE_LABEL,
+            text = text,
+            packageName = PlatformPackages.MEITUAN,
+            appName = appName,
+            launchedMessage = LaunchCopy.copiedMeituanStoreHint(text),
+        )
     }
 
-    private fun launchTaobao(target: String): ChannelLaunchOutcome {
+    /**
+     * 淘宝优先级：直达协议 > 口令/分享原文/链接（复制后唤起淘宝原生口令弹窗）> 纯店名（复制店名搜索）。
+     */
+    private fun launchTaobao(target: String, merchantName: String?, label: String): ChannelLaunchOutcome {
         val appName = LaunchCopy.TAOBAO_APP_NAME
-        return when {
-            PlatformSchemes.isTaobaoDirectUri(target) ->
-                openDirectOrFail(target, PlatformPackages.TAOBAO, appName)
-            PlatformSchemes.isHttpUrl(target) -> launchViaInAppBridge(
-                bridgeUri = PlatformSchemes.buildTaobaoH5BridgeUri(encodeTarget(target)),
-                fallbackUrl = target,
-                targetPackage = PlatformPackages.TAOBAO,
-                appName = appName,
-                copyLabel = LaunchCopy.TAOBAO_LINK_LABEL,
-            )
-            else -> copyAndLaunchApp(
-                label = LaunchCopy.TAOBAO_CODE_LABEL,
+        if (PlatformSchemes.isTaobaoDirectUri(target)) {
+            return openDirectOrFail(target, PlatformPackages.TAOBAO, appName)
+        }
+        if (!port.isAppInstalled(PlatformPackages.TAOBAO)) {
+            return if (PlatformSchemes.isHttpUrl(target)) {
+                openInBrowser(target, appName)
+            } else {
+                copyAndLaunchApp(
+                    label = LaunchCopy.TAOBAO_CODE_LABEL,
+                    text = target,
+                    packageName = PlatformPackages.TAOBAO,
+                    appName = appName,
+                )
+            }
+        }
+        if (PlatformSchemes.isHttpUrl(target)) {
+            return copyAndLaunchApp(
+                label = LaunchCopy.TAOBAO_LINK_LABEL,
                 text = target,
                 packageName = PlatformPackages.TAOBAO,
                 appName = appName,
+                launchedMessage = LaunchCopy.copiedTaobaoShareHint(LaunchCopy.TAOBAO_LINK_LABEL),
             )
         }
+        val looksLikeShareCode = target.contains("￥") || target.contains("淘口令") || target.startsWith("【")
+        val storeName = merchantName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: label.trim().takeIf { it.isNotEmpty() && it != ChannelPlatform.TAOBAO_SHANGOU.displayName }
+        val text = if (looksLikeShareCode) target else (storeName ?: target)
+        return copyAndLaunchApp(
+            label = LaunchCopy.TAOBAO_CODE_LABEL,
+            text = text,
+            packageName = PlatformPackages.TAOBAO,
+            appName = appName,
+            launchedMessage = if (looksLikeShareCode) {
+                LaunchCopy.copiedAndOpening(LaunchCopy.TAOBAO_CODE_LABEL, appName)
+            } else {
+                LaunchCopy.copiedTaobaoStoreHint(text)
+            },
+        )
     }
 
     private fun launchWeidian(target: String): ChannelLaunchOutcome {
@@ -170,27 +193,6 @@ class ChannelLauncher(
      * 先用 App 内嵌容器协议打开 HTTPS 链接；协议不可用时复制链接并拉起 App，
      * 只有对应 App 未安装时才降级到系统浏览器。
      */
-    private fun launchViaInAppBridge(
-        bridgeUri: String,
-        fallbackUrl: String,
-        targetPackage: String,
-        appName: String,
-        copyLabel: String,
-    ): ChannelLaunchOutcome {
-        if (!port.isAppInstalled(targetPackage)) {
-            return openInBrowser(fallbackUrl, appName)
-        }
-        if (port.openUri(bridgeUri, null) == LaunchAttemptResult.LAUNCHED) {
-            return opened(appName)
-        }
-        return copyAndLaunchApp(
-            label = copyLabel,
-            text = fallbackUrl,
-            packageName = targetPackage,
-            appName = appName,
-        )
-    }
-
     private fun openOrCopyAndLaunch(
         uri: String,
         targetPackage: String,
@@ -255,7 +257,4 @@ class ChannelLauncher(
 
     private fun opened(label: String): ChannelLaunchOutcome =
         ChannelLaunchOutcome(ChannelLaunchStatus.OPENED_DIRECT_LINK, LaunchCopy.opening(label))
-
-    private fun encodeTarget(target: String): String =
-        URLEncoder.encode(target, StandardCharsets.UTF_8.name())
 }

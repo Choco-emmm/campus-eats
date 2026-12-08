@@ -6,8 +6,6 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.google.common.truth.Truth.assertThat
 import org.junit.Before
 import org.junit.Test
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 class ChannelLauncherTest {
 
@@ -21,79 +19,73 @@ class ChannelLauncherTest {
     }
 
     @Test
-    fun meituanHttpsLink_opensThroughMeituanInAppContainerBridge() {
+    fun meituanDpurlShortLink_copiesStoreNameAndLaunchesNativeAppInsteadOfBridge() {
         val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
 
-        val outcome = launcher.launch(entry)
-
-        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
-        assertThat(outcome.message).isEqualTo("正在打开美团")
-        assertThat(port.openedUris).containsExactly(
-            FakeExternalLaunchPort.OpenedUri(
-                PlatformSchemes.buildMeituanH5BridgeUri(encoded("https://dpurl.cn/demo123")),
-                null,
-            )
-        )
-    }
-
-    @Test
-    fun meituanBridgeUnavailable_whileAppInstalled_copiesLinkAndLaunchesApp() {
-        port.unhandledSchemes.add("imeituan")
-        val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
-
-        val outcome = launcher.launch(entry)
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
-        assertThat(outcome.message).isEqualTo("已复制美团链接，正在打开美团")
-        assertThat(port.clipboardCopies.map { it.text }).containsExactly("https://dpurl.cn/demo123")
+        assertThat(outcome.message).isEqualTo("已复制店名「甜品商家A」，正在打开美团，粘贴搜索即可直达")
+        assertThat(port.clipboardCopies.map { it.text }).containsExactly("甜品商家A")
         assertThat(port.launchedPackages).containsExactly(PlatformPackages.MEITUAN)
+        assertThat(port.openedUris).isEmpty()
     }
 
     @Test
-    fun meituanAppMissing_fallsBackToSystemBrowser() {
-        port.installedPackages.remove(PlatformPackages.MEITUAN)
-        val entry = sampleEntry(ChannelPlatform.MEITUAN, "https://dpurl.cn/demo123")
+    fun meituanDirectUriStillOpensNatively() {
+        val entry = sampleEntry(ChannelPlatform.MEITUAN, "imeituan://www.meituan.com/merchant?id=1")
 
-        val outcome = launcher.launch(entry)
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
-        assertThat(port.openedUris.last())
-            .isEqualTo(FakeExternalLaunchPort.OpenedUri("https://dpurl.cn/demo123", null))
+        assertThat(port.openedUris.single().targetPackage).isEqualTo(PlatformPackages.MEITUAN)
     }
 
     @Test
-    fun meituanShareCode_copiesCodeAndLaunchesMeituanApp() {
+    fun meituanAppMissing_reportsCopiedWithoutFallingIntoBrowser() {
+        port.installedPackages.remove(PlatformPackages.MEITUAN)
+        val entry = sampleEntry(ChannelPlatform.MEITUAN, "甜品商家A")
+
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_APP_NOT_INSTALLED)
+        assertThat(port.clipboardCopies.single().text).isEqualTo("甜品商家A")
+        assertThat(port.openedUris).isEmpty()
+    }
+
+    @Test
+    fun meituanShareText_stillCopiesStoreNameRatherThanRawCode() {
         val entry = sampleEntry(ChannelPlatform.MEITUAN, "【美团】甜品商家A 双拼套餐")
 
-        val outcome = launcher.launch(entry)
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
-        assertThat(port.clipboardCopies.first().text).isEqualTo("【美团】甜品商家A 双拼套餐")
+        assertThat(port.clipboardCopies.first().text).isEqualTo("甜品商家A")
         assertThat(port.launchedPackages).containsExactly(PlatformPackages.MEITUAN)
     }
 
     @Test
-    fun taobaoHttpsUrl_opensThroughTbopenBridge() {
+    fun taobaoHttpsUrl_copiesShareLinkAndLaunchesTaobaoForNativePopup() {
         val entry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "https://m.tb.cn/h.demo1")
 
-        val outcome = launcher.launch(entry)
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
 
-        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
-        assertThat(port.openedUris.first().uri)
-            .isEqualTo(PlatformSchemes.buildTaobaoH5BridgeUri(encoded("https://m.tb.cn/h.demo1")))
-        assertThat(port.openedUris.first().targetPackage).isNull()
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo("已复制淘宝链接，正在打开淘宝；未自动弹出时请粘贴到搜索框")
+        assertThat(port.clipboardCopies.map { it.text }).containsExactly("https://m.tb.cn/h.demo1")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
+        assertThat(port.openedUris).isEmpty()
     }
 
     @Test
-    fun taobaoBridgeUnavailable_whileAppInstalled_copiesLinkAndLaunchesApp() {
-        port.unhandledSchemes.add("tbopen")
-        val entry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "https://m.tb.cn/h.demo1")
+    fun taobaoNameOnly_copiesStoreNameAndLaunchesTaobao() {
+        val entry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "美团甜品店")
 
-        val outcome = launcher.launch(entry)
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
-        assertThat(outcome.message).isEqualTo("已复制淘宝链接，正在打开淘宝")
-        assertThat(port.clipboardCopies.map { it.text }).containsExactly("https://m.tb.cn/h.demo1")
+        assertThat(outcome.message).isEqualTo("已复制店名「甜品商家A」，正在打开淘宝，粘贴搜索即可直达")
+        assertThat(port.clipboardCopies.single().text).isEqualTo("甜品商家A")
         assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
     }
 
@@ -228,8 +220,6 @@ class ChannelLauncherTest {
         assertThat(textOutcome.status).isEqualTo(ChannelLaunchStatus.COPIED_ONLY)
         assertThat(port.clipboardCopies.last().text).isEqualTo("二食堂北门取餐")
     }
-
-    private fun encoded(url: String): String = URLEncoder.encode(url, StandardCharsets.UTF_8.name())
 
     private fun sampleEntry(platform: ChannelPlatform, rawTarget: String): ChannelEntry =
         ChannelEntry(

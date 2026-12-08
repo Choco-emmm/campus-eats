@@ -150,6 +150,17 @@ open class AppContainer(
         MerchantShareImporter(merchantRepository)
     }
 
+    /** 美团 / 淘宝闪购收藏页截图批量导入（离线 OCR + 可选 AI 兜底）。 */
+    val favoritesImportService: com.campuseats.capture.FavoritesImportService by lazy {
+        com.campuseats.capture.FavoritesImportService(
+            ocrEngine = ocrEngine,
+            merchants = merchantRepository,
+            preferences = preferencesRepository,
+            secretStore = l2SecretStore,
+            l2Client = l2Client,
+        )
+    }
+
     val mealCaptureService: MealCaptureService by lazy {
         MealCaptureService(
             ocrEngine = ocrEngine,

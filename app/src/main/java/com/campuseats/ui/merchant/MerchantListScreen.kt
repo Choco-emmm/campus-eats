@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -37,6 +38,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -75,6 +77,7 @@ fun MerchantListScreen(
     onLaunchPreferred: (MerchantProfile) -> Unit,
     onCreateGroup: (String) -> Unit,
     onDeleteGroup: (String) -> Unit,
+    onImportFavorites: () -> Unit = {},
 ) {
     var showGroupDialog by remember { mutableStateOf(false) }
 
@@ -134,6 +137,18 @@ fun MerchantListScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("merchant_search_input"),
             )
+
+            OutlinedButton(
+                onClick = onImportFavorites,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag("merchant_import_favorites"),
+            ) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("导入美团 / 淘宝闪购收藏截图")
+            }
 
             // 供给形态 filter row
             Row(
