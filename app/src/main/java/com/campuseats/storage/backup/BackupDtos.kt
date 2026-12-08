@@ -10,6 +10,27 @@ import kotlinx.serialization.json.Json
  * 这样未来实体新增敏感字段（例如 BYOK API Key）时不会意外泄漏到导出文件。
  */
 
+/**
+ * 「本地识别词表」定制：三类词的自定义新增词与被停用的内置词。
+ *
+ * 仅个人全量备份携带；同校清单模板不导出个人词表偏好。
+ */
+@Serializable
+data class LocalKeywordDto(
+    val customOpen: List<String> = emptyList(),
+    val customStop: List<String> = emptyList(),
+    /** 屏蔽词（设置页旧文案「自定义屏蔽词」的同一份数据）。 */
+    val customBlock: List<String> = emptyList(),
+    val disabledBuiltInOpen: List<String> = emptyList(),
+    val disabledBuiltInStop: List<String> = emptyList(),
+    val disabledBuiltInNoise: List<String> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = customOpen.isEmpty() && customStop.isEmpty() && customBlock.isEmpty() &&
+            disabledBuiltInOpen.isEmpty() && disabledBuiltInStop.isEmpty() &&
+            disabledBuiltInNoise.isEmpty()
+}
+
 /** 当前 JSON 契约版本；结构不兼容升级时递增。 */
 const val BACKUP_SCHEMA_VERSION = 1
 
@@ -137,6 +158,8 @@ data class BackupFile(
     val priceCheckPlans: List<PriceCheckPlanDto> = emptyList(),
     val groupBuyActivities: List<GroupBuyActivityDto> = emptyList(),
     val groupBuyOrders: List<GroupBuyOrderDto> = emptyList(),
+    /** 仅个人全量备份携带；缺省（旧备份或模板）表示「无词表定制」，导入时不覆盖本机词表。 */
+    val localKeywords: LocalKeywordDto? = null,
 )
 
 val backupJson: Json = Json {

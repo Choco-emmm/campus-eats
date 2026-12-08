@@ -36,8 +36,6 @@ class KeepAliveUiTest {
                 permissionGranted = false,
                 batteryOptimizationIgnored = false,
                 ignoredSources = emptyList(),
-                customOpenKeywords = emptyList(),
-                customIgnoreKeywords = emptyList(),
                 auditLogs = emptyList(),
                 zoneId = ZoneId.of("Asia/Shanghai"),
                 onBack = {},
@@ -45,11 +43,6 @@ class KeepAliveUiTest {
                 onRequestBatteryOptimization = { requested = true },
                 onRefreshBatteryStatus = { refreshed = true },
                 onRemoveIgnoredSource = {},
-                onAddCustomOpenKeyword = {},
-                onRemoveCustomOpenKeyword = {},
-                onAddCustomIgnoreKeyword = {},
-                onRemoveCustomIgnoreKeyword = {},
-                onResetCustomKeywords = {},
                 onClearAuditLogs = {},
             )
         }

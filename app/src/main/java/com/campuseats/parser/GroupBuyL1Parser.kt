@@ -27,7 +27,7 @@ data class L1ParseResult(
  * 中文日期与相对时间、开团动作词、停接状态词、多场次拆分与噪声过滤。
  * 商家三级匹配与自动晋升门槛在编排层完成，本类只产出事实。
  *
- * [LocalCaptureRules] 叠加用户自定义的开团触发词与屏蔽词，内置默认词不变。
+ * [LocalCaptureRules] 决定三类词表的最终生效内容：内置默认词可单独停用，再叠加用户自定义词。
  */
 class GroupBuyL1Parser {
 
@@ -52,7 +52,7 @@ class GroupBuyL1Parser {
         val slots = GroupBuyTimeParser.parse(cleaned, clock)
         val watchSignal = watchType != null && WatchSignals.matches(watchType, cleaned, clock, rules)
         val action = when {
-            GroupBuyKeywords.hasStopAction(cleaned) -> CaptureAction.STOP_CLOSED
+            GroupBuyKeywords.hasStopAction(cleaned, rules) -> CaptureAction.STOP_CLOSED
             GroupBuyKeywords.hasOpenAction(cleaned, rules) -> CaptureAction.OPEN
             watchSignal -> CaptureAction.OPEN
             else -> CaptureAction.NEUTRAL
@@ -80,7 +80,7 @@ class GroupBuyL1Parser {
         if (firstToken != null && firstToken.length in 2..12 &&
             firstToken.any { ch -> ch in '一'..'鿿' } &&
             GroupBuyKeywords.hasOpenAction(firstToken, rules).not() &&
-            GroupBuyKeywords.hasStopAction(firstToken).not()
+            GroupBuyKeywords.hasStopAction(firstToken, rules).not()
         ) {
             return firstToken
         }

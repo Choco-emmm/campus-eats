@@ -3,8 +3,8 @@ package com.campuseats.parser
 /**
  * 开团动作词 / 停接状态词 / 噪声词分类（纯 Kotlin，零 Android 依赖）。
  *
- * 内置词表只读；用户自定义的开团触发词与屏蔽词通过 [LocalCaptureRules] 叠加，
- * 不改写内置默认，重置时只需清空自定义词表。
+ * 内置词表本身保持只读常量；用户可在 [LocalCaptureRules] 里停用任意内置词、追加自定义词，
+ * 生效词表由 [effectiveKeywords] 计算：`(内置默认 - 已停用内置) ∪ 自定义新增`。
  */
 object GroupBuyKeywords {
 
@@ -25,14 +25,44 @@ object GroupBuyKeywords {
         "大包菜驾到", "订单状态提醒",
     ) + OrderStatusKeywords.FULFILLMENT + OrderStatusKeywords.LOGISTICS
 
+    /** 该类的内置默认词（只读常量，供管理页展示与恢复）。 */
+    fun builtInKeywords(category: LocalKeywordCategory): List<String> = when (category) {
+        LocalKeywordCategory.OPEN -> builtInOpenActions
+        LocalKeywordCategory.STOP -> builtInStopActions
+        LocalKeywordCategory.BLOCK -> builtInNoiseActions
+    }
+
+    /** 该类当前生效词表：内置默认去掉已停用项，再拼上自定义新增词（去空白、保序去重）。 */
+    fun effectiveKeywords(
+        category: LocalKeywordCategory,
+        rules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
+    ): List<String> = mergeKeywords(
+        builtIn = builtInKeywords(category),
+        disabledBuiltIn = rules.disabledBuiltInKeywords(category),
+        extra = rules.extraKeywords(category),
+    )
+
     fun hasOpenAction(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
-        (builtInOpenActions + rules.extraOpenKeywords).any { it.isNotEmpty() && text.contains(it) }
+        effectiveKeywords(LocalKeywordCategory.OPEN, rules).any { it.isNotEmpty() && text.contains(it) }
 
-    fun hasStopAction(text: String): Boolean =
-        builtInStopActions.any { text.contains(it) }
+    fun hasStopAction(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
+        effectiveKeywords(LocalKeywordCategory.STOP, rules).any { it.isNotEmpty() && text.contains(it) }
 
-    /** 内置噪声词或用户自定义屏蔽词命中：整条消息按噪声丢弃。 */
+    /** 生效屏蔽词命中：整条消息按噪声丢弃。 */
     fun isNoise(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
-        builtInNoiseActions.any { text.contains(it) } ||
-            rules.extraIgnoreKeywords.any { it.isNotEmpty() && text.contains(it) }
+        effectiveKeywords(LocalKeywordCategory.BLOCK, rules).any { it.isNotEmpty() && text.contains(it) }
+
+    private fun mergeKeywords(
+        builtIn: List<String>,
+        disabledBuiltIn: List<String>,
+        extra: List<String>,
+    ): List<String> {
+        val disabled = disabledBuiltIn.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        // 停用只作用于内置词；用户显式加回同名自定义词时仍然生效。
+        val keptBuiltIn = builtIn
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it !in disabled }
+        val custom = extra.map { it.trim() }.filter { it.isNotEmpty() }
+        return (keptBuiltIn + custom).distinct()
+    }
 }

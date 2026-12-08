@@ -50,6 +50,7 @@ class BackupServiceTest {
     private lateinit var groupBuys: GroupBuyRepository
     private lateinit var service: BackupService
     private lateinit var store: DirectoryBackupFileStore
+    private val keywordStore = InMemoryLocalKeywordStore()
 
     @Before
     fun setUp() {
@@ -59,7 +60,7 @@ class BackupServiceTest {
         meals = MealRecordRepository(database, clock)
         plans = PriceCheckPlanRepository(database, clock)
         groupBuys = GroupBuyRepository(database, clock)
-        service = BackupService(database, clock)
+        service = BackupService(database, clock, keywords = keywordStore)
         store = DirectoryBackupFileStore(File(tempFolder.root, "snapshots"))
     }
 
@@ -186,9 +187,77 @@ class BackupServiceTest {
     }
 
     // ---------------------------------------------------------------------
-    // 验收 2：模板增量合并去重幂等、保留本地编辑
+    // 验收：本地识别词表随个人全量备份往返，模板不导出
     // ---------------------------------------------------------------------
 
+    @Test
+    fun exportFull_carriesKeywordLexiconAndRestoresItOnImport() = runTest {
+        val customization = LocalKeywordDto(
+            customOpen = listOf("出炉"),
+            customStop = listOf("关团"),
+            customBlock = listOf("广告"),
+            disabledBuiltInOpen = listOf("开团"),
+            disabledBuiltInStop = listOf("截单"),
+            disabledBuiltInNoise = listOf("[转账]"),
+        )
+        keywordStore.writeKeywords(customization)
+
+        val file = service.exportFull()
+        assertThat(file.localKeywords).isEqualTo(customization)
+        val text = service.encode(file)
+        assertThat(text).contains("localKeywords")
+        assertThat(text).contains("出炉")
+
+        val targetDb = newInMemoryDb()
+        val targetKeywords = InMemoryLocalKeywordStore()
+        val targetService = BackupService(targetDb, clock, keywords = targetKeywords)
+        val targetStore = DirectoryBackupFileStore(File(tempFolder.root, "target-snapshots"))
+
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            targetStore,
+        )
+
+        assertThat(targetKeywords.readKeywords()).isEqualTo(customization)
+        targetDb.close()
+    }
+
+    @Test
+    fun exportTemplate_neverCarriesPersonalKeywordLexicon() = runTest {
+        keywordStore.writeKeywords(LocalKeywordDto(customOpen = listOf("出炉")))
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+
+        assertThat(file.localKeywords).isNull()
+        assertThat(text).doesNotContain("localKeywords")
+        assertThat(text).doesNotContain("出炉")
+    }
+
+    @Test
+    fun importFull_legacyBackupWithoutKeywords_keepsLocalCustomization() = runTest {
+        keywordStore.writeKeywords(
+            LocalKeywordDto(customOpen = listOf("出炉"), disabledBuiltInStop = listOf("截单"))
+        )
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000
+            }
+        """.trimIndent()
+
+        service.importFull(service.decode(legacy), FullImportMode.MERGE, store)
+
+        val after = keywordStore.readKeywords()
+        assertThat(after.customOpen).containsExactly("出炉")
+        assertThat(after.disabledBuiltInStop).containsExactly("截单")
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收 2：模板增量合并去重幂等、保留本地编辑
+    // ---------------------------------------------------------------------
     @Test
     fun importTemplate_isIdempotentAndPreservesLocalEdits() = runTest {
         seedSampleData()

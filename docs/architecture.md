@@ -26,7 +26,7 @@ All external side effects are injected through `AppContainer` constructor parame
 - `NotificationGateway` (`FakeNotificationGateway`)
 - `OcrEngine` (`FakeOcrEngine`)
 - `SecretStore` / `L2Transport` / `L2ParserClient` (`FakeSecretStore`, `FakeL2Transport`, `FakeL2ParserClient`)
-- `MealPhotoPort` / `BackupFileStore` / `AndroidBackupDocumentStore`
+- `MealPhotoPort` / `BackupFileStore` / `AndroidBackupDocumentStore` / `LocalKeywordStore` (implemented by `UserPreferencesRepository`, in-memory double `InMemoryLocalKeywordStore`)
 
 ## UI routing & slots
 

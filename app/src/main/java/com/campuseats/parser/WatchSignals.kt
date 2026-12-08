@@ -29,7 +29,7 @@ object WatchSignals {
     fun hasMerchantDmSignal(text: String, clock: Clock, rules: LocalCaptureRules): Boolean {
         if (dmAttachmentMarkers.any { text.contains(it, ignoreCase = true) }) return true
         if (rules.watchIncludesGenericKeywords && watchOpenKeywords.any { text.contains(it) }) return true
-        if (GroupBuyKeywords.hasOpenAction(text, rules) || GroupBuyKeywords.hasStopAction(text)) return true
+        if (GroupBuyKeywords.hasOpenAction(text, rules) || GroupBuyKeywords.hasStopAction(text, rules)) return true
         return GroupBuyTimeParser.parse(text, clock).isNotEmpty()
     }
 
