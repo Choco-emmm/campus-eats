@@ -7,6 +7,7 @@ Consulted during `/code-review`. Mechanical rules (wall-clock calls, Room schema
 - Read the originating ticket/spec via `gh issue view <n> --json body`.
 - Map every acceptance criterion and edge case in the ticket to a named test in the diff.
 - Reject if any criterion is untested or only superficially covered, even when the full test suite passes.
+- A criterion that cannot be asserted at the agreed seam (system animation scale, cross-tab visual cohesion) must be registered in the PR or review report as an explicit known limitation, naming the mechanism that covers it (framework pipeline, global token). It does not pass by silence.
 
 ## 2. Contain central-file growth
 

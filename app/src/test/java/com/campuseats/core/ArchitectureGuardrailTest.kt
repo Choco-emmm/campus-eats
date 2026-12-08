@@ -193,6 +193,37 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
+    fun composeUi_keepsHardcodedColorsInsideThemePackage() {
+        val appDir = resolveAppDir()
+        val uiDir = File(appDir, "src/main/java/com/campuseats/ui")
+        assertThat(uiDir.isDirectory).isTrue()
+        // 字面色值会绕过深浅色方案；主题包之外只引用 colorScheme / 语义色令牌。
+        val forbidden = Regex(
+            """\bColor\s*\(\s*0x|\bColor\.(?:White|Black|Gray|LightGray|DarkGray|Red|Green|Blue|Yellow|Cyan|Magenta)\b""",
+        )
+
+        val violations = mutableListOf<String>()
+        uiDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val rel = file.relativeTo(uiDir).invariantSeparatorsPath
+                if (rel.startsWith("theme/")) return@forEach
+                file.readLines().forEachIndexed { idx, line ->
+                    val code = line.substringBefore("//")
+                    if (forbidden.containsMatchIn(code)) {
+                        violations += "com/campuseats/ui/$rel:${idx + 1}: ${line.trim()}"
+                    }
+                }
+            }
+
+        assertWithMessage(
+            "Compose UI outside com/campuseats/ui/theme must not hardcode colors " +
+                "(use MaterialTheme.colorScheme or LocalSemanticColors so light and dark both work):\n" +
+                violations.joinToString("\n"),
+        ).that(violations).isEmpty()
+    }
+
+    @Test
     fun composeTests_referenceOnlyExistingLiteralTestTags() {
         val appDir = resolveAppDir()
         val mainJavaDir = File(appDir, "src/main/java")
