@@ -1204,6 +1204,7 @@ fun CampusEatsApp(
                     composable(AppRoutes.UPDATE) {
                         AppUpdateRoute(
                             service = container.appUpdateService,
+                            installer = container.apkInstallerPort,
                             onBack = { navController.popBackStack() },
                             onOpenBrowserDownload = { url ->
                                 val outcome = container.externalLaunchPort.openUri(url)

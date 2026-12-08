@@ -84,6 +84,10 @@ open class AppContainer(
     l2ClientOverride: L2ParserClient? = null,
     notificationGateway: NotificationGateway = NoOpNotificationGateway,
     appUpdateTransportOverride: com.campuseats.update.AppUpdateTransport? = null,
+    val apkInstallerPort: com.campuseats.update.ApkInstallerPort =
+        com.campuseats.update.NoOpApkInstallerPort,
+    private val updatesDir: java.io.File =
+        java.io.File(System.getProperty("java.io.tmpdir"), "campus-eats-updates"),
 ) {
     private val injectedNotificationGateway: NotificationGateway = notificationGateway
     private val injectedAppUpdateTransport = appUpdateTransportOverride
@@ -307,6 +311,7 @@ open class AppContainer(
                 name = com.campuseats.BuildConfig.VERSION_NAME,
             ),
             deviceSdk = android.os.Build.VERSION.SDK_INT,
+            updatesDir = updatesDir,
         )
     }
 
@@ -332,6 +337,8 @@ open class AppContainer(
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),
                 secretStoreOverride = AndroidSecretStore(appContext),
                 notificationGateway = AndroidNotificationGateway(appContext),
+                apkInstallerPort = com.campuseats.update.AndroidApkInstallerPort(appContext),
+                updatesDir = java.io.File(appContext.cacheDir, "updates"),
             )
         }
     }

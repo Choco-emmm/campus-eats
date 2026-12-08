@@ -13,6 +13,7 @@ import com.campuseats.core.AppContainer
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeAppUpdateTransport
+import com.campuseats.testutil.FakeApkInstallerPort
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.TestFixtures
@@ -54,6 +55,9 @@ class UpdateUiTest {
     private lateinit var container: AppContainer
     private lateinit var service: AppUpdateService
     private val externalLaunchPort = FakeExternalLaunchPort()
+    private val installer = FakeApkInstallerPort()
+    private val apkBytes = "fake-apk".toByteArray()
+    private lateinit var apkSha256: String
 
     @Before
     fun setUp() {
@@ -62,7 +66,11 @@ class UpdateUiTest {
             .allowMainThreadQueries()
             .build()
         prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        apkSha256 = com.campuseats.update.ApkDigest.sha256(
+            tempFolder.newFile("expected.apk").apply { writeBytes(apkBytes) },
+        )
         transport = FakeAppUpdateTransport(manifestText = manifestJson())
+        transport.apkBytes = apkBytes
         container = AppContainer(
             clock = FakeClock(),
             database = database,
@@ -71,6 +79,8 @@ class UpdateUiTest {
             ),
             externalLaunchPort = externalLaunchPort,
             appUpdateTransportOverride = transport,
+            apkInstallerPort = installer,
+            updatesDir = tempFolder.newFolder("update_ui_apks"),
         )
         service = container.appUpdateService
     }
@@ -134,7 +144,7 @@ class UpdateUiTest {
         transport.manifestText = manifestJson(history = listOf("0.6.0" to "2026-12-20", "0.5.0" to "2026-12-01"))
 
         composeRule.setThemedContent {
-            AppUpdateRoute(service = service, onBack = {}, onOpenBrowserDownload = {})
+            AppUpdateRoute(service = service, installer = installer, onBack = {}, onOpenBrowserDownload = {})
         }
         composeRule.onNodeWithTag("update_current_version").assertIsDisplayed()
         composeRule.waitForNode(androidx.compose.ui.test.hasText("v0.1.0"))
@@ -154,6 +164,7 @@ class UpdateUiTest {
         composeRule.setThemedContent {
             AppUpdateRoute(
                 service = service,
+                installer = installer,
                 onBack = {},
                 onOpenBrowserDownload = { openedUrl = it },
             )
@@ -169,12 +180,79 @@ class UpdateUiTest {
         transport.manifestText = manifestJson(versionCode = 1, versionName = "0.1.0")
 
         composeRule.setThemedContent {
-            AppUpdateRoute(service = service, onBack = {}, onOpenBrowserDownload = {})
+            AppUpdateRoute(service = service, installer = installer, onBack = {}, onOpenBrowserDownload = {})
         }
         composeRule.onNodeWithTag("update_check_button").performScrollTo().performClick()
 
         composeRule.waitForNode(androidx.compose.ui.test.hasText("已是最新版本"))
         composeRule.onNodeWithTag("update_message").assertIsDisplayed()
+    }
+
+    @Test
+    fun `in-app download verifies the apk and launches the system installer`() {
+        runBlocking { service.checkManually() }
+
+        composeRule.setThemedContent {
+            AppUpdateRoute(service = service, installer = installer, onBack = {}, onOpenBrowserDownload = {})
+        }
+        composeRule.onNodeWithTag("update_download_button").performScrollTo().performClick()
+
+        composeRule.waitForNode(androidx.compose.ui.test.hasTestTag("update_verified_note"))
+        composeRule.awaitUntil { installer.installRequests.isNotEmpty() }
+
+        assertThat(installer.installRequests).hasSize(1)
+        assertThat(installer.installRequests.first().exists()).isTrue()
+    }
+
+    @Test
+    fun `missing install permission shows guidance and opens the settings screen`() {
+        installer.canInstall = false
+        runBlocking { service.checkManually() }
+
+        composeRule.setThemedContent {
+            AppUpdateRoute(service = service, installer = installer, onBack = {}, onOpenBrowserDownload = {})
+        }
+        composeRule.onNodeWithTag("update_download_button").performScrollTo().performClick()
+
+        composeRule.waitForNode(androidx.compose.ui.test.hasTestTag("update_permission_guide"))
+        assertThat(installer.permissionSettingsOpened).isEqualTo(1)
+        assertThat(installer.installRequests).isEmpty()
+
+        composeRule.onNodeWithTag("update_permission_button").performScrollTo().performClick()
+        assertThat(installer.permissionSettingsOpened).isEqualTo(2)
+    }
+
+    @Test
+    fun `tampered apk shows an error and never opens the installer`() {
+        transport.manifestText = manifestJson(sha256 = "0".repeat(64))
+        runBlocking { service.checkManually() }
+
+        composeRule.setThemedContent {
+            AppUpdateRoute(service = service, installer = installer, onBack = {}, onOpenBrowserDownload = {})
+        }
+        composeRule.onNodeWithTag("update_download_button").performScrollTo().performClick()
+
+        composeRule.waitForNode(androidx.compose.ui.test.hasTestTag("update_download_error"))
+        composeRule.onNodeWithText("重试下载").assertExists()
+        assertThat(installer.installRequests).isEmpty()
+    }
+
+    @Test
+    fun `cancelling a download leaves a retry affordance`() {
+        transport.downloadChunkCount = 40
+        transport.downloadChunkDelayMillis = 25
+        runBlocking { service.checkManually() }
+
+        composeRule.setThemedContent {
+            AppUpdateRoute(service = service, installer = installer, onBack = {}, onOpenBrowserDownload = {})
+        }
+        composeRule.onNodeWithTag("update_download_button").performScrollTo().performClick()
+        composeRule.waitForNode(androidx.compose.ui.test.hasTestTag("update_cancel_button"))
+
+        composeRule.onNodeWithTag("update_cancel_button").performScrollTo().performClick()
+
+        composeRule.waitForNode(androidx.compose.ui.test.hasText("重试下载"))
+        assertThat(installer.installRequests).isEmpty()
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTagCount(tag: String): Int =
@@ -198,6 +276,7 @@ class UpdateUiTest {
         versionCode: Int = 2,
         versionName: String = "0.6.0",
         history: List<Pair<String, String>> = listOf(versionName to "2026-12-20"),
+        sha256: String = apkSha256,
     ): String {
         val historyJson = history.joinToString(",") { (name, date) ->
             """{"versionName":"$name","publishedAt":"$date","notes":"- $name 更新。"}"""
@@ -210,8 +289,8 @@ class UpdateUiTest {
                 "versionName": "$versionName",
                 "publishedAt": "2026-12-20",
                 "apkUrl": "apk/jinchi-v$versionName.apk",
-                "apkSizeBytes": 2048,
-                "sha256": "abc123",
+                "apkSizeBytes": ${apkBytes.size},
+                "sha256": "$sha256",
                 "minSdk": 29,
                 "notes": "- $versionName 更新。"
               },

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 仅暴露应用私有缓存下的 updates/ 子目录，下载与校验都在这里完成。 -->
+    <cache-path
+        name="updates"
+        path="updates/" />
+</paths>

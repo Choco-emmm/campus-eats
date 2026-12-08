@@ -17,10 +17,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -29,10 +31,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.update.AppUpdateState
+import com.campuseats.update.UpdateDownloadPhase
+import com.campuseats.update.UpdateDownloadState
 
 /**
- * 「版本与更新」二级页：当前 / 最新版本、手动检查、更新说明与离线可看的历史更新日志。
- * 只负责渲染 [AppUpdateState]，所有网络与持久化都留在更新服务里。
+ * 「版本与更新」二级页：当前 / 最新版本、手动检查、更新说明、应用内下载进度与安装引导，
+ * 以及离线可看的历史更新日志。只负责渲染状态，网络、校验与安装都留在服务与端口里。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,6 +44,11 @@ fun AppUpdateScreen(
     state: AppUpdateState,
     onBack: () -> Unit,
     onCheck: () -> Unit,
+    onDownload: () -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onInstallNow: () -> Unit = {},
+    onOpenPermissionSettings: () -> Unit = {},
+    permissionRequired: Boolean = false,
     onOpenBrowserDownload: () -> Unit,
 ) {
     Scaffold(
@@ -91,6 +100,12 @@ fun AppUpdateScreen(
                 AvailableUpdateCard(
                     versionName = state.latest.versionName,
                     notes = state.latest.notes,
+                    download = state.download,
+                    permissionRequired = permissionRequired,
+                    onDownload = onDownload,
+                    onCancelDownload = onCancelDownload,
+                    onInstallNow = onInstallNow,
+                    onOpenPermissionSettings = onOpenPermissionSettings,
                     onOpenBrowserDownload = onOpenBrowserDownload,
                 )
             }
@@ -170,6 +185,12 @@ private fun VersionCard(state: AppUpdateState) {
 private fun AvailableUpdateCard(
     versionName: String,
     notes: String,
+    download: UpdateDownloadState,
+    permissionRequired: Boolean,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallNow: () -> Unit,
+    onOpenPermissionSettings: () -> Unit,
     onOpenBrowserDownload: () -> Unit,
 ) {
     Card(
@@ -191,6 +212,21 @@ private fun AvailableUpdateCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            DownloadSection(
+                download = download,
+                permissionRequired = permissionRequired,
+                onDownload = onDownload,
+                onCancelDownload = onCancelDownload,
+                onInstallNow = onInstallNow,
+                onOpenPermissionSettings = onOpenPermissionSettings,
+            )
+
+            Text(
+                text = "国产 ROM 安装器异常时，可用浏览器下载同一安装包。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedButton(
                 onClick = onOpenBrowserDownload,
                 modifier = Modifier.testTag("update_browser_download"),
@@ -198,6 +234,101 @@ private fun AvailableUpdateCard(
                 Text("用浏览器下载")
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadSection(
+    download: UpdateDownloadState,
+    permissionRequired: Boolean,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallNow: () -> Unit,
+    onOpenPermissionSettings: () -> Unit,
+) {
+    when {
+        download.phase == UpdateDownloadPhase.VERIFIED && permissionRequired -> {
+            Text(
+                text = "已下载并校验通过。首次安装需要允许「安装未知应用」，授权后会自动继续安装。",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("update_permission_guide"),
+            )
+            Button(
+                onClick = onOpenPermissionSettings,
+                modifier = Modifier.testTag("update_permission_button"),
+            ) {
+                Text("去授权")
+            }
+        }
+        download.phase == UpdateDownloadPhase.VERIFIED -> {
+            Text(
+                text = "安装包已校验通过，正在调起系统安装器。",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("update_verified_note"),
+            )
+            Button(
+                onClick = onInstallNow,
+                modifier = Modifier.testTag("update_install_button"),
+            ) {
+                Text("重新安装")
+            }
+        }
+        download.isActive -> {
+            val fraction = download.progressFraction
+            Text(
+                text = downloadProgressLabel(download),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("update_download_progress"),
+            )
+            if (fraction != null) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            TextButton(
+                onClick = onCancelDownload,
+                modifier = Modifier.testTag("update_cancel_button"),
+            ) {
+                Text("取消下载")
+            }
+        }
+        else -> {
+            download.errorMessage?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("update_download_error"),
+                )
+            }
+            Button(
+                onClick = onDownload,
+                modifier = Modifier.testTag("update_download_button"),
+            ) {
+                Text(
+                    when (download.phase) {
+                        UpdateDownloadPhase.FAILED, UpdateDownloadPhase.CANCELLED -> "重试下载"
+                        else -> "立即下载更新"
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun downloadProgressLabel(download: UpdateDownloadState): String {
+    if (download.phase == UpdateDownloadPhase.PREPARING) return "正在准备下载…"
+    if (download.phase == UpdateDownloadPhase.VERIFYING) return "正在校验安装包…"
+    val percent = download.progressFraction?.let { "${(it * 100).toInt()}%" } ?: "0%"
+    val downloadedMb = "%.1f".format(download.downloadedBytes / (1024.0 * 1024.0))
+    val totalMb = "%.1f".format(download.totalBytes / (1024.0 * 1024.0))
+    return if (download.totalBytes > 0) {
+        "已下载 $percent（$downloadedMb MB / $totalMb MB）"
+    } else {
+        "已下载 $percent（$downloadedMb MB）"
     }
 }
 

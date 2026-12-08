@@ -28,11 +28,13 @@ class AppUpdateServiceTest {
     private lateinit var clock: FakeClock
     private lateinit var transport: FakeAppUpdateTransport
     private lateinit var service: AppUpdateService
+    private lateinit var updatesDir: java.io.File
 
     @Before
     fun setUp() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         clock = FakeClock()
+        updatesDir = tempFolder.newFolder("update_apks")
         preferences = UserPreferencesRepository(
             TestFixtures.newTestDataStore(tempFolder.newFolder("update_prefs"), scope),
         )
@@ -56,6 +58,7 @@ class AppUpdateServiceTest {
         manifestUrl = manifestUrl,
         currentVersion = AppVersion(code = currentVersionCode, name = "0.3.0"),
         deviceSdk = deviceSdk,
+        updatesDir = updatesDir,
     )
 
     @Test
