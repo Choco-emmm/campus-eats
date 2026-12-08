@@ -14,12 +14,14 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
+import com.campuseats.parser.LocalCaptureRules
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.FakeNotificationGateway
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
+import com.campuseats.ui.settings.keywordLexiconSummary
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -106,18 +108,11 @@ class NotifySettingsUiTest {
             NotifyCaptureSettingsScreen(
                 permissionGranted = false,
                 ignoredSources = listOf("甜品团"),
-                customOpenKeywords = emptyList(),
-                customIgnoreKeywords = emptyList(),
                 auditLogs = emptyList(),
                 zoneId = ZoneId.of("Asia/Shanghai"),
                 onBack = {},
                 onOpenPermissionSettings = {},
                 onRemoveIgnoredSource = { removed = it },
-                onAddCustomOpenKeyword = {},
-                onRemoveCustomOpenKeyword = {},
-                onAddCustomIgnoreKeyword = {},
-                onRemoveCustomIgnoreKeyword = {},
-                onResetCustomKeywords = {},
                 onClearAuditLogs = { cleared = true },
             )
         }
@@ -133,52 +128,36 @@ class NotifySettingsUiTest {
     }
 
     @Test
-    fun component_showsBuiltInKeywords_andManagesCustomKeywords() {
-        var addedOpen: String? = null
-        var addedIgnore: String? = null
-        var removedOpen: String? = null
-        var reset = false
+    fun component_collapsesKeywordLexiconIntoSummaryEntry() {
+        var opened = false
+        val rules = LocalCaptureRules(
+            extraOpenKeywords = listOf("出炉"),
+            disabledBuiltInStop = listOf("满员"),
+        )
         composeRule.setContent {
             NotifyCaptureSettingsScreen(
                 permissionGranted = true,
                 ignoredSources = emptyList(),
-                customOpenKeywords = listOf("出炉"),
-                customIgnoreKeywords = listOf("广告"),
+                captureRules = rules,
                 auditLogs = emptyList(),
                 zoneId = ZoneId.of("Asia/Shanghai"),
                 onBack = {},
                 onOpenPermissionSettings = {},
                 onRemoveIgnoredSource = {},
-                onAddCustomOpenKeyword = { addedOpen = it },
-                onRemoveCustomOpenKeyword = { removedOpen = it },
-                onAddCustomIgnoreKeyword = { addedIgnore = it },
-                onRemoveCustomIgnoreKeyword = {},
-                onResetCustomKeywords = { reset = true },
+                onOpenKeywordLexicon = { opened = true },
                 onClearAuditLogs = {},
             )
         }
 
-        // 内置默认词只读展示，用户无需猜测规则
-        composeRule.onNodeWithTag("builtin_open_keywords").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("内置开团词：开团、开啦、正在开团、参团、跟团、下单、接龙、上新、开售、报名、团啦")
+        // 设置页不再平铺完整词表，只留一行生效词数摘要
+        composeRule.onNodeWithTag("keyword_lexicon_entry").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("keyword_lexicon_summary", useUnmergedTree = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("builtin_stop_keywords").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(keywordLexiconSummary(rules)).assertIsDisplayed()
+        composeRule.onNodeWithText("内置开团词", substring = true).assertDoesNotExist()
 
-        composeRule.onNodeWithTag("custom_open_input").performScrollTo().performTextInput("补货")
-        composeRule.onNodeWithTag("custom_open_add").performClick()
-        assertThat(addedOpen).isEqualTo("补货")
-
-        composeRule.onNodeWithTag("custom_ignore_input").performScrollTo().performTextInput("拼多多")
-        composeRule.onNodeWithTag("custom_ignore_add").performClick()
-        assertThat(addedIgnore).isEqualTo("拼多多")
-
-        composeRule.onNodeWithTag("remove_custom_open_${"出炉".hashCode()}")
-            .performScrollTo()
-            .performClick()
-        assertThat(removedOpen).isEqualTo("出炉")
-
-        composeRule.onNodeWithTag("reset_custom_keywords").performScrollTo().performClick()
-        assertThat(reset).isTrue()
+        composeRule.onNodeWithTag("keyword_lexicon_entry").performClick()
+        assertThat(opened).isTrue()
     }
 
     @Test
@@ -214,3 +193,4 @@ class NotifySettingsUiTest {
         assertThat(gateway.settingsOpened).isTrue()
     }
 }
+

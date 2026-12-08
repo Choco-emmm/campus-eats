@@ -3,6 +3,8 @@ package com.campuseats.notify
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
+import com.campuseats.parser.GroupBuyKeywords
+import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.storage.UserPreferencesRepository
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,6 +66,36 @@ class NotificationPreferencesTest {
 
         val policy = repository.observePreferences().first().toNotificationPolicy()
         assertThat(policy.ignoredSources).containsExactly("甜品团", "面包客服")
+
+        scope.cancel()
+    }
+
+    @Test
+    fun localCaptureRules_carryThreeCategoriesOfCustomization() = runTest {
+        val (repository, scope) = buildRepository()
+
+        repository.addCustomKeyword(LocalKeywordCategory.OPEN, "出炉")
+        repository.addCustomKeyword(LocalKeywordCategory.STOP, "关团")
+        repository.addCustomKeyword(LocalKeywordCategory.BLOCK, "广告")
+        repository.disableBuiltInKeyword(LocalKeywordCategory.OPEN, "开团")
+        repository.disableBuiltInKeyword(LocalKeywordCategory.STOP, "截单")
+        repository.disableBuiltInKeyword(LocalKeywordCategory.BLOCK, "[转账]")
+        repository.disableBuiltInKeyword(LocalKeywordCategory.BLOCK, "已收款")
+
+        val rules = repository.observePreferences().first().toLocalCaptureRules()
+
+        assertThat(rules.extraOpenKeywords).containsExactly("出炉")
+        assertThat(rules.extraStopKeywords).containsExactly("关团")
+        assertThat(rules.extraIgnoreKeywords).containsExactly("广告")
+        assertThat(rules.disabledBuiltInKeywords(LocalKeywordCategory.OPEN)).containsExactly("开团")
+        assertThat(rules.disabledBuiltInKeywords(LocalKeywordCategory.STOP)).containsExactly("截单")
+        assertThat(rules.disabledBuiltInKeywords(LocalKeywordCategory.BLOCK))
+            .containsExactly("[转账]", "已收款")
+
+        assertThat(GroupBuyKeywords.hasOpenAction("明天 11:40 开团", rules)).isFalse()
+        assertThat(GroupBuyKeywords.hasOpenAction("明天 11:40 出炉", rules)).isTrue()
+        assertThat(GroupBuyKeywords.hasStopAction("现在截单", rules)).isFalse()
+        assertThat(GroupBuyKeywords.isNoise("[转账] 已收款", rules)).isFalse()
 
         scope.cancel()
     }

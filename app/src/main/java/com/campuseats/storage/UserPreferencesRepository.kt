@@ -9,7 +9,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.campuseats.parser.LocalKeywordCategory
+import com.campuseats.storage.backup.LocalKeywordDto
+import com.campuseats.storage.backup.LocalKeywordStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.userPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -28,10 +32,18 @@ data class UserPreferences(
     val l2ModelName: String = "",
     /** 用户一键「忽略此来源」的通知群 / 客服 / 小程序名（本地屏蔽列表）。 */
     val ignoredSources: List<String> = emptyList(),
-    /** 用户自定义的开团触发词（与内置默认词叠加）。 */
+    /** 用户自定义的开团触发词（与生效的内置开团词叠加）。 */
     val customOpenKeywords: List<String> = emptyList(),
+    /** 用户自定义的停接 / 截单词。 */
+    val customStopKeywords: List<String> = emptyList(),
     /** 用户自定义的屏蔽词（命中的消息即使含开团词也丢弃）。 */
     val customIgnoreKeywords: List<String> = emptyList(),
+    /** 被用户停用的内置开团词。 */
+    val disabledBuiltInOpenKeywords: List<String> = emptyList(),
+    /** 被用户停用的内置停接词。 */
+    val disabledBuiltInStopKeywords: List<String> = emptyList(),
+    /** 被用户停用的内置屏蔽（噪声）词。 */
+    val disabledBuiltInNoiseKeywords: List<String> = emptyList(),
     /** 跟团订单离线时效推演使用的默认收货省份（手动选择或一次性定位回填）。 */
     val defaultProvince: String? = null,
     /** 捕获到新活动 / 新线索时是否弹高优先级横幅（默认开启）。 */
@@ -44,7 +56,7 @@ data class UserPreferences(
 
 class UserPreferencesRepository(
     private val dataStore: DataStore<Preferences>,
-) {
+) : LocalKeywordStore {
     fun observePreferences(): Flow<UserPreferences> = dataStore.data.map { prefs ->
         UserPreferences(
             defaultReminderLeadMinutes = prefs[KEY_REMINDER_LEAD_MINUTES] ?: 10,
@@ -54,7 +66,11 @@ class UserPreferencesRepository(
             l2ModelName = prefs[KEY_L2_MODEL_NAME] ?: "",
             ignoredSources = prefs[KEY_IGNORED_SOURCES].orEmpty().toList(),
             customOpenKeywords = prefs[KEY_CUSTOM_OPEN_KEYWORDS].orEmpty().toList(),
+            customStopKeywords = prefs[KEY_CUSTOM_STOP_KEYWORDS].orEmpty().toList(),
             customIgnoreKeywords = prefs[KEY_CUSTOM_IGNORE_KEYWORDS].orEmpty().toList(),
+            disabledBuiltInOpenKeywords = prefs[KEY_DISABLED_BUILTIN_OPEN].orEmpty().toList(),
+            disabledBuiltInStopKeywords = prefs[KEY_DISABLED_BUILTIN_STOP].orEmpty().toList(),
+            disabledBuiltInNoiseKeywords = prefs[KEY_DISABLED_BUILTIN_NOISE].orEmpty().toList(),
             defaultProvince = prefs[KEY_DEFAULT_PROVINCE]?.takeIf { it.isNotBlank() },
             captureAlertsEnabled = prefs[KEY_CAPTURE_ALERTS] ?: true,
             orderVisionDirectEnabled = prefs[KEY_ORDER_VISION_ENABLED] ?: false,
@@ -125,40 +141,83 @@ class UserPreferencesRepository(
         }
     }
 
-    suspend fun addCustomOpenKeyword(keyword: String) {
-        addKeyword(KEY_CUSTOM_OPEN_KEYWORDS, keyword)
-    }
-
-    suspend fun removeCustomOpenKeyword(keyword: String) {
-        removeKeyword(KEY_CUSTOM_OPEN_KEYWORDS, keyword)
-    }
-
-    suspend fun addCustomIgnoreKeyword(keyword: String) {
-        addKeyword(KEY_CUSTOM_IGNORE_KEYWORDS, keyword)
-    }
-
-    suspend fun removeCustomIgnoreKeyword(keyword: String) {
-        removeKeyword(KEY_CUSTOM_IGNORE_KEYWORDS, keyword)
-    }
-
-    /** 一键重置：清空自定义触发词与屏蔽词，内置默认词不受影响。 */
-    suspend fun resetCustomKeywords() {
-        dataStore.edit { prefs ->
-            prefs.remove(KEY_CUSTOM_OPEN_KEYWORDS)
-            prefs.remove(KEY_CUSTOM_IGNORE_KEYWORDS)
-        }
-    }
-
-    private suspend fun addKeyword(key: Preferences.Key<Set<String>>, keyword: String) {
+    /** 追加一条自定义词；已存在同名（去首尾空白）时忽略。 */
+    suspend fun addCustomKeyword(category: LocalKeywordCategory, keyword: String) {
         val cleaned = keyword.trim()
         if (cleaned.isEmpty()) return
+        val key = customKey(category)
         dataStore.edit { prefs -> prefs[key] = prefs[key].orEmpty() + cleaned }
     }
 
-    private suspend fun removeKeyword(key: Preferences.Key<Set<String>>, keyword: String) {
+    /** 删除一条自定义词。 */
+    suspend fun removeCustomKeyword(category: LocalKeywordCategory, keyword: String) {
         val cleaned = keyword.trim()
         if (cleaned.isEmpty()) return
+        val key = customKey(category)
         dataStore.edit { prefs -> prefs[key] = prefs[key].orEmpty() - cleaned }
+    }
+
+    /** 停用一条内置词：后续版本升级新增的内置词仍默认生效。 */
+    suspend fun disableBuiltInKeyword(category: LocalKeywordCategory, keyword: String) {
+        val cleaned = keyword.trim()
+        if (cleaned.isEmpty()) return
+        val key = disabledKey(category)
+        dataStore.edit { prefs -> prefs[key] = prefs[key].orEmpty() + cleaned }
+    }
+
+    /** 恢复一条被停用的内置词。 */
+    suspend fun restoreBuiltInKeyword(category: LocalKeywordCategory, keyword: String) {
+        val cleaned = keyword.trim()
+        if (cleaned.isEmpty()) return
+        val key = disabledKey(category)
+        dataStore.edit { prefs -> prefs[key] = prefs[key].orEmpty() - cleaned }
+    }
+
+    /** 一键恢复默认：清空三类自定义词，并恢复所有被停用的内置词。 */
+    suspend fun restoreAllDefaultKeywords() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_CUSTOM_OPEN_KEYWORDS)
+            prefs.remove(KEY_CUSTOM_STOP_KEYWORDS)
+            prefs.remove(KEY_CUSTOM_IGNORE_KEYWORDS)
+            prefs.remove(KEY_DISABLED_BUILTIN_OPEN)
+            prefs.remove(KEY_DISABLED_BUILTIN_STOP)
+            prefs.remove(KEY_DISABLED_BUILTIN_NOISE)
+        }
+    }
+
+    override suspend fun readKeywords(): LocalKeywordDto {
+        val prefs = observePreferences().first()
+        return LocalKeywordDto(
+            customOpen = prefs.customOpenKeywords.sorted(),
+            customStop = prefs.customStopKeywords.sorted(),
+            customBlock = prefs.customIgnoreKeywords.sorted(),
+            disabledBuiltInOpen = prefs.disabledBuiltInOpenKeywords.sorted(),
+            disabledBuiltInStop = prefs.disabledBuiltInStopKeywords.sorted(),
+            disabledBuiltInNoise = prefs.disabledBuiltInNoiseKeywords.sorted(),
+        )
+    }
+
+    override suspend fun writeKeywords(keywords: LocalKeywordDto) {
+        dataStore.edit { prefs ->
+            prefs[KEY_CUSTOM_OPEN_KEYWORDS] = normalizedSet(keywords.customOpen)
+            prefs[KEY_CUSTOM_STOP_KEYWORDS] = normalizedSet(keywords.customStop)
+            prefs[KEY_CUSTOM_IGNORE_KEYWORDS] = normalizedSet(keywords.customBlock)
+            prefs[KEY_DISABLED_BUILTIN_OPEN] = normalizedSet(keywords.disabledBuiltInOpen)
+            prefs[KEY_DISABLED_BUILTIN_STOP] = normalizedSet(keywords.disabledBuiltInStop)
+            prefs[KEY_DISABLED_BUILTIN_NOISE] = normalizedSet(keywords.disabledBuiltInNoise)
+        }
+    }
+
+    private fun customKey(category: LocalKeywordCategory): Preferences.Key<Set<String>> = when (category) {
+        LocalKeywordCategory.OPEN -> KEY_CUSTOM_OPEN_KEYWORDS
+        LocalKeywordCategory.STOP -> KEY_CUSTOM_STOP_KEYWORDS
+        LocalKeywordCategory.BLOCK -> KEY_CUSTOM_IGNORE_KEYWORDS
+    }
+
+    private fun disabledKey(category: LocalKeywordCategory): Preferences.Key<Set<String>> = when (category) {
+        LocalKeywordCategory.OPEN -> KEY_DISABLED_BUILTIN_OPEN
+        LocalKeywordCategory.STOP -> KEY_DISABLED_BUILTIN_STOP
+        LocalKeywordCategory.BLOCK -> KEY_DISABLED_BUILTIN_NOISE
     }
 
     private fun normalizedSet(names: List<String>): Set<String> =
@@ -172,7 +231,11 @@ class UserPreferencesRepository(
         private val KEY_L2_MODEL_NAME = stringPreferencesKey("l2_model_name")
         private val KEY_IGNORED_SOURCES = stringSetPreferencesKey("ignored_notification_sources")
         private val KEY_CUSTOM_OPEN_KEYWORDS = stringSetPreferencesKey("custom_open_keywords")
+        private val KEY_CUSTOM_STOP_KEYWORDS = stringSetPreferencesKey("custom_stop_keywords")
         private val KEY_CUSTOM_IGNORE_KEYWORDS = stringSetPreferencesKey("custom_ignore_keywords")
+        private val KEY_DISABLED_BUILTIN_OPEN = stringSetPreferencesKey("disabled_builtin_open_keywords")
+        private val KEY_DISABLED_BUILTIN_STOP = stringSetPreferencesKey("disabled_builtin_stop_keywords")
+        private val KEY_DISABLED_BUILTIN_NOISE = stringSetPreferencesKey("disabled_builtin_noise_keywords")
         private val KEY_DEFAULT_PROVINCE = stringPreferencesKey("default_province")
         private val KEY_CAPTURE_ALERTS = booleanPreferencesKey("capture_alerts_enabled")
         private val KEY_ORDER_VISION_ENABLED = booleanPreferencesKey("order_vision_direct_enabled")

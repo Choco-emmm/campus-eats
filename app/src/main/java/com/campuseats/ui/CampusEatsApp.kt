@@ -76,9 +76,11 @@ import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.ui.settings.ByokL2SettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.settings.KeepAliveHintBar
+import com.campuseats.ui.settings.KeywordLexiconScreen
 import com.campuseats.ui.settings.ProvinceDialog
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
+import com.campuseats.notify.toLocalCaptureRules
 import com.campuseats.ui.share.ShareImportScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +105,7 @@ object AppRoutes {
     const val BACKUP = "settings/backup"
     const val BYOK_SETTINGS = "settings/l2"
     const val SETTINGS_NOTIFY = "settings/notify"
+    const val SETTINGS_KEYWORDS = "settings/keywords"
     const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
@@ -1204,8 +1207,7 @@ fun CampusEatsApp(
                             onToggleWatchSource = { id, enabled ->
                                 scope.launch { container.watchSourceRepository.setEnabled(id, enabled) }
                             },
-                            customOpenKeywords = preferences.customOpenKeywords,
-                            customIgnoreKeywords = preferences.customIgnoreKeywords,
+                            captureRules = preferences.toLocalCaptureRules(),
                             auditLogs = auditLogs,
                             zoneId = container.clock.zoneId(),
                             onBack = {
@@ -1226,23 +1228,41 @@ fun CampusEatsApp(
                             onRemoveIgnoredSource = { source ->
                                 scope.launch { container.preferencesRepository.removeIgnoredSource(source) }
                             },
-                            onAddCustomOpenKeyword = { keyword ->
-                                scope.launch { container.preferencesRepository.addCustomOpenKeyword(keyword) }
-                            },
-                            onRemoveCustomOpenKeyword = { keyword ->
-                                scope.launch { container.preferencesRepository.removeCustomOpenKeyword(keyword) }
-                            },
-                            onAddCustomIgnoreKeyword = { keyword ->
-                                scope.launch { container.preferencesRepository.addCustomIgnoreKeyword(keyword) }
-                            },
-                            onRemoveCustomIgnoreKeyword = { keyword ->
-                                scope.launch { container.preferencesRepository.removeCustomIgnoreKeyword(keyword) }
-                            },
-                            onResetCustomKeywords = {
-                                scope.launch { container.preferencesRepository.resetCustomKeywords() }
+                            onOpenKeywordLexicon = {
+                                navController.navigate(AppRoutes.SETTINGS_KEYWORDS)
                             },
                             onClearAuditLogs = {
                                 scope.launch { container.captureAuditLogRepository.clearAll() }
+                            },
+                        )
+                    }
+
+                    composable(AppRoutes.SETTINGS_KEYWORDS) {
+                        KeywordLexiconScreen(
+                            rules = preferences.toLocalCaptureRules(),
+                            onBack = { navController.popBackStack() },
+                            onAddKeyword = { category, keyword ->
+                                scope.launch {
+                                    container.preferencesRepository.addCustomKeyword(category, keyword)
+                                }
+                            },
+                            onRemoveCustomKeyword = { category, keyword ->
+                                scope.launch {
+                                    container.preferencesRepository.removeCustomKeyword(category, keyword)
+                                }
+                            },
+                            onDisableBuiltInKeyword = { category, keyword ->
+                                scope.launch {
+                                    container.preferencesRepository.disableBuiltInKeyword(category, keyword)
+                                }
+                            },
+                            onRestoreBuiltInKeyword = { category, keyword ->
+                                scope.launch {
+                                    container.preferencesRepository.restoreBuiltInKeyword(category, keyword)
+                                }
+                            },
+                            onRestoreAllDefaults = {
+                                scope.launch { container.preferencesRepository.restoreAllDefaultKeywords() }
                             },
                         )
                     }

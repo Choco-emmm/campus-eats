@@ -45,3 +45,28 @@ class DirectoryBackupFileStore(
     private fun sanitize(name: String): String =
         name.replace(Regex("[^A-Za-z0-9._-]"), "_")
 }
+
+/**
+ * 「本地识别词表」定制的读写接缝：备份核心只认这份契约，不直接依赖 Android DataStore。
+ *
+ * 生产实现是 DataStore 偏好仓库；测试可注入内存实现。
+ */
+interface LocalKeywordStore {
+    suspend fun readKeywords(): LocalKeywordDto
+
+    suspend fun writeKeywords(keywords: LocalKeywordDto)
+}
+
+/** 内存实现：测试与纯 JVM 场景使用。 */
+class InMemoryLocalKeywordStore(
+    initial: LocalKeywordDto = LocalKeywordDto(),
+) : LocalKeywordStore {
+
+    var current: LocalKeywordDto = initial
+
+    override suspend fun readKeywords(): LocalKeywordDto = current
+
+    override suspend fun writeKeywords(keywords: LocalKeywordDto) {
+        current = keywords
+    }
+}

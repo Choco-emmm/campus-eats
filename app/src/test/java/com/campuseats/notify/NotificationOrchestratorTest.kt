@@ -8,6 +8,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.capture.GroupBuyCaptureOutcome
 import com.campuseats.capture.GroupBuyCaptureService
+import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.storage.CaptureAuditLogRepository
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.ChannelEntryDraft
@@ -333,7 +334,7 @@ class NotificationOrchestratorTest {
         assertThat(dropped.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
         assertThat(auditRepository.observeLogs().first()).isEmpty()
 
-        preferences.addCustomOpenKeyword("出炉")
+        preferences.addCustomKeyword(LocalKeywordCategory.OPEN, "出炉")
         val captured = orchestrator.handle(snap(text = text, id = 2))
 
         assertThat(captured.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
@@ -343,7 +344,7 @@ class NotificationOrchestratorTest {
     @Test
     fun customIgnoreKeyword_blocksCaptureWithoutLeadOrAuditLog() = runTest {
         createMerchant()
-        preferences.addCustomIgnoreKeyword("广告")
+        preferences.addCustomKeyword(LocalKeywordCategory.BLOCK, "广告")
 
         val result = orchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团 广告位招租"))
 
@@ -352,3 +353,4 @@ class NotificationOrchestratorTest {
         assertThat(auditRepository.observeLogs().first()).isEmpty()
     }
 }
+

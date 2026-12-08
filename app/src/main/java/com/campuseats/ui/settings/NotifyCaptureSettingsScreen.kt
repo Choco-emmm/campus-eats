@@ -1,5 +1,6 @@
 package com.campuseats.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Card
@@ -40,7 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.campuseats.parser.GroupBuyKeywords
+import com.campuseats.parser.LocalCaptureRules
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
 import com.campuseats.storage.MerchantProfile
@@ -49,7 +51,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 通知捕获设置页：权限引导、已屏蔽来源管理、7 天捕获日志查看与一键清空。
+ * 通知捕获设置页：权限引导、特别关注来源、已屏蔽来源管理、识别词表入口、7 天捕获日志查看与一键清空。
  * 系统交互全部经端口，本页只做动作分发。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,8 +67,7 @@ fun NotifyCaptureSettingsScreen(
     onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType) -> Unit = { _, _, _ -> },
     onRemoveWatchSource: (String) -> Unit = {},
     onToggleWatchSource: (String, Boolean) -> Unit = { _, _ -> },
-    customOpenKeywords: List<String>,
-    customIgnoreKeywords: List<String>,
+    captureRules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
     onBack: () -> Unit,
@@ -75,11 +76,7 @@ fun NotifyCaptureSettingsScreen(
     onOpenAppSettings: () -> Unit = {},
     onRefreshBatteryStatus: () -> Unit = {},
     onRemoveIgnoredSource: (String) -> Unit,
-    onAddCustomOpenKeyword: (String) -> Unit,
-    onRemoveCustomOpenKeyword: (String) -> Unit,
-    onAddCustomIgnoreKeyword: (String) -> Unit,
-    onRemoveCustomIgnoreKeyword: (String) -> Unit,
-    onResetCustomKeywords: () -> Unit,
+    onOpenKeywordLexicon: () -> Unit = {},
     onClearAuditLogs: () -> Unit,
 ) {
     Scaffold(
@@ -134,14 +131,9 @@ fun NotifyCaptureSettingsScreen(
                 onToggleWatchSource = onToggleWatchSource,
             )
 
-            KeywordCard(
-                customOpenKeywords = customOpenKeywords,
-                customIgnoreKeywords = customIgnoreKeywords,
-                onAddOpen = onAddCustomOpenKeyword,
-                onRemoveOpen = onRemoveCustomOpenKeyword,
-                onAddIgnore = onAddCustomIgnoreKeyword,
-                onRemoveIgnore = onRemoveCustomIgnoreKeyword,
-                onReset = onResetCustomKeywords,
+            KeywordLexiconEntryCard(
+                rules = captureRules,
+                onOpen = onOpenKeywordLexicon,
             )
 
             IgnoredSourcesCard(
@@ -392,119 +384,40 @@ private fun WatchSourceCard(
 }
 
 @Composable
-private fun KeywordCard(
-    customOpenKeywords: List<String>,
-    customIgnoreKeywords: List<String>,
-    onAddOpen: (String) -> Unit,
-    onRemoveOpen: (String) -> Unit,
-    onAddIgnore: (String) -> Unit,
-    onRemoveIgnore: (String) -> Unit,
-    onReset: () -> Unit,
+private fun KeywordLexiconEntryCard(
+    rules: LocalCaptureRules,
+    onOpen: () -> Unit,
 ) {
-    SettingsCard(title = "开团关键词") {
-        Text(
-            "开团关键词",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            "本地规则识别只看关键词与时间：命中开团 / 接龙 / 截单才生成捕获线索，其余消息直接丢弃。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "内置开团词：${GroupBuyKeywords.builtInOpenActions.joinToString("、")}",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("builtin_open_keywords"),
-        )
-        Text(
-            "内置停接词：${GroupBuyKeywords.builtInStopActions.joinToString("、")}",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("builtin_stop_keywords"),
-        )
-
-        KeywordEditor(
-            title = "自定义开团触发词",
-            description = "常吃的面包店爱说「出炉」「补货」「预售」？补充后同样能触发捕获。",
-            keywords = customOpenKeywords,
-            inputTag = "custom_open_input",
-            addTag = "custom_open_add",
-            removeTagPrefix = "remove_custom_open_",
-            onAdd = onAddOpen,
-            onRemove = onRemoveOpen,
-        )
-
-        KeywordEditor(
-            title = "自定义屏蔽词",
-            description = "含有这些词的消息即使带开团词也会被丢弃，例如「广告」「拼多多」。",
-            keywords = customIgnoreKeywords,
-            inputTag = "custom_ignore_input",
-            addTag = "custom_ignore_add",
-            removeTagPrefix = "remove_custom_ignore_",
-            onAdd = onAddIgnore,
-            onRemove = onRemoveIgnore,
-        )
-
-        OutlinedButton(
-            onClick = onReset,
-            modifier = Modifier.testTag("reset_custom_keywords"),
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .testTag("keyword_lexicon_entry"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(16.dp),
         ) {
-            Text("重置自定义词表")
-        }
-    }
-}
-
-@Composable
-private fun KeywordEditor(
-    title: String,
-    description: String,
-    keywords: List<String>,
-    inputTag: String,
-    addTag: String,
-    removeTagPrefix: String,
-    onAdd: (String) -> Unit,
-    onRemove: (String) -> Unit,
-) {
-    var input by remember { mutableStateOf("") }
-    Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-    Text(
-        description,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = input,
-            onValueChange = { input = it },
-            modifier = Modifier
-                .weight(1f)
-                .testTag(inputTag),
-            singleLine = true,
-        )
-        FilledTonalButton(
-            onClick = {
-                val value = input.trim()
-                if (value.isNotEmpty() && value !in keywords) onAdd(value)
-                input = ""
-            },
-            modifier = Modifier.testTag(addTag),
-        ) {
-            Text("添加")
-        }
-    }
-    keywords.sorted().forEach { keyword ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "· $keyword",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = { onRemove(keyword) },
-                modifier = Modifier.testTag("$removeTagPrefix${keyword.hashCode()}"),
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = "移除 $keyword")
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "本地识别词表",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    keywordLexiconSummary(rules),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("keyword_lexicon_summary"),
+                )
             }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "管理识别词表",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

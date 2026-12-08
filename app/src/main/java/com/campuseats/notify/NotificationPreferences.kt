@@ -8,8 +8,12 @@ fun UserPreferences.toNotificationPolicy(): NotificationPolicy = NotificationPol
     ignoredSources = ignoredSources,
 )
 
-/** DataStore 偏好 → 本地规则识别使用的词表（内置默认 + 自定义触发 / 屏蔽词）。 */
+/** DataStore 偏好 → 本地规则识别使用的词表（三类词的自定义增删 + 内置词停用）。 */
 fun UserPreferences.toLocalCaptureRules(): LocalCaptureRules = LocalCaptureRules(
     extraOpenKeywords = customOpenKeywords,
+    extraStopKeywords = customStopKeywords,
     extraIgnoreKeywords = customIgnoreKeywords,
+    disabledBuiltInOpen = disabledBuiltInOpenKeywords,
+    disabledBuiltInStop = disabledBuiltInStopKeywords,
+    disabledBuiltInNoise = disabledBuiltInNoiseKeywords,
 )

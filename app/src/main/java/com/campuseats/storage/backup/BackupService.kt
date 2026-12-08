@@ -60,6 +60,8 @@ internal fun normalizeName(raw: String): String =
 class BackupService(
     private val database: CampusEatsDatabase,
     private val clock: Clock,
+    /** 「本地识别词表」定制读写；为 null 时备份文件不携带也不写入词表。 */
+    private val keywords: LocalKeywordStore? = null,
 ) {
     private val merchantDao get() = database.merchantDao()
     private val groupDao get() = database.customGroupDao()
@@ -140,6 +142,8 @@ class BackupService(
             groupBuyOrders = orderDao.getAllOrders()
                 .filter { it.activityId in activityIds }
                 .map { it.toDto() },
+            // 词表定制属于个人偏好：模板导出不带，全量备份才同步；未定制时不写空字段。
+            localKeywords = keywords?.readKeywords()?.takeUnless { it.isEmpty },
         )
     }
 
@@ -207,10 +211,13 @@ class BackupService(
         store: BackupFileStore,
     ): ImportSummary {
         val snapshotName = writeRollbackSnapshot(store)
-        return when (mode) {
+        val summary = when (mode) {
             FullImportMode.MERGE -> mergeFull(file).copy(snapshotName = snapshotName)
             FullImportMode.RESTORE -> restoreFull(file).copy(snapshotName = snapshotName)
         }
+        // 旧版备份与同校模板不含词表字段：保留本机现有定制，不视为「清空词表」。
+        file.localKeywords?.let { keywords?.writeKeywords(it) }
+        return summary
     }
 
     /**

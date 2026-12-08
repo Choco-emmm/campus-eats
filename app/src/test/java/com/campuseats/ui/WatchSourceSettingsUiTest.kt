@@ -71,8 +71,6 @@ class WatchSourceSettingsUiTest {
             NotifyCaptureSettingsScreen(
                 permissionGranted = true,
                 ignoredSources = emptyList(),
-                customOpenKeywords = emptyList(),
-                customIgnoreKeywords = emptyList(),
                 watchSources = watchSources,
                 merchants = merchants,
                 captureAlertsEnabled = alertsEnabled,
@@ -84,11 +82,6 @@ class WatchSourceSettingsUiTest {
                 onBack = {},
                 onOpenPermissionSettings = {},
                 onRemoveIgnoredSource = {},
-                onAddCustomOpenKeyword = {},
-                onRemoveCustomOpenKeyword = {},
-                onAddCustomIgnoreKeyword = {},
-                onRemoveCustomIgnoreKeyword = {},
-                onResetCustomKeywords = {},
                 onClearAuditLogs = {},
             )
         }
