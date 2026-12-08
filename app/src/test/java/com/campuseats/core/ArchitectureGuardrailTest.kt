@@ -351,6 +351,26 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
+    fun rootShellScaffold_doesNotConsumeSystemBarWindowInsets() {
+        val appDir = resolveAppDir()
+        val appFile = File(appDir, "src/main/java/com/campuseats/ui/CampusEatsApp.kt")
+        assertWithMessage("CampusEatsApp.kt not found at ${appFile.path}").that(appFile.isFile).isTrue()
+        val source = appFile.readText()
+
+        // 根层外围 Scaffold（承载全局 SnackbarHost）必须显式声明零内容内边距；
+        // 状态栏 / 导航栏避让交由各页面自身的 Scaffold / TopAppBar / 底部导航栏处理。
+        // 若根层再次消费系统栏内边距，外层与内层会对同一状态栏高度重复叠加，造成顶栏双重留白。
+        val scaffoldSegments = source.split("Scaffold(")
+        val rootSegment = scaffoldSegments.firstOrNull { it.contains("snackbarHost =") }
+        assertWithMessage("根层未找到承载全局 SnackbarHost 的外围 Scaffold").that(rootSegment).isNotNull()
+
+        assertWithMessage(
+            "根层外围 Scaffold 必须以 contentWindowInsets = WindowInsets(0.dp) 不消费系统栏内边距，" +
+                "避免与各页面 Scaffold / TopAppBar 重复叠加状态栏留白",
+        ).that(rootSegment).contains("contentWindowInsets = WindowInsets(0.dp)")
+    }
+
+    @Test
     fun navHost_declaresStaticRoutesBeforeShadowingParameterizedRoutes() {
         val appDir = resolveAppDir()
         val appFile = File(appDir, "src/main/java/com/campuseats/ui/CampusEatsApp.kt")
