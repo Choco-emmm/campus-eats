@@ -162,4 +162,69 @@ class ArchitectureGuardrailTest {
                 violations.joinToString("\n"),
         ).that(violations).isEmpty()
     }
+
+    @Test
+    fun composeTests_referenceOnlyExistingLiteralTestTags() {
+        val appDir = resolveAppDir()
+        val mainJavaDir = File(appDir, "src/main/java")
+        val testJavaDir = File(appDir, "src/test/java")
+
+        val declaredCallPattern = Regex("""\btestTag\s*\(\s*"([^"]+)"\s*\)""")
+        val declaredParamPattern = Regex("""\b(?:testTag|tag)\s*=\s*"([^"]+)"\b?""")
+        val interpolationPattern = Regex("""\$\{[^}]+}|\$[A-Za-z_][A-Za-z0-9_]*""")
+
+        val declaredLiterals = mutableSetOf<String>()
+        val declaredTemplates = mutableListOf<Regex>()
+
+        fun registerDeclared(raw: String) {
+            if ('$' !in raw) {
+                declaredLiterals += raw
+            } else {
+                val pattern = buildString {
+                    append('^')
+                    var last = 0
+                    interpolationPattern.findAll(raw).forEach { m ->
+                        append(Regex.escape(raw.substring(last, m.range.first)))
+                        append("""[^"]+""")
+                        last = m.range.last + 1
+                    }
+                    append(Regex.escape(raw.substring(last)))
+                    append('$')
+                }
+                declaredTemplates += Regex(pattern)
+            }
+        }
+
+        mainJavaDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val text = file.readText()
+                declaredCallPattern.findAll(text).forEach { registerDeclared(it.groupValues[1]) }
+                declaredParamPattern.findAll(text).forEach { registerDeclared(it.groupValues[1]) }
+            }
+
+        val usedTagPattern = Regex("""\b(?:onNodeWithTag|onAllNodesWithTag|hasTestTag)\s*\(\s*"([^"$]+)"\s*[,)]""")
+        val dangling = mutableListOf<String>()
+        testJavaDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val rel = file.relativeTo(testJavaDir).invariantSeparatorsPath
+                if (rel == "com/campuseats/core/ArchitectureGuardrailTest.kt") return@forEach
+                file.readLines().forEachIndexed { idx, line ->
+                    val code = line.substringBefore("//")
+                    usedTagPattern.findAll(code).forEach { match ->
+                        val tag = match.groupValues[1]
+                        val matched = tag in declaredLiterals || declaredTemplates.any { it.matches(tag) }
+                        if (!matched) {
+                            dangling += "$rel:${idx + 1}: \"$tag\""
+                        }
+                    }
+                }
+            }
+
+        assertWithMessage(
+            "Compose tests reference testTag literals not declared in src/main/java:\n" +
+                dangling.joinToString("\n"),
+        ).that(dangling).isEmpty()
+    }
 }
