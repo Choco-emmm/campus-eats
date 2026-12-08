@@ -1,5 +1,6 @@
 package com.campuseats.ui.merchant
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -27,6 +29,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -35,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,8 +54,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.core.PlatformSchemes
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntry
+import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.WatchSource
 import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantStance
 import com.campuseats.ui.components.AddChannelEntryButton
@@ -70,9 +78,20 @@ fun MerchantDetailScreen(
     onSoftDelete: () -> Unit,
     onLaunchChannel: (ChannelEntry) -> Unit,
     onLaunchNoteUrl: (String) -> Unit,
+    watchSources: List<WatchSource> = emptyList(),
+    onAddWatchSource: (merchantId: String, name: String, type: WatchSourceType, ignoredKeywords: List<String>) -> Unit = { _, _, _, _ -> },
+    onUpdateWatchSource: (id: String, name: String, ignoredKeywords: List<String>) -> Unit = { _, _, _ -> },
+    onToggleWatchSource: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onDeleteWatchSource: (id: String) -> Unit = {},
     recordsSlot: @Composable (String) -> Unit = {},
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showAddSource by remember { mutableStateOf(false) }
+    var editingSource by remember { mutableStateOf<WatchSource?>(null) }
+
+    val plainGroupChannels = profile?.channels.orEmpty().filter {
+        it.platform == ChannelPlatform.WECHAT_GROUP && PlatformSchemes.isPlainWechatGroupTarget(it.rawTarget)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -304,6 +323,85 @@ fun MerchantDetailScreen(
                 }
             }
 
+            // 0..N 发团来源区块
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "发团来源（${watchSources.size}）",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("detail_source_section"),
+                )
+                FilledTonalButton(
+                    onClick = { showAddSource = true },
+                    modifier = Modifier.testTag("detail_add_source_button"),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("绑定来源")
+                }
+            }
+
+            if (watchSources.isEmpty()) {
+                Text(
+                    text = "尚未绑定发团来源；绑定后该群 / 客服的开团消息可直接生成今日活动。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            watchSources.forEachIndexed { index, source ->
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { editingSource = source }
+                        .testTag("detail_source_card_$index"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                source.sourceName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                source.sourceType.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { editingSource = source },
+                            modifier = Modifier.testTag("detail_source_edit_$index"),
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "编辑发团来源", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("编辑")
+                        }
+                        Checkbox(
+                            checked = source.enabled,
+                            onCheckedChange = { onToggleWatchSource(source.id, it) },
+                            modifier = Modifier.testTag("detail_source_switch_$index"),
+                        )
+                    }
+                }
+            }
+
             recordsSlot(profile.merchant.id)
 
             // Archive & Delete actions
@@ -367,4 +465,164 @@ fun MerchantDetailScreen(
             },
         )
     }
+
+    if (showAddSource) {
+        WatchSourceAddDialog(
+            prefills = plainGroupChannels.map { it.rawTarget },
+            onDismiss = { showAddSource = false },
+            onConfirm = { name, type, keywords ->
+                profile?.let { onAddWatchSource(it.merchant.id, name, type, keywords) }
+                showAddSource = false
+            },
+        )
+    }
+
+    editingSource?.let { source ->
+        WatchSourceEditDialog(
+            source = source,
+            onDismiss = { editingSource = null },
+            onSave = { name, keywords ->
+                onUpdateWatchSource(source.id, name, keywords)
+                editingSource = null
+            },
+            onDelete = {
+                onDeleteWatchSource(source.id)
+                editingSource = null
+            },
+        )
+    }
 }
+
+@Composable
+private fun WatchSourceAddDialog(
+    prefills: List<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, type: WatchSourceType, keywords: List<String>) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
+    var keywords by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("绑定发团来源") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    WatchSourceType.entries.forEach { option ->
+                        FilterChip(
+                            selected = type == option,
+                            onClick = { type = option },
+                            label = { Text(option.displayName) },
+                            modifier = Modifier.testTag("detail_source_type_${option.name}"),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("通知里的群名 / 好友名") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_source_name_input"),
+                )
+                if (prefills.isNotEmpty()) {
+                    TextButton(
+                        onClick = { name = prefills.first() },
+                        modifier = Modifier.testTag("detail_source_prefill_button"),
+                    ) {
+                        Text("从微信群渠道入口带入")
+                    }
+                }
+                OutlinedTextField(
+                    value = keywords,
+                    onValueChange = { keywords = it },
+                    label = { Text("专属屏蔽词（选填，逗号 / 空格分隔）") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_source_keywords_input"),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val cleaned = name.trim()
+                    if (cleaned.isNotEmpty()) onConfirm(cleaned, type, parseWatchKeywords(keywords))
+                },
+                modifier = Modifier.testTag("detail_source_add_confirm"),
+            ) {
+                Text("绑定")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+@Composable
+private fun WatchSourceEditDialog(
+    source: WatchSource,
+    onDismiss: () -> Unit,
+    onSave: (name: String, keywords: List<String>) -> Unit,
+    onDelete: () -> Unit,
+) {
+    var name by remember(source.id) { mutableStateOf(source.sourceName) }
+    var keywords by remember(source.id) {
+        mutableStateOf(source.ignoredKeywords.joinToString("，"))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑发团来源") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("群名 / 好友名") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_source_edit_name_input"),
+                )
+                OutlinedTextField(
+                    value = keywords,
+                    onValueChange = { keywords = it },
+                    label = { Text("专属屏蔽词（选填，逗号 / 空格分隔）") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_source_edit_keywords_input"),
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("detail_source_edit_delete"),
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("解绑")
+                }
+                TextButton(
+                    onClick = { onSave(name.trim(), parseWatchKeywords(keywords)) },
+                    modifier = Modifier.testTag("detail_source_edit_save"),
+                ) {
+                    Text("保存")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+private fun parseWatchKeywords(raw: String): List<String> =
+    raw.split(',', '，', '、', ' ', '\n', ';', '；')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
