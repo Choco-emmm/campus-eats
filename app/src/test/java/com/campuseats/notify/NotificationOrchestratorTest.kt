@@ -94,6 +94,7 @@ class NotificationOrchestratorTest {
             leadRepository = leads,
             groupBuyRepository = groupBuys,
             clock = clock,
+            rulesProvider = { preferences.observePreferences().first().toLocalCaptureRules() },
         )
         orchestrator = NotificationCaptureOrchestrator(
             sink = sink,
@@ -321,5 +322,33 @@ class NotificationOrchestratorTest {
         assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
         val log = auditRepository.observeLogs().first().first()
         assertThat(log.activityId).isNotNull()
+    }
+
+    @Test
+    fun customOpenKeyword_capturesMessageThatDefaultsDrop() = runTest {
+        createMerchant("面包商家B")
+        val text = "面包商家B：明天 11:40 出炉"
+
+        val dropped = orchestrator.handle(snap(text = text, id = 1))
+        assertThat(dropped.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+
+        preferences.addCustomOpenKeyword("出炉")
+        val captured = orchestrator.handle(snap(text = text, id = 2))
+
+        assertThat(captured.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(auditRepository.observeLogs().first()).hasSize(1)
+    }
+
+    @Test
+    fun customIgnoreKeyword_blocksCaptureWithoutLeadOrAuditLog() = runTest {
+        createMerchant()
+        preferences.addCustomIgnoreKeyword("广告")
+
+        val result = orchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团 广告位招租"))
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
     }
 }

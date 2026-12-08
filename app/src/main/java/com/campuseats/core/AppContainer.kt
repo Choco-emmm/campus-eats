@@ -23,6 +23,7 @@ import com.campuseats.notify.AndroidNotificationGateway
 import com.campuseats.notify.NoOpNotificationGateway
 import com.campuseats.notify.NotificationCaptureOrchestrator
 import com.campuseats.notify.NotificationGateway
+import com.campuseats.notify.toLocalCaptureRules
 import com.campuseats.reminder.AndroidCalendarPort
 import com.campuseats.reminder.AndroidGroupBuyReminderPort
 import com.campuseats.reminder.AndroidReminderPort
@@ -138,6 +139,9 @@ open class AppContainer(
                 override suspend fun dismissActivity(activityId: String) {
                     groupBuyReminderScheduler.onActivityDismissed(activityId)
                 }
+            },
+            rulesProvider = {
+                preferencesRepository.observePreferences().first().toLocalCaptureRules()
             },
         )
     }

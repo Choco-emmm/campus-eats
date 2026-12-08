@@ -28,6 +28,10 @@ data class UserPreferences(
     val l2ModelName: String = "",
     /** 用户一键「忽略此来源」的通知群 / 客服 / 小程序名（本地屏蔽列表）。 */
     val ignoredSources: List<String> = emptyList(),
+    /** 用户自定义的开团触发词（与内置默认词叠加）。 */
+    val customOpenKeywords: List<String> = emptyList(),
+    /** 用户自定义的屏蔽词（命中的消息即使含开团词也丢弃）。 */
+    val customIgnoreKeywords: List<String> = emptyList(),
 )
 
 class UserPreferencesRepository(
@@ -41,6 +45,8 @@ class UserPreferencesRepository(
             l2BaseUrl = prefs[KEY_L2_BASE_URL] ?: "",
             l2ModelName = prefs[KEY_L2_MODEL_NAME] ?: "",
             ignoredSources = prefs[KEY_IGNORED_SOURCES].orEmpty().toList(),
+            customOpenKeywords = prefs[KEY_CUSTOM_OPEN_KEYWORDS].orEmpty().toList(),
+            customIgnoreKeywords = prefs[KEY_CUSTOM_IGNORE_KEYWORDS].orEmpty().toList(),
         )
     }
 
@@ -87,6 +93,42 @@ class UserPreferencesRepository(
         }
     }
 
+    suspend fun addCustomOpenKeyword(keyword: String) {
+        addKeyword(KEY_CUSTOM_OPEN_KEYWORDS, keyword)
+    }
+
+    suspend fun removeCustomOpenKeyword(keyword: String) {
+        removeKeyword(KEY_CUSTOM_OPEN_KEYWORDS, keyword)
+    }
+
+    suspend fun addCustomIgnoreKeyword(keyword: String) {
+        addKeyword(KEY_CUSTOM_IGNORE_KEYWORDS, keyword)
+    }
+
+    suspend fun removeCustomIgnoreKeyword(keyword: String) {
+        removeKeyword(KEY_CUSTOM_IGNORE_KEYWORDS, keyword)
+    }
+
+    /** 一键重置：清空自定义触发词与屏蔽词，内置默认词不受影响。 */
+    suspend fun resetCustomKeywords() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_CUSTOM_OPEN_KEYWORDS)
+            prefs.remove(KEY_CUSTOM_IGNORE_KEYWORDS)
+        }
+    }
+
+    private suspend fun addKeyword(key: Preferences.Key<Set<String>>, keyword: String) {
+        val cleaned = keyword.trim()
+        if (cleaned.isEmpty()) return
+        dataStore.edit { prefs -> prefs[key] = prefs[key].orEmpty() + cleaned }
+    }
+
+    private suspend fun removeKeyword(key: Preferences.Key<Set<String>>, keyword: String) {
+        val cleaned = keyword.trim()
+        if (cleaned.isEmpty()) return
+        dataStore.edit { prefs -> prefs[key] = prefs[key].orEmpty() - cleaned }
+    }
+
     private fun normalizedSet(names: List<String>): Set<String> =
         names.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
@@ -97,6 +139,8 @@ class UserPreferencesRepository(
         private val KEY_L2_BASE_URL = stringPreferencesKey("l2_base_url")
         private val KEY_L2_MODEL_NAME = stringPreferencesKey("l2_model_name")
         private val KEY_IGNORED_SOURCES = stringSetPreferencesKey("ignored_notification_sources")
+        private val KEY_CUSTOM_OPEN_KEYWORDS = stringSetPreferencesKey("custom_open_keywords")
+        private val KEY_CUSTOM_IGNORE_KEYWORDS = stringSetPreferencesKey("custom_ignore_keywords")
 
         fun create(context: Context): UserPreferencesRepository {
             return UserPreferencesRepository(context.applicationContext.userPreferencesDataStore)

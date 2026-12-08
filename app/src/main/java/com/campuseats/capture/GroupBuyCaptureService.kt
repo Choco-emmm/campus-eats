@@ -4,6 +4,7 @@ import com.campuseats.core.Clock
 import com.campuseats.notify.NotificationCaptureSink
 import com.campuseats.parser.CaptureAction
 import com.campuseats.parser.GroupBuyL1Parser
+import com.campuseats.parser.LocalCaptureRules
 import com.campuseats.parser.MerchantMatch
 import com.campuseats.parser.MerchantMatcher
 import com.campuseats.parser.MessageAggregator
@@ -54,6 +55,8 @@ class GroupBuyCaptureService(
     private val parser: GroupBuyL1Parser = GroupBuyL1Parser(),
     private val aggregator: MessageAggregator = MessageAggregator(),
     private val dismissalPort: GroupBuyDismissalPort = NoOpGroupBuyDismissalPort,
+    /** 本地规则识别的可调词表（内置默认 + 用户自定义触发 / 屏蔽词）。 */
+    private val rulesProvider: suspend () -> LocalCaptureRules = { LocalCaptureRules.DEFAULT },
 ) : NotificationCaptureSink {
 
     /** 截屏 OCR 快捷导入：识别文本后走与通知消息相同的解析 / 入库管线。 */
@@ -107,7 +110,7 @@ class GroupBuyCaptureService(
         imageUri: String?,
         requireActionSignal: Boolean,
     ): GroupBuyCaptureOutcome {
-        val result = parser.parse(text, clock)
+        val result = parser.parse(text, clock, rulesProvider())
         if (result.isNoise) return GroupBuyCaptureOutcome.Ignored
         if (requireActionSignal && result.action == CaptureAction.NEUTRAL) {
             return GroupBuyCaptureOutcome.Ignored
