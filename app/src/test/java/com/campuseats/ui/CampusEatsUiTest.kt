@@ -195,8 +195,11 @@ class CampusEatsUiTest {
 
         composeRule.onNodeWithTag("save_merchant_button").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("open_merchants_button")).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("tab_PROFILE")).fetchSemanticsNodes().isNotEmpty()
         }
+        // 让保存成功的 Snackbar 消失，避免遮住底部导航栏
+        composeRule.mainClock.advanceTimeBy(5_000L)
+        composeRule.waitForIdle()
 
         val stored = runBlocking { container.merchantRepository.observeMerchants().first() }
         assertThat(stored.single().channels.single().platform)
@@ -204,7 +207,8 @@ class CampusEatsUiTest {
         assertThat(stored.single().channels.single().rawTarget)
             .isEqualTo("#小程序://面包店/demoC")
 
-        composeRule.onNodeWithTag("open_merchants_button").performClick()
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_merchants").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("小程序面包C").fetchSemanticsNodes().isNotEmpty()
         }
