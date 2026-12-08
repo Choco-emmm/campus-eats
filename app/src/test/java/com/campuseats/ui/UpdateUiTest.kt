@@ -2,6 +2,8 @@ package com.campuseats.ui
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -147,10 +149,10 @@ class UpdateUiTest {
             AppUpdateRoute(service = service, installer = installer, onBack = {}, onOpenBrowserDownload = {})
         }
         composeRule.onNodeWithTag("update_current_version").assertIsDisplayed()
-        composeRule.waitForNode(androidx.compose.ui.test.hasText("v0.1.0"))
+        composeRule.waitForNode(hasText("v0.1.0"))
         composeRule.onNodeWithTag("update_check_button").performScrollTo().performClick()
 
-        composeRule.waitForNode(androidx.compose.ui.test.hasTestTag("update_message"))
+        composeRule.waitForNode(hasTestTag("update_message"))
         composeRule.onNodeWithText("发现新版本 v0.6.0").assertIsDisplayed()
         composeRule.onNodeWithText("历史更新日志").performScrollTo().assertIsDisplayed()
         assertThat(composeRule.onAllNodesWithTagCount("update_history_item")).isAtLeast(2)
@@ -184,7 +186,7 @@ class UpdateUiTest {
         }
         composeRule.onNodeWithTag("update_check_button").performScrollTo().performClick()
 
-        composeRule.waitForNode(androidx.compose.ui.test.hasText("已是最新版本"))
+        composeRule.waitForNode(hasText("已是最新版本"))
         composeRule.onNodeWithTag("update_message").assertIsDisplayed()
     }
 
@@ -197,7 +199,7 @@ class UpdateUiTest {
         }
         composeRule.onNodeWithTag("update_download_button").performScrollTo().performClick()
 
-        composeRule.waitForNode(androidx.compose.ui.test.hasTestTag("update_verified_note"))
+        composeRule.waitForNode(hasTestTag("update_verified_note"))
         composeRule.awaitUntil { installer.installRequests.isNotEmpty() }
 
         assertThat(installer.installRequests).hasSize(1)
@@ -214,7 +216,7 @@ class UpdateUiTest {
         }
         composeRule.onNodeWithTag("update_download_button").performScrollTo().performClick()
 
-        composeRule.waitForNode(androidx.compose.ui.test.hasTestTag("update_permission_guide"))
+        composeRule.waitForNode(hasTestTag("update_permission_guide"))
         assertThat(installer.permissionSettingsOpened).isEqualTo(1)
         assertThat(installer.installRequests).isEmpty()
 
@@ -232,7 +234,7 @@ class UpdateUiTest {
         }
         composeRule.onNodeWithTag("update_download_button").performScrollTo().performClick()
 
-        composeRule.waitForNode(androidx.compose.ui.test.hasTestTag("update_download_error"))
+        composeRule.waitForNode(hasTestTag("update_download_error"))
         composeRule.onNodeWithText("重试下载").assertExists()
         assertThat(installer.installRequests).isEmpty()
     }
@@ -247,16 +249,16 @@ class UpdateUiTest {
             AppUpdateRoute(service = service, installer = installer, onBack = {}, onOpenBrowserDownload = {})
         }
         composeRule.onNodeWithTag("update_download_button").performScrollTo().performClick()
-        composeRule.waitForNode(androidx.compose.ui.test.hasTestTag("update_cancel_button"))
+        composeRule.waitForNode(hasTestTag("update_cancel_button"))
 
         composeRule.onNodeWithTag("update_cancel_button").performScrollTo().performClick()
 
-        composeRule.waitForNode(androidx.compose.ui.test.hasText("重试下载"))
+        composeRule.waitForNode(hasText("重试下载"))
         assertThat(installer.installRequests).isEmpty()
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTagCount(tag: String): Int =
-        onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes().size
+        onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().size
 
     /** Robolectric 不会为 IO 协程自动 pump 主线程，这里手动轮询直到条件满足。 */
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.awaitUntil(

@@ -28,7 +28,7 @@ internal fun ProfileEntryCard(
     description: String,
     tag: String,
     badge: String? = null,
-    badgeTag: String = "profile_keepalive_badge",
+    badgeTag: String = "profile_entry_badge",
     onClick: () -> Unit,
 ) {
     Card(

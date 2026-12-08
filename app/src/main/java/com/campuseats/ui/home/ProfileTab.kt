@@ -71,6 +71,7 @@ fun ProfileTabBody(
             description = "查看与自定义开团关键词、已屏蔽来源和捕获日志。",
             tag = "profile_notify",
             badge = if (keepAlivePending) "后台保活待处理" else null,
+            badgeTag = "profile_keepalive_badge",
             onClick = onOpenNotifySettings,
         )
         ProfileEntryCard(
