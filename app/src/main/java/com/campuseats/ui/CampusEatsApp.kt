@@ -133,6 +133,16 @@ fun CampusEatsApp(
         val groupBuyActivities by remember {
             container.groupBuyRepository.observeActivities()
         }.collectAsState(initial = emptyList())
+        val groupBuyOrders by remember {
+            container.groupBuyOrderRepository.observeOrders()
+        }.collectAsState(initial = emptyList())
+        val ordersByActivity = remember(groupBuyOrders) {
+            groupBuyOrders
+                .groupBy { it.activityId }
+                .mapValues { (_, list) ->
+                    list.sortedWith(compareBy(nullsLast()) { it.shipDateEpochDay })
+                }
+        }
         val pendingLeads by remember {
             container.captureLeadRepository.observePendingLeads()
         }.collectAsState(initial = emptyList())
@@ -514,6 +524,20 @@ fun CampusEatsApp(
                         scope.launch {
                             container.preferencesRepository.addIgnoredSource(source)
                             showMessage("已忽略「$source」，后续不再捕获")
+                        }
+                    },
+                    ordersByActivity = ordersByActivity,
+                    onSaveOrder = { draft ->
+                        scope.launch {
+                            runCatching { container.groupBuyOrderRepository.upsert(draft) }
+                                .onSuccess { showMessage("已保存跟团订单") }
+                                .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
+                        }
+                    },
+                    onDeleteOrder = { order ->
+                        scope.launch {
+                            container.groupBuyOrderRepository.delete(order.id)
+                            showMessage("已删除跟团订单")
                         }
                     },
                 )

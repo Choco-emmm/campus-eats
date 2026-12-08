@@ -24,9 +24,13 @@ import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyOrder
+import com.campuseats.storage.GroupBuyOrderDraft
+import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.Merchant
@@ -406,6 +410,114 @@ class GroupBuyUiTest {
         composeRule.onNodeWithTag("delete_activity_confirm").performClick()
 
         assertThat(deletedId).isEqualTo("a-1")
+    }
+
+    @Test
+    fun joinedActivityShowsOrderSummaryAndSavesNewOrder() {
+        val merchant = profile("m-a", "甜品商家A")
+        val joined = activity(
+            "a-1",
+            merchant.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            disposition = GroupBuyDisposition.JOINED,
+        )
+        val existingOrder = GroupBuyOrder(
+            id = "o-1",
+            activityId = joined.id,
+            items = listOf(GroupBuyOrderItem("生吐司", 2, 1800)),
+            totalPaidCents = null,
+            totalManuallyOverridden = false,
+            shipDateEpochDay = null,
+            courier = null,
+            origin = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        var savedDraft: GroupBuyOrderDraft? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(joined),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    ordersByActivity = mapOf(joined.id to listOf(existingOrder)),
+                    onSaveOrder = { savedDraft = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("跟团订单（1）").assertIsDisplayed()
+        composeRule.onNodeWithText("生吐司×2 · 实付 ¥36.00").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("add_order_${joined.id}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("order_item_name_0").performTextInput("贝果")
+        composeRule.onNodeWithTag("order_item_price_0").performTextInput("9")
+        composeRule.onNodeWithTag("order_courier_SF_EXPRESS_COLD").performScrollTo().performClick()
+        composeRule.onNodeWithTag("order_save").performClick()
+
+        val draft = requireNotNull(savedDraft)
+        assertThat(draft.activityId).isEqualTo(joined.id)
+        assertThat(draft.items.single().name).isEqualTo("贝果")
+        assertThat(draft.items.single().unitPriceCents).isEqualTo(900)
+        assertThat(draft.courier).isEqualTo(CourierType.SF_EXPRESS_COLD)
+    }
+
+    @Test
+    fun editedOrderCanBeDeletedFromDialog() {
+        val merchant = profile("m-a", "甜品商家A")
+        val joined = activity(
+            "a-1",
+            merchant.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            disposition = GroupBuyDisposition.JOINED,
+        )
+        val order = GroupBuyOrder(
+            id = "o-1",
+            activityId = joined.id,
+            items = listOf(GroupBuyOrderItem("贝果", 1, 900)),
+            totalPaidCents = null,
+            totalManuallyOverridden = false,
+            shipDateEpochDay = null,
+            courier = null,
+            origin = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        var deleted: GroupBuyOrder? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(joined),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    ordersByActivity = mapOf(joined.id to listOf(order)),
+                    onDeleteOrder = { deleted = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("edit_order_${joined.id}_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("order_delete").performClick()
+
+        assertThat(deleted?.id).isEqualTo("o-1")
     }
 
     @Test

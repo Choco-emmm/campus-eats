@@ -76,6 +76,7 @@ class MerchantRepository(
         val now = clock.nowEpochMillis()
         val cleanedAliases = normalizeAliases(draft.aliases)
         val cleanedNoteUrl = draft.noteUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanedNotes = draft.notes?.trim()?.takeIf { it.isNotEmpty() }
 
         val updatedEntity = existing.merchant.copy(
             name = cleanedName,
@@ -83,6 +84,7 @@ class MerchantRepository(
             supplyMode = draft.supplyMode,
             stance = draft.stance,
             noteUrl = cleanedNoteUrl,
+            notes = cleanedNotes,
             updatedAtEpochMillis = now,
         )
 
@@ -169,6 +171,7 @@ class MerchantRepository(
         val merchantId = draft.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val cleanedAliases = normalizeAliases(draft.aliases)
         val cleanedNoteUrl = draft.noteUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanedNotes = draft.notes?.trim()?.takeIf { it.isNotEmpty() }
 
         val merchantEntity = MerchantEntity(
             id = merchantId,
@@ -177,6 +180,7 @@ class MerchantRepository(
             supplyMode = draft.supplyMode,
             stance = draft.stance,
             noteUrl = cleanedNoteUrl,
+            notes = cleanedNotes,
             isArchived = false,
             deletedAtEpochMillis = null,
             createdAtEpochMillis = now,

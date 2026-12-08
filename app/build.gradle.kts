@@ -83,6 +83,11 @@ android {
         }
     }
 
+    sourceSets {
+        // Room MigrationTestHelper 从 debug 测试 assets 读取导出的 schema JSON（仅 debug 打包）。
+        getByName("debug").assets.srcDir("$projectDir/schemas")
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

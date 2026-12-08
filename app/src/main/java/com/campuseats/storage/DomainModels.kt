@@ -37,6 +37,8 @@ data class Merchant(
     val supplyMode: SupplyMode,
     val stance: MerchantStance,
     val noteUrl: String?,
+    /** 纯文本商家备注（口味避坑 / 包邮门槛 / 上新规律）。 */
+    val notes: String? = null,
     val isArchived: Boolean,
     val deletedAtEpochMillis: Long?,
     val createdAtEpochMillis: Long,
@@ -93,6 +95,7 @@ data class MerchantDraft(
     val supplyMode: SupplyMode,
     val stance: MerchantStance = MerchantStance.TO_EXPLORE,
     val noteUrl: String? = null,
+    val notes: String? = null,
     val groupIds: Set<String> = emptySet(),
     val channels: List<ChannelEntryDraft>,
 )

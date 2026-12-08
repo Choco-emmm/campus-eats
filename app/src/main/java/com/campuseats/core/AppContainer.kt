@@ -46,6 +46,7 @@ import com.campuseats.storage.backup.BackupService
 import com.campuseats.storage.backup.DirectoryBackupFileStore
 import com.campuseats.storage.CaptureAuditLogRepository
 import com.campuseats.storage.CaptureLeadRepository
+import com.campuseats.storage.GroupBuyOrderRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
@@ -84,6 +85,10 @@ open class AppContainer(
 
     val groupBuyRepository: GroupBuyRepository by lazy {
         GroupBuyRepository(database, clock)
+    }
+
+    val groupBuyOrderRepository: GroupBuyOrderRepository by lazy {
+        GroupBuyOrderRepository(database, clock)
     }
 
     val captureLeadRepository: CaptureLeadRepository by lazy {

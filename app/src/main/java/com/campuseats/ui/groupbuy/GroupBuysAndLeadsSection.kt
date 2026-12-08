@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.core.Money
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.parser.ParsedSlot
@@ -50,6 +51,8 @@ import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyOrder
+import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
@@ -90,6 +93,9 @@ fun GroupBuysAndLeadsSection(
     onOpenByokSettings: () -> Unit = {},
     leadSourceNames: Map<String, String> = emptyMap(),
     onIgnoreSource: (String) -> Unit = {},
+    ordersByActivity: Map<String, List<GroupBuyOrder>> = emptyMap(),
+    onSaveOrder: (GroupBuyOrderDraft) -> Unit = {},
+    onDeleteOrder: (GroupBuyOrder) -> Unit = {},
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -197,6 +203,9 @@ fun GroupBuysAndLeadsSection(
                 onOpenActivity = onOpenActivity,
                 onSetDisposition = onSetDisposition,
                 onDeleteActivity = onDeleteActivity,
+                ordersByActivity = ordersByActivity,
+                onSaveOrder = onSaveOrder,
+                onDeleteOrder = onDeleteOrder,
             )
         }
     }
@@ -531,6 +540,9 @@ private fun ActivityTimeline(
     onOpenActivity: (GroupBuyActivity) -> Unit,
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
     onDeleteActivity: (GroupBuyActivity) -> Unit,
+    ordersByActivity: Map<String, List<GroupBuyOrder>>,
+    onSaveOrder: (GroupBuyOrderDraft) -> Unit,
+    onDeleteOrder: (GroupBuyOrder) -> Unit,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
     val grouped = activities
@@ -563,6 +575,9 @@ private fun ActivityTimeline(
                     onClick = { onOpenActivity(activity) },
                     onSetDisposition = { onSetDisposition(activity, it) },
                     onDelete = { onDeleteActivity(activity) },
+                    orders = ordersByActivity[activity.id].orEmpty(),
+                    onSaveOrder = onSaveOrder,
+                    onDeleteOrder = onDeleteOrder,
                 )
                 flatIndex += 1
             }
@@ -581,7 +596,12 @@ private fun ActivityCard(
     onClick: () -> Unit,
     onSetDisposition: (GroupBuyDisposition) -> Unit,
     onDelete: () -> Unit,
+    orders: List<GroupBuyOrder>,
+    onSaveOrder: (GroupBuyOrderDraft) -> Unit,
+    onDeleteOrder: (GroupBuyOrder) -> Unit,
 ) {
+    var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
+    var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
     val cutoff = activity.cutoffAtEpochMillis
     val minutesLeft = cutoff?.let { (it - nowEpochMillis) / 60_000L }
     Card(
@@ -655,6 +675,56 @@ private fun ActivityCard(
                 )
             }
 
+            if (activity.disposition == GroupBuyDisposition.JOINED) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "跟团订单（${orders.size}）",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    orders.forEachIndexed { orderIndex, order ->
+                        if (orderIndex == 0 || orders[orderIndex - 1].shipDateEpochDay != order.shipDateEpochDay) {
+                            Text(
+                                text = order.shipDateEpochDay?.let {
+                                    LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("M/d")) + " 发货"
+                                } ?: "未填发货日期",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = orderSummary(order),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("order_summary_${activity.id}_$orderIndex"),
+                            )
+                            TextButton(
+                                onClick = {
+                                    editingOrder = order
+                                    orderDialogOpen = true
+                                },
+                                modifier = Modifier.testTag("edit_order_${activity.id}_$orderIndex"),
+                            ) { Text("编辑") }
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            editingOrder = null
+                            orderDialogOpen = true
+                        },
+                        modifier = Modifier.testTag("add_order_${activity.id}"),
+                    ) {
+                        Text(if (orders.isEmpty()) "＋ 记录跟团订单" else "＋ 再记一单")
+                    }
+                }
+            }
+
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 GroupBuyDisposition.entries.forEach { disposition ->
                     OutlinedButton(
@@ -676,6 +746,41 @@ private fun ActivityCard(
                 }
             }
         }
+    }
+
+    if (orderDialogOpen) {
+        GroupBuyOrderEditorDialog(
+            activityId = activity.id,
+            existing = editingOrder,
+            zoneId = zoneId,
+            nowEpochMillis = nowEpochMillis,
+            onDismiss = {
+                orderDialogOpen = false
+                editingOrder = null
+            },
+            onSave = { draft ->
+                orderDialogOpen = false
+                editingOrder = null
+                onSaveOrder(draft)
+            },
+            onDelete = { order ->
+                orderDialogOpen = false
+                editingOrder = null
+                onDeleteOrder(order)
+            },
+        )
+    }
+}
+
+private fun orderSummary(order: GroupBuyOrder): String = buildString {
+    if (order.items.isNotEmpty()) {
+        append(order.items.joinToString("、") { "${it.name}×${it.quantity}" })
+        append(" · ")
+    }
+    append("实付 ${Money.formatYuan(order.effectiveTotalCents)}")
+    order.courier?.let { append(" · ${it.displayName}") }
+    order.shipDateEpochDay?.let {
+        append(" · ${LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("M/d"))} 发货")
     }
 }
 

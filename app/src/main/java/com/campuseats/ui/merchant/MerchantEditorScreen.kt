@@ -89,6 +89,9 @@ fun MerchantEditorScreen(
     var noteUrl by remember(existingProfile?.merchant?.id) {
         mutableStateOf(existingProfile?.merchant?.noteUrl ?: "")
     }
+    var notes by remember(existingProfile?.merchant?.id) {
+        mutableStateOf(existingProfile?.merchant?.notes ?: "")
+    }
     var aliasInput by remember { mutableStateOf("") }
     val aliases = remember(existingProfile?.merchant?.id) {
         mutableStateListOf<String>().apply {
@@ -163,6 +166,7 @@ fun MerchantEditorScreen(
                                             supplyMode = supplyMode,
                                             stance = stance,
                                             noteUrl = noteUrl.trim().takeIf { it.isNotEmpty() },
+                                            notes = notes.trim().takeIf { it.isNotEmpty() },
                                             groupIds = selectedGroupIds,
                                             channels = validChannels.map { row ->
                                                 ChannelEntryDraft(
@@ -331,12 +335,24 @@ fun MerchantEditorScreen(
                 }
             }
 
-            // 可选备注外链
+            // 商家纯文本备注
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("商家备注（选填）") },
+                placeholder = { Text("如：微辣就很辣 / 顺丰冷链满 88 包邮 / 周五不上新") },
+                minLines = 2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("merchant_notes"),
+            )
+
+            // 攻略 / 菜单链接
             OutlinedTextField(
                 value = noteUrl,
                 onValueChange = { noteUrl = it },
-                label = { Text("可选备注外链") },
-                placeholder = { Text("菜单、攻略或评价链接（选填）") },
+                label = { Text("攻略 / 菜单链接（选填）") },
+                placeholder = { Text("菜单、攻略或评价链接") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

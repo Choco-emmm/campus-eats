@@ -3,7 +3,9 @@ package com.campuseats.storage.backup
 import androidx.room.withTransaction
 import com.campuseats.core.Clock
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
@@ -11,6 +13,7 @@ import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.ChannelEntryEntity
 import com.campuseats.storage.db.CustomGroupEntity
 import com.campuseats.storage.db.GroupBuyActivityEntity
+import com.campuseats.storage.db.GroupBuyOrderEntity
 import com.campuseats.storage.db.MealRecordEntity
 import com.campuseats.storage.db.MerchantEntity
 import com.campuseats.storage.db.MerchantGroupCrossRef
@@ -37,6 +40,7 @@ data class ImportSummary(
     var mealsAdded: Int = 0,
     var plansAdded: Int = 0,
     var activitiesAdded: Int = 0,
+    var ordersAdded: Int = 0,
     /** 导入前写入的回滚快照名；MERGE 与 RESTORE 两种模式都会留存。 */
     var snapshotName: String? = null,
 )
@@ -62,6 +66,7 @@ class BackupService(
     private val channelDao get() = database.merchantDao()
     private val mealDao get() = database.mealRecordDao()
     private val activityDao get() = database.groupBuyActivityDao()
+    private val orderDao get() = database.groupBuyOrderDao()
     private val planDao get() = database.priceCheckPlanDao()
 
     // ---------------------------------------------------------------------
@@ -106,6 +111,8 @@ class BackupService(
         val channels = channelDao.getAllChannels().filter { it.merchantId in merchantIds }
         val groups = groupDao.getAllGroups()
         val refs = merchantDao.getAllCrossRefs()
+        val activities = activityDao.getAllActivities().filter { it.merchantId in merchantIds }
+        val activityIds = activities.map { it.id }.toSet()
 
         return BackupFile(
             schemaVersion = BACKUP_SCHEMA_VERSION,
@@ -119,6 +126,7 @@ class BackupService(
                     supplyMode = m.supplyMode.name,
                     stance = m.stance.name,
                     noteUrl = m.noteUrl,
+                    notes = m.notes,
                     groupIds = refs.filter { it.merchantId == m.id }.map { it.groupId }.distinct(),
                 )
             },
@@ -128,8 +136,9 @@ class BackupService(
                 .filter { it.merchantId in merchantIds }
                 .map { it.toDto() },
             priceCheckPlans = planDao.getAllPlans().map { it.toDto() },
-            groupBuyActivities = activityDao.getAllActivities()
-                .filter { it.merchantId in merchantIds }
+            groupBuyActivities = activities.map { it.toDto() },
+            groupBuyOrders = orderDao.getAllOrders()
+                .filter { it.activityId in activityIds }
                 .map { it.toDto() },
         )
     }
@@ -175,6 +184,7 @@ class BackupService(
                 supplyMode = parseSupplyMode(dto.supplyMode),
                 stance = MerchantStance.TO_EXPLORE,
                 noteUrl = null,
+                notes = null,
                 isArchived = false,
                 deletedAtEpochMillis = null,
                 createdAtEpochMillis = now,
@@ -248,6 +258,7 @@ class BackupService(
                 supplyMode = parseSupplyMode(dto.supplyMode),
                 stance = parseStance(dto.stance),
                 noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
+                notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
                 isArchived = false,
                 deletedAtEpochMillis = null,
                 createdAtEpochMillis = now,
@@ -263,7 +274,8 @@ class BackupService(
 
         mergeMeals(file, merchantIdMap, summary)
         mergePlans(file, merchantIdMap, summary)
-        mergeActivities(file, merchantIdMap, summary)
+        val activityIdMap = mergeActivities(file, merchantIdMap, summary)
+        mergeOrders(file, activityIdMap, summary)
         return summary
     }
 
@@ -281,6 +293,7 @@ class BackupService(
             mealsAdded = file.meals.size,
             plansAdded = file.priceCheckPlans.size,
             activitiesAdded = file.groupBuyActivities.size,
+            ordersAdded = file.groupBuyOrders.size,
         )
     }
 
@@ -422,10 +435,12 @@ class BackupService(
         file: BackupFile,
         merchantIdMap: Map<String, String>,
         summary: ImportSummary,
-    ) {
+    ): Map<String, String> {
         val existing = activityDao.getAllActivities().map { it.id }.toSet()
+        val activityIdMap = mutableMapOf<String, String>()
         for (dto in file.groupBuyActivities) {
             val targetMerchantId = merchantIdMap[dto.merchantId] ?: continue
+            activityIdMap[dto.id] = dto.id
             if (dto.id in existing) continue
             val entity = GroupBuyActivityEntity(
                 id = dto.id,
@@ -447,6 +462,35 @@ class BackupService(
             )
             activityDao.upsert(entity)
             summary.activitiesAdded++
+        }
+        return activityIdMap
+    }
+
+    private suspend fun mergeOrders(
+        file: BackupFile,
+        activityIdMap: Map<String, String>,
+        summary: ImportSummary,
+    ) {
+        val existing = orderDao.getAllOrders().map { it.id }.toSet()
+        for (dto in file.groupBuyOrders) {
+            val targetActivityId = activityIdMap[dto.activityId] ?: continue
+            if (dto.id in existing) continue
+            orderDao.upsert(
+                GroupBuyOrderEntity(
+                    id = dto.id,
+                    activityId = targetActivityId,
+                    items = dto.items.map { GroupBuyOrderItem(it.name, it.quantity, it.unitPriceCents) },
+                    totalPaidCents = dto.totalPaidCents,
+                    totalManuallyOverridden = dto.totalManuallyOverridden,
+                    shipDateEpochDay = dto.shipDateEpochDay,
+                    courier = dto.courier?.let { runCatching { CourierType.valueOf(it) }.getOrNull() },
+                    origin = dto.origin,
+                    notes = dto.notes,
+                    createdAtEpochMillis = dto.createdAtEpochMillis,
+                    updatedAtEpochMillis = dto.updatedAtEpochMillis,
+                )
+            )
+            summary.ordersAdded++
         }
     }
 
@@ -470,6 +514,7 @@ class BackupService(
                     supplyMode = parseSupplyMode(dto.supplyMode),
                     stance = parseStance(dto.stance),
                     noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
+                    notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
                     isArchived = false,
                     deletedAtEpochMillis = null,
                     createdAtEpochMillis = clock.nowEpochMillis(),
@@ -551,6 +596,23 @@ class BackupService(
                     openLeadMinutesOverride = dto.openLeadMinutesOverride,
                     cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
                     calendarEventId = null,
+                    createdAtEpochMillis = dto.createdAtEpochMillis,
+                    updatedAtEpochMillis = dto.updatedAtEpochMillis,
+                )
+            )
+        }
+        file.groupBuyOrders.forEach { dto ->
+            orderDao.upsert(
+                GroupBuyOrderEntity(
+                    id = dto.id,
+                    activityId = dto.activityId,
+                    items = dto.items.map { GroupBuyOrderItem(it.name, it.quantity, it.unitPriceCents) },
+                    totalPaidCents = dto.totalPaidCents,
+                    totalManuallyOverridden = dto.totalManuallyOverridden,
+                    shipDateEpochDay = dto.shipDateEpochDay,
+                    courier = dto.courier?.let { runCatching { CourierType.valueOf(it) }.getOrNull() },
+                    origin = dto.origin,
+                    notes = dto.notes,
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -641,6 +703,20 @@ class BackupService(
         cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
         // 日历事件 id 属于本机系统资源，换机恢复后不复用，交给提醒调度按需重建。
         calendarEventId = null,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+
+    private fun GroupBuyOrderEntity.toDto(): GroupBuyOrderDto = GroupBuyOrderDto(
+        id = id,
+        activityId = activityId,
+        items = items.map { GroupBuyOrderItemDto(it.name, it.quantity, it.unitPriceCents) },
+        totalPaidCents = totalPaidCents,
+        totalManuallyOverridden = totalManuallyOverridden,
+        shipDateEpochDay = shipDateEpochDay,
+        courier = courier?.name,
+        origin = origin,
+        notes = notes,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
