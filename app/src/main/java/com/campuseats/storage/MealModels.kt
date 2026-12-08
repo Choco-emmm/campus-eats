@@ -58,6 +58,7 @@ data class MealRecord(
     val sentiment: MealSentiment?,
     val reviewNote: String?,
     val photoPaths: List<String>,
+    val excludeFromTasteProfile: Boolean = false,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -76,6 +77,7 @@ data class MealRecordDraft(
     val sentiment: MealSentiment? = null,
     val reviewNote: String? = null,
     val photoPaths: List<String> = emptyList(),
+    val excludeFromTasteProfile: Boolean = false,
 )
 
 /**
