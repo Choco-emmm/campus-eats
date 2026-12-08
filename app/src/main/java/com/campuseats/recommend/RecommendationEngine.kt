@@ -7,17 +7,11 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 
-/**
- * 「今天吃什么」候选池筛选：自定义分组与店铺立场（GLOSSARY.md）。
- */
 data class RecommendationFilters(
     val groupId: String? = null,
     val stance: MerchantStance? = null,
 )
 
-/**
- * 透明推荐理由：UI 直接渲染为可解释文案，不隐藏任何排序依据。
- */
 sealed interface RecommendationReason {
     data class LastEaten(val daysAgo: Long) : RecommendationReason
     data class RecentGood(val count: Int) : RecommendationReason
@@ -53,13 +47,6 @@ data class Recommendation(
     val reasonTexts: List<String> get() = reasons.map { it.describe() }
 }
 
-/**
- * 纯 Kotlin 透明推荐引擎（Spec #10 User Story 12）：
- * 1) 默认仅纳入日常推荐池（常驻外卖 + 校园团餐）并排除「避雷」；
- * 2) 同一商家跨渠道入口 3 天内避腻（按 merchantId 聚合，天然跨渠道）；
- * 3) 近期好评体感加权；
- * 4) 活跃临期校园团餐优先提权。
- */
 class RecommendationEngine(
     private val recentWindowDays: Long = 14,
     private val antiRepeatHours: Long = 72,
@@ -91,7 +78,6 @@ class RecommendationEngine(
                 val lastEatenAt = records.maxOfOrNull { it.eatenAtEpochMillis }
                 val cutOff = urgentCutoffs[profile.merchant.id]
                 val recentlyEaten = lastEatenAt != null && lastEatenAt >= antiRepeatFrom
-                // 3 天避腻：除非该商家正好有临期团餐在截单，否则不进候选池。
                 if (recentlyEaten && cutOff == null) null else build(profile, records, recentFrom, cutOff, lastEatenAt, nowEpochMillis)
             }
             .sortedWith(

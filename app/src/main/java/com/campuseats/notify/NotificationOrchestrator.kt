@@ -17,7 +17,7 @@ data class NotificationHandleResult(
 )
 
 /**
- * 通知监听编排（Spec #18）：渠道策略判定 → 入库管线 → 审计落盘 → 防误清红线 → 按需清理。
+ * 通知监听编排：渠道策略判定 → 入库管线 → 审计落盘 → 防误清红线 → 按需清理。
  *
  * 红线顺序（不可颠倒）：
  * 1. 先 [NotificationCaptureSink.ingestNotification] 落盘（线索 / 活动 / 停接联动）；

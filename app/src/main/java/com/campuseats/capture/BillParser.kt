@@ -27,7 +27,7 @@ data class ParsedBill(
 }
 
 /**
- * 纯 Kotlin 账单解析引擎（Spec #15，规则严格对齐 `docs/samples/device-capture-samples.md` §4.3）：
+ * 纯 Kotlin 账单解析引擎（规则严格对齐 `docs/samples/device-capture-samples.md` §4.3）：
  * 1. 金额优先锚定 `实付 / 合计` 后的 `¥` 金额，抵御淘金币广告卡里的干扰价；未命中锚定词才回退首个 `¥`；
  * 2. `总优惠 / 满减 / 神券` 记入用券备注；
  * 3. 过滤 `已取消` 订单与骑行 / 单车 / 电影 / 门票等非餐饮项；

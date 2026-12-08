@@ -15,7 +15,7 @@ data class SharedChannelCandidate(
 )
 
 /**
- * 纯 Kotlin 分享文本解析（Spec #14）：识别美团 / 淘宝闪购 / 微店，提取链接或口令与候选店名。
+ * 纯 Kotlin 分享文本解析：识别美团 / 淘宝闪购 / 微店，提取链接或口令与候选店名。
  * 不做网络展开短链——短链原样保留，交给 `ChannelLauncher` 在真机打开。
  */
 object ShareTextParser {

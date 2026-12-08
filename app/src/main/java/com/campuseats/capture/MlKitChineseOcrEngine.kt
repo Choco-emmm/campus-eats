@@ -10,7 +10,7 @@ import java.io.IOException
 import kotlin.coroutines.resume
 
 /**
- * ML Kit 内置（离线）中文 OCR 生产实现（Spec #15）。业务侧只依赖 [OcrEngine]，单测注入 Fake。
+ * ML Kit 内置（离线）中文 OCR 生产实现。业务侧只依赖 [OcrEngine]，单测注入 Fake。
  */
 class MlKitChineseOcrEngine(
     private val context: Context,

@@ -14,7 +14,7 @@ enum class LaunchAttemptResult {
 }
 
 /**
- * Outer test seam #3 (Spec #10): thin Android external-launch and clipboard bridge.
+ * Outer test seam #3: thin Android external-launch and clipboard bridge.
  * Tested via an in-memory fake in JVM/Robolectric tests without mocking internal logic.
  */
 interface ExternalLaunchPort {

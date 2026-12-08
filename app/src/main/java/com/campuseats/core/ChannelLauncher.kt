@@ -19,31 +19,27 @@ data class ChannelLaunchOutcome(
     val message: String,
 )
 
-/**
- * Coordinates launching a merchant's 渠道入口 via the thin ExternalLaunchPort seam.
- * Strategy matches the researched platform guidelines (Meituan / Taobao / Weidian / WeChat).
- */
 class ChannelLauncher(
     private val port: ExternalLaunchPort,
 ) {
     fun launchPreferred(profile: MerchantProfile): ChannelLaunchOutcome {
         val preferred = profile.preferredChannel
-            ?: return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, "该商家尚未配置渠道入口")
+            ?: return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, LaunchCopy.MISSING_PREFERRED_CHANNEL)
         return launch(preferred)
     }
 
     fun launchNoteUrl(noteUrl: String): ChannelLaunchOutcome {
         val target = noteUrl.trim()
         if (target.isEmpty()) {
-            return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, "备注外链为空")
+            return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, LaunchCopy.EMPTY_NOTE_URL)
         }
-        return launchUrlOrCopy(target, "备注外链")
+        return launchUrlOrCopy(target, LaunchCopy.NOTE_URL_LABEL)
     }
 
     fun launch(entry: ChannelEntry): ChannelLaunchOutcome {
         val target = entry.rawTarget.trim()
         if (target.isEmpty()) {
-            return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, "渠道入口内容为空")
+            return ChannelLaunchOutcome(ChannelLaunchStatus.FAILED, LaunchCopy.EMPTY_CHANNEL_TARGET)
         }
 
         return when (entry.platform) {
@@ -51,87 +47,108 @@ class ChannelLauncher(
             ChannelPlatform.TAOBAO_SHANGOU -> launchTaobao(target)
             ChannelPlatform.WEIDIAN -> launchWeidian(target)
             ChannelPlatform.WECHAT_GROUP -> copyAndLaunchApp(
-                label = "微信群名",
+                label = LaunchCopy.WECHAT_GROUP_LABEL,
                 text = target,
-                packageName = "com.tencent.mm",
-                appName = "微信",
+                packageName = PlatformPackages.WECHAT,
+                appName = LaunchCopy.WECHAT_APP_NAME,
             )
             ChannelPlatform.KUAITUANTUAN,
             ChannelPlatform.QUNJIELONG,
             -> launchMiniProgram(entry.platform.displayName, target)
-            ChannelPlatform.CUSTOM_LINK -> launchUrlOrCopy(target, entry.label.ifBlank { "备注入口" })
+            ChannelPlatform.CUSTOM_LINK -> launchUrlOrCopy(
+                target = target,
+                label = entry.label.ifBlank { LaunchCopy.FALLBACK_CUSTOM_LABEL },
+            )
         }
     }
 
     private fun launchMeituan(target: String): ChannelLaunchOutcome {
+        val label = ChannelPlatform.MEITUAN.displayName
         return when {
-            target.startsWith("imeituan://", ignoreCase = true) ||
-                target.startsWith("meituanwaimai://", ignoreCase = true) -> {
-                openDirectOrFail(target, null, "美团")
-            }
-            isHttpUrl(target) -> {
-                val appResult = port.openUri(target, "com.sankuai.meituan")
+            PlatformSchemes.isMeituanDirectUri(target) -> openDirectOrFail(target, null, label)
+            PlatformSchemes.isHttpUrl(target) -> {
+                val appResult = port.openUri(target, PlatformPackages.MEITUAN)
                 if (appResult == LaunchAttemptResult.LAUNCHED) {
-                    ChannelLaunchOutcome(ChannelLaunchStatus.OPENED_DIRECT_LINK, "正在打开美团")
+                    ChannelLaunchOutcome(ChannelLaunchStatus.OPENED_DIRECT_LINK, LaunchCopy.opening(label))
                 } else {
-                    openDirectOrFail(target, null, "美团链接")
+                    openDirectOrFail(target, null, LaunchCopy.MEITUAN_LINK_LABEL)
                 }
             }
-            else -> copyAndLaunchApp("美团口令", target, "com.sankuai.meituan", "美团")
+            else -> copyAndLaunchApp(
+                label = LaunchCopy.MEITUAN_CODE_LABEL,
+                text = target,
+                packageName = PlatformPackages.MEITUAN,
+                appName = label,
+            )
         }
     }
 
     private fun launchTaobao(target: String): ChannelLaunchOutcome {
+        val label = ChannelPlatform.TAOBAO_SHANGOU.displayName
         return when {
-            target.startsWith("tbopen://", ignoreCase = true) -> {
-                openDirectOrFail(target, null, "淘宝闪购")
-            }
-            isHttpUrl(target) -> {
+            PlatformSchemes.isTaobaoDirectUri(target) -> openDirectOrFail(target, null, label)
+            PlatformSchemes.isHttpUrl(target) -> {
                 val encoded = URLEncoder.encode(target, StandardCharsets.UTF_8.name())
-                val bridgeUri = "tbopen://m.taobao.com/tbopen/index.html?action=ali.open.nav&module=h5&url=$encoded"
+                val bridgeUri = PlatformSchemes.buildTaobaoH5BridgeUri(encoded)
                 val bridgeResult = port.openUri(bridgeUri, null)
                 if (bridgeResult == LaunchAttemptResult.LAUNCHED) {
-                    ChannelLaunchOutcome(ChannelLaunchStatus.OPENED_DIRECT_LINK, "正在打开淘宝闪购")
+                    ChannelLaunchOutcome(ChannelLaunchStatus.OPENED_DIRECT_LINK, LaunchCopy.opening(label))
                 } else {
-                    openDirectOrFail(target, null, "淘宝链接")
+                    openDirectOrFail(target, null, LaunchCopy.TAOBAO_LINK_LABEL)
                 }
             }
-            else -> copyAndLaunchApp("淘宝闪购口令", target, "com.taobao.taobao", "淘宝")
+            else -> copyAndLaunchApp(
+                label = LaunchCopy.TAOBAO_CODE_LABEL,
+                text = target,
+                packageName = PlatformPackages.TAOBAO,
+                appName = LaunchCopy.TAOBAO_APP_NAME,
+            )
         }
     }
 
     private fun launchWeidian(target: String): ChannelLaunchOutcome {
-        return if (isHttpUrl(target) || target.startsWith("weidian://", ignoreCase = true)) {
-            openDirectOrFail(target, null, "微店")
+        val label = ChannelPlatform.WEIDIAN.displayName
+        return if (PlatformSchemes.isHttpUrl(target) || PlatformSchemes.isWeidianDirectUri(target)) {
+            openDirectOrFail(target, null, label)
         } else {
-            copyAndLaunchApp("微店入口", target, "com.koudai.weidian.buyer", "微店")
+            copyAndLaunchApp(
+                label = LaunchCopy.WEIDIAN_ENTRY_LABEL,
+                text = target,
+                packageName = PlatformPackages.WEIDIAN,
+                appName = label,
+            )
         }
     }
 
     private fun launchMiniProgram(platformName: String, target: String): ChannelLaunchOutcome {
-        return if (isHttpUrl(target)) {
+        return if (PlatformSchemes.isHttpUrl(target)) {
             openDirectOrFail(target, null, platformName)
         } else {
-            copyAndLaunchApp("${platformName}口令", target, "com.tencent.mm", "微信")
+            copyAndLaunchApp(
+                label = LaunchCopy.shareCodeLabel(platformName),
+                text = target,
+                packageName = PlatformPackages.WECHAT,
+                appName = LaunchCopy.WECHAT_APP_NAME,
+            )
         }
     }
 
     private fun launchUrlOrCopy(target: String, label: String): ChannelLaunchOutcome {
-        return if (isHttpUrl(target) || target.contains("://")) {
+        return if (PlatformSchemes.hasAnyScheme(target)) {
             openDirectOrFail(target, null, label)
         } else {
             port.copyToClipboard(label, target)
-            ChannelLaunchOutcome(ChannelLaunchStatus.COPIED_ONLY, "已复制「$label」到剪贴板")
+            ChannelLaunchOutcome(ChannelLaunchStatus.COPIED_ONLY, LaunchCopy.copiedToClipboard(label))
         }
     }
 
     private fun openDirectOrFail(uri: String, targetPackage: String?, label: String): ChannelLaunchOutcome {
         return when (port.openUri(uri, targetPackage)) {
             LaunchAttemptResult.LAUNCHED ->
-                ChannelLaunchOutcome(ChannelLaunchStatus.OPENED_DIRECT_LINK, "正在打开$label")
+                ChannelLaunchOutcome(ChannelLaunchStatus.OPENED_DIRECT_LINK, LaunchCopy.opening(label))
             else -> {
                 port.copyToClipboard(label, uri)
-                ChannelLaunchOutcome(ChannelLaunchStatus.COPIED_ONLY, "无法直接打开，已复制$label")
+                ChannelLaunchOutcome(ChannelLaunchStatus.COPIED_ONLY, LaunchCopy.directOpenFallback(label))
             }
         }
     }
@@ -146,21 +163,16 @@ class ChannelLauncher(
         return when (port.launchApp(packageName)) {
             LaunchAttemptResult.LAUNCHED -> ChannelLaunchOutcome(
                 ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP,
-                "已复制$label，正在打开$appName",
+                LaunchCopy.copiedAndOpening(label, appName),
             )
             LaunchAttemptResult.APP_NOT_INSTALLED -> ChannelLaunchOutcome(
                 ChannelLaunchStatus.COPIED_APP_NOT_INSTALLED,
-                "已复制$label，未检测到$appName",
+                LaunchCopy.copiedMissingApp(label, appName),
             )
             else -> ChannelLaunchOutcome(
                 ChannelLaunchStatus.COPIED_ONLY,
-                "已复制$label，请手动打开$appName",
+                LaunchCopy.copiedManualOpen(label, appName),
             )
         }
-    }
-
-    private fun isHttpUrl(value: String): Boolean {
-        return value.startsWith("https://", ignoreCase = true) ||
-            value.startsWith("http://", ignoreCase = true)
     }
 }

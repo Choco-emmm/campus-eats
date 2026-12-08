@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.map
 import java.util.UUID
 
 /**
- * 一条本地捕获审计记录（Spec #18 验收标准 5）。
+ * 一条本地捕获审计记录。
  */
 data class CaptureAuditLog(
     val id: String,

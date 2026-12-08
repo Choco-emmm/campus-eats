@@ -257,7 +257,6 @@ fun MerchantDetailScreen(
                 }
             }
 
-            // Extension slot for Ticket #12 用餐记录 & liked/disliked summary
             recordsSlot(profile.merchant.id)
 
             // Archive & Delete actions

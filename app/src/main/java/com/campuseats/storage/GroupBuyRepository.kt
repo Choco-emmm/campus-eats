@@ -134,7 +134,7 @@ class GroupBuyRepository(
         activityDao.listByMerchant(merchantId).map { it.toDomain() }
 
     /**
-     * 停接联动（Spec #16）：命中「停接 / 截单 / 满员 / 截团」且当日存在该商家未结束活动时，
+     * 停接联动：命中「停接 / 截单 / 满员 / 截团」且当日存在该商家未结束活动时，
      * 将这些活动标为已停接；已跟团 / 本期跳过的活动保持原处置不动。不新建活动。
      */
     suspend fun closeOpenActivitiesForMerchantOnDate(

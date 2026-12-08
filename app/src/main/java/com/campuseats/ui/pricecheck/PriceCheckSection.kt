@@ -32,7 +32,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 「今天吃什么」底部收口：今日查价计划入口（Spec #14）。
+ * 「今天吃什么」底部收口：今日查价计划入口。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

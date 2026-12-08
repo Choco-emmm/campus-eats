@@ -9,9 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 
-/**
- * 临期校园团餐提权输入。Ticket #12 先以空实现占位，Ticket #13 落地真实开团数据后直接替换。
- */
+/** Provides urgent campus group-meal cutoffs that boost daily recommendations. */
 interface UrgentGroupMealProvider {
     fun observeUrgentCutoffs(): Flow<Map<String, Long>>
 }

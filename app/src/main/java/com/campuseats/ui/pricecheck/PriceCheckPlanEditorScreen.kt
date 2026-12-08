@@ -47,7 +47,7 @@ import com.campuseats.storage.PriceCheckPlanDraft
 import java.time.DayOfWeek
 
 /**
- * 查价计划编辑器（Spec #14）：触发时刻、重复星期、查价范围、神券入口与静默开关。
+ * 查价计划编辑器：触发时刻、重复星期、查价范围、神券入口与静默开关。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

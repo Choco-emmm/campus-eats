@@ -46,7 +46,7 @@ import com.campuseats.ui.components.StatusPill
 import com.campuseats.ui.components.SupplyModePill
 
 /**
- * 「今天吃什么」大翻牌抽签卡片（Ticket #12）：
+ * 「今天吃什么」大翻牌抽签卡片：
  * 展示商家名、自定义分组、历史参考价与透明推荐理由，支持按分组/店铺立场筛选候选池。
  */
 @OptIn(ExperimentalLayoutApi::class)

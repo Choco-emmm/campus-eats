@@ -1,7 +1,7 @@
 package com.campuseats.parser
 
 /**
- * 时段桶：软去重按「商家 + 目标日期 + 时段桶」归并（GLOSSARY.md / Spec #16）。
+ * 时段桶：软去重按「商家 + 目标日期 + 时段桶」归并（GLOSSARY.md）。
  */
 enum class TimeBucket(val displayName: String) {
     MORNING("早"),

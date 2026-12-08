@@ -55,7 +55,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * 手动新建 / 编辑开团活动（Ticket #13）：开团时刻、截单时刻（可推算）、取餐时刻、
+ * 手动新建 / 编辑开团活动：开团时刻、截单时刻（可推算）、取餐时刻、
  * 活动摘要、停接标记与开团处置。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)

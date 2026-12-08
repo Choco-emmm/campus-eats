@@ -63,7 +63,7 @@ import java.time.format.DateTimeFormatter
 private val DAY_HEADER_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
 
 /**
- * 「开团与线索」主内容：待核实捕获线索收件箱 + 正式开团活动时间线（Ticket #13）。
+ * 「开团与线索」主内容：待核实捕获线索收件箱 + 正式开团活动时间线。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -520,11 +520,13 @@ private fun ActivityTimeline(
             Instant.ofEpochMilli(anchor).atZone(zoneId).toLocalDate()
         }
 
+    val today = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         var flatIndex = 0
         grouped.forEach { (date, dayActivities) ->
             Text(
-                text = date.format(DAY_HEADER_FORMATTER) + if (date == LocalDate.now(zoneId)) " · 今天" else "",
+                text = date.format(DAY_HEADER_FORMATTER) + if (date == today) " · 今天" else "",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

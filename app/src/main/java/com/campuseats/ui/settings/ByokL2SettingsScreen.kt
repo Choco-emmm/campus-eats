@@ -37,7 +37,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 /**
- * 可选 BYOK OpenAI 兼容 L2 配置页（Spec #19 / ADR-0002）。
+ * 可选 BYOK OpenAI 兼容 L2 配置页（ADR-0002）。
  *
  * 端点 URL 与模型名存非敏感 DataStore；API Key 只经 Keystore 端口加密落本机，
  * 本页不展示已保存的明文 Key，也不提供 Key 的导出入口。

@@ -14,7 +14,7 @@ import com.campuseats.storage.UserPreferencesRepository
 import kotlinx.coroutines.flow.first
 
 /**
- * L2 手动兜底解析编排（Spec #19）。
+ * L2 手动兜底解析编排。
  *
  * 职责边界：
  * - [redactPreview] 纯本地脱敏，不碰网络，供界面在发送前展开预览；

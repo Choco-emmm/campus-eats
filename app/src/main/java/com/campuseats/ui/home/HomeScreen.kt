@@ -29,6 +29,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
@@ -59,11 +61,6 @@ enum class HomeTab(val label: String) {
     GROUP_BUYS_AND_LEADS("开团与线索"),
 }
 
-/**
- * Clean extension slots for the Dual-Tab Home Shell so Tickets #12–#16 can plug in
- * recommendation cards, urgent banners, quick capture bars, check-in, price-check plans,
- * and group-buy/leads sections with minimal merge conflicts.
- */
 data class HomeScreenSlots(
     val urgentBanner: @Composable () -> Unit = {},
     val eatQuickCapture: @Composable () -> Unit = {},
@@ -110,62 +107,58 @@ fun HomeScreen(
                             text = selectedTab.label,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = "本地优先 · 已收录 ${merchants.size} 家商家",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
                 actions = {
-                    TextButton(
+                    IconButton(
                         onClick = onOpenNotifySettings,
                         modifier = Modifier.testTag("open_notify_settings_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Notifications,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            contentDescription = "通知监听设置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("监听")
                     }
-                    TextButton(
+                    IconButton(
                         onClick = onOpenByokSettings,
                         modifier = Modifier.testTag("open_byok_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            contentDescription = "L2 智能解析设置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("L2 解析")
                     }
-                    TextButton(
+                    IconButton(
                         onClick = onOpenBackup,
                         modifier = Modifier.testTag("open_backup_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Backup,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            contentDescription = "数据备份与恢复",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("备份")
                     }
-                    TextButton(
+                    IconButton(
                         onClick = onOpenMerchants,
                         modifier = Modifier.testTag("open_merchants_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Storefront,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            contentDescription = "商家管理",
+                            tint = MaterialTheme.colorScheme.primary,
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("商家管理")
                     }
                 },
             )

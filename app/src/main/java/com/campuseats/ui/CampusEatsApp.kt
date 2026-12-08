@@ -206,7 +206,7 @@ fun CampusEatsApp(
 
         var mealPrefill by remember { mutableStateOf<MealRecordDraft?>(null) }
 
-        // L2 手动辅助解析状态（Spec #19）：未触发时零外网请求；草稿只回填确认表单，不静默写库。
+        // L2 手动辅助解析状态：未触发时零外网请求；草稿只回填确认表单，不静默写库。
         var mealL2State by remember { mutableStateOf<MealL2AssistUi>(MealL2AssistUi.Idle) }
         var leadL2Outcomes by remember { mutableStateOf<Map<String, L2AssistOutcome>>(emptyMap()) }
         var leadL2Errors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
