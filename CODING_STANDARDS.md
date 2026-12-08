@@ -22,7 +22,7 @@ Consulted during `/code-review`. Mechanical rules (wall-clock calls, Room schema
 
 ## 4. Privacy, offline-first & safety invariants (ADR-0002)
 
-- Zero outbound network requests unless the user explicitly configured BYOK L2 and manually triggered it.
+- Zero outbound network requests unless the user explicitly configured BYOK L2 and manually triggered it — the only other allowed egress is the update manifest check and APK download defined by ADR-0005 (24-hour cooldown, disabled when `UPDATE_MANIFEST_URL` is blank).
 - BYOK API keys stay strictly inside `SecretStore` (Android Keystore in production); verify keys never enter Room, DataStore preferences, JSON exports, error strings, or logs.
 - Notification capture is strictly read-only (never calls `cancelNotification`); rejected or ignored messages are dropped without writing logs, and the local capture log records only persisted outcomes with a 7-day rolling retention.
 - Backup/restore imports create a readable rollback snapshot before mutating user data in both merge and full-restore modes.

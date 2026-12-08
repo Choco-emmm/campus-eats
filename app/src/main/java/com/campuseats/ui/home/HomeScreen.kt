@@ -61,6 +61,8 @@ enum class HomeTab(val label: String, val subtitle: String) {
 data class HomeScreenSlots(
     val keepAliveHint: (@Composable () -> Unit)? = null,
     val urgentBanner: (@Composable () -> Unit)? = null,
+    val updateBanner: (@Composable () -> Unit)? = null,
+    val profileUpdateEntry: (@Composable () -> Unit)? = null,
     val eatQuickCapture: @Composable () -> Unit = {},
     val eatDecisionContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
     val priceCheckSection: @Composable () -> Unit = {},
@@ -178,6 +180,7 @@ fun HomeScreen(
                 onOpenBackup = onOpenBackup,
                 onOpenNotifySettings = onOpenNotifySettings,
                 onOpenByokSettings = onOpenByokSettings,
+                updateEntry = slots.profileUpdateEntry,
             )
         }
     }
@@ -201,6 +204,7 @@ private fun WhatToEatTabBody(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         slots.keepAliveHint?.let { hint -> item { hint() } }
+        slots.updateBanner?.let { banner -> item { banner() } }
         slots.urgentBanner?.let { banner -> item { banner() } }
 
         if (slots.eatDecisionContent != null) {

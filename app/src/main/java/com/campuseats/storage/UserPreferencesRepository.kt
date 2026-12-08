@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -52,6 +53,12 @@ data class UserPreferences(
     val orderVisionDirectEnabled: Boolean = false,
     /** 首次开启多模态时的隐私提示是否已确认（只弹一次）。 */
     val orderVisionPrivacyAcknowledged: Boolean = false,
+    /** 上次成功检查更新的时间戳（毫秒），用于 24 小时静默冷却。 */
+    val lastUpdateCheckEpochMillis: Long? = null,
+    /** 用户已忽略提示的远端 versionCode，只对该版本生效。 */
+    val dismissedUpdateVersionCode: Int? = null,
+    /** 最近一次成功拉取的更新清单原文，离线时用于回看历史更新日志。 */
+    val cachedUpdateManifestJson: String? = null,
 )
 
 class UserPreferencesRepository(
@@ -75,6 +82,9 @@ class UserPreferencesRepository(
             captureAlertsEnabled = prefs[KEY_CAPTURE_ALERTS] ?: true,
             orderVisionDirectEnabled = prefs[KEY_ORDER_VISION_ENABLED] ?: false,
             orderVisionPrivacyAcknowledged = prefs[KEY_ORDER_VISION_ACK] ?: false,
+            lastUpdateCheckEpochMillis = prefs[KEY_LAST_UPDATE_CHECK],
+            dismissedUpdateVersionCode = prefs[KEY_DISMISSED_UPDATE_VERSION_CODE],
+            cachedUpdateManifestJson = prefs[KEY_CACHED_UPDATE_MANIFEST]?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -208,6 +218,27 @@ class UserPreferencesRepository(
         }
     }
 
+    /** 记录一次成功的更新检查时间，冷却窗口从这一刻重新计时。 */
+    suspend fun setLastUpdateCheckEpochMillis(epochMillis: Long) {
+        dataStore.edit { it[KEY_LAST_UPDATE_CHECK] = epochMillis }
+    }
+
+    /** 忽略某个远端 versionCode 的首页提示；传 null 清空忽略记录。 */
+    suspend fun setDismissedUpdateVersionCode(versionCode: Int?) {
+        dataStore.edit { prefs ->
+            if (versionCode == null) prefs.remove(KEY_DISMISSED_UPDATE_VERSION_CODE)
+            else prefs[KEY_DISMISSED_UPDATE_VERSION_CODE] = versionCode
+        }
+    }
+
+    /** 缓存最近一次成功拉取的更新清单原文，供离线回看历史日志。 */
+    suspend fun setCachedUpdateManifestJson(json: String?) {
+        dataStore.edit { prefs ->
+            if (json.isNullOrBlank()) prefs.remove(KEY_CACHED_UPDATE_MANIFEST)
+            else prefs[KEY_CACHED_UPDATE_MANIFEST] = json
+        }
+    }
+
     private fun customKey(category: LocalKeywordCategory): Preferences.Key<Set<String>> = when (category) {
         LocalKeywordCategory.OPEN -> KEY_CUSTOM_OPEN_KEYWORDS
         LocalKeywordCategory.STOP -> KEY_CUSTOM_STOP_KEYWORDS
@@ -240,6 +271,9 @@ class UserPreferencesRepository(
         private val KEY_CAPTURE_ALERTS = booleanPreferencesKey("capture_alerts_enabled")
         private val KEY_ORDER_VISION_ENABLED = booleanPreferencesKey("order_vision_direct_enabled")
         private val KEY_ORDER_VISION_ACK = booleanPreferencesKey("order_vision_privacy_acknowledged")
+        private val KEY_LAST_UPDATE_CHECK = longPreferencesKey("last_update_check_epoch_millis")
+        private val KEY_DISMISSED_UPDATE_VERSION_CODE = intPreferencesKey("dismissed_update_version_code")
+        private val KEY_CACHED_UPDATE_MANIFEST = stringPreferencesKey("cached_update_manifest_json")
 
         fun create(context: Context): UserPreferencesRepository {
             return UserPreferencesRepository(context.applicationContext.userPreferencesDataStore)

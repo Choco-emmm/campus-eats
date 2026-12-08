@@ -83,8 +83,14 @@ open class AppContainer(
     l2TransportOverride: L2Transport? = null,
     l2ClientOverride: L2ParserClient? = null,
     notificationGateway: NotificationGateway = NoOpNotificationGateway,
+    appUpdateTransportOverride: com.campuseats.update.AppUpdateTransport? = null,
+    val apkInstallerPort: com.campuseats.update.ApkInstallerPort =
+        com.campuseats.update.NoOpApkInstallerPort,
+    private val updatesDir: java.io.File =
+        java.io.File(System.getProperty("java.io.tmpdir"), "campus-eats-updates"),
 ) {
     private val injectedNotificationGateway: NotificationGateway = notificationGateway
+    private val injectedAppUpdateTransport = appUpdateTransportOverride
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
     private val injectedSecretStore: SecretStore? = secretStoreOverride
     private val injectedL2Transport: L2Transport? = l2TransportOverride
@@ -292,6 +298,23 @@ open class AppContainer(
         )
     }
 
+    /** 端内版本追踪：默认读构建注入的更新源，测试注入内存传输实现即可完全离线。 */
+    val appUpdateService: com.campuseats.update.AppUpdateService by lazy {
+        com.campuseats.update.AppUpdateService(
+            clock = clock,
+            preferences = preferencesRepository,
+            transport = injectedAppUpdateTransport
+                ?: com.campuseats.update.HttpUrlConnectionAppUpdateTransport(),
+            manifestUrl = com.campuseats.BuildConfig.UPDATE_MANIFEST_URL,
+            currentVersion = com.campuseats.update.AppVersion(
+                code = com.campuseats.BuildConfig.VERSION_CODE,
+                name = com.campuseats.BuildConfig.VERSION_NAME,
+            ),
+            deviceSdk = android.os.Build.VERSION.SDK_INT,
+            updatesDir = updatesDir,
+        )
+    }
+
     companion object {
         fun createDefault(context: Context): AppContainer {
             val appContext = context.applicationContext
@@ -314,6 +337,8 @@ open class AppContainer(
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),
                 secretStoreOverride = AndroidSecretStore(appContext),
                 notificationGateway = AndroidNotificationGateway(appContext),
+                apkInstallerPort = com.campuseats.update.AndroidApkInstallerPort(appContext),
+                updatesDir = java.io.File(appContext.cacheDir, "updates"),
             )
         }
     }

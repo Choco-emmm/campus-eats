@@ -37,7 +37,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests, Android Lint, and debug assemble
-        run: ./gradlew testDebugUnitTest lintDebug assembleDebug --console=plain
+        run: ./gradlew testDebugUnitTest :release-tools:test lintDebug assembleDebug --console=plain
 
       - name: Upload unit test report
         if: always()
