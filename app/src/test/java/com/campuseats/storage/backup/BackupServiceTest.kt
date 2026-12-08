@@ -721,6 +721,56 @@ class BackupServiceTest {
     }
 
     @Test
+    fun fullBackupRoundTripsRetailBrandAndNewPlatforms() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "农心",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.TAOBAO_TMALL,
+                        rawTarget = "https://detail.tmall.com/item.htm?id=1",
+                        isPreferred = true,
+                    ),
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.JD,
+                        rawTarget = "https://item.jd.com/10001.html",
+                    ),
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.PDD,
+                        rawTarget = "农心辛拉面五连包",
+                    ),
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.OFFLINE_MARKET,
+                        rawTarget = "学校南门商超",
+                    ),
+                ),
+            )
+        )
+
+        val text = service.encode(service.exportFull())
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-restored-retail")),
+        )
+
+        val restored = MerchantRepository(targetDb, clock).observeMerchant(merchant.merchant.id).first()
+        assertThat(restored?.merchant?.supplyMode).isEqualTo(SupplyMode.RETAIL_BRAND)
+        assertThat(restored?.channels?.map { it.platform })
+            .containsExactly(
+                ChannelPlatform.TAOBAO_TMALL,
+                ChannelPlatform.JD,
+                ChannelPlatform.PDD,
+                ChannelPlatform.OFFLINE_MARKET,
+            ).inOrder()
+        targetDb.close()
+    }
+
+    @Test
     fun fullBackupStripsOrderScreenshotPathsButKeepsNotes() = runTest {
         val merchant = merchants.createMerchant(
             MerchantDraft(

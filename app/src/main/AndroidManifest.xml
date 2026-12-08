@@ -15,6 +15,8 @@
         <package android:name="com.taobao.taobao" />
         <package android:name="com.tencent.mm" />
         <package android:name="com.koudai.weidian.buyer" />
+        <package android:name="com.jd.mobile" />
+        <package android:name="com.xunmeng.pinduoduo" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
@@ -46,6 +48,14 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="weixin" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="openapp.jdmobile" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="pinduoduo" />
         </intent>
         <!-- 系统包安装器按 MIME 解析；不声明会被包可见性过滤，导致调不起安装界面。 -->
         <intent>

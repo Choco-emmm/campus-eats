@@ -6,6 +6,7 @@ enum class SupplyMode(val displayName: String) {
     DELIVERY("常驻外卖"),
     CAMPUS_GROUP_MEAL("校园团餐"),
     ONLINE_BAKERY("线上团购"),
+    RETAIL_BRAND("零售品牌"),
 }
 
 /**
@@ -24,6 +25,10 @@ enum class ChannelPlatform(
 ) {
     MEITUAN("美团", PlatformPackages.MEITUAN),
     TAOBAO_SHANGOU("淘宝闪购", PlatformPackages.TAOBAO),
+    TAOBAO_TMALL("淘宝/天猫", PlatformPackages.TAOBAO),
+    JD("京东", PlatformPackages.JD),
+    PDD("拼多多", PlatformPackages.PDD),
+    OFFLINE_MARKET("线下商超", null),
     WECHAT_GROUP("微信群", PlatformPackages.WECHAT),
     MINI_PROGRAM("小程序", PlatformPackages.WECHAT),
     WEIDIAN("微店", PlatformPackages.WEIDIAN),
