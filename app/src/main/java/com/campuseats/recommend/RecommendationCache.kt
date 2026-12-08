@@ -10,42 +10,40 @@ import java.time.LocalDate
  */
 class RecommendationCache(private val clock: Clock) {
 
-    private class Entry(
+    private data class Entry(
         val date: LocalDate,
-        var regularItems: List<RecommendedMerchant>?,
-        var oneShotItems: List<RecommendedMerchant>?,
+        var regularResult: DailyRecommendationResult?,
+        var oneShotResult: DailyRecommendationResult?,
         var dirty: Boolean,
     )
 
     private val entries = mutableMapOf<String, Entry>()
 
-    fun regular(slot: MealSlot?): List<RecommendedMerchant>? {
-        val entry = entry(slot) ?: return null
-        return if (entry.dirty || entry.date != clock.today()) null else entry.regularItems
+    fun regular(slot: MealSlot?): DailyRecommendationResult? = entry(slot)?.let {
+        if (it.dirty || it.date != clock.today()) null else it.regularResult
     }
 
-    fun oneShot(slot: MealSlot?): List<RecommendedMerchant>? {
-        val entry = entry(slot) ?: return null
-        return if (entry.date != clock.today()) null else entry.oneShotItems
+    fun oneShot(slot: MealSlot?): DailyRecommendationResult? = entry(slot)?.let {
+        if (it.date != clock.today()) null else it.oneShotResult
     }
 
-    fun storeRegular(slot: MealSlot?, items: List<RecommendedMerchant>) {
+    fun storeRegular(slot: MealSlot?, result: DailyRecommendationResult) {
         val existing = entry(slot)
         if (existing != null) {
-            existing.regularItems = items
+            existing.regularResult = result
             existing.dirty = false
         } else {
-            entries[key(slot)] = Entry(clock.today(), items, null, dirty = false)
+            entries[key(slot)] = Entry(clock.today(), result, null, dirty = false)
         }
     }
 
     /** 单次当下需求结果只写临时槽位，不覆盖常规自动缓存。 */
-    fun storeOneShot(slot: MealSlot?, items: List<RecommendedMerchant>) {
+    fun storeOneShot(slot: MealSlot?, result: DailyRecommendationResult) {
         val existing = entry(slot)
         if (existing != null) {
-            existing.oneShotItems = items
+            existing.oneShotResult = result
         } else {
-            entries[key(slot)] = Entry(clock.today(), null, items, dirty = false)
+            entries[key(slot)] = Entry(clock.today(), null, result, dirty = false)
         }
     }
 

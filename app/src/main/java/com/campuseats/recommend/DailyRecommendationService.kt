@@ -47,13 +47,7 @@ class DailyRecommendationService(
 
         if (!forceRefresh) {
             val cached = if (demand != null) cache.oneShot(slot) else cache.regular(slot)
-            if (cached != null) {
-                return DailyRecommendationResult(
-                    items = cached,
-                    source = RecommendationSource.LOCAL_FALLBACK,
-                    fallbackNotice = null,
-                )
-            }
+            if (cached != null) return cached
         }
 
         val profiles = merchantRepository.observeMerchants().first()
@@ -104,8 +98,9 @@ class DailyRecommendationService(
             if (items.isEmpty()) throw IllegalStateException("大模型未返回有效候选")
 
             noteShownBatch(items.map { it.profile.merchant.id })
-            persistCache(slot, demand, items)
-            DailyRecommendationResult(items, RecommendationSource.AI, null)
+            val result = DailyRecommendationResult(items, RecommendationSource.AI, null)
+            persistCache(slot, demand, result)
+            result
         }.getOrElse {
             localFallback(profiles, records, urgent, slot)
         }
@@ -201,20 +196,21 @@ class DailyRecommendationService(
                 bucket = if (isCampus) CandidateBucket.CAMPUS else CandidateBucket.SAFE,
             )
         }
-        persistCache(slot, null, items)
-        return DailyRecommendationResult(
+        val result = DailyRecommendationResult(
             items = items,
             source = RecommendationSource.LOCAL_FALLBACK,
             fallbackNotice = "当前为本地离线推荐，配置 AI 助手后可获得个性化建议",
         )
+        persistCache(slot, demand = null, result)
+        return result
     }
 
     private fun persistCache(
         slot: MealSlot?,
         demand: String?,
-        items: List<RecommendedMerchant>,
+        result: DailyRecommendationResult,
     ) {
-        if (demand != null) cache.storeOneShot(slot, items) else cache.storeRegular(slot, items)
+        if (demand != null) cache.storeOneShot(slot, result) else cache.storeRegular(slot, result)
     }
 
     private fun recentRecords(records: List<MealRecord>): List<MealRecord> {
