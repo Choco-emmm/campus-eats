@@ -13,7 +13,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.lifecycleScope
 import com.campuseats.ui.CampusEatsApp
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -24,6 +26,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as CampusEatsApplication).container
+        // 升级清理：旧版本把被拒绝的普通私聊也写进了捕获日志，启动时抹掉。
+        lifecycleScope.launch { runCatching { container.captureAuditLogRepository.purgeLegacyRejections() } }
         sharedText = extractSharedText(intent)
         sharedImageUri = extractSharedImage(intent)
         requestNotificationPermissionIfNeeded()

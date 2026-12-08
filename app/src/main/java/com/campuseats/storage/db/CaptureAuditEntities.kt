@@ -10,8 +10,8 @@ import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
 /**
- * #18 本地滚动捕获审计日志：记录每条进入监听管线的通知来源、渠道、是否清理、
- * 关联线索 / 活动 id 与拒绝原因；保留 7 天，支持一键清空（ADR-0002 防误清底线）。
+ * 本地滚动捕获日志：只记录真正落库的来源、渠道、结果与关联线索 / 活动 id；
+ * 保留 7 天，支持一键清空。[cleaned] 仅为兼容历史数据保留，当前版本恒为 false。
  */
 @Entity(
     tableName = "capture_audit_logs",
@@ -47,6 +47,9 @@ interface CaptureAuditLogDao {
 
     @Query("DELETE FROM capture_audit_logs WHERE createdAtEpochMillis < :cutoffEpochMillis")
     suspend fun deleteOlderThan(cutoffEpochMillis: Long)
+
+    @Query("DELETE FROM capture_audit_logs WHERE outcome = :outcome")
+    suspend fun deleteByOutcome(outcome: String)
 
     @Query("DELETE FROM capture_audit_logs")
     suspend fun clearAll()

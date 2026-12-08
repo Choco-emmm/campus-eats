@@ -46,11 +46,6 @@ fun ProfileTabBody(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            "我的",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
             "数据与档案",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
