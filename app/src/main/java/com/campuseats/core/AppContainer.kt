@@ -52,6 +52,7 @@ import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.PriceCheckPlanRepository
+import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import kotlinx.coroutines.flow.first
@@ -132,6 +133,10 @@ open class AppContainer(
 
     val mealRecordRepository: MealRecordRepository by lazy {
         MealRecordRepository(database, clock)
+    }
+
+    val tasteProfileRepository: TasteProfileRepository by lazy {
+        TasteProfileRepository(database, clock)
     }
 
     val recommendationService: RecommendationService by lazy {
