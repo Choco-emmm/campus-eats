@@ -30,6 +30,10 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.eat.EatDecisionSection
+import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
+import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
+import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
+import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
 import com.campuseats.ui.meal.MealRecordEditorScreen
@@ -50,6 +54,8 @@ object AppRoutes {
     const val MERCHANT_EDIT = "merchant/{merchantId}/edit"
     const val MEAL_NEW = "meal/new?merchantId={merchantId}"
     const val MEAL_EDIT = "meal/{recordId}/edit?merchantId={merchantId}"
+    const val GROUP_ACTIVITY_NEW = "groupbuy/new"
+    const val GROUP_ACTIVITY_EDIT = "groupbuy/{activityId}/edit"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
         "merchant/new?supplyMode=${supplyMode.name}"
@@ -58,6 +64,8 @@ object AppRoutes {
     fun merchantEdit(merchantId: String): String = "merchant/$merchantId/edit"
     fun newMealRecord(merchantId: String): String = "meal/new?merchantId=$merchantId"
     fun editMealRecord(recordId: String, merchantId: String): String = "meal/$recordId/edit?merchantId=$merchantId"
+    fun newGroupActivity(): String = "groupbuy/new"
+    fun editGroupActivity(activityId: String): String = "groupbuy/$activityId/edit"
 }
 
 @Composable
@@ -76,6 +84,16 @@ fun CampusEatsApp(
         val groups by container.merchantRepository.observeGroups()
             .collectAsState(initial = emptyList())
 
+        val groupBuyActivities by remember {
+            container.groupBuyRepository.observeActivities()
+        }.collectAsState(initial = emptyList())
+        val pendingLeads by remember {
+            container.captureLeadRepository.observePendingLeads()
+        }.collectAsState(initial = emptyList())
+        val urgentActivities by remember {
+            container.groupBuyRepository.observeUrgentActivities()
+        }.collectAsState(initial = emptyList())
+
         var eatFilters by remember { mutableStateOf(RecommendationFilters()) }
         val recommendations by remember(eatFilters) {
             container.recommendationService.observeRecommendations(eatFilters)
@@ -87,7 +105,26 @@ fun CampusEatsApp(
             }
         }
 
+        val merchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name }
+
         val defaultSlots = HomeScreenSlots(
+            urgentBanner = {
+                UrgentGroupMealBanner(
+                    activities = urgentActivities,
+                    merchantNames = merchantNames,
+                    zoneId = container.clock.zoneId(),
+                    nowEpochMillis = container.clock.nowEpochMillis(),
+                    onClick = { activity ->
+                        val profile = activeMerchants.firstOrNull { it.merchant.id == activity.merchantId }
+                        if (profile != null) {
+                            val outcome = container.channelLauncher.launchPreferred(profile)
+                            showMessage(outcome.message)
+                        } else {
+                            showMessage("该商家已不存在")
+                        }
+                    },
+                )
+            },
             eatDecisionContent = { merchants ->
                 EatDecisionSection(
                     recommendations = recommendations,
@@ -102,6 +139,58 @@ fun CampusEatsApp(
                     onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
                     onAddMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
                     onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
+                )
+            },
+            groupQuickCapture = {
+                GroupQuickCaptureBar(
+                    onCreateActivity = { navController.navigate(AppRoutes.newGroupActivity()) },
+                    leadCount = pendingLeads.size,
+                )
+            },
+            groupActivityContent = { merchants ->
+                GroupBuysAndLeadsSection(
+                    activities = groupBuyActivities,
+                    leads = pendingLeads,
+                    merchants = merchants,
+                    zoneId = container.clock.zoneId(),
+                    nowEpochMillis = container.clock.nowEpochMillis(),
+                    onConvertLead = { lead, merchantIdOverride, selections, summary ->
+                        scope.launch {
+                            runCatching {
+                                val targetId = merchantIdOverride ?: lead.merchantId
+                                    ?: error("请先为这条线索指定商家")
+                                if (selections.isEmpty()) {
+                                    container.captureLeadRepository.convertSingle(lead.id, targetId)
+                                } else {
+                                    container.captureLeadRepository.convert(lead.id, targetId, selections, summary)
+                                }
+                            }
+                                .onSuccess { showMessage("已生成开团活动") }
+                                .onFailure { showMessage(it.message ?: "转化失败") }
+                        }
+                    },
+                    onDiscardLead = { lead ->
+                        scope.launch {
+                            container.captureLeadRepository.discard(lead.id)
+                            showMessage("已丢弃该线索")
+                        }
+                    },
+                    onOpenActivity = { activity ->
+                        navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                    },
+                    onCreateActivity = { navController.navigate(AppRoutes.newGroupActivity()) },
+                    onSetDisposition = { activity, disposition ->
+                        scope.launch {
+                            container.groupBuyRepository.setDisposition(activity.id, disposition)
+                            showMessage("已切换为「${'$'}{disposition.displayName}」")
+                        }
+                    },
+                    onDeleteActivity = { activity ->
+                        scope.launch {
+                            container.groupBuyRepository.delete(activity.id)
+                            showMessage("已删除该开团活动")
+                        }
+                    },
                 )
             },
         )
@@ -388,6 +477,69 @@ fun CampusEatsApp(
                                             navController.popBackStack()
                                         }
                                         showMessage("已删除用餐记录")
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    composable(AppRoutes.GROUP_ACTIVITY_NEW) {
+                        GroupBuyActivityEditorScreen(
+                            merchants = activeMerchants,
+                            existing = null,
+                            zoneId = container.clock.zoneId(),
+                            nowEpochMillis = container.clock.nowEpochMillis(),
+                            onBack = { navController.popBackStack() },
+                            onSave = { draft ->
+                                scope.launch {
+                                    runCatching { container.groupBuyRepository.upsert(draft) }
+                                        .onSuccess {
+                                            withContext(Dispatchers.Main.immediate) {
+                                                navController.popBackStack()
+                                            }
+                                            showMessage("已保存开团活动")
+                                        }
+                                        .onFailure { showMessage(it.message ?: "保存失败") }
+                                }
+                            },
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.GROUP_ACTIVITY_EDIT,
+                        arguments = listOf(navArgument("activityId") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val activityId = backStackEntry.arguments?.getString("activityId").orEmpty()
+                        val activity by remember(activityId) {
+                            container.groupBuyRepository.observeActivity(activityId)
+                        }.collectAsState(initial = null)
+
+                        if (activity != null) {
+                            GroupBuyActivityEditorScreen(
+                                merchants = activeMerchants,
+                                existing = activity,
+                                zoneId = container.clock.zoneId(),
+                                nowEpochMillis = container.clock.nowEpochMillis(),
+                                onBack = { navController.popBackStack() },
+                                onSave = { draft ->
+                                    scope.launch {
+                                        runCatching { container.groupBuyRepository.upsert(draft) }
+                                            .onSuccess {
+                                                withContext(Dispatchers.Main.immediate) {
+                                                    navController.popBackStack()
+                                                }
+                                                showMessage("已更新开团活动")
+                                            }
+                                            .onFailure { showMessage(it.message ?: "保存失败") }
+                                    }
+                                },
+                                onDelete = { id ->
+                                    scope.launch {
+                                        container.groupBuyRepository.delete(id)
+                                        withContext(Dispatchers.Main.immediate) {
+                                            navController.popBackStack()
+                                        }
+                                        showMessage("已删除该开团活动")
                                     }
                                 },
                             )

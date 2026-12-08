@@ -1,7 +1,11 @@
 package com.campuseats.storage.db
 
 import androidx.room.TypeConverter
+import com.campuseats.storage.CaptureLeadSource
+import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
@@ -34,6 +38,33 @@ class RoomConverters {
 
     @TypeConverter
     fun toMealSentiment(raw: String?): MealSentiment? = raw?.let { MealSentiment.valueOf(it) }
+
+    @TypeConverter
+    fun fromGroupBuyDisposition(value: GroupBuyDisposition): String = value.name
+
+    @TypeConverter
+    fun toGroupBuyDisposition(raw: String): GroupBuyDisposition = GroupBuyDisposition.valueOf(raw)
+
+    @TypeConverter
+    fun fromLeadSource(value: CaptureLeadSource): String = value.name
+
+    @TypeConverter
+    fun toLeadSource(raw: String): CaptureLeadSource = CaptureLeadSource.valueOf(raw)
+
+    @TypeConverter
+    fun fromLeadStatus(value: CaptureLeadStatus): String = value.name
+
+    @TypeConverter
+    fun toLeadStatus(raw: String): CaptureLeadStatus = CaptureLeadStatus.valueOf(raw)
+
+    @TypeConverter
+    fun fromLeadSlots(slots: List<LeadSlot>): String = json.encodeToString(slots)
+
+    @TypeConverter
+    fun toLeadSlots(raw: String): List<LeadSlot> {
+        if (raw.isBlank()) return emptyList()
+        return json.decodeFromString(raw)
+    }
 
     @TypeConverter
     fun fromStringList(values: List<String>): String = json.encodeToString(values)
