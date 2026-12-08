@@ -6,6 +6,8 @@ object PlatformPackages {
     const val WECHAT = "com.tencent.mm"
     const val WEWORK = "com.tencent.wework"
     const val WEIDIAN = "com.koudai.weidian.buyer"
+    const val JD = "com.jd.mobile"
+    const val PDD = "com.xunmeng.pinduoduo"
 }
 
 object PlatformSchemes {
@@ -30,7 +32,16 @@ object PlatformSchemes {
      * Android 11+ 包可见性声明：App 按这些 scheme 探测目标应用是否可唤端，
      * 缺失时 `resolveActivity` 会把已安装的 App 误判为未安装。
      */
-    val QUERY_SCHEMES = listOf("imeituan", "meituanwaimai", "tbopen", "taobao", "weidian", "weixin")
+    val QUERY_SCHEMES = listOf(
+        "imeituan",
+        "meituanwaimai",
+        "tbopen",
+        "taobao",
+        "weidian",
+        "weixin",
+        "openapp.jdmobile",
+        "pinduoduo",
+    )
 
     fun isHttpUrl(value: String): Boolean =
         value.startsWith(HTTPS, ignoreCase = true) || value.startsWith(HTTP, ignoreCase = true)
@@ -87,6 +98,10 @@ object LaunchCopy {
     const val TAOBAO_CODE_LABEL = "淘宝闪购口令"
     const val TAOBAO_LINK_LABEL = "淘宝链接"
     const val WEIDIAN_ENTRY_LABEL = "微店入口"
+    const val JD_APP_NAME = "京东"
+    const val PDD_APP_NAME = "拼多多"
+    const val ECOMMERCE_LINK_LABEL = "电商链接"
+    const val ECOMMERCE_STORE_LABEL = "商品/店名"
 
     /** 引导弹窗确认按钮动作文案。 */
     const val ACTION_OPEN_MEITUAN = "前往美团"
@@ -106,4 +121,6 @@ object LaunchCopy {
     fun copiedMeituanStoreHint(name: String): String = "已复制店名「$name」，正在打开美团，粘贴搜索即可直达"
     fun copiedTaobaoStoreHint(name: String): String = "已复制店名「$name」，正在打开淘宝，粘贴搜索即可直达"
     fun copiedTaobaoShareHint(label: String): String = "已复制$label，正在打开淘宝；未自动弹出时请粘贴到搜索框"
+    fun copiedEcommerceStoreHint(name: String, appName: String): String =
+        "已复制「$name」，正在打开$appName，粘贴搜索即可直达"
 }

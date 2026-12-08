@@ -285,6 +285,108 @@ class ChannelLauncherTest {
     }
 
     @Test
+    fun taobaoTmallLink_copiesShareLinkAndLaunchesTaobaoApp() {
+        val entry = sampleEntry(ChannelPlatform.TAOBAO_TMALL, "https://detail.tmall.com/item.htm?id=1")
+
+        val outcome = launcher.launch(entry, merchantName = "农心旗舰店")
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(port.clipboardCopies.map { it.text }).containsExactly("https://detail.tmall.com/item.htm?id=1")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
+        assertThat(port.openedUris).isEmpty()
+    }
+
+    @Test
+    fun jdLink_installed_copiesLinkAndLaunchesJdApp() {
+        port.installedPackages.add(PlatformPackages.JD)
+        val entry = sampleEntry(ChannelPlatform.JD, "https://item.jd.com/10001.html")
+
+        val outcome = launcher.launch(entry, merchantName = "农心旗舰店")
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo("已复制电商链接，正在打开京东")
+        assertThat(port.clipboardCopies.map { it.text }).containsExactly("https://item.jd.com/10001.html")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.JD)
+        assertThat(port.openedUris).isEmpty()
+    }
+
+    @Test
+    fun jdLink_appMissing_fallsBackToSystemBrowser() {
+        port.installedPackages.remove(PlatformPackages.JD)
+        val entry = sampleEntry(ChannelPlatform.JD, "https://item.jd.com/10001.html")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(port.openedUris.last())
+            .isEqualTo(FakeExternalLaunchPort.OpenedUri("https://item.jd.com/10001.html", null))
+        assertThat(port.launchedPackages).isEmpty()
+    }
+
+    @Test
+    fun jdPlainNote_appMissing_reportsCopiedWithoutBrowserFallback() {
+        port.installedPackages.remove(PlatformPackages.JD)
+        val entry = sampleEntry(ChannelPlatform.JD, "农心辛拉面")
+
+        val outcome = launcher.launch(entry, merchantName = "农心旗舰店")
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_APP_NOT_INSTALLED)
+        assertThat(port.clipboardCopies.single().text).isEqualTo("农心辛拉面")
+        assertThat(port.openedUris).isEmpty()
+    }
+
+    @Test
+    fun pddStoreName_installed_copiesNameAndLaunchesPddApp() {
+        port.installedPackages.add(PlatformPackages.PDD)
+        val entry = sampleEntry(ChannelPlatform.PDD, "农心辛拉面五连包")
+
+        val outcome = launcher.launch(entry, merchantName = "农心旗舰店")
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo("已复制「农心旗舰店」，正在打开拼多多，粘贴搜索即可直达")
+        assertThat(port.clipboardCopies.single().text).isEqualTo("农心旗舰店")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.PDD)
+    }
+
+    @Test
+    fun offlineMarketUrl_opensInBrowserWithoutTargetAppPackage() {
+        val entry = sampleEntry(ChannelPlatform.OFFLINE_MARKET, "https://example.com/nearby-store")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
+        assertThat(port.openedUris)
+            .containsExactly(FakeExternalLaunchPort.OpenedUri("https://example.com/nearby-store", null))
+        assertThat(port.clipboardCopies).isEmpty()
+        assertThat(port.launchedPackages).isEmpty()
+    }
+
+    @Test
+    fun offlineMarketPlainNote_copiesOnlyAndNeverLaunchesAnApp() {
+        val entry = sampleEntry(ChannelPlatform.OFFLINE_MARKET, "学校南门永辉超市")
+
+        val outcome = launcher.launch(entry)
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_ONLY)
+        assertThat(port.clipboardCopies.single().text).isEqualTo("学校南门永辉超市")
+        assertThat(port.launchedPackages).isEmpty()
+        assertThat(port.openedUris).isEmpty()
+    }
+
+    @Test
+    fun newEcommerceAndOfflineChannels_neverRequireGuide() {
+        val tmall = sampleEntry(ChannelPlatform.TAOBAO_TMALL, "https://detail.tmall.com/item.htm?id=1")
+        val jd = sampleEntry(ChannelPlatform.JD, "农心辛拉面")
+        val pdd = sampleEntry(ChannelPlatform.PDD, "农心辛拉面")
+        val offline = sampleEntry(ChannelPlatform.OFFLINE_MARKET, "学校南门永辉超市")
+
+        assertThat(launcher.requiresGuide(tmall)).isFalse()
+        assertThat(launcher.requiresGuide(jd)).isFalse()
+        assertThat(launcher.requiresGuide(pdd)).isFalse()
+        assertThat(launcher.requiresGuide(offline)).isFalse()
+    }
+
+    @Test
     fun customLink_opensUrlOrCopiesPlainText() {
         val urlEntry = sampleEntry(ChannelPlatform.CUSTOM_LINK, "https://example.com/menu")
         assertThat(launcher.launch(urlEntry).status).isEqualTo(ChannelLaunchStatus.OPENED_DIRECT_LINK)
