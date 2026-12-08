@@ -1,0 +1,159 @@
+package com.campuseats.recommend
+
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.TestFixtures
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+class CandidateRecallTest {
+
+    private val recall = CandidateRecall()
+    private val now = TestFixtures.DEFAULT_NOW_EPOCH_MILLIS
+
+    private fun profile(
+        id: String,
+        name: String,
+        stance: MerchantStance = MerchantStance.TO_EXPLORE,
+        mode: SupplyMode = SupplyMode.DELIVERY,
+    ): MerchantProfile = TestFixtures.merchantProfile(
+        id = id,
+        name = name,
+        supplyMode = mode,
+        stance = stance,
+        platform = ChannelPlatform.MEITUAN,
+    )
+
+    @Test
+    fun threeBucketsRespectQuotaWhenPoolIsLarge() {
+        val profiles = buildList {
+            repeat(4) { add(profile("campus-$it", "临期团餐$it", mode = SupplyMode.CAMPUS_GROUP_MEAL)) }
+            repeat(8) { add(profile("safe-$it", "稳妥店$it", stance = MerchantStance.FAVORITE)) }
+            repeat(6) { add(profile("explore-$it", "待探店$it")) }
+        }
+        val urgent = profiles.associate { it.merchant.id to now + 10 * 60_000L }
+
+        val result = recall.recall(
+            profiles = profiles,
+            records = emptyList(),
+            urgentCutoffs = urgent,
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+        )
+
+        val byBucket = result.groupBy { it.bucket }
+        assertThat(byBucket[CandidateBucket.CAMPUS]!!.size).isAtMost(3)
+        assertThat(byBucket[CandidateBucket.SAFE]!!.size).isAtMost(7)
+        assertThat(byBucket[CandidateBucket.EXPLORE]!!.size).isAtMost(5)
+        assertThat(result.size).isAnyOf(12, 13, 14, 15, 16)
+    }
+
+    @Test
+    fun smallPoolPassesThroughWithoutQuotaTruncation() {
+        val profiles = List(10) { profile("m-$it", "小店$it", stance = MerchantStance.FAVORITE) }
+
+        val result = recall.recall(
+            profiles = profiles,
+            records = emptyList(),
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+        )
+
+        assertThat(result.map { it.profile.merchant.id }).containsExactlyElementsIn(
+            profiles.map { it.merchant.id },
+        )
+    }
+
+    @Test
+    fun oneShotDemandBoostsAtMostFourMatches() {
+        val profiles = buildList {
+            repeat(5) { add(profile("spicy-$it", "麻辣香锅$it")) }
+            repeat(12) { add(profile("plain-$it", "清淡粥铺$it")) }
+        }
+
+        val result = recall.recall(
+            profiles = profiles,
+            records = emptyList(),
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = "麻辣",
+            slot = null,
+            now = now,
+        )
+
+        val boosted = result.filter { it.oneShotMatched }
+        assertThat(boosted.size).isAtMost(4)
+        assertThat(boosted.map { it.profile.merchant.name }).containsAtLeastElementsIn(
+            profiles.filter { it.merchant.name.contains("麻辣") }.take(4).map { it.merchant.name },
+        )
+    }
+
+    @Test
+    fun antiRepeatExcludesRecentlyEatenButKeepsUrgentCampusMeal() {
+        val eatenDelivery = profile("delivery-1", "刚吃外卖")
+        val urgentCampus = profile("campus-1", "今日团餐", mode = SupplyMode.CAMPUS_GROUP_MEAL)
+        val records = listOf(
+            TestFixtures.mealRecord(
+                id = "r-1",
+                merchantId = eatenDelivery.merchant.id,
+                eatenAtEpochMillis = now - hour,
+                sentiment = MealSentiment.GOOD,
+            ),
+            TestFixtures.mealRecord(
+                id = "r-2",
+                merchantId = urgentCampus.merchant.id,
+                eatenAtEpochMillis = now - hour,
+                sentiment = MealSentiment.GOOD,
+            ),
+        )
+
+        val result = recall.recall(
+            profiles = listOf(eatenDelivery, urgentCampus),
+            records = records,
+            urgentCutoffs = mapOf(urgentCampus.merchant.id to now + 15 * 60_000L),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+        )
+
+        assertThat(result.map { it.profile.merchant.id })
+            .doesNotContain(eatenDelivery.merchant.id)
+        assertThat(result.map { it.profile.merchant.id }).contains(urgentCampus.merchant.id)
+    }
+
+    @Test
+    fun hardFilterDropsAvoidedArchivedDeletedAndOnlineBakery() {
+        val avoided = TestFixtures.merchantProfile(id = "avoid", name = "避雷店", stance = MerchantStance.AVOID)
+        val archived = TestFixtures.merchantProfile(id = "arch", name = "归档店", isArchived = true)
+        val deleted = TestFixtures.merchantProfile(
+            id = "del", name = "删除店", deletedAtEpochMillis = now,
+        )
+        val bakery = TestFixtures.merchantProfile(
+            id = "bakery", name = "线上团购", supplyMode = SupplyMode.ONLINE_BAKERY,
+        )
+        val kept = TestFixtures.merchantProfile(id = "kept", name = "保留店")
+
+        val result = recall.recall(
+            profiles = listOf(avoided, archived, deleted, bakery, kept),
+            records = emptyList(),
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+        )
+
+        assertThat(result.map { it.profile.merchant.id }).containsExactly(kept.merchant.id)
+    }
+
+    private val hour = 3_600_000L
+}
