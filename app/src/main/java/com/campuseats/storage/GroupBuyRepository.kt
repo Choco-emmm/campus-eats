@@ -177,11 +177,21 @@ class GroupBuyRepository(
                 existing.disposition == GroupBuyDisposition.JOINED ||
                 existing.disposition == GroupBuyDisposition.SKIPPED
             if (protectedByUser) return existing
+            // 非保护活动：新捕获的明确时刻可补缺；既有推算（模糊）截单时刻可被后续精确截单时刻升级，
+            // 但已有明确时刻不被反向覆盖，人工值在上面的保护分支已先行拦截。
+            val draftHasPreciseCutoff = draft.cutoffAtEpochMillis != null && !draft.cutoffIsEstimated
+            val cutoffUpgraded = existing.cutoffIsEstimated && draftHasPreciseCutoff
             val merged = existing.copy(
                 channelEntryId = existing.channelEntryId ?: draft.channelEntryId,
                 openAtEpochMillis = existing.openAtEpochMillis ?: draft.openAtEpochMillis,
-                cutoffAtEpochMillis = existing.cutoffAtEpochMillis ?: draft.cutoffAtEpochMillis,
-                cutoffIsEstimated = existing.cutoffIsEstimated && draft.cutoffIsEstimated,
+                cutoffAtEpochMillis = if (cutoffUpgraded) {
+                    draft.cutoffAtEpochMillis
+                } else {
+                    existing.cutoffAtEpochMillis ?: draft.cutoffAtEpochMillis
+                },
+                cutoffIsEstimated = if (cutoffUpgraded) false else {
+                    existing.cutoffIsEstimated && draft.cutoffIsEstimated
+                },
                 pickupAtEpochMillis = existing.pickupAtEpochMillis ?: draft.pickupAtEpochMillis,
                 summary = existing.summary.ifBlank { draft.summary },
                 updatedAtEpochMillis = clock.nowEpochMillis(),

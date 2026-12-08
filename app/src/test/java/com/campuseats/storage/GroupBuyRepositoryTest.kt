@@ -181,4 +181,73 @@ class GroupBuyRepositoryTest {
 
         assertThat(repository.observeActivities().first().map { it.id }).containsExactly(kept.id)
     }
+
+    @Test
+    fun autoCapture_upgradesFuzzyCutoffWithLaterPreciseCapture() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        // 早期模糊预告：仅有推算截单时刻，无开团 / 自取时刻，自动捕获（未人工编辑）。
+        val fuzzy = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = null,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                cutoffIsEstimated = true,
+                pickupAtEpochMillis = null,
+                summary = "早期模糊预告",
+                autoCaptured = true,
+            )
+        )
+
+        val preciseOpen = now + 30 * 60_000L
+        val preciseCutoff = now + 90 * 60_000L
+        repository.upsertAutoCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = preciseOpen,
+                cutoffAtEpochMillis = preciseCutoff,
+                cutoffIsEstimated = false,
+                summary = "后续明确开团",
+                autoCaptured = true,
+            )
+        )
+
+        val merged = repository.getActivity(fuzzy.id)!!
+        assertThat(merged.openAtEpochMillis).isEqualTo(preciseOpen)
+        assertThat(merged.cutoffAtEpochMillis).isEqualTo(preciseCutoff)
+        assertThat(merged.cutoffIsEstimated).isFalse()
+        assertThat(merged.manuallyEdited).isFalse()
+        assertThat(merged.summary).isEqualTo("早期模糊预告")
+    }
+
+    @Test
+    fun autoCapture_keepsManualActivityMomentsAgainstPreciseCapture() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val manualOpen = now + 2 * 3_600_000L
+        val manualCutoff = now + 3 * 3_600_000L
+        val manual = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = manualOpen,
+                cutoffAtEpochMillis = manualCutoff,
+                summary = "人工调整过的活动",
+                autoCaptured = false,
+            )
+        )
+
+        repository.upsertAutoCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now + 30 * 60_000L,
+                cutoffAtEpochMillis = now + 90 * 60_000L,
+                cutoffIsEstimated = false,
+                summary = "后续精确捕获",
+                autoCaptured = true,
+            )
+        )
+
+        val kept = repository.getActivity(manual.id)!!
+        assertThat(kept.openAtEpochMillis).isEqualTo(manualOpen)
+        assertThat(kept.cutoffAtEpochMillis).isEqualTo(manualCutoff)
+        assertThat(kept.summary).isEqualTo("人工调整过的活动")
+    }
 }

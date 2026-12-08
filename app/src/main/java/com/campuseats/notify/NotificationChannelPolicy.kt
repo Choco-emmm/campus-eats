@@ -1,5 +1,7 @@
 package com.campuseats.notify
 
+import com.campuseats.parser.OrderStatusKeywords
+
 /**
  * 渠道拒绝原因（Spec #18）。每条都对应一条「绝不清通知」红线。
  */
@@ -169,10 +171,10 @@ class NotificationChannelPolicy {
         private const val WECHAT_SERVICE_NOTICE_TITLE = "服务通知"
         private const val WEIDIAN_PUSH_CHANNEL = "channel_push"
 
-        /** 履约送达关键词（对齐 docs/samples/device-capture-samples.md §2 典型群内噪声）。 */
-        private val FULFILLMENT_KEYWORDS = listOf("到了", "取餐了", "已送达", "送达了")
+        /** 履约送达关键词（与 L1 噪声过滤共用 [OrderStatusKeywords.FULFILLMENT] 单一来源）。 */
+        private val FULFILLMENT_KEYWORDS = OrderStatusKeywords.FULFILLMENT
 
-        /** 微店订单 / 物流状态关键词（对齐样本 §3.1）。 */
-        private val LOGISTICS_KEYWORDS = listOf("付款成功", "派送中", "已签收", "已发货", "物流")
+        /** 微店订单 / 物流状态关键词（共用 [OrderStatusKeywords.LOGISTICS] 单一来源）。 */
+        private val LOGISTICS_KEYWORDS = OrderStatusKeywords.LOGISTICS
     }
 }

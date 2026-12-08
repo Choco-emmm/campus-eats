@@ -5,6 +5,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -131,7 +133,7 @@ class MealCaptureUiTest {
             used = Triple(o, id, remember)
         })
 
-        composeRule.onNodeWithText("匹配到已有商家「甜品商家A」").assertIsDisplayed()
+        composeRule.onNodeWithText("匹配到已有商家「甜品商家A」").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("记住「甜品商家A(分店A)」为别名").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("capture_use_matched").performScrollTo().performClick()
 
@@ -141,7 +143,7 @@ class MealCaptureUiTest {
     }
 
     @Test
-    fun multiOrderScreenshot_doesNotBlindlyPickFirstOrder() {
+    fun multiOrder_showsAllCandidates_andDoesNotContinueUntilChecked() {
         val merchant = profile("m-a", "甜品商家A")
         var used: Pair<ParsedBillOrder, String>? = null
         val result = MealCaptureResult(
@@ -157,16 +159,43 @@ class MealCaptureUiTest {
             used = o to id
         })
 
-        composeRule.onNodeWithText("识别到 2 张有效订单，选一张").assertIsDisplayed()
-        // 没选之前不许直接记
-        composeRule.onNodeWithText("先选一张订单，再决定记到哪家商家。").performScrollTo().assertIsDisplayed()
+        // 多单页展示全部候选，默认不勾选、不盲取第一条。
+        composeRule.onNodeWithTag("capture_order_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("capture_order_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("capture_next").assertIsNotEnabled()
+        composeRule.onNodeWithTag("capture_pick_hint").performScrollTo().assertIsDisplayed()
         assertThat(used).isNull()
 
-        // 选第二张（未匹配商家）→ 出现绑定与新建入口
-        composeRule.onNodeWithTag("capture_order_1").performScrollTo().performClick()
-        composeRule.onNodeWithTag("capture_bind_m-a").performScrollTo().performClick()
+        // 勾选第二张（未匹配商家）→ 下一步可用，出现绑定入口。
+        composeRule.onNodeWithTag("capture_check_1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("capture_next").assertIsEnabled()
+        composeRule.onNodeWithTag("capture_bind_m-a_1").performScrollTo().performClick()
         assertThat(used?.first?.merchantName).isEqualTo("陌生商家C")
         assertThat(used?.second).isEqualTo("m-a")
+    }
+
+    @Test
+    fun multiOrder_checkingTwoOrdersEnablesNextWithBothSections() {
+        val merchant = profile("m-a", "甜品商家A")
+        val result = MealCaptureResult(
+            rawText = "raw",
+            candidates = listOf(
+                MealCaptureCandidate(order("甜品商家A"), matchedMerchant = merchant),
+                MealCaptureCandidate(order("陌生商家C", paidCents = 990), matchedMerchant = null),
+            ),
+            warnings = emptyList(),
+        )
+
+        render(MealCaptureUiState.Ready(result), merchants = listOf(merchant))
+
+        composeRule.onNodeWithTag("capture_check_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("capture_check_1").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("capture_next").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithText("下一步（已选 2 单）").performScrollTo().assertIsDisplayed()
+        // 两条勾选订单各自进入自己的预填 / 绑定区块。
+        composeRule.onNodeWithTag("capture_use_matched_0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("capture_create_merchant_1").performScrollTo().assertIsDisplayed()
     }
 
     @Test
