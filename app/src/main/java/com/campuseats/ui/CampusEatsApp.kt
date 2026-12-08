@@ -52,6 +52,8 @@ import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.PantryItem
+import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.FullImportMode
 import com.campuseats.storage.backup.ImportSummary
@@ -82,6 +84,8 @@ import com.campuseats.ui.home.HomeScreenSlots
 import com.campuseats.ui.home.TodayCampusMealsSection
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MerchantRecordsSection
+import com.campuseats.ui.pantry.PantryMerchantSectionHost
+import com.campuseats.ui.pantry.PantryTabContent
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
@@ -191,6 +195,16 @@ fun CampusEatsApp(
         val mealRecords by remember {
             container.mealRecordRepository.observeAllRecords()
         }.collectAsState(initial = emptyList())
+        val pantryStock by remember {
+            container.pantryRepository.observeStock()
+        }.collectAsState(initial = emptyList())
+        val pantryDepleted by remember {
+            container.pantryRepository.observeDepleted()
+        }.collectAsState(initial = emptyList())
+        val pantryUrgent by remember {
+            container.pantryRepository.observeUrgentStock()
+        }.collectAsState(initial = emptyList())
+        val todayEpochDay = container.clock.today().toEpochDay().toInt()
         val groupBuyOrders by remember {
             container.groupBuyOrderRepository.observeOrders()
         }.collectAsState(initial = emptyList())
@@ -489,6 +503,31 @@ fun CampusEatsApp(
             navController.navigate(AppRoutes.newMealRecord(merchantId)) {
                 popUpTo(AppRoutes.MEAL_CAPTURE) { inclusive = true }
             }
+        }
+
+        fun savePantryDraft(draft: PantryItemDraft) {
+            scope.launch {
+                runCatching { container.pantryRepository.upsert(draft) }
+                    .onSuccess { showMessage("已入库「${it.itemName}」") }
+                    .onFailure { showMessage(it.message ?: "入库失败") }
+            }
+        }
+
+        fun consumePantry(item: PantryItem) {
+            scope.launch { container.pantryRepository.consumeOne(item.id) }
+        }
+
+        fun undoPantry(itemId: String) {
+            scope.launch { container.pantryRepository.undoLastConsumption(itemId) }
+        }
+
+        fun logPantryMeal(item: PantryItem) {
+            mealPrefill = MealRecordDraft(
+                merchantId = item.merchantId,
+                itemNames = listOf(item.itemName),
+                paidPriceCents = item.referencePriceCents,
+            )
+            navController.navigate(AppRoutes.newMealRecord(item.merchantId))
         }
 
         /** L2 草稿回填：仍走既有商家匹配 / 新建流程，用户在编辑器点保存才落库。 */
@@ -791,6 +830,21 @@ fun CampusEatsApp(
                     },
                 )
             },
+            pantryBody = { bodyModifier, contentPadding ->
+                PantryTabContent(
+                    stock = pantryStock,
+                    depleted = pantryDepleted,
+                    merchants = activeMerchants,
+                    todayEpochDay = todayEpochDay,
+                    contentPadding = contentPadding,
+                    modifier = bodyModifier,
+                    onConsume = ::consumePantry,
+                    onUndo = ::undoPantry,
+                    onSaveDraft = ::savePantryDraft,
+                    onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
+                    onLogMeal = ::logPantryMeal,
+                )
+            },
             todayCampusMeals = {
                 TodayCampusMealsSection(
                     activities = todayCampusMeals,
@@ -931,6 +985,9 @@ fun CampusEatsApp(
                                 navController.navigate(AppRoutes.editMealRecord(record.id, record.merchantId))
                             },
                             onCreateMealRecord = { mealMerchantPickerVisible = true },
+                            pantryUrgent = pantryUrgent,
+                            pantryMerchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name },
+                            todayEpochDay = todayEpochDay,
                             zoneId = container.clock.zoneId(),
                         )
                     }
@@ -1096,6 +1153,9 @@ fun CampusEatsApp(
                         val profile by remember(merchantId) {
                             container.merchantRepository.observeMerchant(merchantId)
                         }.collectAsState(initial = null)
+                        val pantryForMerchant by remember(merchantId) {
+                            container.pantryRepository.observeForMerchant(merchantId)
+                        }.collectAsState(initial = emptyList())
 
                         MerchantDetailScreen(
                             profile = profile,
@@ -1166,6 +1226,17 @@ fun CampusEatsApp(
                                 }
                             },
                             recordsSlot = merchantRecordsSlot ?: defaultRecordsSlot,
+                            pantrySlot = { mid ->
+                                PantryMerchantSectionHost(
+                                    merchantId = mid,
+                                    merchants = activeMerchants,
+                                    items = pantryForMerchant,
+                                    todayEpochDay = todayEpochDay,
+                                    onConsume = ::consumePantry,
+                                    onLogMeal = ::logPantryMeal,
+                                    onSaveDraft = ::savePantryDraft,
+                                )
+                            },
                         )
                     }
 
