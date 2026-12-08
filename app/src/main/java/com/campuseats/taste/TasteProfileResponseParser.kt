@@ -1,9 +1,9 @@
 package com.campuseats.taste
 
+import com.campuseats.parser.ModelResponseCleaner
 import com.campuseats.storage.AiInferredProfile
 import com.campuseats.storage.AiInferredTag
 import com.campuseats.storage.MealSlot
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -16,17 +16,11 @@ import kotlinx.serialization.json.intOrNull
  */
 object TasteProfileResponseParser {
 
-    private val thinkBlock = Regex("(?s)<think>.*?</think>")
-    private val unclosedThink = Regex("(?s)<think>.*$")
-    private val codeFence = Regex("(?s)```(?:json|JSON)?\\s*(.*?)```")
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
+    private val json = ModelResponseCleaner.LenientJson
 
     fun parse(raw: String?): AiInferredProfile? {
-        val cleaned = stripWrappers(raw ?: return null) ?: return null
+        val cleaned = stripWrappers(raw ?: return null)
+        if (cleaned.isEmpty()) return null
         val start = cleaned.indexOf('{')
         val end = cleaned.lastIndexOf('}')
         if (start < 0 || end <= start) return null
@@ -43,14 +37,7 @@ object TasteProfileResponseParser {
         }.getOrNull()
     }
 
-    private fun stripWrappers(raw: String): String? {
-        var text = raw.trim()
-        if (text.isEmpty()) return null
-        text = thinkBlock.replace(text, "")
-        text = unclosedThink.replace(text, "")
-        codeFence.find(text)?.let { text = it.groupValues[1] }
-        return text.trim().ifEmpty { null }
-    }
+    private fun stripWrappers(raw: String): String = ModelResponseCleaner.stripWrappers(raw)
 
     private fun extractTags(obj: JsonObject, vararg keys: String): List<AiInferredTag> {
         for (key in keys) {

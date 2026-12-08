@@ -59,6 +59,21 @@ class AiRecommendationParserTest {
     }
 
     @Test
+    fun stripsUnclosedThinkBlock() {
+        val candidates = listOf(recalled("m1", "麻辣香锅"))
+        val codes = mapOf("M1" to "m1")
+        val raw = """
+            [{"code":"M1","slot":"SAFE","reason":"清淡"}]
+            <think>模型还在推理，思考块尚未闭合到结尾
+        """.trimIndent()
+
+        val picks = parser.parse(raw, codes, candidates)
+
+        assertThat(picks).hasSize(1)
+        assertThat(picks.first().reason).isEqualTo("清淡")
+    }
+
+    @Test
     fun unknownCodeIsDropped() {
         val candidates = listOf(recalled("m1", "麻辣香锅"))
         val codes = mapOf("M1" to "m1")
