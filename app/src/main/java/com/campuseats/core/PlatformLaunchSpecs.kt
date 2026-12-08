@@ -14,10 +14,23 @@ object PlatformSchemes {
     const val SEPARATOR = "://"
 
     val MEITUAN_DIRECT_PREFIXES = listOf("imeituan://", "meituanwaimai://")
+    /** 美团内嵌容器协议：把 HTTPS 短链交给美团 App 内的容器打开，避免掉进系统浏览器。 */
+    const val MEITUAN_H5_BRIDGE_PREFIX = "imeituan://www.meituan.com/web?url="
     const val TAOBAO_DIRECT_PREFIX = "tbopen://"
     const val TAOBAO_H5_BRIDGE_PREFIX =
         "tbopen://m.taobao.com/tbopen/index.html?action=ali.open.nav&module=h5&url="
     const val WEIDIAN_DIRECT_PREFIX = "weidian://"
+    const val WECHAT_SCHEME_PREFIX = "weixin://"
+    /** 微信小程序口令：`#小程序://...`，只能在微信聊天框内粘贴后点击进入。 */
+    const val WECHAT_MINI_PROGRAM_TOKEN_PREFIX = "#小程序://"
+    /** 腾讯官方小程序外链中转域名：浏览器落地页会自动拉起微信。 */
+    const val WECHAT_BRIDGE_HOST = "wxaurl.cn"
+
+    /**
+     * Android 11+ 包可见性声明：App 按这些 scheme 探测目标应用是否可唤端，
+     * 缺失时 `resolveActivity` 会把已安装的 App 误判为未安装。
+     */
+    val QUERY_SCHEMES = listOf("imeituan", "meituanwaimai", "tbopen", "taobao", "weidian", "weixin")
 
     fun isHttpUrl(value: String): Boolean =
         value.startsWith(HTTPS, ignoreCase = true) || value.startsWith(HTTP, ignoreCase = true)
@@ -33,7 +46,18 @@ object PlatformSchemes {
     fun isWeidianDirectUri(value: String): Boolean =
         value.startsWith(WEIDIAN_DIRECT_PREFIX, ignoreCase = true)
 
+    fun isWeixinScheme(value: String): Boolean =
+        value.startsWith(WECHAT_SCHEME_PREFIX, ignoreCase = true)
+
+    fun isWechatMiniProgramToken(value: String): Boolean =
+        value.startsWith(WECHAT_MINI_PROGRAM_TOKEN_PREFIX)
+
+    fun isWechatBridgeUrl(value: String): Boolean =
+        isHttpUrl(value) && value.contains(WECHAT_BRIDGE_HOST, ignoreCase = true)
+
     fun buildTaobaoH5BridgeUri(encodedUrl: String): String = "$TAOBAO_H5_BRIDGE_PREFIX$encodedUrl"
+
+    fun buildMeituanH5BridgeUri(encodedUrl: String): String = "$MEITUAN_H5_BRIDGE_PREFIX$encodedUrl"
 }
 
 object LaunchCopy {
@@ -45,12 +69,16 @@ object LaunchCopy {
     const val FALLBACK_CUSTOM_LABEL = "备注入口"
     const val WECHAT_GROUP_LABEL = "微信群名"
     const val WECHAT_APP_NAME = "微信"
+    const val WECHAT_ENTRY_LABEL = "微信入口"
+    const val MINI_PROGRAM_TOKEN_LABEL = "小程序口令"
     const val MEITUAN_CODE_LABEL = "美团口令"
     const val MEITUAN_LINK_LABEL = "美团链接"
     const val TAOBAO_APP_NAME = "淘宝"
     const val TAOBAO_CODE_LABEL = "淘宝闪购口令"
     const val TAOBAO_LINK_LABEL = "淘宝链接"
     const val WEIDIAN_ENTRY_LABEL = "微店入口"
+
+    const val MINI_PROGRAM_TOKEN_COPIED = "已复制小程序口令，在微信聊天框粘贴发送即可点击进入"
 
     fun shareCodeLabel(platformName: String): String = "${platformName}口令"
     fun opening(label: String): String = "正在打开$label"
@@ -59,4 +87,5 @@ object LaunchCopy {
     fun copiedAndOpening(label: String, appName: String): String = "已复制$label，正在打开$appName"
     fun copiedMissingApp(label: String, appName: String): String = "已复制$label，未检测到$appName"
     fun copiedManualOpen(label: String, appName: String): String = "已复制$label，请手动打开$appName"
+    fun copiedWechatSearchHint(name: String): String = "已复制「$name」，请在微信顶部搜索粘贴"
 }

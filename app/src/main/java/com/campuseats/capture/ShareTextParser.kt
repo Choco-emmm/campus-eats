@@ -1,5 +1,6 @@
 package com.campuseats.capture
 
+import com.campuseats.core.PlatformSchemes
 import com.campuseats.storage.ChannelPlatform
 
 /**
@@ -15,24 +16,32 @@ data class SharedChannelCandidate(
 )
 
 /**
- * 纯 Kotlin 分享文本解析：识别美团 / 淘宝闪购 / 微店，提取链接或口令与候选店名。
+ * 纯 Kotlin 分享文本解析：识别美团 / 淘宝闪购 / 微店 / 微信小程序，提取链接或口令与候选店名。
  * 不做网络展开短链——短链原样保留，交给 `ChannelLauncher` 在真机打开。
  */
 object ShareTextParser {
 
-    private val URL_REGEX = Regex("""https?://[^\s，,、。）)】\]"'”]+""", RegexOption.IGNORE_CASE)
+    private val LINK_BODY_PATTERN = """[^\s，,、。）)】\]"'”]+"""
+    private val URL_REGEX = Regex(
+        """(?:https?://|${Regex.escape(PlatformSchemes.WECHAT_SCHEME_PREFIX)})$LINK_BODY_PATTERN""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val MINI_PROGRAM_TOKEN_REGEX = Regex(
+        Regex.escape(PlatformSchemes.WECHAT_MINI_PROGRAM_TOKEN_PREFIX) + LINK_BODY_PATTERN,
+    )
     private val CODE_REGEX = Regex("""[¥￥$][A-Za-z0-9]{5,}[¥￥$]""")
     private val PLATFORM_HINTS = listOf(
         ChannelPlatform.MEITUAN to listOf("美团", "外卖"),
         ChannelPlatform.TAOBAO_SHANGOU to listOf("淘宝", "闪购"),
         ChannelPlatform.WEIDIAN to listOf("微店"),
+        ChannelPlatform.WECHAT_MINI_PROGRAM to listOf("微信小程序", "小程序"),
     )
     private val NOISE_LINE_HINTS = listOf(
         "复制", "打开", "点击", "分享", "口令", "领券", "优惠", "邀请你", "发现好物", "立即查看", "看看",
     )
     /** 店名行里要剥掉的平台词，避免「商家X 淘宝闪购链接」整行被当成店名或整行被丢弃。 */
     private val NAME_STRIP_WORDS = listOf(
-        "美团外卖", "美团", "淘宝闪购", "淘宝", "闪购", "微店", "链接", "外卖",
+        "美团外卖", "美团", "淘宝闪购", "淘宝", "闪购", "微店", "微信小程序", "快团团", "群接龙", "链接", "外卖",
     )
 
     fun parse(text: String): List<SharedChannelCandidate> {
@@ -50,6 +59,17 @@ object ShareTextParser {
                 label = platform.displayName,
                 candidateMerchantName = fallbackName,
                 isCode = false,
+            )
+        }
+
+        MINI_PROGRAM_TOKEN_REGEX.findAll(normalized).forEach { match ->
+            val token = match.value.trimEnd('.', '。', '，', ',')
+            candidates += SharedChannelCandidate(
+                platform = ChannelPlatform.WECHAT_MINI_PROGRAM,
+                rawTarget = token,
+                label = ChannelPlatform.WECHAT_MINI_PROGRAM.displayName,
+                candidateMerchantName = fallbackName,
+                isCode = true,
             )
         }
 
@@ -77,6 +97,8 @@ object ShareTextParser {
             "taobao" in lower || "tb.cn" in lower || "tbopen" in lower || "tmall" in lower ->
                 ChannelPlatform.TAOBAO_SHANGOU
             "weidian" in lower || "koudai" in lower -> ChannelPlatform.WEIDIAN
+            lower.startsWith(PlatformSchemes.WECHAT_SCHEME_PREFIX) ||
+                PlatformSchemes.WECHAT_BRIDGE_HOST in lower -> ChannelPlatform.WECHAT_MINI_PROGRAM
             else -> null
         }
     }
@@ -88,6 +110,7 @@ object ShareTextParser {
                 "weidian" in lower -> ChannelPlatform.WEIDIAN
                 "taobao" in lower -> ChannelPlatform.TAOBAO_SHANGOU
                 "meituan" in lower -> ChannelPlatform.MEITUAN
+                "weixin" in lower -> ChannelPlatform.WECHAT_MINI_PROGRAM
                 else -> null
             }
     }
@@ -98,6 +121,7 @@ object ShareTextParser {
     fun candidateNameFrom(text: String): String? {
         val cleaned = text
             .replace(URL_REGEX, " ")
+            .replace(MINI_PROGRAM_TOKEN_REGEX, " ")
             .replace(CODE_REGEX, " ")
         return cleaned
             .lineSequence()

@@ -77,4 +77,57 @@ class ShareTextParserTest {
 
         assertThat(candidates).hasSize(1)
     }
+
+    @Test
+    fun weixinScheme_isClassifiedAsWechatMiniProgram() {
+        val text = """
+            甜品商家A
+            weixin://dl/business/?t=DemoT 打开小程序
+        """.trimIndent()
+
+        val candidates = ShareTextParser.parse(text)
+
+        assertThat(candidates).hasSize(1)
+        assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(candidates.first().rawTarget).isEqualTo("weixin://dl/business/?t=DemoT")
+        assertThat(candidates.first().isCode).isFalse()
+        assertThat(candidates.first().candidateMerchantName).isEqualTo("甜品商家A")
+    }
+
+    @Test
+    fun wxaurlBridgeLink_isClassifiedAsWechatMiniProgram() {
+        val candidates = ShareTextParser.parse("面包店B小程序 https://wxaurl.cn/DemoBridge 点击进入")
+
+        assertThat(candidates).hasSize(1)
+        assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(candidates.first().rawTarget).isEqualTo("https://wxaurl.cn/DemoBridge")
+        assertThat(candidates.first().isCode).isFalse()
+    }
+
+    @Test
+    fun miniProgramToken_isClassifiedAsWechatMiniProgramCode() {
+        val candidates = ShareTextParser.parse("群接龙 #小程序://群接龙/demoToken 复制后打开微信")
+
+        assertThat(candidates).hasSize(1)
+        assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(candidates.first().rawTarget).isEqualTo("#小程序://群接龙/demoToken")
+        assertThat(candidates.first().isCode).isTrue()
+    }
+
+    @Test
+    fun wechatShare_doesNotRegressMeituanAndTaobaoExtraction() {
+        val text = """
+            商家X 美团链接 https://dpurl.cn/AbCdEf
+            商家X 淘宝闪购链接 https://m.tb.cn/h.abc123
+            商家X 小程序 #小程序://快团团/demoToken
+        """.trimIndent()
+
+        val candidates = ShareTextParser.parse(text)
+
+        assertThat(candidates.map { it.platform }).containsExactly(
+            ChannelPlatform.MEITUAN,
+            ChannelPlatform.TAOBAO_SHANGOU,
+            ChannelPlatform.WECHAT_MINI_PROGRAM,
+        ).inOrder()
+    }
 }

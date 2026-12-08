@@ -85,7 +85,7 @@ fun ShareImportScreen(
         ) {
             item {
                 Text(
-                    text = "从美团 / 淘宝闪购 / 微店分享过来的链接或口令会落在这里，选一家现有商家挂上渠道入口，或直接新建商家。",
+                    text = "从美团 / 淘宝闪购 / 微店 / 微信小程序分享过来的链接或口令会落在这里，选一家现有商家挂上渠道入口，或直接新建商家。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -103,7 +103,7 @@ fun ShareImportScreen(
                         ) {
                             Text("没有识别到可导入的渠道入口", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "分享内容里没有找到美团 / 淘宝闪购 / 微店的链接或口令。原文如下，可手动复制到商家编辑页：",
+                                text = "分享内容里没有找到美团 / 淘宝闪购 / 微店 / 微信小程序的链接或口令。原文如下，可手动复制到商家编辑页：",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
