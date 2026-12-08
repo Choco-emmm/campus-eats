@@ -75,8 +75,9 @@ class RecommendationEngine(
             .filter { filters.groupId == null || it.groups.any { group -> group.id == filters.groupId } }
             .mapNotNull { profile ->
                 val records = recordsByMerchant[profile.merchant.id].orEmpty()
-                val lastEatenAt = records.maxOfOrNull { it.eatenAtEpochMillis }
+                val lastEatenAt = timedRecords(records).mapNotNull { it.eatenAtEpochMillis }.maxOrNull()
                 val cutOff = urgentCutoffs[profile.merchant.id]
+                // 不记时间的补录记录不触发 72 小时防重复惩罚。
                 val recentlyEaten = lastEatenAt != null && lastEatenAt >= antiRepeatFrom
                 if (recentlyEaten && cutOff == null) null else build(profile, records, recentFrom, cutOff, lastEatenAt, nowEpochMillis)
             }
@@ -92,6 +93,17 @@ class RecommendationEngine(
             merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
     }
 
+    private fun timedRecords(records: List<MealRecord>): List<MealRecord> =
+        records.filter { it.eatenAtEpochMillis != null }
+
+    /** 带时间的按用餐时间倒序在前；不记时间的按录入时间倒序补在后。 */
+    private fun orderedRecords(records: List<MealRecord>): List<MealRecord> {
+        val timed = timedRecords(records).sortedByDescending { it.eatenAtEpochMillis!! }
+        val untimed = records.filter { it.eatenAtEpochMillis == null }
+            .sortedByDescending { it.createdAtEpochMillis }
+        return timed + untimed
+    }
+
     private fun build(
         profile: MerchantProfile,
         records: List<MealRecord>,
@@ -100,10 +112,16 @@ class RecommendationEngine(
         lastEatenAt: Long?,
         now: Long,
     ): Recommendation {
-        val recentGood = records.count { it.sentiment == MealSentiment.GOOD && it.eatenAtEpochMillis >= recentFrom }
-        val recentBad = records.count { it.sentiment == MealSentiment.BAD && it.eatenAtEpochMillis >= recentFrom }
-        val referencePrice = records.filter { it.paidPriceCents != null }
-            .maxByOrNull { it.eatenAtEpochMillis }
+        // 14 天近期权重只统计带时间的记录；不记时间的补录记录跳过时间窗口计算。
+        val recentGood = records.count {
+            it.sentiment == MealSentiment.GOOD && it.eatenAtEpochMillis != null && it.eatenAtEpochMillis!! >= recentFrom
+        }
+        val recentBad = records.count {
+            it.sentiment == MealSentiment.BAD && it.eatenAtEpochMillis != null && it.eatenAtEpochMillis!! >= recentFrom
+        }
+        // 参考价优先取带时间的最新记录；没有带时间记录时，取最近录入的补录记录。
+        val referencePrice = orderedRecords(records)
+            .firstOrNull { it.paidPriceCents != null }
             ?.paidPriceCents
 
         var score = 0.0
@@ -118,6 +136,8 @@ class RecommendationEngine(
                 score += 12.0
                 reasons += RecommendationReason.NewToExplore
             }
+            // 「一般」与「待探」正常参与推荐，不额外加权或扣分。
+            MerchantStance.NEUTRAL -> Unit
             MerchantStance.AVOID -> Unit
         }
 
