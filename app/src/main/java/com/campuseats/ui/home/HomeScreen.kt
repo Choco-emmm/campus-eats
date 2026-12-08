@@ -546,7 +546,10 @@ private fun HomeQuickMerchantCard(
                     Text("补充入口")
                 }
             } else {
-                FilledTonalButton(onClick = onLaunchPreferred) {
+                FilledTonalButton(
+                    onClick = onLaunchPreferred,
+                    modifier = Modifier.testTag("launch_preferred_button"),
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                         contentDescription = null,
