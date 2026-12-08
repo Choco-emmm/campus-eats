@@ -97,6 +97,47 @@ class CandidateRecallTest {
     }
 
     @Test
+    fun oneShotDemandMatchesByReferencePriceWhenNoKeywordOverlap() {
+        val cheap = profile("cheap-1", "家常小馆")
+        val expensive = (1..16).map { profile("exp-$it", "门店$it") }
+        val profiles = listOf(cheap) + expensive
+        val olderEatenAt = now - 4L * 24 * 3_600_000L
+        val records = buildList {
+            add(
+                TestFixtures.mealRecord(
+                    id = "r-cheap",
+                    merchantId = cheap.merchant.id,
+                    eatenAtEpochMillis = olderEatenAt,
+                    paidPriceCents = 1500L,
+                ),
+            )
+            expensive.forEach { m ->
+                add(
+                    TestFixtures.mealRecord(
+                        id = "r-${m.merchant.id}",
+                        merchantId = m.merchant.id,
+                        eatenAtEpochMillis = olderEatenAt,
+                        paidPriceCents = 8800L,
+                    ),
+                )
+            }
+        }
+
+        val result = recall.recall(
+            profiles = profiles,
+            records = records,
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = "20元以内",
+            slot = null,
+            now = now,
+        )
+
+        val boosted = result.filter { it.oneShotMatched }
+        assertThat(boosted.map { it.profile.merchant.id }).containsExactly(cheap.merchant.id)
+    }
+
+    @Test
     fun antiRepeatExcludesRecentlyEatenButKeepsUrgentCampusMeal() {
         val eatenDelivery = profile("delivery-1", "刚吃外卖")
         val urgentCampus = profile("campus-1", "今日团餐", mode = SupplyMode.CAMPUS_GROUP_MEAL)

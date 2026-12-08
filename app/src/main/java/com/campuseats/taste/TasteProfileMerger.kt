@@ -1,5 +1,6 @@
 package com.campuseats.taste
 
+import com.campuseats.core.DAY_MILLIS
 import com.campuseats.storage.AiInferredProfile
 import com.campuseats.storage.AiInferredTag
 import com.campuseats.storage.MealSlot
@@ -94,7 +95,13 @@ class TasteProfileMerger {
         if (target.isEmpty()) return true
         return blocked.any { entry ->
             val needle = entry.trim().lowercase()
-            needle.isNotEmpty() && (target == needle || target.contains(needle))
+            if (needle.isEmpty()) return@any false
+            when {
+                target == needle -> true
+                // 单字忌口只做整词命中；长度 ≥2 才做子串包含，避免子串误伤无关标签。
+                needle.length >= 2 -> target.contains(needle)
+                else -> false
+            }
         }
     }
 
@@ -103,6 +110,5 @@ class TasteProfileMerger {
     private companion object {
         const val EVIDENCE_MIN = 2
         const val DECAY_DAYS = 90
-        const val DAY_MILLIS = 86_400_000L
     }
 }

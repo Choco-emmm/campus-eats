@@ -246,6 +246,18 @@ class TasteProfileRepositoryTest {
     }
 
     @Test
+    fun suppressedListEvictsOldestEntryBeyondCapacity() = runTest {
+        repeat(TasteProfile.MAX_SUPPRESSED_TAGS + 1) { index ->
+            repository.dismissAiTag("tag$index")
+        }
+
+        val suppressed = repository.profile().suppressedTags
+        assertThat(suppressed).hasSize(TasteProfile.MAX_SUPPRESSED_TAGS)
+        assertThat(suppressed).doesNotContain("tag0")
+        assertThat(suppressed).contains("tag${TasteProfile.MAX_SUPPRESSED_TAGS}")
+    }
+
+    @Test
     fun restoreSuppressedTag_removesItFromSuppressedList() = runTest {
         repository.dismissAiTag("香菜")
         assertThat(repository.profile().suppressedTags).containsExactly("香菜")

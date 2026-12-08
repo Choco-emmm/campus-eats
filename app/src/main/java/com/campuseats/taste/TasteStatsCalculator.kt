@@ -1,6 +1,7 @@
 package com.campuseats.taste
 
 import com.campuseats.core.Clock
+import com.campuseats.core.DAY_MILLIS
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
 
@@ -83,6 +84,5 @@ class TasteStatsCalculator(private val clock: Clock) {
         const val TOP_MERCHANTS = 8
         const val TOP_ITEMS = 10
         const val MAX_AVOID_ITEMS_PER_MERCHANT = 5
-        const val DAY_MILLIS = 86_400_000L
     }
 }

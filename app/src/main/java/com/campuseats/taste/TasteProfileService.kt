@@ -1,8 +1,8 @@
 package com.campuseats.taste
 
+import com.campuseats.core.ByokConfigResolver
 import com.campuseats.core.Clock
 import com.campuseats.core.Money
-import com.campuseats.parser.ByokConfig
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.ParseInput
 import com.campuseats.parser.SecretStore
@@ -47,6 +47,7 @@ class TasteProfileService(
     private val statsCalculator: TasteStatsCalculator = TasteStatsCalculator(clock),
     private val merger: TasteProfileMerger = TasteProfileMerger(),
 ) {
+    private val configResolver = ByokConfigResolver(preferences, secretStore)
 
     fun observeDashboard(): Flow<TasteDashboard> = combine(
         profileRepository.observeProfile(),
@@ -108,14 +109,7 @@ class TasteProfileService(
 
     suspend fun resetAiZone() = profileRepository.resetAiInferred()
 
-    private suspend fun currentConfig(): ByokConfig {
-        val prefs = preferences.observePreferences().first()
-        return ByokConfig(
-            baseUrl = prefs.l2BaseUrl.trim(),
-            modelName = prefs.l2ModelName.trim(),
-            apiKey = secretStore.read(),
-        )
-    }
+    private suspend fun currentConfig() = configResolver.resolve()
 
     private fun undistilledRecords(
         valid: List<MealRecord>,

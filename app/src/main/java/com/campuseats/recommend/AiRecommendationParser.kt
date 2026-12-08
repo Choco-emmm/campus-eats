@@ -1,5 +1,6 @@
 package com.campuseats.recommend
 
+import com.campuseats.parser.ModelResponseCleaner
 import com.campuseats.storage.MerchantStance
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -18,11 +19,7 @@ data class ParsedPick(
  */
 class AiRecommendationParser {
 
-    private val json = Json {
-        isLenient = true
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-    }
+    private val json: Json = ModelResponseCleaner.LenientJson
 
     fun parse(
         rawContent: String,
@@ -30,7 +27,7 @@ class AiRecommendationParser {
         candidates: List<RecalledCandidate>,
     ): List<ParsedPick> {
         val byId = candidates.associateBy { it.profile.merchant.id }
-        val cleaned = stripThinkAndFences(rawContent)
+        val cleaned = ModelResponseCleaner.stripWrappers(rawContent)
 
         val decoded = runCatching { decodeList(cleaned) }.getOrDefault(emptyList())
         val picks = decoded.ifEmpty { regexFallback(cleaned) }
@@ -69,7 +66,7 @@ class AiRecommendationParser {
             ParsedPick(
                 code = code,
                 merchantId = "",
-                slot = item.slot?.let { parseSlot(it) },
+                slot = item.slot?.let { SlotContract.fromRawSlot(it) },
                 reason = item.reason?.trim().orEmpty(),
             )
         }
@@ -81,23 +78,9 @@ class AiRecommendationParser {
         val reasonRegex = Regex("""["']reason["']\s*:\s*["']((?:[^"\\]|\\.)*)["']""")
         return codeRegex.findAll(content).map { match ->
             val code = match.groupValues[1]
-            val slot = slotRegex.find(content)?.groupValues?.firstOrNull()?.let { parseSlot(it) }
+            val slot = slotRegex.find(content)?.groupValues?.firstOrNull()?.let { SlotContract.fromRawSlot(it) }
             val reason = reasonRegex.find(content)?.groupValues?.getOrNull(1).orEmpty()
             ParsedPick(code = code, merchantId = "", slot = slot, reason = reason)
         }.toList()
-    }
-
-    private fun parseSlot(raw: String): RecommendSlot? = when (raw.uppercase()) {
-        "SAFE" -> RecommendSlot.SAFE
-        "FIT" -> RecommendSlot.FIT
-        "EXPLORE" -> RecommendSlot.EXPLORE
-        else -> null
-    }
-
-    private fun stripThinkAndFences(content: String): String {
-        var cleaned = content.replace(Regex("(?s)<think>.*?</think>"), "")
-        val fence = Regex("""```(?:json|JSON)?\s*(.*?)```""", RegexOption.DOT_MATCHES_ALL)
-        fence.find(cleaned)?.let { cleaned = it.groupValues[1] }
-        return cleaned.trim()
     }
 }

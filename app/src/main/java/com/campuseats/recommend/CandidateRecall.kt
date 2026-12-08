@@ -1,5 +1,6 @@
 package com.campuseats.recommend
 
+import com.campuseats.core.DAY_MILLIS
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
@@ -123,7 +124,7 @@ class CandidateRecall(
         val mine = records.filter { !it.excludeFromTasteProfile }
         val timed = mine.filter { it.eatenAtEpochMillis != null }
         val lastEatenAt = timed.mapNotNull { it.eatenAtEpochMillis }.maxOrNull()
-        val recentFrom = now - RECENT_WINDOW_DAYS * MILLIS_PER_DAY
+        val recentFrom = now - RECENT_WINDOW_DAYS * DAY_MILLIS
         val recentGood = timed.count {
             it.sentiment == MealSentiment.GOOD && it.eatenAtEpochMillis!! >= recentFrom
         }
@@ -132,7 +133,7 @@ class CandidateRecall(
         }
         val slotHits = mine.count { it.mealSlot == slot }
         val daysSinceLastEaten = lastEatenAt?.let {
-            ((now - it).coerceAtLeast(0L) / MILLIS_PER_DAY)
+            ((now - it).coerceAtLeast(0L) / DAY_MILLIS)
         }
         val liked = LinkedHashSet<String>()
         val disliked = LinkedHashSet<String>()
@@ -167,15 +168,46 @@ class CandidateRecall(
             append(candidate.likedItems)
         }.lowercase()
         val tokens = demand.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
-        return tokens.any { haystack.contains(it) }
+        val keywordMatch = tokens.any { haystack.contains(it) }
+        return keywordMatch || parsePriceBudget(demand).matches(candidate.referencePriceCents)
+    }
+
+    /** 单次需求里的价格诉求；null 边界表示该方向不限。 */
+    private data class PriceBudget(val minCents: Long?, val maxCents: Long?) {
+        fun matches(priceCents: Long?): Boolean {
+            // 无参考价时价格维度不参与，避免误杀；边界内即视为命中。
+            if (priceCents == null) return true
+            if (minCents != null && priceCents < minCents) return false
+            if (maxCents != null && priceCents > maxCents) return false
+            return true
+        }
+    }
+
+    private fun parsePriceBudget(demand: String): PriceBudget {
+        val range = Regex("""(\d+(?:\.\d+)?)\s*(?:-|~|到|—)\s*(\d+(?:\.\d+)?)\s*(?:元|块)""")
+            .find(demand)
+        if (range != null) {
+            return PriceBudget(
+                minCents = range.groupValues[1].toDoubleOrNull()?.let { (it * 100).toLong() },
+                maxCents = range.groupValues[2].toDoubleOrNull()?.let { (it * 100).toLong() },
+            )
+        }
+        val upper = Regex("""(\d+(?:\.\d+)?)\s*(?:元|块)\s*(?:以内|以下|内)""").find(demand)
+        val lower = Regex("""(\d+(?:\.\d+)?)\s*(?:元|块)\s*(?:以上|起)""").find(demand)
+        return PriceBudget(
+            minCents = lower?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 100).toLong() },
+            maxCents = upper?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 100).toLong() },
+        )
     }
 
     private val campusOrder = compareBy<RecalledCandidate> { it.urgentCutoffAtEpochMillis ?: Long.MAX_VALUE }
         .thenBy { it.profile.merchant.name }
 
     private val safeOrder = compareByDescending<RecalledCandidate> {
-        it.slotHits * 3.0 + it.recentGoodCount * 2.0 +
-            minOf(it.daysSinceLastEaten ?: 0L, 30L) * 0.3 - it.recentBadCount * 1.5
+        it.slotHits * SLOT_HIT_WEIGHT +
+            it.recentGoodCount * RECENT_GOOD_WEIGHT +
+            minOf(it.daysSinceLastEaten ?: 0L, RECENCY_DAYS_CAP) * RECENCY_DAYS_WEIGHT -
+            it.recentBadCount * RECENT_BAD_WEIGHT
     }.thenBy { it.profile.merchant.name }
 
     private val exploreOrder = compareByDescending<RecalledCandidate> {
@@ -191,6 +223,12 @@ class CandidateRecall(
         const val ANTI_REPEAT_HOURS = 72L
         const val RECENT_WINDOW_DAYS = 14L
         internal const val MILLIS_PER_HOUR = 3_600_000L
-        internal const val MILLIS_PER_DAY = 86_400_000L
+
+        // 稳妥桶排序系数：餐段命中、近期好评、距上次吃天数（封顶）与近期差评。
+        private const val SLOT_HIT_WEIGHT = 3.0
+        private const val RECENT_GOOD_WEIGHT = 2.0
+        private const val RECENCY_DAYS_WEIGHT = 0.3
+        private const val RECENT_BAD_WEIGHT = 1.5
+        private const val RECENCY_DAYS_CAP = 30L
     }
 }

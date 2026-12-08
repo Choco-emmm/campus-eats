@@ -20,6 +20,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +98,38 @@ fun DailyRecommendationSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "AI 帮我选",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = onOpenProfile,
+                modifier = Modifier.testTag("eat_profile_shortcut"),
+            ) { Text("口味画像") }
+        }
+
+        if (activeStatuses.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                activeStatuses.forEach { status ->
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenProfile,
+                        label = { Text(status.label) },
+                        modifier = Modifier.testTag("eat_status_chip_${status.id}"),
+                    )
+                }
+            }
+        }
+
         OutlinedTextField(
             value = coordinator.oneShotInput,
             onValueChange = { coordinator.oneShotInput = it },
@@ -114,22 +147,6 @@ fun DailyRecommendationSection(
                 .fillMaxWidth()
                 .testTag("eat_oneshot_input"),
         )
-
-        if (activeStatuses.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                activeStatuses.forEach { status ->
-                    FilterChip(
-                        selected = false,
-                        onClick = onOpenProfile,
-                        label = { Text(status.label) },
-                        modifier = Modifier.testTag("eat_status_chip_${status.id}"),
-                    )
-                }
-            }
-        }
 
         coordinator.result?.fallbackNotice?.let { notice ->
             Text(

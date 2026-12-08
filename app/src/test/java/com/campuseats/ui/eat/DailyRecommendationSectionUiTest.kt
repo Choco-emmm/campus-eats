@@ -3,7 +3,9 @@ package com.campuseats.ui.eat
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.campuseats.recommend.CandidateBucket
+import com.google.common.truth.Truth.assertThat
 import com.campuseats.recommend.DailyRecommendationResult
 import com.campuseats.recommend.RecommendSlot
 import com.campuseats.recommend.RecommendedMerchant
@@ -88,5 +90,28 @@ class DailyRecommendationSectionUiTest {
 
         composeRule.onNodeWithTag("eat_fallback_notice").assertExists()
         composeRule.onNodeWithText("当前为本地离线推荐，配置 AI 助手后可获得个性化建议").assertExists()
+    }
+
+    @Test
+    fun profileShortcutIsVisibleWithoutActiveStatusesAndOpensProfile() {
+        val result = DailyRecommendationResult(
+            items = emptyList(),
+            source = RecommendationSource.LOCAL_FALLBACK,
+            fallbackNotice = null,
+        )
+        var opened = 0
+
+        composeRule.setScrollableThemedContent {
+            DailyRecommendationSection(
+                coordinator = coordinator(result),
+                activeStatuses = emptyList(),
+                onOpenProfile = { opened++ },
+                onMerchantClick = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("eat_profile_shortcut").assertExists()
+        composeRule.onNodeWithTag("eat_profile_shortcut").performClick()
+        assertThat(opened).isEqualTo(1)
     }
 }
