@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,7 +36,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -63,13 +63,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * 四 Tab 信息架构（ADR-0007）：首页 = 今天吃什么 + 当日校园团餐；开团 = 开团活动与线索；
- * 用餐记录 = 全部吃过 / 下单记录账本；我的 = 设置与数据。
+ * 五 Tab 信息架构（ADR-0008）：首页 = 今天吃什么 + 当日校园团餐；开团 = 开团活动与线索；
+ * 商家 = 商家库、分组与收藏截图导入；用餐记录 = 全部吃过 / 下单记录；我的 = 设置与数据。
  */
 enum class HomeTab(val label: String, val subtitle: String) {
     HOME("首页", "今天吃什么 · 当日校园团餐"),
     GROUP_BUYS("开团", "开团活动与捕获线索"),
-    MEALS("用餐记录", "吃过的店与花费账本"),
+    MERCHANTS("商家", "商家库、分组与收藏截图导入"),
+    MEALS("用餐记录", "全部吃过与下单记录"),
     PROFILE("我的", "设置、备份与解析偏好"),
 }
 
@@ -84,6 +85,7 @@ data class HomeScreenSlots(
     val groupQuickCapture: @Composable () -> Unit = {},
     val groupActivityContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
     val todayCampusMeals: @Composable () -> Unit = {},
+    val merchantManagementBody: @Composable () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -166,6 +168,13 @@ fun HomeScreen(
                     modifier = Modifier.testTag("tab_GROUP_BUYS"),
                 )
                 NavigationBarItem(
+                    selected = selectedTab == HomeTab.MERCHANTS,
+                    onClick = { selectedTab = HomeTab.MERCHANTS },
+                    icon = { Icon(Icons.Default.Store, contentDescription = null) },
+                    label = { Text(HomeTab.MERCHANTS.label) },
+                    modifier = Modifier.testTag("tab_MERCHANTS"),
+                )
+                NavigationBarItem(
                     selected = selectedTab == HomeTab.MEALS,
                     onClick = { selectedTab = HomeTab.MEALS },
                     icon = { Icon(Icons.Default.ReceiptLong, contentDescription = null) },
@@ -201,6 +210,7 @@ fun HomeScreen(
                 onOpenMerchantDetail = onOpenMerchantDetail,
                 onLaunchPreferred = onLaunchPreferred,
             )
+            HomeTab.MERCHANTS -> slots.merchantManagementBody()
             HomeTab.MEALS -> MealRecordsTabBody(
                 records = mealRecords,
                 merchantNames = merchantNames,
@@ -208,7 +218,6 @@ fun HomeScreen(
                 contentPadding = innerPadding,
                 onEditMealRecord = onEditMealRecord,
                 onCreateMealRecord = onCreateMealRecord,
-                onOpenMerchants = onOpenMerchants,
             )
             HomeTab.PROFILE -> ProfileTabBody(
                 contentPadding = innerPadding,
@@ -232,7 +241,6 @@ private fun MealRecordsTabBody(
     contentPadding: PaddingValues,
     onEditMealRecord: (MealRecord) -> Unit,
     onCreateMealRecord: () -> Unit,
-    onOpenMerchants: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -267,14 +275,6 @@ private fun MealRecordsTabBody(
                 Spacer(Modifier.width(4.dp))
                 Text("记一餐")
             }
-        }
-        TextButton(
-            onClick = onOpenMerchants,
-            modifier = Modifier
-                .padding(horizontal = 8.dp)
-                .testTag("meal_tab_merchants"),
-        ) {
-            Text("商家库与账本")
         }
         MealLedgerSection(
             records = records,

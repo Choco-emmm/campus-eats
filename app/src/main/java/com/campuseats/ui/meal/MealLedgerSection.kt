@@ -31,7 +31,7 @@ private val DAY_LABEL = DateTimeFormatter.ofPattern("M月d日")
 private val TIME_LABEL = DateTimeFormatter.ofPattern("HH:mm")
 
 /**
- * 用餐账本（来自 ADR-0007「用餐记录」Tab / 商家管理页账本分段）：
+ * 用餐记录分段（ADR-0008「用餐记录」Tab）：
  * 按日分段列出每餐，段头给出当天餐数与花费合计，行内可点开补录。
  */
 @Composable

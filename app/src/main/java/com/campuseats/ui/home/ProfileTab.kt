@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 「我的」Tab：只保留设置与数据动作（备份、默认省份、捕获设置、AI 辅助、关于）。
- * 商家库与用餐账本已迁到「商家管理」页（首页概览卡进入），避免与首页 / 用餐记录重复。
+ * 商家库在一级「商家」Tab，用餐记录在一级「用餐记录」Tab，避免与「我的」重复。
  */
 @Composable
 fun ProfileTabBody(
