@@ -1176,6 +1176,8 @@ private fun ActivityPickerSheet(
     onSelect: (GroupBuyActivity) -> Unit,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
+    // 只能挂到进行中的开团活动：已跳过 / 已关闭的场次不进入选择列表。
+    val selectable = activities.filter { !it.isClosed && it.disposition != GroupBuyDisposition.SKIPPED }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("quick_activity_sheet"),
@@ -1198,7 +1200,7 @@ private fun ActivityPickerSheet(
                     .heightIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(activities, key = { it.id }) { activity ->
+                items(selectable, key = { it.id }) { activity ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
