@@ -168,13 +168,13 @@ class ShareAndPriceCheckUiTest {
             )
         }
 
-        composeRule.onNodeWithText("微信小程序").assertIsDisplayed()
+        composeRule.onNodeWithText("小程序").assertIsDisplayed()
         composeRule.onNodeWithText("#小程序://面包店/demoC").assertIsDisplayed()
         val key = "#小程序://面包店/demoC".hashCode()
         composeRule.onNodeWithTag("share_list").performScrollToNode(hasTestTag("share_create_$key"))
         composeRule.onNodeWithTag("share_create_$key").performClick()
 
-        assertThat(created?.first?.platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(created?.first?.platform).isEqualTo(ChannelPlatform.MINI_PROGRAM)
         assertThat(created?.second).isEqualTo("面包店C")
     }
 

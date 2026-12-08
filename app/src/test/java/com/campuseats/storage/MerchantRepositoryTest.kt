@@ -81,7 +81,7 @@ class MerchantRepositoryTest {
     }
 
     @Test
-    fun createMerchant_rejectsBlankNameOrEmptyChannels() = runTest {
+    fun createMerchant_rejectsBlankNameButAllowsZeroChannels() = runTest {
         assertThrows(IllegalArgumentException::class.java) {
             kotlinx.coroutines.runBlocking {
                 repository.createMerchant(
@@ -100,17 +100,45 @@ class MerchantRepositoryTest {
             }
         }
 
-        assertThrows(IllegalArgumentException::class.java) {
-            kotlinx.coroutines.runBlocking {
-                repository.createMerchant(
-                    MerchantDraft(
-                        name = "面包商家B",
-                        supplyMode = SupplyMode.ONLINE_BAKERY,
-                        channels = emptyList(),
+        val created = repository.createMerchant(
+            MerchantDraft(
+                name = "面包商家B",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                channels = emptyList(),
+            )
+        )
+        assertThat(created.channels).isEmpty()
+        val fetched = repository.observeMerchant(created.merchant.id).first()
+        assertThat(fetched?.channels).isEmpty()
+    }
+
+    @Test
+    fun updateMerchant_canDropChannelsDownToZero() = runTest {
+        val created = repository.createMerchant(
+            MerchantDraft(
+                name = "轻食店",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        rawTarget = "https://dpurl.cn/a",
+                        isPreferred = true,
                     )
-                )
-            }
-        }
+                ),
+            )
+        )
+
+        val updated = repository.updateMerchant(
+            MerchantDraft(
+                id = created.merchant.id,
+                name = "轻食店",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            )
+        )
+        assertThat(updated.channels).isEmpty()
+        val fetched = repository.observeMerchant(created.merchant.id).first()
+        assertThat(fetched?.channels).isEmpty()
     }
 
     @Test
@@ -126,7 +154,7 @@ class MerchantRepositoryTest {
                         isPreferred = false,
                     ),
                     ChannelEntryDraft(
-                        platform = ChannelPlatform.KUAITUANTUAN,
+                        platform = ChannelPlatform.MINI_PROGRAM,
                         rawTarget = "#小程序://快团团/demoB",
                         isPreferred = false,
                     ),
@@ -147,7 +175,7 @@ class MerchantRepositoryTest {
                         isPreferred = true,
                     ),
                     ChannelEntryDraft(
-                        platform = ChannelPlatform.QUNJIELONG,
+                        platform = ChannelPlatform.MINI_PROGRAM,
                         rawTarget = "#小程序://群接龙/demoC",
                         isPreferred = true,
                     ),
@@ -315,7 +343,7 @@ class MerchantRepositoryTest {
     }
 
     @Test
-    fun wechatMiniProgramChannel_persistsThroughStringEnumConverterWithoutSchemaChange() = runTest {
+    fun miniProgramChannel_persistsThroughStringEnumConverterWithoutSchemaChange() = runTest {
         val created = repository.createMerchant(
             MerchantDraft(
                 name = "小程序面包C",
@@ -323,8 +351,8 @@ class MerchantRepositoryTest {
                 stance = MerchantStance.FAVORITE,
                 channels = listOf(
                     ChannelEntryDraft(
-                        platform = ChannelPlatform.WECHAT_MINI_PROGRAM,
-                        label = "微信小程序店",
+                        platform = ChannelPlatform.MINI_PROGRAM,
+                        label = "小程序店",
                         rawTarget = "#小程序://面包店/demoC",
                         isPreferred = true,
                     ),
@@ -334,9 +362,9 @@ class MerchantRepositoryTest {
 
         val fetched = repository.observeMerchant(created.merchant.id).first()
 
-        assertThat(fetched?.channels?.single()?.platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(fetched?.channels?.single()?.platform).isEqualTo(ChannelPlatform.MINI_PROGRAM)
         assertThat(fetched?.channels?.single()?.rawTarget).isEqualTo("#小程序://面包店/demoC")
-        assertThat(fetched?.preferredChannel?.platform).isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+        assertThat(fetched?.preferredChannel?.platform).isEqualTo(ChannelPlatform.MINI_PROGRAM)
     }
 
     @Test

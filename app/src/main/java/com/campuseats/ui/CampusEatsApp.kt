@@ -35,11 +35,14 @@ import androidx.navigation.navArgument
 import com.campuseats.capture.ShareTextParser
 import com.campuseats.capture.FavoritesImportAnalysis
 import com.campuseats.core.AppContainer
+import com.campuseats.core.ChannelLaunchStatus
+import com.campuseats.core.LaunchGuide
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
+import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
@@ -55,6 +58,7 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferences
 import java.time.Instant
 import com.campuseats.ui.capture.EatQuickCaptureBar
+import com.campuseats.ui.components.LaunchGuideDialog
 import com.campuseats.ui.components.MerchantPickerSheet
 import com.campuseats.ui.capture.QuickImportDialog
 import com.campuseats.ui.capture.MealCaptureScreen
@@ -234,6 +238,47 @@ fun CampusEatsApp(
             scope.launch {
                 snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
             }
+        }
+
+        var pendingGuide by remember { mutableStateOf<LaunchGuide?>(null) }
+        var pendingGuideNeverAsk by remember { mutableStateOf(false) }
+
+        fun handleLaunchPreferred(profile: MerchantProfile) {
+            val outcome = container.channelLauncher.launchPreferred(
+                profile,
+                skipGuide = preferences.copyGuideDirectJump,
+            )
+            if (outcome.status == ChannelLaunchStatus.AWAITING_CONFIRMATION) {
+                pendingGuideNeverAsk = false
+                pendingGuide = outcome.guide
+            } else {
+                showMessage(outcome.message)
+            }
+        }
+
+        fun handleLaunchChannel(entry: ChannelEntry, merchantName: String?) {
+            val outcome = container.channelLauncher.launch(
+                entry,
+                merchantName = merchantName,
+                skipGuide = preferences.copyGuideDirectJump,
+            )
+            if (outcome.status == ChannelLaunchStatus.AWAITING_CONFIRMATION) {
+                pendingGuideNeverAsk = false
+                pendingGuide = outcome.guide
+            } else {
+                showMessage(outcome.message)
+            }
+        }
+
+        fun confirmPendingGuide() {
+            val guide = pendingGuide ?: return
+            if (pendingGuideNeverAsk) {
+                scope.launch { container.preferencesRepository.setCopyGuideDirectJump(true) }
+            }
+            val outcome = container.channelLauncher.launchConfirmed(guide)
+            pendingGuide = null
+            pendingGuideNeverAsk = false
+            showMessage(outcome.message)
         }
 
         val provincePermissionLauncher = rememberLauncherForActivityResult(
@@ -531,8 +576,7 @@ fun CampusEatsApp(
                     onClick = { activity ->
                         val profile = activeMerchants.firstOrNull { it.merchant.id == activity.merchantId }
                         if (profile != null) {
-                            val outcome = container.channelLauncher.launchPreferred(profile)
-                            showMessage(outcome.message)
+                            handleLaunchPreferred(profile)
                         } else {
                             showMessage("该商家已不存在")
                         }
@@ -592,10 +636,7 @@ fun CampusEatsApp(
                     filters = eatFilters,
                     merchants = merchants,
                     onFiltersChange = { eatFilters = it },
-                    onLaunch = { profile ->
-                        val outcome = container.channelLauncher.launchPreferred(profile)
-                        showMessage(outcome.message)
-                    },
+                    onLaunch = { profile -> handleLaunchPreferred(profile) },
                     onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
                     onAddMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
                     onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
@@ -819,6 +860,19 @@ fun CampusEatsApp(
             )
         }
 
+        pendingGuide?.let { guide ->
+            LaunchGuideDialog(
+                guide = guide,
+                neverAsk = pendingGuideNeverAsk,
+                onNeverAskChange = { pendingGuideNeverAsk = it },
+                onConfirm = { confirmPendingGuide() },
+                onDismiss = {
+                    pendingGuide = null
+                    pendingGuideNeverAsk = false
+                },
+            )
+        }
+
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { outerPadding ->
@@ -838,15 +892,20 @@ fun CampusEatsApp(
                             onOpenMerchants = { navController.navigate(AppRoutes.MERCHANTS) },
                             onCreateMerchant = { mode -> navController.navigate(AppRoutes.newMerchant(mode)) },
                             onOpenMerchantDetail = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
-                            onLaunchPreferred = { profile ->
-                                val outcome = container.channelLauncher.launchPreferred(profile)
-                                showMessage(outcome.message)
-                            },
+                            onLaunchPreferred = { profile -> handleLaunchPreferred(profile) },
+                            onEditMerchant = { id -> navController.navigate(AppRoutes.merchantEdit(id)) },
                             onOpenBackup = { navController.navigate(AppRoutes.BACKUP) },
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                             onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
                             keepAlivePending = keepAlivePending,
                             defaultProvince = preferences.defaultProvince,
+                            copyGuideDirectJump = preferences.copyGuideDirectJump,
+                            onToggleCopyGuideDirectJump = { enabled ->
+                                scope.launch { container.preferencesRepository.setCopyGuideDirectJump(enabled) }
+                            },
+                            onResetCopyGuideDirectJump = {
+                                scope.launch { container.preferencesRepository.setCopyGuideDirectJump(false) }
+                            },
                             onOpenProvince = { showProvinceDialog = true },
                             mealRecords = mealRecords,
                             onEditMealRecord = { record ->
@@ -871,10 +930,8 @@ fun CampusEatsApp(
                             onBack = { navController.popBackStack() },
                             onCreateMerchant = { navController.navigate(AppRoutes.newMerchant()) },
                             onOpenDetail = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
-                            onLaunchPreferred = { profile ->
-                                val outcome = container.channelLauncher.launchPreferred(profile)
-                                showMessage(outcome.message)
-                            },
+                            onLaunchPreferred = { profile -> handleLaunchPreferred(profile) },
+                            onEditMerchant = { id -> navController.navigate(AppRoutes.merchantEdit(id)) },
                             onCreateGroup = { groupName ->
                                 scope.launch {
                                     runCatching { container.merchantRepository.createGroup(groupName) }
@@ -1066,11 +1123,7 @@ fun CampusEatsApp(
                                 }
                             },
                             onLaunchChannel = { entry ->
-                                val outcome = container.channelLauncher.launch(
-                                    entry,
-                                    merchantName = profile?.merchant?.name,
-                                )
-                                showMessage(outcome.message)
+                                handleLaunchChannel(entry, profile?.merchant?.name)
                             },
                             onLaunchNoteUrl = { url ->
                                 val outcome = container.channelLauncher.launchNoteUrl(url)

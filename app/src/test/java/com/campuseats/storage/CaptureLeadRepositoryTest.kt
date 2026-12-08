@@ -54,7 +54,7 @@ class CaptureLeadRepositoryTest {
             stance = MerchantStance.TO_EXPLORE,
             channels = listOf(
                 ChannelEntryDraft(
-                    platform = ChannelPlatform.QUNJIELONG,
+                    platform = ChannelPlatform.MINI_PROGRAM,
                     label = "群接龙",
                     rawTarget = "campus-eats://group/$name",
                     isPreferred = true,

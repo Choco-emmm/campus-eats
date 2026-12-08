@@ -198,7 +198,7 @@ class CampusEatsUiTest {
 
         composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
         composeRule.onNodeWithTag("merchant_name_input").performTextInput("小程序面包C")
-        composeRule.onNodeWithTag("channel_0_platform_WECHAT_MINI_PROGRAM").performScrollTo().performClick()
+        composeRule.onNodeWithTag("channel_0_platform_MINI_PROGRAM").performScrollTo().performClick()
         composeRule.onNodeWithTag("channel_0_target_input").performScrollTo()
             .performTextInput("#小程序://面包店/demoC")
 
@@ -212,7 +212,7 @@ class CampusEatsUiTest {
 
         val stored = runBlocking { container.merchantRepository.observeMerchants().first() }
         assertThat(stored.single().channels.single().platform)
-            .isEqualTo(ChannelPlatform.WECHAT_MINI_PROGRAM)
+            .isEqualTo(ChannelPlatform.MINI_PROGRAM)
         assertThat(stored.single().channels.single().rawTarget)
             .isEqualTo("#小程序://面包店/demoC")
 
@@ -224,6 +224,8 @@ class CampusEatsUiTest {
         composeRule.onNodeWithTag("launch_preferred_button").performSemanticsAction(SemanticsActions.OnClick)
 
         assertThat(launchPort.clipboardCopies.map { it.text }).contains("#小程序://面包店/demoC")
+        // 引导确认窗：确认后才真正拉起微信
+        composeRule.onNodeWithText("前往微信").performClick()
         assertThat(launchPort.launchedPackages).contains("com.tencent.mm")
     }
 
@@ -342,7 +344,7 @@ class CampusEatsUiTest {
                             isPreferred = true,
                         ),
                         ChannelEntryDraft(
-                            platform = ChannelPlatform.KUAITUANTUAN,
+                            platform = ChannelPlatform.MINI_PROGRAM,
                             label = "快团团备用",
                             rawTarget = "#小程序://快团团/demoB2",
                             isPreferred = false,

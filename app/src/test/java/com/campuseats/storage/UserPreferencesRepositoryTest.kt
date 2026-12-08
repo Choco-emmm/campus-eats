@@ -43,18 +43,21 @@ class UserPreferencesRepositoryTest {
         assertThat(defaults.defaultReminderLeadMinutes).isEqualTo(10)
         assertThat(defaults.calendarSyncEnabled).isFalse()
         assertThat(defaults.dndEnabled).isFalse()
+        assertThat(defaults.copyGuideDirectJump).isFalse()
         assertThat(defaults.l2BaseUrl).isEmpty()
         assertThat(defaults.l2ModelName).isEmpty()
 
         repository.updateDefaultReminderLeadMinutes(15)
         repository.setCalendarSyncEnabled(true)
         repository.setDndEnabled(true)
+        repository.setCopyGuideDirectJump(true)
         repository.updateL2Config(baseUrl = "https://api.example.com/v1", modelName = "demo-model")
 
         val updated = repository.observePreferences().first()
         assertThat(updated.defaultReminderLeadMinutes).isEqualTo(15)
         assertThat(updated.calendarSyncEnabled).isTrue()
         assertThat(updated.dndEnabled).isTrue()
+        assertThat(updated.copyGuideDirectJump).isTrue()
         assertThat(updated.l2BaseUrl).isEqualTo("https://api.example.com/v1")
         assertThat(updated.l2ModelName).isEqualTo("demo-model")
 
