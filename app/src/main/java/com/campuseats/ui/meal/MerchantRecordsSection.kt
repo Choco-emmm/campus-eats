@@ -38,6 +38,7 @@ import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.StanceSuggestion
+import com.campuseats.storage.orderedTimedThenUntimed
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.ui.theme.TABULAR_NUMERALS
 import com.campuseats.ui.theme.tabularNumerals
@@ -65,13 +66,7 @@ fun MerchantRecordsSection(
 ) {
     var dismissedSuggestionId by rememberSaveable(profile.merchant.id) { mutableStateOf<String?>(null) }
     val visibleSuggestion = suggestion?.takeIf { it.sourceRecordId != dismissedSuggestionId }
-    val orderedRecords = run {
-        val timed = records.filter { it.eatenAtEpochMillis != null }
-            .sortedByDescending { it.eatenAtEpochMillis!! }
-        val untimed = records.filter { it.eatenAtEpochMillis == null }
-            .sortedByDescending { it.createdAtEpochMillis }
-        timed + untimed
-    }
+    val orderedRecords = records.orderedTimedThenUntimed()
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(

@@ -96,12 +96,7 @@ data class MealInsights(
         const val MAX_PHOTOS = 3
 
         fun from(merchantId: String, records: List<MealRecord>): MealInsights {
-            // 带时间的记录按用餐时间倒序在前；不记时间的记录按录入时间倒序补在后。
-            val timed = records.filter { it.eatenAtEpochMillis != null }
-                .sortedByDescending { it.eatenAtEpochMillis!! }
-            val untimed = records.filter { it.eatenAtEpochMillis == null }
-                .sortedByDescending { it.createdAtEpochMillis }
-            val ordered = timed + untimed
+            val ordered = records.orderedTimedThenUntimed()
             val liked = LinkedHashSet<String>()
             val disliked = LinkedHashSet<String>()
             ordered.forEach { record ->
@@ -158,4 +153,15 @@ data class StanceSuggestion(
             }
         }
     }
+}
+
+/**
+ * 用餐记录统一排序：记了时间的按用餐时间倒序在前，不记时间的按录入时间倒序补在后。
+ */
+fun List<MealRecord>.orderedTimedThenUntimed(): List<MealRecord> {
+    val timed = filter { it.eatenAtEpochMillis != null }
+        .sortedByDescending { it.eatenAtEpochMillis ?: 0L }
+    val untimed = filter { it.eatenAtEpochMillis == null }
+        .sortedByDescending { it.createdAtEpochMillis }
+    return timed + untimed
 }

@@ -36,12 +36,9 @@ class MealRecordRepository(
             StanceSuggestion.from(stance, latestRecord(records))
         }
 
-    /** 带时间的记录按用餐时间倒序在前，不记时间的按录入时间倒序补在后。 */
-    private fun latestRecord(records: List<MealRecord>): MealRecord? {
-        val timed = records.filter { it.eatenAtEpochMillis != null }.sortedByDescending { it.eatenAtEpochMillis!! }
-        val untimed = records.filter { it.eatenAtEpochMillis == null }.sortedByDescending { it.createdAtEpochMillis }
-        return (timed + untimed).firstOrNull()
-    }
+    /** 最近一条记录：带时间的按用餐时间在前，不记时间的按录入时间补后。 */
+    private fun latestRecord(records: List<MealRecord>): MealRecord? =
+        records.orderedTimedThenUntimed().firstOrNull()
 
     suspend fun latestRecord(merchantId: String): MealRecord? =
         mealDao.getLatestForMerchant(merchantId)?.toDomain()

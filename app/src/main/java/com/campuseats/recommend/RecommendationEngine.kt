@@ -3,6 +3,7 @@ package com.campuseats.recommend
 import com.campuseats.core.Money
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.orderedTimedThenUntimed
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
@@ -97,12 +98,8 @@ class RecommendationEngine(
         records.filter { it.eatenAtEpochMillis != null }
 
     /** 带时间的按用餐时间倒序在前；不记时间的按录入时间倒序补在后。 */
-    private fun orderedRecords(records: List<MealRecord>): List<MealRecord> {
-        val timed = timedRecords(records).sortedByDescending { it.eatenAtEpochMillis!! }
-        val untimed = records.filter { it.eatenAtEpochMillis == null }
-            .sortedByDescending { it.createdAtEpochMillis }
-        return timed + untimed
-    }
+    private fun orderedRecords(records: List<MealRecord>): List<MealRecord> =
+        records.orderedTimedThenUntimed()
 
     private fun build(
         profile: MerchantProfile,

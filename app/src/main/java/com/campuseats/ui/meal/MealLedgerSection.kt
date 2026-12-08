@@ -23,6 +23,7 @@ import com.campuseats.core.Money
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
+import com.campuseats.storage.orderedTimedThenUntimed
 import com.campuseats.ui.components.StatusPill
 import java.time.Instant
 import java.time.ZoneId
@@ -62,12 +63,12 @@ fun MealLedgerSection(
         return
     }
 
-    val timed = records.filter { it.eatenAtEpochMillis != null }
+    val ordered = records.orderedTimedThenUntimed()
+    val timed = ordered.filter { it.eatenAtEpochMillis != null }
     val timedGroups = timed
         .groupBy { Instant.ofEpochMilli(it.eatenAtEpochMillis!!).atZone(zoneId).toLocalDate() }
         .toSortedMap(compareByDescending { it })
-    val untimed = records.filter { it.eatenAtEpochMillis == null }
-        .sortedByDescending { it.createdAtEpochMillis }
+    val untimed = ordered.filter { it.eatenAtEpochMillis == null }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
