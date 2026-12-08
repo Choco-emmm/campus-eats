@@ -132,6 +132,7 @@ class NotificationOrchestratorTest {
         category: String? = "msg",
         title: String? = "甜品团",
         text: String,
+        expandedText: String? = null,
         id: Int = 1,
         tag: String? = null,
     ) = NotificationSnapshot(
@@ -140,6 +141,7 @@ class NotificationOrchestratorTest {
         category = category,
         title = title,
         text = text,
+        expandedText = expandedText,
         key = "0|$packageName|$id|null|10001",
         tag = tag,
         id = id,
@@ -160,6 +162,48 @@ class NotificationOrchestratorTest {
         assertThat(log.title).isEqualTo("甜品团")
         assertThat(log.activityId).isNotNull()
         assertThat(log.leadId).isNull()
+    }
+
+    @Test
+    fun shellTemplateNotification_isDroppedWithoutLeadOrAuditLog() = runTest {
+        createMerchant()
+
+        val result = orchestrator.handle(snap(text = "商品上新通知", id = 11))
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+    }
+
+    @Test
+    fun expandedTextCarryingRealGroupBuy_isParsedFromLongerExpandedBody() = runTest {
+        createMerchant()
+
+        val result = orchestrator.handle(
+            snap(
+                text = "商品上新通知",
+                expandedText = "甜品商家A：明天 11:40 开团下单",
+                id = 12,
+            )
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+    }
+
+    @Test
+    fun shorterExpandedText_fallsBackToBasicSummary() = runTest {
+        createMerchant()
+
+        val result = orchestrator.handle(
+            snap(
+                text = "甜品商家A：明天 11:40 开团下单",
+                expandedText = "上新通知",
+                id = 13,
+            )
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
     }
 
     @Test
