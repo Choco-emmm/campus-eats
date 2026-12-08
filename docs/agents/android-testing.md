@@ -1,0 +1,32 @@
+# Android & Compose Testing Guide
+
+## Shared test helpers
+
+Check `app/src/test/java/com/campuseats/testutil/` before writing boilerplate:
+
+- **`TestFixtures.kt`**: `merchantProfile(...)`, `mealRecord(...)`, `newInMemoryDb(context)`, `newTestDataStore(dir, scope)`.
+- **`ComposeHarness.kt`**: `setThemedContent { ... }`, `setScrollableThemedContent { ... }`, `waitForNode(...)`, `scrollAndClickTag(...)`.
+- **Port fakes**: `FakeClock`, `FakeExternalLaunchPort`, `FakeReminderPort`, `FakeGroupBuyReminderPort`, `FakeCalendarPort`, `FakeNotificationGateway`, `FakeOcrEngine`, `FakeL2ParserClient`, `FakeL2Transport`, `FakeSecretStore`.
+
+## Fast feedback loop
+
+When a test fails, narrow immediately with `--tests "com.campuseats.<pkg>.<TestClass>"`, iterate until green, and run the full `.\scripts\gradle.ps1` once at the end.
+
+## Robolectric, Compose & DataStore rules (Do / Avoid)
+
+| Area | Do | Avoid |
+|---|---|---|
+| **DataStore on Windows** | Use `TestFixtures.newTestDataStore(...)` (`OkioStorage`) | `FileStorage` / default `PreferenceDataStoreFactory.create` (throws `IOException` on Windows atomic rename) |
+| **Scrollable screens** | Mount `Scaffold` / already-scrollable screens with `setThemedContent`; use `setScrollableThemedContent` only for bare sections | Wrapping a `Scaffold` or `LazyColumn` screen in `Modifier.verticalScroll(...)` (crashes with infinite max height) |
+| **Async state in Robolectric** | Drive coroutines / flows and settle with `composeRule.waitForIdle()` or `ComposeHarness.waitForNode(...)` | Relying on `composeRule.waitUntil` alone (Robolectric does not always pump the main Looper while polling) |
+| **Node matching** | Prefer `testTag`, or disambiguate duplicate text with `onAllNodesWithText(...).onFirst()` | Bare `onNodeWithText(...)` when header + card share the same label |
+| **Off-screen & dialogs** | Call `performScrollTo()` before asserting/clicking off-screen nodes; use `assertExists()` on `AlertDialog` nodes if `assertIsDisplayed()` flakes | Assuming off-screen Compose nodes are visible without scrolling |
+
+## Automated mechanical guardrails
+
+`ArchitectureGuardrailTest` runs as part of `testDebugUnitTest` and fails the build if:
+- Production code outside `core/Clock.kt` calls `System.currentTimeMillis()`, `Instant.now`, `LocalDate.now`, `LocalDateTime.now`, or `ZonedDateTime.now`.
+- `CampusEatsDatabase` `@Database(version = N)` does not have a matching exported `app/schemas/.../N.json`.
+- Production source contains hardcoded OpenAI-style secret keys (`sk-...`).
+- Production comments reference ephemeral tickets/specs/sessions (`Ticket #N`, `Spec #N`, `User Story N`, `PR #N`, `Issue #N`, or placeholder-for-next-ticket notes); permanent `ADR-NNNN` and `GLOSSARY.md` references remain allowed.
+- Production code outside `core/PlatformLaunchSpecs.kt` duplicates third-party package names (`com.tencent.mm`, `com.sankuai.meituan`, `com.taobao.taobao`, `com.koudai.weidian.buyer`, `com.tencent.wework`) or deep-link URI schemes (`imeituan://`, `meituanwaimai://`, `tbopen://`, `weidian://`).
