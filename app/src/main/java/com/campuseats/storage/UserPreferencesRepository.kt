@@ -36,6 +36,10 @@ data class UserPreferences(
     val defaultProvince: String? = null,
     /** 捕获到新活动 / 新线索时是否弹高优先级横幅（默认开启）。 */
     val captureAlertsEnabled: Boolean = true,
+    /** 「多模态直传识图」总开关：开启后手动识图直接发压缩图片，不再每次弹脱敏确认。 */
+    val orderVisionDirectEnabled: Boolean = false,
+    /** 首次开启多模态时的隐私提示是否已确认（只弹一次）。 */
+    val orderVisionPrivacyAcknowledged: Boolean = false,
 )
 
 class UserPreferencesRepository(
@@ -53,6 +57,8 @@ class UserPreferencesRepository(
             customIgnoreKeywords = prefs[KEY_CUSTOM_IGNORE_KEYWORDS].orEmpty().toList(),
             defaultProvince = prefs[KEY_DEFAULT_PROVINCE]?.takeIf { it.isNotBlank() },
             captureAlertsEnabled = prefs[KEY_CAPTURE_ALERTS] ?: true,
+            orderVisionDirectEnabled = prefs[KEY_ORDER_VISION_ENABLED] ?: false,
+            orderVisionPrivacyAcknowledged = prefs[KEY_ORDER_VISION_ACK] ?: false,
         )
     }
 
@@ -72,6 +78,14 @@ class UserPreferencesRepository(
     /** 捕获横幅开关：关闭后仍正常写入活动 / 线索，只是不弹通知。 */
     suspend fun setCaptureAlertsEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_CAPTURE_ALERTS] = enabled }
+    }
+
+    /** 多模态直传开关 + 首次隐私确认标记。 */
+    suspend fun setOrderVisionDirect(enabled: Boolean, acknowledged: Boolean = true) {
+        dataStore.edit {
+            it[KEY_ORDER_VISION_ENABLED] = enabled
+            if (acknowledged) it[KEY_ORDER_VISION_ACK] = true
+        }
     }
 
     /** 手动选择或定位回填默认收货省份；传 null 清空。 */
@@ -161,6 +175,8 @@ class UserPreferencesRepository(
         private val KEY_CUSTOM_IGNORE_KEYWORDS = stringSetPreferencesKey("custom_ignore_keywords")
         private val KEY_DEFAULT_PROVINCE = stringPreferencesKey("default_province")
         private val KEY_CAPTURE_ALERTS = booleanPreferencesKey("capture_alerts_enabled")
+        private val KEY_ORDER_VISION_ENABLED = booleanPreferencesKey("order_vision_direct_enabled")
+        private val KEY_ORDER_VISION_ACK = booleanPreferencesKey("order_vision_privacy_acknowledged")
 
         fun create(context: Context): UserPreferencesRepository {
             return UserPreferencesRepository(context.applicationContext.userPreferencesDataStore)

@@ -592,6 +592,13 @@ fun CampusEatsApp(
                     },
                     ordersByActivity = ordersByActivity,
                     defaultDestinationProvince = preferences.defaultProvince,
+                    orderPhotoPort = container.mealPhotoPort,
+                    orderRecognition = container.orderRecognitionService,
+                    orderAiConfigured = preferences.l2BaseUrl.isNotBlank() &&
+                        preferences.l2ModelName.isNotBlank() &&
+                        container.l2SecretStore.read() != null,
+                    orderVisionDirectEnabled = preferences.orderVisionDirectEnabled,
+                    onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                     onSaveOrder = { draft ->
                         scope.launch {
                             val activity = groupBuyActivities.firstOrNull { it.id == draft.activityId }
@@ -1133,6 +1140,14 @@ fun CampusEatsApp(
                             initialBaseUrl = preferences.l2BaseUrl,
                             initialModelName = preferences.l2ModelName,
                             initialKeyConfigured = keyConfigured,
+                            visionDirectEnabled = preferences.orderVisionDirectEnabled,
+                            visionPrivacyAcknowledged = preferences.orderVisionPrivacyAcknowledged,
+                            onSetVisionDirect = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setOrderVisionDirect(enabled)
+                                    showMessage(if (enabled) "已开启多模态直传识图" else "已关闭多模态直传识图")
+                                }
+                            },
                             onBack = { navController.popBackStack() },
                             onSave = { url, model, key ->
                                 scope.launch {

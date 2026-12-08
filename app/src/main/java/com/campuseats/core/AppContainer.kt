@@ -73,6 +73,8 @@ open class AppContainer(
     val provinceLocatorPort: ProvinceLocatorPort = NoOpProvinceLocatorPort,
     val captureAlertPort: com.campuseats.capture.CaptureAlertPort =
         com.campuseats.capture.NoOpCaptureAlertPort,
+    /** 本地图片 → 多模态 data URL；默认离线返回 null。 */
+    val imageDataUrlProvider: suspend (String) -> String? = { null },
     val ocrEngine: OcrEngine = NoOpOcrEngine,
     urgentGroupMealProviderOverride: UrgentGroupMealProvider? = null,
     backupFileStore: BackupFileStore? = null,
@@ -187,6 +189,26 @@ open class AppContainer(
         )
     }
 
+    val orderRecognitionService: com.campuseats.order.OrderRecognitionService by lazy {
+        com.campuseats.order.OrderRecognitionService(
+            ocrEngine = ocrEngine,
+            l2Client = l2Client,
+            clock = clock,
+            aiConfigured = {
+                val prefs = preferencesRepository.observePreferences().first()
+                com.campuseats.parser.ByokConfig(
+                    baseUrl = prefs.l2BaseUrl,
+                    modelName = prefs.l2ModelName,
+                    apiKey = l2SecretStore.read(),
+                ).isConfigured
+            },
+            visionDirectEnabled = {
+                preferencesRepository.observePreferences().first().orderVisionDirectEnabled
+            },
+            imageDataUrlProvider = { path -> imageDataUrlProvider(path) },
+        )
+    }
+
     val priceCheckPlanRepository: PriceCheckPlanRepository by lazy {
         PriceCheckPlanRepository(database, clock)
     }
@@ -284,6 +306,7 @@ open class AppContainer(
                 batteryOptimizationPort = AndroidBatteryOptimizationPort(appContext),
                 provinceLocatorPort = AndroidProvinceLocatorPort(appContext),
                 captureAlertPort = com.campuseats.capture.AndroidCaptureAlertPort(appContext),
+                imageDataUrlProvider = com.campuseats.order.AndroidImageDataUrlProvider(appContext)::toDataUrl,
                 ocrEngine = MlKitChineseOcrEngine(appContext),
                 backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),

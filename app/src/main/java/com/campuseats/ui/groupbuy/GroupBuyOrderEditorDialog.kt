@@ -1,20 +1,30 @@
 package com.campuseats.ui.groupbuy
 
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,6 +32,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -29,22 +40,31 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.campuseats.capture.MealPhotoPort
 import com.campuseats.core.Money
 import com.campuseats.delivery.DeliveryEtaEstimator
 import com.campuseats.delivery.DistanceTier
+import com.campuseats.order.OrderPrefill
+import com.campuseats.order.OrderRecognition
+import com.campuseats.order.OrderRecognitionService
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyOrderItem
+import com.campuseats.storage.MAX_ORDER_IMAGES
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -74,6 +94,11 @@ fun GroupBuyOrderEditorDialog(
     zoneId: ZoneId,
     nowEpochMillis: Long,
     defaultDestinationProvince: String? = null,
+    photoPort: MealPhotoPort? = null,
+    recognition: OrderRecognitionService? = null,
+    aiConfigured: Boolean = false,
+    visionDirectEnabled: Boolean = false,
+    onOpenAiSettings: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (GroupBuyOrderDraft) -> Unit,
     onDelete: ((GroupBuyOrder) -> Unit)? = null,
@@ -106,6 +131,78 @@ fun GroupBuyOrderEditorDialog(
     var showDatePicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val imagePaths = remember(existing?.id) {
+        mutableStateListOf<String>().apply { addAll(existing?.orderImagePaths.orEmpty()) }
+    }
+    var previewPath by remember { mutableStateOf<String?>(null) }
+    var pendingRecognition by remember { mutableStateOf<OrderRecognition?>(null) }
+    var confirmText by remember { mutableStateOf("") }
+    var rawOcrText by remember { mutableStateOf<String?>(null) }
+    var showRawOcr by remember { mutableStateOf(false) }
+    var scanBusy by remember { mutableStateOf(false) }
+    var imageHint by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun applyPrefill(prefill: OrderPrefill) {
+        if (prefill.items.isNotEmpty()) {
+            rows = prefill.items.map {
+                ItemRow(it.name, it.quantity.toString(), Money.formatYuanPlain(it.unitPriceCents))
+            }
+        }
+        prefill.totalPaidCents?.let { totalText = Money.formatYuanPlain(it) }
+        prefill.shipDateEpochDay?.let { shipDateEpochDay = it }
+        prefill.courier?.let { courier = it }
+        prefill.origin?.let { origin = it }
+    }
+
+    val pickScreenshot = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null || photoPort == null || recognition == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            scanBusy = true
+            val saved = photoPort.importCompressed(uri.toString())
+            scanBusy = false
+            if (saved == null) {
+                imageHint = "这张截图读取失败，换一张试试"
+                return@launch
+            }
+            if (imagePaths.size < MAX_ORDER_IMAGES) imagePaths.add(saved)
+            val result = recognition.recognize(saved)
+                .getOrElse {
+                    imageHint = it.message ?: "本地 OCR 识别失败"
+                    return@launch
+                }
+            rawOcrText = result.rawText
+            if (visionDirectEnabled && aiConfigured) {
+                scanBusy = true
+                recognition.parseWithImage(saved)
+                    .onSuccess { applyPrefill(it) }
+                    .onFailure { imageHint = it.message ?: "AI 识图失败，可改用脱敏文本" }
+                scanBusy = false
+            } else if (!aiConfigured) {
+                applyPrefill(result.offline)
+                showRawOcr = true
+            } else {
+                confirmText = result.redactedText
+                pendingRecognition = result
+            }
+        }
+    }
+
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null || photoPort == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = photoPort.importCompressed(uri.toString())
+            when {
+                saved == null -> imageHint = "这张图读取失败，换一张试试"
+                imagePaths.size >= MAX_ORDER_IMAGES -> imageHint = "最多 $MAX_ORDER_IMAGES 张订单截图"
+                else -> {
+                    imagePaths.add(saved)
+                    imageHint = null
+                }
+            }
+        }
+    }
+
     val autoTier = remember(origin, destinationProvince, distanceTierOverride) {
         distanceTierOverride ?: DeliveryEtaEstimator.tierOf(origin, destinationProvince)
     }
@@ -136,6 +233,85 @@ fun GroupBuyOrderEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (recognition != null && photoPort != null) {
+                    OutlinedButton(
+                        onClick = { pickScreenshot.launch("image/*") },
+                        enabled = !scanBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("order_scan_screenshot"),
+                    ) {
+                        Text(if (scanBusy) "识别中…" else "从截图识别订单")
+                    }
+                    if (!aiConfigured) {
+                        Text(
+                            "未配置 AI 辅助解析：先用本机 OCR 预填，可在下方展开识别原文。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(
+                            onClick = onOpenAiSettings,
+                            modifier = Modifier.testTag("order_open_ai_settings"),
+                        ) { Text("去「AI 辅助解析设置」配置") }
+                    }
+                }
+
+                if (photoPort != null) {
+                    Text(
+                        "订单截图（${imagePaths.size}/$MAX_ORDER_IMAGES，仅存本机）",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        imagePaths.forEachIndexed { index, path ->
+                            AssistChip(
+                                onClick = { previewPath = path },
+                                label = { Text("图 ${index + 1}") },
+                                trailingIcon = {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "移除第 ${index + 1} 张图",
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .testTag("order_image_delete_$index")
+                                            .clickable { imagePaths.removeAt(index) },
+                                    )
+                                },
+                                modifier = Modifier.testTag("order_image_$index"),
+                            )
+                        }
+                        if (imagePaths.size < MAX_ORDER_IMAGES) {
+                            OutlinedButton(
+                                onClick = { pickPhoto.launch("image/*") },
+                                modifier = Modifier.testTag("order_add_photo"),
+                            ) {
+                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("添加")
+                            }
+                        }
+                    }
+                    imageHint?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+
+                rawOcrText?.let { raw ->
+                    TextButton(
+                        onClick = { showRawOcr = !showRawOcr },
+                        modifier = Modifier.testTag("order_toggle_raw_ocr"),
+                    ) {
+                        Text(if (showRawOcr) "收起识别原文" else "展开 OCR 原文")
+                    }
+                    if (showRawOcr) {
+                        Text(
+                            raw,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("order_raw_ocr"),
+                        )
+                    }
+                }
+
                 Text("商品明细", style = MaterialTheme.typography.labelMedium)
                 rows.forEachIndexed { index, row ->
                     Row(
@@ -365,6 +541,7 @@ fun GroupBuyOrderEditorDialog(
                             etaManuallyOverridden = etaManual,
                             calendarSyncEnabled = calendarSyncEnabled,
                             notes = notes,
+                            orderImagePaths = imagePaths.toList(),
                         )
                     )
                 },
@@ -433,6 +610,90 @@ fun GroupBuyOrderEditorDialog(
         ) {
             DatePicker(state = dateState)
         }
+    }
+
+    previewPath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { previewPath = null },
+            title = { Text("订单截图预览") },
+            text = {
+                val bitmap = remember(path) {
+                    runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+                }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "订单截图",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .testTag("order_image_preview"),
+                    )
+                } else {
+                    Text("图片已不可读（可能被系统清理）")
+                }
+            },
+            confirmButton = { TextButton(onClick = { previewPath = null }) { Text("关闭") } },
+        )
+    }
+
+    pendingRecognition?.let { result ->
+        AlertDialog(
+            onDismissRequest = {
+                pendingRecognition = null
+                confirmText = ""
+            },
+            title = { Text("发送前脱敏确认") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "已在本机隐藏 ${result.redactedFieldCount} 处手机号 / 订单号 / 住址。请核对下面的文本，确认后才会发送给 AI 模型；取消不会发起任何外网请求。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = confirmText,
+                        onValueChange = { confirmText = it },
+                        minLines = 6,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .testTag("order_redacted_text"),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val text = confirmText.trim()
+                        val target = result
+                        pendingRecognition = null
+                        confirmText = ""
+                        if (text.isEmpty()) {
+                            imageHint = "脱敏文案不能为空"
+                        } else {
+                            scope.launch {
+                                scanBusy = true
+                                recognition?.parseRedactedText(text)
+                                    ?.onSuccess { applyPrefill(it) }
+                                    ?.onFailure { imageHint = it.message ?: "AI 解析失败，可先用手填" }
+                                scanBusy = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("order_redacted_send"),
+                ) { Text("发送给 AI") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingRecognition = null
+                        confirmText = ""
+                    },
+                    modifier = Modifier.testTag("order_redacted_cancel"),
+                ) { Text("取消") }
+            },
+        )
     }
 }
 

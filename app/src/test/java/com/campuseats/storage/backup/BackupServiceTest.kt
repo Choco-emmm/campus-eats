@@ -477,6 +477,57 @@ class BackupServiceTest {
     }
 
     @Test
+    fun fullBackupStripsOrderScreenshotPathsButKeepsNotes() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "截图团",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.WEIDIAN,
+                        rawTarget = "https://weidian.com/?userid=shots",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "截图团",
+                disposition = com.campuseats.storage.GroupBuyDisposition.JOINED,
+            )
+        )
+        GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("生吐司", 1, 1800)),
+                notes = "照图切",
+                orderImagePaths = listOf("/data/private/order-a.jpg", "/data/private/order-b.jpg"),
+            )
+        )
+
+        val text = service.encode(service.exportFull())
+
+        assertThat(text).contains("照图切")
+        assertThat(text).doesNotContain("order-a.jpg")
+        assertThat(text).doesNotContain("orderImagePaths")
+        assertThat(text).doesNotContain("/data/private")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock)
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-images")),
+        )
+        val restored = GroupBuyOrderRepository(targetDb, clock).observeOrders().first().single()
+        assertThat(restored.notes).isEqualTo("照图切")
+        assertThat(restored.orderImagePaths).isEmpty()
+        targetDb.close()
+    }
+
+    @Test
     fun decodeLegacyBackupWithoutNotesAndOrdersKeepsDefaults() {
         val legacy = """
             {

@@ -52,6 +52,8 @@ data class GroupBuyOrder(
     val calendarEventId: String? = null,
     val calendarSyncEnabled: Boolean = true,
     val notes: String? = null,
+    /** 最多 6 张本地私有回看附图（下单截图 / 排单表），仅存应用私有目录引用。 */
+    val orderImagePaths: List<String> = emptyList(),
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -75,7 +77,11 @@ data class GroupBuyOrderDraft(
     val etaManuallyOverridden: Boolean = false,
     val calendarSyncEnabled: Boolean = true,
     val notes: String? = null,
+    val orderImagePaths: List<String> = emptyList(),
 )
+
+/** 每笔跟团订单最多保留的本地回看附图数。 */
+const val MAX_ORDER_IMAGES = 6
 
 /**
  * 开团处置 — 用户对某次开团活动的个人行动决定（GLOSSARY.md）。

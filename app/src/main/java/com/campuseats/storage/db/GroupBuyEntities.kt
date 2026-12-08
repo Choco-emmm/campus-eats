@@ -141,6 +141,7 @@ data class GroupBuyOrderEntity(
     val calendarEventId: String? = null,
     val calendarSyncEnabled: Boolean = true,
     val notes: String?,
+    val orderImagePaths: List<String> = emptyList(),
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -161,6 +162,7 @@ data class GroupBuyOrderEntity(
         calendarEventId = calendarEventId,
         calendarSyncEnabled = calendarSyncEnabled,
         notes = notes,
+        orderImagePaths = orderImagePaths,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

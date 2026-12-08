@@ -82,6 +82,7 @@ class GroupBuyOrderRepository(
             calendarEventId = existing?.calendarEventId,
             calendarSyncEnabled = draft.calendarSyncEnabled,
             notes = draft.notes?.trim()?.takeIf { it.isNotEmpty() },
+            orderImagePaths = draft.orderImagePaths.map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_ORDER_IMAGES),
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )

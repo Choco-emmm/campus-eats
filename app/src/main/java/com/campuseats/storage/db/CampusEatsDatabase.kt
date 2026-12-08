@@ -22,8 +22,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CaptureAuditLogEntity::class,
         WatchSourceEntity::class,
     ],
-    // #45 商家备注 + 跟团订单；#46 订单物流推演与日历同步字段，#54 特别关注来源，升到 10。
-    version = 10,
+    // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
+    version = 11,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -114,13 +114,20 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /** 10 → 11：跟团订单补充本地回看附图引用（二进制不落 Room）。 */
+        internal val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `group_buy_orders` ADD COLUMN `orderImagePaths` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 CampusEatsDatabase::class.java,
                 DB_NAME,
             )
-                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

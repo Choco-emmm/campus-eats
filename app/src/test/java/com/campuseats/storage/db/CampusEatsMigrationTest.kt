@@ -106,9 +106,43 @@ class CampusEatsMigrationTest {
         }
     }
 
+    @Test
+    fun migration10To11AddsEmptyOrderImageListWithoutDroppingRow() {
+        helper.createDatabase(DB_NAME_10_11, 10).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '吐司店', '[]', 'ONLINE_BAKERY', 'FAVORITE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, summary, disposition, cutoffIsEstimated, " +
+                    "isClosed, manuallyEdited, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', '旧团', 'JOINED', 0, 0, 0, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_orders (id, activityId, items, totalPaidCents, totalManuallyOverridden, " +
+                    "shipDateEpochDay, courier, origin, destinationProvince, distanceTierOverride, " +
+                    "etaStartEpochDay, etaEndEpochDay, etaManuallyOverridden, calendarEventId, " +
+                    "calendarSyncEnabled, notes, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('o-1', 'a-1', '[]', 1800, 1, 20000, 'SF_EXPRESS_COLD', '杭州', NULL, NULL, " +
+                    "NULL, NULL, 0, NULL, 1, '要切 6 片', 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(DB_NAME_10_11, 11, true, CampusEatsDatabase.MIGRATION_10_11)
+
+        db.query("SELECT notes, orderImagePaths FROM group_buy_orders WHERE id = 'o-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("要切 6 片")
+            assertThat(cursor.getString(1)).isEmpty()
+        }
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
         const val DB_NAME_9_10 = "migration-9-10-test"
+        const val DB_NAME_10_11 = "migration-10-11-test"
     }
 }

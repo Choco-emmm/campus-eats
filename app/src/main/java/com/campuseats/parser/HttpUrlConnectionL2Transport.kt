@@ -39,7 +39,27 @@ class HttpUrlConnectionL2Transport : L2Transport {
                             })
                             add(buildJsonObject {
                                 put("role", "user")
-                                put("content", request.userText)
+                                val image = request.imageDataUrl
+                                if (image == null) {
+                                    put("content", request.userText)
+                                } else {
+                                    put(
+                                        "content",
+                                        buildJsonArray {
+                                            add(buildJsonObject {
+                                                put("type", "text")
+                                                put("text", request.userText)
+                                            })
+                                            add(buildJsonObject {
+                                                put("type", "image_url")
+                                                put(
+                                                    "image_url",
+                                                    buildJsonObject { put("url", image) },
+                                                )
+                                            })
+                                        },
+                                    )
+                                }
                             })
                         },
                     )
