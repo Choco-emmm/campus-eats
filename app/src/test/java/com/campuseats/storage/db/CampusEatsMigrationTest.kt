@@ -139,10 +139,41 @@ class CampusEatsMigrationTest {
         }
     }
 
+    @Test
+    fun migration11To12BackfillsActivityModeFromMerchantSupplyMode() {
+        helper.createDatabase(DB_NAME_11_12, 11).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) VALUES " +
+                    "('m-campus', '校园小馆', '[]', 'CAMPUS_GROUP_MEAL', 'FAVORITE', NULL, 0, NULL, 1, 1), " +
+                    "('m-online', '线上吐司', '[]', 'ONLINE_BAKERY', 'FAVORITE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, summary, disposition, cutoffIsEstimated, " +
+                    "isClosed, manuallyEdited, createdAtEpochMillis, updatedAtEpochMillis) VALUES " +
+                    "('a-campus', 'm-campus', '校园团', 'PENDING', 0, 0, 0, 1, 1), " +
+                    "('a-online', 'm-online', '线上团', 'WATCHING', 0, 0, 0, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(DB_NAME_11_12, 12, true, CampusEatsDatabase.MIGRATION_11_12)
+
+        db.query("SELECT id, activityMode FROM group_buy_activities ORDER BY id").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("a-campus")
+            assertThat(cursor.getString(1)).isEqualTo("CAMPUS_GROUP_MEAL")
+            assertThat(cursor.moveToNext()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("a-online")
+            assertThat(cursor.getString(1)).isEqualTo("ONLINE_GROUP_BUY")
+        }
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
         const val DB_NAME_9_10 = "migration-9-10-test"
         const val DB_NAME_10_11 = "migration-10-11-test"
+        const val DB_NAME_11_12 = "migration-11-12-test"
     }
 }

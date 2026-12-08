@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.SupplyMode
@@ -115,6 +116,10 @@ fun GroupBuyActivityEditorScreen(
     var openOverride by remember(existing?.id) { mutableStateOf(existing?.openLeadMinutesOverride) }
     var cutoffOverride by remember(existing?.id) { mutableStateOf(existing?.cutoffLeadMinutesOverride) }
     var showAdvanced by remember(existing?.id) { mutableStateOf(false) }
+    // null = 未手动选择：新建时跟随商家供给形态，编辑时沿用活动自身形态（不会被换商家改掉）。
+    var modeOverride by remember(existing?.id) {
+        mutableStateOf(existing?.activityMode)
+    }
     var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var timePickerTarget by remember { mutableStateOf<TimeTarget?>(null) }
@@ -130,7 +135,8 @@ fun GroupBuyActivityEditorScreen(
         }
     }
     val supplyMode = selectedProfile?.merchant?.supplyMode ?: SupplyMode.CAMPUS_GROUP_MEAL
-    val isCampusMeal = supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
+    val activityMode = modeOverride ?: GroupBuyActivityMode.fromSupplyMode(supplyMode)
+    val isCampusMeal = activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
     // 截单未手填且为校园团餐时，按「取餐 - 30 分」实时推算展示
     val effectiveCutoffMinute = cutoffMinute
         ?: if (cutoffAuto && isCampusMeal && pickupMinute != null) {
@@ -185,6 +191,7 @@ fun GroupBuyActivityEditorScreen(
                             GroupBuyActivityDraft(
                                 id = existing?.id,
                                 merchantId = merchantId.orEmpty(),
+                                activityMode = activityMode,
                                 channelEntryId = existing?.channelEntryId,
                                 openAtEpochMillis = openAt,
                                 cutoffAtEpochMillis = cutoff,
@@ -253,6 +260,28 @@ fun GroupBuyActivityEditorScreen(
                 recentMerchantIds = recentMerchantIds,
                 quickCreate = onQuickCreateMerchant,
                 tagPrefix = "activity_merchant_picker",
+            )
+
+            Text("开团类型", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GroupBuyActivityMode.entries.forEach { item ->
+                    FilterChip(
+                        selected = activityMode == item,
+                        onClick = { modeOverride = item },
+                        label = { Text(item.title) },
+                        modifier = Modifier.testTag("activity_mode_${item.name}"),
+                    )
+                }
+            }
+            Text(
+                text = if (isCampusMeal) {
+                    "到点自提：填取餐时刻，截单可按提前 30 分钟推算，30 分钟内会进首页临期提醒。"
+                } else {
+                    "派送到寝：不设取餐时刻，也不会进入首页校园团餐临期提醒。"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("activity_mode_hint"),
             )
 
             Text("日期", style = MaterialTheme.typography.labelMedium)

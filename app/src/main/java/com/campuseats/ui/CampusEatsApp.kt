@@ -618,7 +618,7 @@ fun CampusEatsApp(
                         scope.launch {
                             container.groupBuyRepository.setDisposition(activity.id, disposition)
                             container.groupBuyReminderScheduler.onActivitySaved(activity.id)
-                            showMessage("已切换为「${'$'}{disposition.displayName}」")
+                            showMessage("已切换为「${disposition.displayName}」")
                         }
                     },
                     onDeleteActivity = { activity ->

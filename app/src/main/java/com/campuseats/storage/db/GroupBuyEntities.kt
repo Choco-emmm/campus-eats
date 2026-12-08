@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.delivery.DistanceTier
 import com.campuseats.storage.CourierType
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.Flow
 data class GroupBuyActivityEntity(
     @PrimaryKey val id: String,
     val merchantId: String,
+    val activityMode: GroupBuyActivityMode,
     val channelEntryId: String?,
     val openAtEpochMillis: Long?,
     val cutoffAtEpochMillis: Long?,
@@ -58,6 +60,7 @@ data class GroupBuyActivityEntity(
     fun toDomain(): GroupBuyActivity = GroupBuyActivity(
         id = id,
         merchantId = merchantId,
+        activityMode = activityMode,
         channelEntryId = channelEntryId,
         openAtEpochMillis = openAtEpochMillis,
         cutoffAtEpochMillis = cutoffAtEpochMillis,

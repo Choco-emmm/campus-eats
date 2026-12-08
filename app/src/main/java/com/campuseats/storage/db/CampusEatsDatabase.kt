@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WatchSourceEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -121,13 +121,38 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /** 11 → 12：开团活动显式形态；旧数据按所属商家供给形态回填。 */
+        internal val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `activityMode` TEXT NOT NULL " +
+                        "DEFAULT 'CAMPUS_GROUP_MEAL'"
+                )
+                db.execSQL(
+                    """
+                    UPDATE `group_buy_activities`
+                    SET `activityMode` = 'ONLINE_GROUP_BUY'
+                    WHERE `merchantId` IN (
+                        SELECT `id` FROM `merchants` WHERE `supplyMode` = 'ONLINE_BAKERY'
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 CampusEatsDatabase::class.java,
                 DB_NAME,
             )
-                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
+                    MIGRATION_11_12,
+                )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

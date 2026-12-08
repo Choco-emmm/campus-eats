@@ -50,6 +50,7 @@ import com.campuseats.parser.ParsedSlot
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
@@ -680,7 +681,12 @@ private fun ActivityCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill(
+                        text = activity.activityMode.title,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                     if (activity.isClosed) {
                         StatusPill(
                             text = "已停接",
@@ -706,14 +712,21 @@ private fun ActivityCard(
                     }
                     activity.pickupAtEpochMillis?.let {
                         if (isNotEmpty()) append(" · ")
-                        append("取餐 ${GroupBuyTimes.instantText(it, zoneId)}")
+                        val label = if (activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+                            "取餐 "
+                        } else {
+                            "派送 "
+                        }
+                        append(label + GroupBuyTimes.instantText(it, zoneId))
                     }
                 },
                 style = MaterialTheme.typography.bodySmall.tabularNumerals(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders) {
+            if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders &&
+                activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
+            ) {
                 Text(
                     text = "$minutesLeft 分钟后截单",
                     style = MaterialTheme.typography.labelMedium.tabularNumerals(),
@@ -784,15 +797,29 @@ private fun ActivityCard(
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 GroupBuyDisposition.entries.forEach { disposition ->
-                    OutlinedButton(
-                        onClick = { onSetDisposition(disposition) },
-                        modifier = Modifier.testTag("disposition_${activity.id}_${disposition.name}"),
-                    ) {
-                        Text(
-                            text = disposition.displayName,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (activity.disposition == disposition) FontWeight.Bold else FontWeight.Normal,
-                        )
+                    val isCurrent = activity.disposition == disposition
+                    // 当前处置用高亮填充 + 加粗；其余保持常驻浅色，避免四个按钮抢视线。
+                    if (isCurrent) {
+                        Button(
+                            onClick = { onSetDisposition(disposition) },
+                            modifier = Modifier.testTag("disposition_${activity.id}_${disposition.name}"),
+                        ) {
+                            Text(
+                                text = disposition.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onSetDisposition(disposition) },
+                            modifier = Modifier.testTag("disposition_${activity.id}_${disposition.name}"),
+                        ) {
+                            Text(
+                                text = disposition.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
                 TextButton(
@@ -1015,7 +1042,10 @@ fun UrgentGroupMealBanner(
     onClick: (GroupBuyActivity) -> Unit,
 ) {
     if (activities.isEmpty()) return
-    val first = activities.first()
+    // 紧急条只服务校园团餐分支；线上团购即使 30 分钟内截单也不占首页。
+    val campusFirst = activities.firstOrNull { it.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL }
+        ?: return
+    val first = campusFirst
     val minutesLeft = ((first.cutoffAtEpochMillis ?: nowEpochMillis) - nowEpochMillis) / 60_000L
     val name = merchantNames[first.merchantId] ?: "校园团餐"
     Card(
