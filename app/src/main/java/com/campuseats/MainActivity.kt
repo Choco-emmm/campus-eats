@@ -2,6 +2,7 @@ package com.campuseats
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -11,34 +12,48 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.IntentCompat
 import com.campuseats.ui.CampusEatsApp
 
 class MainActivity : ComponentActivity() {
 
     private var sharedText by mutableStateOf<String?>(null)
+    private var sharedImageUri by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as CampusEatsApplication).container
         sharedText = extractSharedText(intent)
+        sharedImageUri = extractSharedImage(intent)
         requestNotificationPermissionIfNeeded()
         setContent {
-            CampusEatsApp(container = container, sharedText = sharedText)
+            CampusEatsApp(
+                container = container,
+                sharedText = sharedText,
+                sharedImageUri = sharedImageUri,
+            )
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val incoming = extractSharedText(intent) ?: return
-        sharedText = incoming
+        extractSharedText(intent)?.let { sharedText = it }
+        extractSharedImage(intent)?.let { sharedImageUri = it }
     }
 
     private fun extractSharedText(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND) return null
         if (intent.type?.startsWith("text/") != true) return null
         return intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractSharedImage(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        if (intent.type?.startsWith("image/") != true) return null
+        val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        return uri?.toString()
     }
 
     private fun requestNotificationPermissionIfNeeded() {

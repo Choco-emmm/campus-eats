@@ -8,8 +8,13 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,13 +31,19 @@ import com.campuseats.capture.ShareTextParser
 import com.campuseats.core.AppContainer
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
+import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
+import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.capture.EatQuickCaptureBar
+import com.campuseats.ui.capture.MealCaptureScreen
+import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.eat.EatDecisionSection
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
@@ -68,6 +79,7 @@ object AppRoutes {
     const val PRICE_CHECK_PLANS = "pricecheck/plans"
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
+    const val MEAL_CAPTURE = "capture/meal?uri={uri}"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
         "merchant/new?supplyMode=${supplyMode.name}"
@@ -79,6 +91,7 @@ object AppRoutes {
     fun newGroupActivity(): String = "groupbuy/new"
     fun editGroupActivity(activityId: String): String = "groupbuy/$activityId/edit"
     fun priceCheckEdit(planId: String): String = "pricecheck/$planId/edit"
+    fun mealCapture(uri: String): String = "capture/meal?uri=${Uri.encode(uri)}"
 }
 
 @Composable
@@ -87,6 +100,7 @@ fun CampusEatsApp(
     homeSlots: HomeScreenSlots? = null,
     merchantRecordsSlot: (@Composable (String) -> Unit)? = null,
     sharedText: String? = null,
+    sharedImageUri: String? = null,
 ) {
     CampusEatsTheme {
         val navController = rememberNavController()
@@ -148,8 +162,37 @@ fun CampusEatsApp(
                 navController.navigate(AppRoutes.SHARE_IMPORT)
             }
         }
+        LaunchedEffect(sharedImageUri) {
+            if (!sharedImageUri.isNullOrBlank()) {
+                navController.navigate(AppRoutes.mealCapture(sharedImageUri))
+            }
+        }
+
+        val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                navController.navigate(AppRoutes.mealCapture(uri.toString()))
+            }
+        }
+
+        var mealPrefill by remember { mutableStateOf<MealRecordDraft?>(null) }
+
+        fun startMealRecord(order: com.campuseats.capture.ParsedBillOrder, merchantId: String) {
+            mealPrefill = container.mealCaptureService.toDraft(order, merchantId)
+            navController.navigate(AppRoutes.newMealRecord(merchantId)) {
+                popUpTo(AppRoutes.MEAL_CAPTURE) { inclusive = true }
+            }
+        }
 
         val defaultSlots = HomeScreenSlots(
+            eatQuickCapture = {
+                EatQuickCaptureBar(
+                    onPickImage = {
+                        imagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                )
+            },
             urgentBanner = {
                 UrgentGroupMealBanner(
                     activities = urgentActivities,
@@ -478,11 +521,13 @@ fun CampusEatsApp(
                                 nowEpochMillis = container.clock.nowEpochMillis(),
                                 zoneId = container.clock.zoneId(),
                                 photoPort = container.mealPhotoPort,
+                                prefill = mealPrefill?.takeIf { it.merchantId == merchantId },
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
                                         runCatching { container.mealRecordRepository.upsert(draft) }
                                             .onSuccess {
+                                                mealPrefill = null
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -542,6 +587,83 @@ fun CampusEatsApp(
                                 },
                             )
                         }
+                    }
+
+                    composable(
+                        route = AppRoutes.MEAL_CAPTURE,
+                        arguments = listOf(navArgument("uri") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
+                        var retryToken by remember { mutableStateOf(0) }
+                        val state by produceState<MealCaptureUiState>(
+                            initialValue = MealCaptureUiState.Loading,
+                            imageUri,
+                            retryToken,
+                        ) {
+                            value = MealCaptureUiState.Loading
+                            value = runCatching { container.mealCaptureService.analyze(imageUri) }
+                                .fold(
+                                    onSuccess = { result ->
+                                        result.fold(
+                                            onSuccess = { MealCaptureUiState.Ready(it) },
+                                            onFailure = { MealCaptureUiState.Failed(it.message ?: "识别失败") },
+                                        )
+                                    },
+                                    onFailure = { MealCaptureUiState.Failed(it.message ?: "识别失败") },
+                                )
+                        }
+
+                        MealCaptureScreen(
+                            state = state,
+                            merchants = activeMerchants,
+                            onBack = { navController.popBackStack() },
+                            onRetry = { retryToken += 1 },
+                            onUseOrder = { order, merchantId, rememberAlias ->
+                                scope.launch {
+                                    if (rememberAlias) {
+                                        runCatching {
+                                            container.mealCaptureService.rememberAlias(merchantId, order.merchantName)
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main.immediate) {
+                                        startMealRecord(order, merchantId)
+                                    }
+                                }
+                            },
+                            onCreateMerchant = { order, name, rememberAlias ->
+                                scope.launch {
+                                    runCatching {
+                                        val created = container.merchantRepository.createMerchant(
+                                            com.campuseats.storage.MerchantDraft(
+                                                name = name,
+                                                supplyMode = SupplyMode.DELIVERY,
+                                                aliases = if (rememberAlias && order.merchantName.isNotBlank()) {
+                                                    listOf(order.merchantName)
+                                                } else {
+                                                    emptyList()
+                                                },
+                                                channels = listOf(
+                                                    ChannelEntryDraft(
+                                                        platform = ChannelPlatform.MEITUAN,
+                                                        label = "待补渠道入口",
+                                                        rawTarget = "https://i.meituan.com/",
+                                                        isPreferred = true,
+                                                    )
+                                                ),
+                                            )
+                                        )
+                                        created
+                                    }
+                                        .onSuccess { created ->
+                                            withContext(Dispatchers.Main.immediate) {
+                                                startMealRecord(order, created.merchant.id)
+                                            }
+                                            showMessage("已新建商家，记得补上真实渠道入口")
+                                        }
+                                        .onFailure { showMessage(it.message ?: "新建商家失败") }
+                                }
+                            },
+                        )
                     }
 
                     composable(AppRoutes.SHARE_IMPORT) {
