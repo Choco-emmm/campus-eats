@@ -55,6 +55,15 @@ object PlatformSchemes {
     fun isWechatBridgeUrl(value: String): Boolean =
         isHttpUrl(value) && value.contains(WECHAT_BRIDGE_HOST, ignoreCase = true)
 
+    /** 微信群普通群名：非小程序口令、非任意 scheme / 网址口令。 */
+    fun isPlainWechatGroupTarget(value: String): Boolean {
+        val cleaned = value.trim()
+        if (cleaned.isEmpty()) return false
+        if (isWechatMiniProgramToken(cleaned)) return false
+        if (hasAnyScheme(cleaned)) return false
+        return true
+    }
+
     fun buildTaobaoH5BridgeUri(encodedUrl: String): String = "$TAOBAO_H5_BRIDGE_PREFIX$encodedUrl"
 
     fun buildMeituanH5BridgeUri(encodedUrl: String): String = "$MEITUAN_H5_BRIDGE_PREFIX$encodedUrl"

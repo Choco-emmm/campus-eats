@@ -85,7 +85,7 @@ fun GroupBuysAndLeadsSection(
     merchants: List<MerchantProfile>,
     zoneId: ZoneId,
     nowEpochMillis: Long,
-    onConvertLead: (CaptureLead, String?, List<LeadSlotSelection>, String?) -> Unit,
+    onConvertLead: (CaptureLead, String?, List<LeadSlotSelection>, String?, Boolean) -> Unit,
     onDiscardLead: (CaptureLead) -> Unit,
     onOpenActivity: (GroupBuyActivity) -> Unit,
     onCreateActivity: () -> Unit,
@@ -178,6 +178,7 @@ fun GroupBuysAndLeadsSection(
                                 effectiveSlots(lead, outcome).firstOrNull()
                                     ?.let { LeadSlotSelection.single(it) } ?: emptyList(),
                                 outcome?.draft?.summary,
+                                false,
                             )
                         }
                     },
@@ -260,9 +261,9 @@ fun GroupBuysAndLeadsSection(
             zoneId = zoneId,
             l2Draft = leadL2Outcomes[batchTarget.id]?.draft,
             onDismiss = { convertingLead = null },
-            onConfirm = { merchantId, selections, summary ->
+            onConfirm = { merchantId, selections, summary, bindAsSource ->
                 convertingLead = null
-                onConvertLead(batchTarget, merchantId, selections, summary)
+                onConvertLead(batchTarget, merchantId, selections, summary, bindAsSource)
             },
         )
     }
@@ -279,6 +280,7 @@ fun GroupBuysAndLeadsSection(
                     merchantId,
                     bindTarget.slots.firstOrNull()?.let { LeadSlotSelection.single(it) } ?: emptyList(),
                     null,
+                    false,
                 )
             },
             onDismiss = { bindingLead = null },
@@ -1011,7 +1013,7 @@ private fun LeadBatchConvertDialog(
     zoneId: ZoneId,
     l2Draft: L2Draft? = null,
     onDismiss: () -> Unit,
-    onConfirm: (String?, List<LeadSlotSelection>, String?) -> Unit,
+    onConfirm: (String?, List<LeadSlotSelection>, String?, Boolean) -> Unit,
 ) {
     val initialMerchantId = lead.merchantId ?: merchants.firstOrNull()?.merchant?.id
     var selectedMerchantId by remember { mutableStateOf(initialMerchantId) }
@@ -1023,6 +1025,7 @@ private fun LeadBatchConvertDialog(
     var summary by remember(lead.id, l2Draft?.summary) {
         mutableStateOf(l2Draft?.summary ?: lead.rawText?.lineSequence()?.firstOrNull()?.take(40).orEmpty())
     }
+    var bindAsSource by remember(lead.id) { mutableStateOf(true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1082,11 +1085,22 @@ private fun LeadBatchConvertDialog(
                         .fillMaxWidth()
                         .testTag("lead_batch_summary"),
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = bindAsSource,
+                        onCheckedChange = { bindAsSource = it },
+                        modifier = Modifier.testTag("lead_bind_source_checkbox"),
+                    )
+                    Text(
+                        "同时绑定为发团来源",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(selectedMerchantId, selections.toList(), summary) },
+                onClick = { onConfirm(selectedMerchantId, selections.toList(), summary, bindAsSource) },
                 enabled = selections.any { it.createActivity },
                 modifier = Modifier.testTag("lead_batch_confirm"),
             ) {
