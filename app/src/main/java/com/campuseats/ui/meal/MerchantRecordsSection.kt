@@ -38,6 +38,8 @@ import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.ui.components.StatusPill
+import com.campuseats.ui.theme.TABULAR_NUMERALS
+import com.campuseats.ui.theme.tabularNumerals
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -136,7 +138,7 @@ fun MerchantRecordsSection(
             ) {
                 Text(
                     text = "历史参考价：${insights.referencePriceText}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.tabularNumerals(),
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.testTag("meal_reference_price"),
                 )
@@ -234,6 +236,7 @@ fun MerchantRecordsSection(
                                         text = Money.formatYuan(record.paidPriceCents),
                                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                         contentColor = MaterialTheme.colorScheme.onSurface,
+                                        fontFeatureSettings = TABULAR_NUMERALS,
                                     )
                                 }
                             }

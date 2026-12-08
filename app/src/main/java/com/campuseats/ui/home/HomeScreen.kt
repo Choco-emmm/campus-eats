@@ -105,6 +105,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("home_top_bar_title"),
                         )
                         Text(
                             text = selectedTab.subtitle,
@@ -112,6 +113,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("home_top_bar_subtitle"),
                         )
                     }
                 },

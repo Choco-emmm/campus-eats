@@ -5,6 +5,8 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.campuseats.recommend.Recommendation
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.recommend.RecommendationReason
@@ -17,7 +19,6 @@ import com.campuseats.ui.capture.EatQuickCaptureBar
 import com.campuseats.ui.eat.EatDecisionSection
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
 import com.campuseats.ui.pricecheck.PriceCheckSection
-import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
 import org.junit.Test
@@ -172,5 +173,16 @@ class HomeHierarchyUiTest {
 
         composeRule.onNodeWithTag("eat_recommendation_card").assertDoesNotExist()
         assertRenderedAbove("eat_empty_guide", "eat_quick_capture")
+    }
+
+    @Test
+    fun homeTopBar_keepsTitleAndSubtitleOnSingleLineWithoutWrapping() {
+        mountHome(merchants = listOf(profile("m-a", "一号食堂")), withUrgentCutoff = false)
+
+        val title = bounds("home_top_bar_title")
+        val subtitle = bounds("home_top_bar_subtitle")
+
+        assertWithMessage("标题高度 ${title.height} 应保持单行").that(title.height <= 40.dp).isTrue()
+        assertWithMessage("副标题高度 ${subtitle.height} 应保持单行").that(subtitle.height <= 28.dp).isTrue()
     }
 }
