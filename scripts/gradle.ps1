@@ -97,7 +97,7 @@ if (-not $env:ANDROID_HOME -or -not (Test-Path $env:ANDROID_HOME)) {
 }
 
 if (-not $GradleArgs -or $GradleArgs.Count -eq 0) {
-    $GradleArgs = @("testDebugUnitTest", "lintDebug", "assembleDebug")
+    $GradleArgs = @("testDebugUnitTest", ":release-tools:test", "lintDebug", "assembleDebug")
 }
 if ($GradleArgs -notcontains "--console=plain") {
     $GradleArgs += "--console=plain"

@@ -7,7 +7,7 @@ on:
 
 jobs:
   release:
-    name: Build and publish arm64-v8a release APK
+    name: Verify, build and publish arm64-v8a release APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -36,17 +36,33 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      # 4 项签名凭证缺一即失败：绝不让 Release 静默回退到 debug 签名导致覆盖安装失败。
+      - name: Require all release signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=""
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "缺少 Release 签名 Secrets:$missing" >&2
+            exit 1
+          fi
+
       # 签名凭证只存在于 GitHub Secrets，解码到工作区临时目录，绝不写入仓库。
       - name: Decode release keystore from Secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           mkdir -p app/secrets
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "Missing secret KEYSTORE_BASE64" >&2
-            exit 1
-          fi
           echo "$KEYSTORE_BASE64" | base64 -d > app/secrets/release.jks
+
+      - name: Verify unit tests, changelog tooling and Lint before packaging
+        run: ./gradlew testDebugUnitTest :release-tools:test lintDebug --console=plain
 
       - name: Build release APK (arm64-v8a)
         env:
@@ -54,10 +70,46 @@ jobs:
           CAMPUS_EATS_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           CAMPUS_EATS_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           CAMPUS_EATS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          CAMPUS_EATS_REQUIRE_RELEASE_SIGNING: "true"
         run: ./gradlew assembleRelease --console=plain
 
-      - name: Upload release APK to GitHub Release
+      - name: Generate update manifest, static page and versioned APK
+        id: distribution
+        run: |
+          ./gradlew :release-tools:generateDistribution \
+            -PapkPath=app/build/outputs/apk/release/app-release.apk \
+            -PoutDir=dist --console=plain
+          VERSION_NAME="$(grep '^VERSION_NAME=' app/version.properties | cut -d= -f2 | tr -d '\r')"
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          cat dist/latest.json
+
+      # 部署凭证未配置时跳过同步，Tag 构建仍会产出 GitHub Release 归档。
+      - name: Set up SSH for static host sync
+        if: ${{ secrets.DEPLOY_HOST != '' }}
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
+
+      - name: Sync distribution to personal subdomain and prune old APKs
+        if: ${{ secrets.DEPLOY_HOST != '' }}
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          : "${DEPLOY_USER:?DEPLOY_USER 未配置}"
+          : "${DEPLOY_PATH:?DEPLOY_PATH 未配置}"
+          ssh -o StrictHostKeyChecking=accept-new "$DEPLOY_USER@$DEPLOY_HOST" \
+            "mkdir -p '$DEPLOY_PATH/apk'"
+          rsync -az --chmod=D755,F644 dist/ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
+          # 服务端只保留最近 5 个带版本号的 APK，避免长期占满磁盘。
+          ssh -o StrictHostKeyChecking=accept-new "$DEPLOY_USER@$DEPLOY_HOST" \
+            "ls -1t '$DEPLOY_PATH/apk'/*.apk 2>/dev/null | tail -n +6 | xargs -r rm -f"
+
+      - name: Upload release APK and notes to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/release/*.apk
+          name: Jinchi v${{ steps.distribution.outputs.version }}
+          body_path: dist/release-notes.md
+          files: dist/apk/*.apk
           generate_release_notes: false

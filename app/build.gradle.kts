@@ -8,6 +8,29 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// 单源版本配置：版本号、版本名与 minSdk 只维护在 app/version.properties，
+// 构建与清单生成器都从这里读，避免发版时两处漂移（ADR-0005）。
+val versionConfigFile = file("version.properties")
+val versionConfig = versionConfigFile.readLines()
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && !it.startsWith("#") }
+    .associate { line ->
+        val separator = line.indexOf('=')
+        require(separator > 0) { "app/version.properties 行格式应为 KEY=VALUE：$line" }
+        line.substring(0, separator).trim() to line.substring(separator + 1).trim()
+    }
+val appVersionCode = versionConfig.getValue("VERSION_CODE").toInt()
+val appVersionName = versionConfig.getValue("VERSION_NAME")
+val appMinSdk = versionConfig.getValue("MIN_SDK").toInt()
+
+// 更新源默认指向个人子域名静态清单；Gradle 属性或环境变量可覆盖，显式置空即关闭端内网络检查。
+val defaultUpdateManifestUrl = "https://jinchi.choconote.cn/latest.json"
+val updateManifestUrl = (
+    providers.gradleProperty("campusEatsUpdateManifestUrl").orNull
+        ?: System.getenv("CAMPUS_EATS_UPDATE_MANIFEST_URL")
+        ?: defaultUpdateManifestUrl
+    ).trim()
+
 // Release 签名只在 CI Secrets 注入的环境变量存在时生效；
 // 本地无 keystore / 密码时 release 回退 debug 签名，assembleDebug 与单元测试不受影响。
 // 仓库本身不提交任何 keystore、密码或个人数据（ADR-0001 / ADR-0002）。
@@ -20,16 +43,28 @@ val hasReleaseSigning = signingStoreFile?.exists() == true &&
     !signingKeyAlias.isNullOrEmpty() &&
     !signingKeyPassword.isNullOrEmpty()
 
+// 发版流水线设置该开关后，缺任一签名凭证直接失败，绝不静默产出 debug 签名包。
+val requireReleaseSigning = System.getenv("CAMPUS_EATS_REQUIRE_RELEASE_SIGNING")
+    ?.equals("true", ignoreCase = true) == true
+if (requireReleaseSigning && !hasReleaseSigning) {
+    throw GradleException(
+        "Release 签名凭证不完整：需要 CAMPUS_EATS_KEYSTORE_FILE / CAMPUS_EATS_STORE_PASSWORD / " +
+            "CAMPUS_EATS_KEY_ALIAS / CAMPUS_EATS_KEY_PASSWORD 四项齐全。",
+    )
+}
+
 android {
     namespace = "com.campuseats"
     compileSdk = 35
 
     defaultConfig {
         applicationId = "com.campuseats"
-        minSdk = 29
+        minSdk = appMinSdk
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -74,6 +109,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

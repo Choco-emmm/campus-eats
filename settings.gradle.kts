@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "campus-eats"
 include(":app")
+include(":release-tools")

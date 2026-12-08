@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>今吃 · 下载最新版本</title>
+<!-- 纯相对路径读取同源 latest.json：换子域名、换子路径或切 CDN 都无需改这份页面。 -->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fbf7f1;
+    --surface: #ffffff;
+    --text: #2c2622;
+    --muted: #6f625a;
+    --line: #e6ded4;
+    --accent: #b4552a;
+    --accent-text: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17130f;
+      --surface: #221c17;
+      --text: #f3ece4;
+      --muted: #b3a49a;
+      --line: #3a302a;
+      --accent: #d2794a;
+      --accent-text: #1a130f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 32px 20px 64px;
+  }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); margin: 0 0 24px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .version { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .version strong { font-size: 28px; }
+  .version span { color: var(--muted); font-size: 14px; }
+  .download {
+    display: inline-block;
+    margin: 16px 0 4px;
+    padding: 12px 22px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .download[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 18px 0 0; font-size: 14px; }
+  dt { color: var(--muted); white-space: nowrap; }
+  dd { margin: 0; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  details { border-top: 1px solid var(--line); padding: 12px 0; }
+  details:first-of-type { border-top: 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  summary span { color: var(--muted); font-weight: 400; font-size: 14px; margin-left: 8px; }
+  .notes { white-space: pre-wrap; margin: 10px 0 0; color: var(--text); font-size: 15px; }
+  .status { color: var(--muted); }
+  .status.error { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>今吃 · Jinchi</h1>
+  <p class="subtitle">本地优先的校园聚餐与开团记账工具。下载最新版本，覆盖安装会自动保留全部本地数据。</p>
+
+  <section class="card" aria-labelledby="latest-title">
+    <h2 id="latest-title">最新版本</h2>
+    <div class="version">
+      <strong id="latest-version">—</strong>
+      <span id="latest-date"></span>
+    </div>
+    <a id="download-link" class="download" href="#" aria-disabled="true">下载 APK</a>
+    <dl>
+      <dt>安装包大小</dt><dd id="apk-size">—</dd>
+      <dt>SHA-256</dt><dd id="apk-sha256">—</dd>
+      <dt>最低系统版本</dt><dd id="apk-minsdk">—</dd>
+    </dl>
+    <p id="status" class="status">正在读取版本信息…</p>
+  </section>
+
+  <section class="card" aria-labelledby="history-title">
+    <h2 id="history-title">历史更新日志</h2>
+    <div id="history" class="status">正在读取历史版本…</div>
+  </section>
+</main>
+
+<script>
+  (function () {
+    var statusEl = document.getElementById("status");
+
+    function formatSize(bytes) {
+      if (typeof bytes !== "number" || bytes <= 0) return "—";
+      var mb = bytes / (1024 * 1024);
+      return mb.toFixed(1) + " MB（" + bytes.toLocaleString("zh-CN") + " 字节）";
+    }
+
+    function renderLatest(manifest) {
+      var latest = manifest && manifest.latest;
+      if (!latest) throw new Error("清单缺少 latest 字段");
+      document.getElementById("latest-version").textContent = "v" + latest.versionName;
+      document.getElementById("latest-date").textContent = latest.publishedAt || "";
+      document.getElementById("apk-size").textContent = formatSize(latest.apkSizeBytes);
+      document.getElementById("apk-sha256").textContent = latest.sha256 || "—";
+      document.getElementById("apk-minsdk").textContent = latest.minSdk
+        ? "Android " + latest.minSdk + " 及以上"
+        : "—";
+
+      var link = document.getElementById("download-link");
+      if (latest.apkUrl) {
+        link.href = new URL(latest.apkUrl, window.location.href).href;
+        link.removeAttribute("aria-disabled");
+        link.textContent = "下载 v" + latest.versionName + " APK";
+      }
+      statusEl.textContent = "下载完成后可在系统提示中直接安装。";
+      statusEl.className = "status";
+    }
+
+    function renderHistory(manifest) {
+      var historyEl = document.getElementById("history");
+      var history = (manifest && manifest.history) || [];
+      if (!history.length) {
+        historyEl.textContent = "暂无历史版本记录。";
+        return;
+      }
+      historyEl.innerHTML = "";
+      historyEl.className = "";
+      history.forEach(function (entry, index) {
+        var details = document.createElement("details");
+        if (index === 0) details.open = true;
+
+        var summary = document.createElement("summary");
+        summary.textContent = "v" + entry.versionName;
+        var date = document.createElement("span");
+        date.textContent = entry.publishedAt || "";
+        summary.appendChild(date);
+
+        var notes = document.createElement("p");
+        notes.className = "notes";
+        notes.textContent = entry.notes || "";
+
+        details.appendChild(summary);
+        details.appendChild(notes);
+        historyEl.appendChild(details);
+      });
+    }
+
+    fetch("./latest.json", { cache: "no-cache" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (manifest) {
+        renderLatest(manifest);
+        renderHistory(manifest);
+      })
+      .catch(function (error) {
+        statusEl.textContent = "暂时无法读取版本信息（" + error.message + "），请稍后刷新或改用 GitHub Release 下载。";
+        statusEl.className = "status error";
+        document.getElementById("history").textContent = "加载失败，请稍后刷新。";
+      });
+  })();
+</script>
+</body>
+</html>
