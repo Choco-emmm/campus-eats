@@ -16,8 +16,10 @@ import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.LeadSlot
+import com.campuseats.storage.MealSessions
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
@@ -238,9 +240,10 @@ class GroupBuyCaptureService(
     }
 
     /**
-     * 「特别关注」自动建活动的时间填充：
-     * - 校园团餐：消息没写时刻时沿用该店最近一次活动的开团 / 截单 / 取餐时刻，并标「参考上次」；
-     * - 线上团购 / 常驻外卖：绝不填取餐时刻，缺截单时留空并标「待补截单」；
+     * 已绑定发团来源自动建活动的时间填充：
+     * - 校园团餐：消息没写时刻时沿用同场次最近一次历史活动的开团 / 截单 / 取餐时刻并标「参考上次」；
+     *   同场次无历史则不跨场次套用另一场的时间，按当前时刻建活动，取餐 / 截单留空并标「待补截单」；
+     * - 线上团购 / 常驻外卖：不填取餐时刻，缺截单时留空并标「待补截单」；
      * - 全新商家无历史：按当前时刻已开团创建。
      */
     private suspend fun buildWatchDraft(
@@ -250,11 +253,16 @@ class GroupBuyCaptureService(
     ): GroupBuyActivityDraft {
         val zone = clock.zoneId()
         val merchant = match.profile.merchant
-        val isCampusMeal = merchant.supplyMode == com.campuseats.storage.SupplyMode.CAMPUS_GROUP_MEAL
+        val mode = GroupBuyActivityMode.fromSupplyMode(merchant.supplyMode)
+        val isCampusMeal = mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
         val today = slot?.dateEpochDay ?: clock.today().toEpochDay()
-        val last = groupBuyRepository.latestActivityForMerchant(merchant.id)
         val reuse = slot == null ||
             (slot.openMinuteOfDay == null && slot.cutoffMinuteOfDay == null && slot.pickupMinuteOfDay == null)
+
+        val history = if (isCampusMeal && reuse) {
+            val session = MealSessions.sessionOf(clock.nowEpochMillis(), zone)
+            groupBuyRepository.latestActivityForMerchantInSession(merchant.id, session)
+        } else null
 
         fun minuteOf(millis: Long?): Int? = millis?.let {
             java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalTime().let { time -> time.hour * 60 + time.minute }
@@ -265,9 +273,9 @@ class GroupBuyCaptureService(
                 .atZone(zone).toInstant().toEpochMilli()
         }
 
-        val reusedOpen = minuteOf(last?.openAtEpochMillis)
-        val reusedCutoff = minuteOf(last?.cutoffAtEpochMillis)
-        val reusedPickup = minuteOf(last?.pickupAtEpochMillis)
+        val reusedOpen = minuteOf(history?.openAtEpochMillis)
+        val reusedCutoff = minuteOf(history?.cutoffAtEpochMillis)
+        val reusedPickup = minuteOf(history?.pickupAtEpochMillis)
 
         val openAt = at(slot?.openMinuteOfDay ?: if (reuse) reusedOpen else null) ?: clock.nowEpochMillis()
         val pickupMinute = slot?.pickupMinuteOfDay ?: if (reuse) reusedPickup else null
@@ -280,12 +288,13 @@ class GroupBuyCaptureService(
 
         val summary = buildString {
             append(rawText.lineSequence().firstOrNull()?.take(40).orEmpty())
-            if (reuse && last != null) append("（参考上次）")
+            if (reuse && history != null) append("（参考上次）")
             if (cutoffAt == null) append("（待补截单）")
         }
 
         return GroupBuyActivityDraft(
             merchantId = merchant.id,
+            activityMode = mode,
             channelEntryId = match.profile.preferredChannel?.id,
             openAtEpochMillis = openAt,
             cutoffAtEpochMillis = cutoffAt,
