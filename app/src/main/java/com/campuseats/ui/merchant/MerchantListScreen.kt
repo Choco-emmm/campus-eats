@@ -49,7 +49,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +56,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.CustomGroup
-import com.campuseats.storage.MealRecord
 import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantProfile
@@ -66,13 +64,6 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.ui.components.SupplyModePill
-import com.campuseats.ui.meal.MealLedgerSection
-import java.time.ZoneId
-
-enum class MerchantSection(val label: String) {
-    MERCHANTS("商家库"),
-    LEDGER("用餐账本"),
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -81,7 +72,6 @@ fun MerchantListScreen(
     groups: List<CustomGroup>,
     filter: MerchantFilter,
     onFilterChange: (MerchantFilter) -> Unit,
-    onBack: () -> Unit,
     onCreateMerchant: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onLaunchPreferred: (MerchantProfile) -> Unit,
@@ -89,54 +79,44 @@ fun MerchantListScreen(
     onCreateGroup: (String) -> Unit,
     onDeleteGroup: (String) -> Unit,
     onImportFavorites: () -> Unit = {},
-    records: List<MealRecord> = emptyList(),
-    merchantNames: Map<String, String> = merchants.associate { it.merchant.id to it.merchant.name },
-    zoneId: ZoneId = ZoneId.systemDefault(),
-    onEditRecord: (MealRecord) -> Unit = {},
+    onBack: (() -> Unit)? = null,
+    showTopBar: Boolean = true,
 ) {
     var showGroupDialog by remember { mutableStateOf(false) }
-    var section by rememberSaveable { mutableStateOf(MerchantSection.MERCHANTS) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                title = {
-                    Text(
-                        text = "商家管理",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                },
-                actions = {
-                    if (section == MerchantSection.MERCHANTS) {
-                        TextButton(onClick = { showGroupDialog = true }) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("分组")
+            if (showTopBar) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                    navigationIcon = {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                    title = {
+                        Text(
+                            text = "商家管理",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                )
+            }
         },
         floatingActionButton = {
-            if (section == MerchantSection.MERCHANTS) {
-                FloatingActionButton(
-                    onClick = onCreateMerchant,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("fab_create_merchant"),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "新建商家")
-                }
+            FloatingActionButton(
+                onClick = onCreateMerchant,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.testTag("fab_create_merchant"),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "新建商家")
             }
         },
     ) { innerPadding ->
@@ -149,29 +129,14 @@ fun MerchantListScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                MerchantSection.entries.forEach { option ->
-                    FilterChip(
-                        selected = section == option,
-                        onClick = { section = option },
-                        label = { Text(option.label) },
-                        modifier = Modifier.testTag("merchant_section_${option.name}"),
-                    )
+                TextButton(onClick = { showGroupDialog = true }) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("分组")
                 }
-            }
-
-            if (section == MerchantSection.LEDGER) {
-                MealLedgerSection(
-                    records = records,
-                    merchantNames = merchantNames,
-                    zoneId = zoneId,
-                    onEditRecord = onEditRecord,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("merchant_ledger"),
-                )
-                return@Column
             }
 
             OutlinedTextField(
@@ -329,7 +294,9 @@ private fun MerchantListCard(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("merchant_card_${profile.merchant.id}"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

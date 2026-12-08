@@ -124,34 +124,27 @@ class MealLedgerUiTest {
     }
 
     @Test
-    fun merchantManagementSwitchesBetweenMerchantListAndLedger() {
+    fun merchantLibraryShowsSearchAndImportWithoutLedgerToggle() {
         composeRule.setContent {
             MerchantListScreen(
                 merchants = listOf(profile("m-a", "甜品商家A")),
                 groups = emptyList<CustomGroup>(),
                 filter = MerchantFilter(),
                 onFilterChange = {},
-                onBack = {},
                 onCreateMerchant = {},
                 onOpenDetail = {},
                 onLaunchPreferred = {},
                 onEditMerchant = {},
                 onCreateGroup = {},
                 onDeleteGroup = {},
-                records = records,
-                merchantNames = mapOf("m-a" to "甜品商家A", "m-b" to "面包商家B"),
-                zoneId = zone,
+                onImportFavorites = {},
             )
         }
 
         composeRule.onNodeWithTag("merchant_search_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("merchant_section_LEDGER").performClick()
-
-        composeRule.onNodeWithTag("merchant_ledger").assertIsDisplayed()
-        composeRule.onNodeWithTag("merchant_search_input").assertDoesNotExist()
-        composeRule.onNodeWithText("2 餐 · ¥33.80").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("merchant_section_MERCHANTS").performClick()
-        composeRule.onNodeWithTag("merchant_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_section_LEDGER").assertDoesNotExist()
+        composeRule.onNodeWithTag("merchant_ledger").assertDoesNotExist()
+        composeRule.onNodeWithText("用餐账本").assertDoesNotExist()
     }
 }

@@ -719,6 +719,131 @@ class GroupBuyUiTest {
     }
 
     @Test
+    fun quickRecordEntry_picksExistingActivity_opensEditorBoundToActivity() {
+        val merchant = profile("m-a", "甜品商家A")
+        val pending = activity("a-1", merchant.merchant.id, cutoffAt = now + 3_600_000L)
+        var savedDraft: GroupBuyOrderDraft? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(pending),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    onSaveOrder = { savedDraft = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("quick_record_order").performScrollTo().performClick()
+        composeRule.onNodeWithTag("quick_order_pick_activity").performClick()
+        composeRule.onNodeWithTag("quick_activity_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_activity_row_a-1").performClick()
+
+        composeRule.onNodeWithTag("order_item_name_0").performTextInput("贝果")
+        composeRule.onNodeWithTag("order_item_price_0").performTextInput("9")
+        composeRule.onNodeWithTag("order_save").performClick()
+
+        val draft = requireNotNull(savedDraft)
+        assertThat(draft.activityId).isEqualTo("a-1")
+        assertThat(draft.items.single().name).isEqualTo("贝果")
+    }
+
+    @Test
+    fun quickRecordEntry_picksMerchantWithoutActivity_savesWithMerchantId() {
+        val merchant = profile("m-a", "甜品商家A")
+        var savedQuick: Pair<GroupBuyOrderDraft, String>? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    onSaveQuickOrder = { draft, merchantId -> savedQuick = draft to merchantId },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("quick_record_order").performScrollTo().performClick()
+        composeRule.onNodeWithTag("quick_order_pick_merchant").performClick()
+        composeRule.onNodeWithTag("quick_order_merchant_row_m-a").performClick()
+
+        composeRule.onNodeWithTag("order_item_name_0").performTextInput("生吐司")
+        composeRule.onNodeWithTag("order_item_price_0").performTextInput("18")
+        composeRule.onNodeWithTag("order_save").performClick()
+
+        val (draft, merchantId) = requireNotNull(savedQuick)
+        assertThat(merchantId).isEqualTo("m-a")
+        assertThat(draft.activityId).isEmpty()
+        assertThat(draft.items.single().name).isEqualTo("生吐司")
+    }
+
+    @Test
+    fun nonJoinedActivityCards_showRecordOrderButtonForEveryDisposition() {
+        val merchant = profile("m-a", "甜品商家A")
+        val pending = activity(
+            "a-1",
+            merchant.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            disposition = GroupBuyDisposition.PENDING,
+        )
+        val skipped = activity(
+            "a-2",
+            merchant.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            disposition = GroupBuyDisposition.SKIPPED,
+        )
+        var savedDraft: GroupBuyOrderDraft? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(pending, skipped),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    onSaveOrder = { savedDraft = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("record_order_a-1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("record_order_a-2").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("record_order_a-1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("order_item_name_0").performTextInput("贝果")
+        composeRule.onNodeWithTag("order_item_price_0").performTextInput("9")
+        composeRule.onNodeWithTag("order_save").performClick()
+
+        val draft = requireNotNull(savedDraft)
+        assertThat(draft.activityId).isEqualTo("a-1")
+    }
+
+    @Test
     fun editorOpensDateDialogForDatesBeyondThreeDays() {
         val merchant = profile("m-a", "甜品商家A")
 

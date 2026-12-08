@@ -103,29 +103,42 @@ class CampusEatsUiTest {
     }
 
     @Test
-    fun homeShell_showsFourTabsAndProfileEntries() {
+    fun homeShell_showsFiveTabsAndUnifiedMealRecordsTerminology() {
         composeRule.setContent {
             CampusEatsApp(container = container)
         }
 
-        // 四 Tab：首页 / 开团 / 用餐记录 / 我的
+        // 五 Tab：首页 / 开团 / 商家 / 用餐记录 / 我的
         composeRule.onNodeWithTag("tab_HOME").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_GROUP_BUYS").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_MERCHANTS").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_MEALS").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_PROFILE").assertIsDisplayed()
+
+        // 全应用不再出现旧术语「用餐账本」「商家库与账本」
+        assertThat(composeRule.onAllNodesWithText("用餐账本").fetchSemanticsNodes()).isEmpty()
+        assertThat(composeRule.onAllNodesWithText("商家库与账本").fetchSemanticsNodes()).isEmpty()
 
         // 默认首页：今日校园团餐卡 + 空态引导
         composeRule.onNodeWithTag("today_campus_meals").assertIsDisplayed()
         composeRule.onNodeWithText("还没有常吃或团餐商家").assertIsDisplayed()
 
-        // 开团 Tab
-        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithText("捕获线索收件箱").assertIsDisplayed()
+        // 商家 Tab：直接承载搜索 / 收藏截图导入 / 新建商家，无账本切换栏
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
+        composeRule.onNodeWithTag("merchant_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
+        composeRule.onNodeWithTag("fab_create_merchant").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_section_LEDGER").assertDoesNotExist()
 
-        // 用餐记录 Tab：空账本 + 记一餐入口
+        // 用餐记录 Tab：流水 + 记一餐，无「商家库与账本」二级入口
         composeRule.onNodeWithTag("tab_MEALS").performClick()
         composeRule.onNodeWithTag("meal_tab_summary").assertIsDisplayed()
         composeRule.onNodeWithTag("meal_tab_add").assertIsDisplayed()
+        composeRule.onNodeWithTag("meal_tab_merchants").assertDoesNotExist()
+
+        // 开团 Tab
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithText("捕获线索收件箱").assertIsDisplayed()
 
         // 我的 Tab：只保留设置类入口，不再有商家管理
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
@@ -174,9 +187,8 @@ class CampusEatsUiTest {
         composeRule.mainClock.advanceTimeBy(5_000L)
         composeRule.waitForIdle()
 
-        // 从「用餐记录」Tab 进入商家库与账本
-        composeRule.onNodeWithTag("tab_MEALS").performClick()
-        composeRule.onNodeWithTag("meal_tab_merchants").performClick()
+        // 「商家」Tab 直达商家库
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
 
         // Wait for Room Flow emission and verify merchant is displayed
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -216,8 +228,7 @@ class CampusEatsUiTest {
         assertThat(stored.single().channels.single().rawTarget)
             .isEqualTo("#小程序://面包店/demoC")
 
-        composeRule.onNodeWithTag("tab_MEALS").performClick()
-        composeRule.onNodeWithTag("meal_tab_merchants").performClick()
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("小程序面包C").fetchSemanticsNodes().isNotEmpty()
         }
@@ -358,13 +369,12 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
-        // 从「用餐记录」Tab 进入商家库与账本后点击商家详情
-        composeRule.onNodeWithTag("tab_MEALS").performClick()
-        composeRule.onNodeWithTag("meal_tab_merchants").performClick()
+        // 「商家」Tab 直达商家库后点击商家详情
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("测试面包B").performClick()
+        composeRule.onNodeWithText("测试面包B").performScrollTo().performClick()
 
         // Wait for detail load, verify both channels are displayed and launch preferred Weidian URL
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -397,4 +407,5 @@ class CampusEatsUiTest {
         }
         assertThat(composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes()).isEmpty()
     }
+
 }
