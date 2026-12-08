@@ -38,7 +38,7 @@ class GroupBuyL1Parser {
         text: String,
         clock: Clock,
         rules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
-        /** 当消息来自「特别关注」来源时，动作信号可放宽（`@所有人` / 卡片 / 链接 / 时间表达）。 */
+        /** 当消息来自发团来源时，动作信号可放宽（`@所有人` / 卡片 / 链接 / 时间表达）。 */
         watchType: WatchSourceType? = null,
     ): L1ParseResult {
         val cleaned = text.trim()

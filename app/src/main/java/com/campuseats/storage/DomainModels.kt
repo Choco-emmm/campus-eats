@@ -123,6 +123,8 @@ data class ChannelEntryDraft(
     val label: String = "",
     val rawTarget: String,
     val isPreferred: Boolean = false,
+    /** 保存时是否顺带把该纯群名微信群入口绑定为发团来源（仅 Kotlin 层，不落渠道表）。 */
+    val bindAsWatchSource: Boolean = false,
 )
 
 data class MerchantDraft(

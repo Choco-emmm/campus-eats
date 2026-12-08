@@ -24,7 +24,7 @@ enum class LocalKeywordCategory(val displayName: String) {
  * @param disabledBuiltInOpen 被用户停用的内置开团词。
  * @param disabledBuiltInStop 被用户停用的内置停接词。
  * @param disabledBuiltInNoise 被用户停用的内置屏蔽（噪声）词。
- * @param watchIncludesGenericKeywords 特别关注来源是否额外启用「活动 / 福利 / 详情 / 购买 / 排单」这组通用词。
+ * @param watchIncludesGenericKeywords 发团来源是否额外启用「活动 / 福利 / 详情 / 购买 / 排单」这组通用词。
  */
 data class LocalCaptureRules(
     val extraOpenKeywords: List<String> = emptyList(),

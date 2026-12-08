@@ -30,7 +30,7 @@ Consulted during `/code-review`. Mechanical rules (wall-clock calls, Room schema
 
 ## 5. Domain vocabulary
 
-- Types, UI labels, and test names use canonical terms from `GLOSSARY.md` (for example「商家」「供给形态」「渠道入口」「店铺立场」「自定义分组」「开团活动」「开团处置」「用餐记录」「查价计划」「捕获线索」「跟团订单」「特别关注」) rather than avoided synonyms.
+- Types, UI labels, and test names use canonical terms from `GLOSSARY.md` (for example「商家」「供给形态」「渠道入口」「店铺立场」「自定义分组」「开团活动」「开团处置」「用餐记录」「查价计划」「捕获线索」「跟团订单」「发团来源」) rather than avoided synonyms.
 - User-facing UI copy uses「本地规则识别」and「AI 辅助解析 / AI 草稿」(never internal terms like `L1`, `L2`, or `BYOK`).
 
 ## 6. Named constants over inline magic literals

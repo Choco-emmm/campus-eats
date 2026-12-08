@@ -42,6 +42,7 @@ import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.delivery.DeliveryEtaEstimator
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
@@ -49,6 +50,7 @@ import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
+import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.FullImportMode
@@ -241,6 +243,40 @@ fun CampusEatsApp(
             scope.launch {
                 snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
             }
+        }
+
+        fun addWatchSource(merchantId: String, name: String, type: WatchSourceType, ignoredKeywords: List<String>) {
+            scope.launch {
+                runCatching {
+                    container.watchSourceRepository.save(
+                        merchantId = merchantId,
+                        sourceName = name,
+                        sourceType = type,
+                        ignoredKeywords = ignoredKeywords,
+                    )
+                }.onSuccess { showMessage("已绑定发团来源：$name") }
+                    .onFailure { showMessage(it.message ?: "绑定发团来源失败") }
+            }
+        }
+
+        /** 商家编辑页保存时，把勾选「同时绑定为发团来源」的纯群名微信群入口一并绑定。 */
+        fun bindFlaggedWatchSources(merchantId: String, draft: MerchantDraft) {
+            draft.channels
+                .filter { it.bindAsWatchSource }
+                .forEach { channel ->
+                    val target = channel.rawTarget.trim()
+                    if (target.isNotEmpty()) {
+                        scope.launch {
+                            runCatching {
+                                container.watchSourceRepository.save(
+                                    merchantId = merchantId,
+                                    sourceName = target,
+                                    sourceType = WatchSourceType.GROUP_CHAT,
+                                )
+                            }
+                        }
+                    }
+                }
         }
 
         val guide = rememberChannelGuideCoordinator(
@@ -641,7 +677,7 @@ fun CampusEatsApp(
                     recentMerchantIds = recentMerchantIds,
                     zoneId = container.clock.zoneId(),
                     nowEpochMillis = container.clock.nowEpochMillis(),
-                    onConvertLead = { lead, merchantIdOverride, selections, summary ->
+                    onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource ->
                         scope.launch {
                             runCatching {
                                 val targetId = merchantIdOverride ?: lead.merchantId
@@ -654,6 +690,16 @@ fun CampusEatsApp(
                                     container.captureLeadRepository.convertSingle(lead.id, targetId)
                                 } else {
                                     container.captureLeadRepository.convert(lead.id, targetId, selections, summary)
+                                }
+                                if (bindAsSource) {
+                                    val sourceName = leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }
+                                    if (!sourceName.isNullOrBlank()) {
+                                        container.watchSourceRepository.save(
+                                            merchantId = targetId,
+                                            sourceName = sourceName,
+                                            sourceType = WatchSourceType.GROUP_CHAT,
+                                        )
+                                    }
                                 }
                             }
                                 .onSuccess {
@@ -1051,6 +1097,7 @@ fun CampusEatsApp(
                                 scope.launch {
                                     runCatching { container.merchantRepository.createMerchant(draft) }
                                         .onSuccess {
+                                            bindFlaggedWatchSources(it.merchant.id, draft)
                                             withContext(Dispatchers.Main.immediate) {
                                                 navController.popBackStack()
                                             }
@@ -1114,6 +1161,30 @@ fun CampusEatsApp(
                                 val outcome = container.channelLauncher.launchNoteUrl(url)
                                 showMessage(outcome.message)
                             },
+                            watchSources = watchSources.filter { it.merchantId == merchantId },
+                            onAddWatchSource = { mid, name, type, keywords ->
+                                addWatchSource(mid, name, type, keywords)
+                            },
+                            onUpdateWatchSource = { id, name, keywords ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.updateSource(id, name, keywords)
+                                    }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
+                                }
+                            },
+                            onToggleWatchSource = { id, enabled ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.setEnabled(id, enabled)
+                                    }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
+                                }
+                            },
+                            onDeleteWatchSource = { id ->
+                                scope.launch {
+                                    runCatching { container.watchSourceRepository.delete(id) }
+                                        .onFailure { showMessage(it.message ?: "解绑发团来源失败") }
+                                }
+                            },
                             recordsSlot = merchantRecordsSlot ?: defaultRecordsSlot,
                         )
                     }
@@ -1144,6 +1215,7 @@ fun CampusEatsApp(
                                     scope.launch {
                                         runCatching { container.merchantRepository.updateMerchant(draft) }
                                             .onSuccess {
+                                                bindFlaggedWatchSources(it.merchant.id, draft)
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -1502,17 +1574,7 @@ fun CampusEatsApp(
                                 scope.launch { container.preferencesRepository.setCaptureAlertsEnabled(enabled) }
                             },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
-                                scope.launch {
-                                    runCatching {
-                                        container.watchSourceRepository.save(
-                                            merchantId = merchantId,
-                                            sourceName = name,
-                                            sourceType = type,
-                                            ignoredKeywords = ignoredKeywords,
-                                        )
-                                    }.onSuccess { showMessage("已添加特别关注：$name") }
-                                        .onFailure { showMessage(it.message ?: "添加特别关注失败") }
-                                }
+                                addWatchSource(merchantId, name, type, ignoredKeywords)
                             },
                             onRemoveWatchSource = { id ->
                                 scope.launch { container.watchSourceRepository.delete(id) }
