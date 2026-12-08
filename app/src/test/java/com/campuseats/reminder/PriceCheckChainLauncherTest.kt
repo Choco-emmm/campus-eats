@@ -55,7 +55,8 @@ class PriceCheckChainLauncherTest {
         val chain = PriceCheckChainLauncher(launcher = ChannelLauncher(port), sleeper = { gaps += it })
 
         val targets = listOf(profile("m-a", "甜品商家A"), profile("m-b", "商家X"), profile("m-c", "商家Y"))
-        val outcomes = chain.launchChain(targets)
+        // 勾选「下次不再提示」后恢复直跳，三家按顺序唤起美团 App。
+        val outcomes = chain.launchChain(targets, skipGuide = true)
 
         // 美团不再走 H5 桥接：复制店名并唤起美团 App。
         assertThat(port.openedUris).isEmpty()
@@ -75,7 +76,7 @@ class PriceCheckChainLauncherTest {
         val gaps = mutableListOf<Long>()
         val chain = PriceCheckChainLauncher(ChannelLauncher(port), sleeper = { gaps += it })
 
-        val single = chain.launchChain(listOf(profile("m-a", "甜品商家A")))
+        val single = chain.launchChain(listOf(profile("m-a", "甜品商家A")), skipGuide = true)
         val empty = chain.launchChain(emptyList())
 
         assertThat(single).hasSize(1)
@@ -90,11 +91,29 @@ class PriceCheckChainLauncherTest {
         val chain = PriceCheckChainLauncher(ChannelLauncher(port), sleeper = { })
         val noChannel = profile("m-b", "商家X").copy(channels = emptyList())
 
-        val outcomes = chain.launchChain(listOf(profile("m-a", "甜品商家A"), noChannel))
+        val outcomes = chain.launchChain(listOf(profile("m-a", "甜品商家A"), noChannel), skipGuide = true)
 
         assertThat(outcomes.map { it.status }).containsExactly(
             ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP,
             ChannelLaunchStatus.FAILED,
         ).inOrder()
+    }
+
+    @Test
+    fun launchChain_stopsAtFirstGuideRequiredTargetWithoutDirectJump() = runTest {
+        val port = FakeExternalLaunchPort()
+        val gaps = mutableListOf<Long>()
+        val chain = PriceCheckChainLauncher(launcher = ChannelLauncher(port), sleeper = { gaps += it })
+
+        val targets = listOf(profile("m-a", "甜品商家A"), profile("m-b", "商家X"), profile("m-c", "商家Y"))
+        val outcomes = chain.launchChain(targets)
+
+        // 未勾选「下次不再提示」：首个需引导渠道停在待确认，其余目标本轮不拉起、不等待。
+        assertThat(outcomes).hasSize(1)
+        assertThat(outcomes.single().status).isEqualTo(ChannelLaunchStatus.AWAITING_CONFIRMATION)
+        assertThat(outcomes.single().guide).isNotNull()
+        assertThat(port.launchedPackages).isEmpty()
+        assertThat(port.clipboardCopies).hasSize(1)
+        assertThat(gaps).isEmpty()
     }
 }
