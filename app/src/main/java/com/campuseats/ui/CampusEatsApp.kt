@@ -44,6 +44,7 @@ import com.campuseats.storage.backup.ImportSummary
 import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.UserPreferences
 import com.campuseats.ui.capture.EatQuickCaptureBar
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
@@ -130,6 +131,9 @@ fun CampusEatsApp(
         val priceCheckPlans by remember {
             container.priceCheckPlanRepository.observePlans()
         }.collectAsState(initial = emptyList())
+        val preferences by remember {
+            container.preferencesRepository.observePreferences()
+        }.collectAsState(initial = UserPreferences())
         val sharedCandidates = remember(sharedText) {
             sharedText?.let { ShareTextParser.parse(it) } ?: emptyList()
         }
@@ -341,7 +345,10 @@ fun CampusEatsApp(
                                     container.captureLeadRepository.convert(lead.id, targetId, selections, summary)
                                 }
                             }
-                                .onSuccess { showMessage("已生成开团活动") }
+                                .onSuccess {
+                                    container.groupBuyReminderScheduler.rescheduleAll()
+                                    showMessage("已生成开团活动")
+                                }
                                 .onFailure { showMessage(it.message ?: "转化失败") }
                         }
                     },
@@ -358,13 +365,28 @@ fun CampusEatsApp(
                     onSetDisposition = { activity, disposition ->
                         scope.launch {
                             container.groupBuyRepository.setDisposition(activity.id, disposition)
+                            container.groupBuyReminderScheduler.onActivitySaved(activity.id)
                             showMessage("已切换为「${'$'}{disposition.displayName}」")
                         }
                     },
                     onDeleteActivity = { activity ->
                         scope.launch {
+                            container.groupBuyReminderScheduler.onActivityDeleted(activity)
                             container.groupBuyRepository.delete(activity.id)
                             showMessage("已删除该开团活动")
+                        }
+                    },
+                    defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
+                    calendarSyncEnabled = preferences.calendarSyncEnabled,
+                    onChangeDefaultLeadMinutes = { minutes ->
+                        scope.launch {
+                            container.preferencesRepository.updateDefaultReminderLeadMinutes(minutes)
+                        }
+                    },
+                    onToggleCalendarSync = { enabled ->
+                        scope.launch {
+                            container.preferencesRepository.setCalendarSyncEnabled(enabled)
+                            container.groupBuyReminderScheduler.onCalendarSyncToggled(enabled)
                         }
                     },
                 )
@@ -880,11 +902,13 @@ fun CampusEatsApp(
                             existing = null,
                             zoneId = container.clock.zoneId(),
                             nowEpochMillis = container.clock.nowEpochMillis(),
+                            defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
                             onBack = { navController.popBackStack() },
                             onSave = { draft ->
                                 scope.launch {
                                     runCatching { container.groupBuyRepository.upsert(draft) }
-                                        .onSuccess {
+                                        .onSuccess { saved ->
+                                            container.groupBuyReminderScheduler.onActivitySaved(saved.id)
                                             withContext(Dispatchers.Main.immediate) {
                                                 navController.popBackStack()
                                             }
@@ -905,17 +929,20 @@ fun CampusEatsApp(
                             container.groupBuyRepository.observeActivity(activityId)
                         }.collectAsState(initial = null)
 
-                        if (activity != null) {
+                        val currentActivity = activity
+                        if (currentActivity != null) {
                             GroupBuyActivityEditorScreen(
                                 merchants = activeMerchants,
-                                existing = activity,
+                                existing = currentActivity,
                                 zoneId = container.clock.zoneId(),
                                 nowEpochMillis = container.clock.nowEpochMillis(),
+                                defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
                                         runCatching { container.groupBuyRepository.upsert(draft) }
-                                            .onSuccess {
+                                            .onSuccess { saved ->
+                                                container.groupBuyReminderScheduler.onActivitySaved(saved.id)
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
@@ -926,6 +953,7 @@ fun CampusEatsApp(
                                 },
                                 onDelete = { id ->
                                     scope.launch {
+                                        container.groupBuyReminderScheduler.onActivityDeleted(currentActivity!!)
                                         container.groupBuyRepository.delete(id)
                                         withContext(Dispatchers.Main.immediate) {
                                             navController.popBackStack()

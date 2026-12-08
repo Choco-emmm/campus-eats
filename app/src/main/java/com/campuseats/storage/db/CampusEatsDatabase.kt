@@ -17,7 +17,7 @@ import androidx.room.TypeConverters
         CaptureLeadEntity::class,
         PriceCheckPlanEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
