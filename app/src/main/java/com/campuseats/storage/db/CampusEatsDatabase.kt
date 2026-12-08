@@ -17,7 +17,9 @@ import androidx.room.TypeConverters
         CaptureLeadEntity::class,
         PriceCheckPlanEntity::class,
     ],
-    version = 5,
+    // #16（L1 匹配/线索字段）与 #17（提醒覆写/日历事件 id）合并后统一升到 6，
+    // 两条分支各自的 5 号 schema 在集成分支被合并重建。
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)

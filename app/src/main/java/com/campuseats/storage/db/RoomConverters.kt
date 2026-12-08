@@ -7,6 +7,7 @@ import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import kotlinx.serialization.encodeToString
@@ -56,6 +57,12 @@ class RoomConverters {
 
     @TypeConverter
     fun toLeadStatus(raw: String): CaptureLeadStatus = CaptureLeadStatus.valueOf(raw)
+
+    @TypeConverter
+    fun fromMatchTier(value: MerchantMatchTier?): String? = value?.name
+
+    @TypeConverter
+    fun toMatchTier(raw: String?): MerchantMatchTier? = raw?.let { MerchantMatchTier.valueOf(it) }
 
     @TypeConverter
     fun fromLeadSlots(slots: List<LeadSlot>): String = json.encodeToString(slots)

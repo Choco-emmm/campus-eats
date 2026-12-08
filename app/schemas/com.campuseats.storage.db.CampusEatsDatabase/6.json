@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "database": {
-    "version": 5,
-    "identityHash": "a668c9613157c2d3918692e529820da3",
+    "version": 6,
+    "identityHash": "6b6e4b78750bcaba39ab21f8c8f28bd8",
     "entities": [
       {
         "tableName": "merchants",
@@ -525,7 +525,7 @@
       },
       {
         "tableName": "capture_leads",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `source` TEXT NOT NULL, `rawText` TEXT, `imageUri` TEXT, `merchantId` TEXT, `candidateMerchantName` TEXT, `status` TEXT NOT NULL, `slots` TEXT NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `source` TEXT NOT NULL, `rawText` TEXT, `imageUri` TEXT, `merchantId` TEXT, `candidateMerchantName` TEXT, `matchTier` TEXT, `candidateMerchantIds` TEXT NOT NULL, `status` TEXT NOT NULL, `slots` TEXT NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -558,6 +558,17 @@
             "fieldPath": "candidateMerchantName",
             "columnName": "candidateMerchantName",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "matchTier",
+            "columnName": "matchTier",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidateMerchantIds",
+            "columnName": "candidateMerchantIds",
+            "affinity": "TEXT",
+            "notNull": true
           },
           {
             "fieldPath": "status",
@@ -710,7 +721,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a668c9613157c2d3918692e529820da3')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6b6e4b78750bcaba39ab21f8c8f28bd8')"
     ]
   }
 }
