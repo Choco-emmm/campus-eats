@@ -220,6 +220,25 @@ interface GroupBuyActivityDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: GroupBuyActivityEntity)
 
+    /**
+     * 局部字段更新：不走 REPLACE 先删后插，避免外键级联误删该活动下的跟团订单。
+     */
+    @Query(
+        """
+        UPDATE group_buy_activities
+        SET disposition = :disposition, isClosed = :isClosed, manuallyEdited = :manuallyEdited,
+            updatedAtEpochMillis = :updatedAtEpochMillis
+        WHERE id = :activityId
+        """
+    )
+    suspend fun updateDisposition(
+        activityId: String,
+        disposition: GroupBuyDisposition,
+        isClosed: Boolean,
+        manuallyEdited: Boolean,
+        updatedAtEpochMillis: Long,
+    )
+
     @Query("DELETE FROM group_buy_activities WHERE id = :activityId")
     suspend fun delete(activityId: String)
 }
