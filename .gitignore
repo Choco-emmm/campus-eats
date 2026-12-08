@@ -1,0 +1,28 @@
+# Gradle
+.gradle/
+build/
+**/build/
+
+# Android / Local environment
+local.properties
+captures/
+.cxx/
+.externalNativeBuild/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Keystores & signing secrets
+*.keystore
+*.jks
+*.p12
+*.pem
+signing.properties
+
+# OS / misc
+.DS_Store
+Thumbs.db
+*.log

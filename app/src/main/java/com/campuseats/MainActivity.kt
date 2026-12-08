@@ -1,0 +1,18 @@
+package com.campuseats
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import com.campuseats.ui.CampusEatsApp
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val container = (application as CampusEatsApplication).container
+        setContent {
+            CampusEatsApp(container = container)
+        }
+    }
+}

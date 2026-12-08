@@ -1,0 +1,39 @@
+package com.campuseats.storage.db
+
+import androidx.room.TypeConverter
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.SupplyMode
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+class RoomConverters {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @TypeConverter
+    fun fromSupplyMode(value: SupplyMode): String = value.name
+
+    @TypeConverter
+    fun toSupplyMode(raw: String): SupplyMode = SupplyMode.valueOf(raw)
+
+    @TypeConverter
+    fun fromMerchantStance(value: MerchantStance): String = value.name
+
+    @TypeConverter
+    fun toMerchantStance(raw: String): MerchantStance = MerchantStance.valueOf(raw)
+
+    @TypeConverter
+    fun fromChannelPlatform(value: ChannelPlatform): String = value.name
+
+    @TypeConverter
+    fun toChannelPlatform(raw: String): ChannelPlatform = ChannelPlatform.valueOf(raw)
+
+    @TypeConverter
+    fun fromStringList(values: List<String>): String = json.encodeToString(values)
+
+    @TypeConverter
+    fun toStringList(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return json.decodeFromString(raw)
+    }
+}

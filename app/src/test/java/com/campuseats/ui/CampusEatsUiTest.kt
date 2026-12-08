@@ -1,0 +1,236 @@
+package com.campuseats.ui
+
+import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.okio.OkioStorage
+import androidx.datastore.preferences.core.PreferencesSerializer
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.core.AppContainer
+import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.FakeExternalLaunchPort
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class CampusEatsUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var database: CampusEatsDatabase
+    private lateinit var clock: FakeClock
+    private lateinit var launchPort: FakeExternalLaunchPort
+    private lateinit var prefsScope: CoroutineScope
+    private lateinit var container: AppContainer
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, CampusEatsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        clock = FakeClock(1_760_000_000_000L)
+        launchPort = FakeExternalLaunchPort()
+        prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val prefsDir = tempFolder.newFolder("ui_prefs")
+        val dataStore = DataStoreFactory.create(
+            storage = OkioStorage(
+                fileSystem = FileSystem.SYSTEM,
+                serializer = PreferencesSerializer,
+                producePath = { File(prefsDir, "prefs.preferences_pb").toOkioPath() },
+            ),
+            scope = prefsScope,
+        )
+        container = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = UserPreferencesRepository(dataStore),
+            externalLaunchPort = launchPort,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        prefsScope.cancel()
+        database.close()
+    }
+
+    @Test
+    fun homeShell_showsDualTabsAndEmptyStatesAndSwitchesBetweenTabs() {
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        // Both tabs are visible in navigation bar
+        composeRule.onNodeWithTag("tab_WHAT_TO_EAT").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_GROUP_BUYS_AND_LEADS").assertIsDisplayed()
+
+        // Default tab is 今天吃什么 with empty guidance
+        composeRule.onNodeWithText("还没有常吃或团餐商家").assertIsDisplayed()
+
+        // Switch to 开团与线索 tab
+        composeRule.onNodeWithTag("tab_GROUP_BUYS_AND_LEADS").performClick()
+        composeRule.onNodeWithText("还没有开团追踪商家").assertIsDisplayed()
+
+        // Switch back to 今天吃什么
+        composeRule.onNodeWithTag("tab_WHAT_TO_EAT").performClick()
+        composeRule.onNodeWithText("还没有常吃或团餐商家").assertIsDisplayed()
+    }
+
+    @Test
+    fun merchantFlow_createFilterAndLaunchPreferredChannelThroughPort() {
+        runBlocking {
+            container.merchantRepository.createGroup("午饭")
+        }
+
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        // Navigate from home empty state CTA to create merchant
+        composeRule.onNodeWithText("添加第一家商家").performClick()
+
+        // Fill merchant name
+        composeRule.onNodeWithTag("merchant_name_input").performTextInput("测试餐馆A")
+
+        // Select stance 收藏
+        composeRule.onNodeWithTag("stance_FAVORITE").performScrollTo().performClick()
+
+        // Select custom group 午饭
+        composeRule.onNodeWithText("午饭").performScrollTo().performClick()
+
+        // Select channel platform 淘宝闪购 and fill share code
+        composeRule.onNodeWithTag("channel_0_platform_TAOBAO_SHANGOU").performScrollTo().performClick()
+        composeRule.onNodeWithTag("channel_0_target_input").performScrollTo().performTextInput("￥DEMO_UI_CODE￥")
+
+        // Save merchant and wait for async Room insert + popBackStack to Home
+        composeRule.onNodeWithTag("save_merchant_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasText("商家管理")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open 商家管理 from home
+        composeRule.onNodeWithTag("open_merchants_button").performClick()
+
+        // Wait for Room Flow emission and verify merchant is displayed
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("测试餐馆A").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("测试餐馆A").assertIsDisplayed()
+        composeRule.onNodeWithTag("launch_preferred_button").performClick()
+
+        // Assert thin ExternalLaunchPort received clipboard copy + Taobao launch
+        assertThat(launchPort.clipboardCopies.map { it.text }).contains("￥DEMO_UI_CODE￥")
+        assertThat(launchPort.launchedPackages).contains("com.taobao.taobao")
+    }
+
+    @Test
+    fun merchantDetail_showsAllChannelsAndSupportsSoftDelete() {
+        runBlocking {
+            container.merchantRepository.createMerchant(
+                MerchantDraft(
+                    name = "测试面包B",
+                    aliases = listOf("面包B别名"),
+                    supplyMode = SupplyMode.ONLINE_BAKERY,
+                    stance = MerchantStance.TO_EXPLORE,
+                    noteUrl = "https://example.com/bakery-b",
+                    channels = listOf(
+                        ChannelEntryDraft(
+                            platform = ChannelPlatform.WEIDIAN,
+                            label = "微店主店",
+                            rawTarget = "https://weidian.com/?userid=20002",
+                            isPreferred = true,
+                        ),
+                        ChannelEntryDraft(
+                            platform = ChannelPlatform.KUAITUANTUAN,
+                            label = "快团团备用",
+                            rawTarget = "#小程序://快团团/demoB2",
+                            isPreferred = false,
+                        ),
+                    ),
+                )
+            )
+        }
+
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        // Open 商家管理 and click into merchant detail
+        composeRule.onNodeWithTag("open_merchants_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("测试面包B").performClick()
+
+        // Wait for detail load, verify both channels are displayed and launch preferred Weidian URL
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("微店主店").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("微店主店").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("快团团备用").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_launch_channel_0").performScrollTo().performClick()
+
+        assertThat(launchPort.openedUris.map { it.uri })
+            .contains("https://weidian.com/?userid=20002")
+
+        // Verify feedback snackbar appears and dismisses after short duration
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("正在打开微店").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.mainClock.advanceTimeBy(4_500L)
+        composeRule.waitForIdle()
+
+        // Soft delete the merchant
+        composeRule.onNodeWithTag("detail_delete_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodes(hasText("确认删除")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("confirm_delete_button").performClick()
+
+        // Wait for return to list and verify merchant is no longer shown
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes().isEmpty()
+        }
+        assertThat(composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes()).isEmpty()
+    }
+}
