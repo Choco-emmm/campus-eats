@@ -36,6 +36,7 @@ import com.campuseats.capture.ShareTextParser
 import com.campuseats.capture.FavoritesImportAnalysis
 import com.campuseats.core.AppContainer
 import com.campuseats.core.ChannelLaunchStatus
+import com.campuseats.delivery.DeliveryEtaEstimator
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.recommend.RecommendationFilters
@@ -212,6 +213,8 @@ fun CampusEatsApp(
         var showProvinceDialog by rememberSaveable { mutableStateOf(false) }
         var mealMerchantPickerVisible by rememberSaveable { mutableStateOf(false) }
         var locatingProvince by remember { mutableStateOf(false) }
+        var provinceDraft by remember { mutableStateOf<String?>(null) }
+        var provinceMessage by remember { mutableStateOf<String?>(null) }
         var batteryOptimizationIgnored by remember {
             mutableStateOf(container.batteryOptimizationPort.isIgnoringBatteryOptimizations())
         }
@@ -244,23 +247,28 @@ fun CampusEatsApp(
             onMessage = { showMessage(it) },
         )
 
+        fun locateProvinceDraft() {
+            scope.launch {
+                locatingProvince = true
+                val raw = container.provinceLocatorPort.locateProvince()
+                locatingProvince = false
+                val normalized = DeliveryEtaEstimator.provinceOf(raw)
+                if (normalized != null) {
+                    provinceDraft = normalized
+                    provinceMessage = "已定位到：$normalized"
+                } else {
+                    provinceMessage = "定位失败，请从列表手动选择省份"
+                }
+            }
+        }
+
         val provincePermissionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-            if (!granted) {
-                showMessage("未授权定位，仍可手动填写省份")
+            if (granted) {
+                locateProvinceDraft()
             } else {
-                scope.launch {
-                    locatingProvince = true
-                    val province = container.provinceLocatorPort.locateProvince()
-                    locatingProvince = false
-                    if (province != null) {
-                        container.preferencesRepository.setDefaultProvince(province)
-                        showMessage("已定位到：$province")
-                    } else {
-                        showMessage("定位失败，请手动填写省份")
-                    }
-                }
+                provinceMessage = "未授权定位，仍可从列表手动选择省份"
             }
         }
 
@@ -818,25 +826,17 @@ fun CampusEatsApp(
 
         if (showProvinceDialog) {
             ProvinceDialog(
-                initialProvince = preferences.defaultProvince,
+                selected = provinceDraft,
                 locating = locatingProvince,
+                locateMessage = provinceMessage,
+                onSelectedChange = { provinceDraft = it },
                 onLocate = {
                     if (ContextCompat.checkSelfPermission(
                             context,
                             Manifest.permission.ACCESS_COARSE_LOCATION,
                         ) == PackageManager.PERMISSION_GRANTED
                     ) {
-                        scope.launch {
-                            locatingProvince = true
-                            val province = container.provinceLocatorPort.locateProvince()
-                            locatingProvince = false
-                            if (province != null) {
-                                container.preferencesRepository.setDefaultProvince(province)
-                                showMessage("已定位到：$province")
-                            } else {
-                                showMessage("定位失败，请手动填写省份")
-                            }
-                        }
+                        locateProvinceDraft()
                     } else {
                         provincePermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                     }
@@ -887,7 +887,11 @@ fun CampusEatsApp(
                             onResetCopyGuideDirectJump = {
                                 scope.launch { container.preferencesRepository.setCopyGuideDirectJump(false) }
                             },
-                            onOpenProvince = { showProvinceDialog = true },
+                            onOpenProvince = {
+                                provinceDraft = preferences.defaultProvince
+                                provinceMessage = null
+                                showProvinceDialog = true
+                            },
                             mealRecords = mealRecords,
                             onEditMealRecord = { record ->
                                 navController.navigate(AppRoutes.editMealRecord(record.id, record.merchantId))
