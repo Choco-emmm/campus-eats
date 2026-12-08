@@ -126,7 +126,10 @@ fun GroupBuysAndLeadsSection(
     var quickMerchantPickerOpen by remember { mutableStateOf(false) }
     var quickEditor by remember { mutableStateOf<QuickOrderTarget?>(null) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
         ReminderSettingsCard(
             defaultLeadMinutes = defaultLeadMinutes,
             calendarSyncEnabled = calendarSyncEnabled,

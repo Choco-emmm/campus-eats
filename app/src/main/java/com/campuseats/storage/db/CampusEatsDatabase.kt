@@ -23,11 +23,13 @@ import com.campuseats.storage.ChannelPlatform
         CaptureAuditLogEntity::class,
         WatchSourceEntity::class,
         TasteProfileEntity::class,
+        PantryItemEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
     // #93 口味画像单行表 + 用餐记录排除标记升到 16。
-    version = 16,
+    // 批次级囤货条目表升到 17。
+    version = 17,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -42,6 +44,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun captureAuditLogDao(): CaptureAuditLogDao
     abstract fun watchSourceDao(): WatchSourceDao
     abstract fun tasteProfileDao(): TasteProfileDao
+    abstract fun pantryItemDao(): PantryItemDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -253,6 +256,47 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 16 → 17：新增批次级囤货条目表；来源订单 ID、临期提醒天数等列先建好，
+         * 分别供后续跟团一键入库与临期汇总通知复用。
+         */
+        internal val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pantry_items` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `itemName` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `unit` TEXT NOT NULL,
+                        `storageType` TEXT NOT NULL,
+                        `producedOnEpochDay` INTEGER,
+                        `expiresOnEpochDay` INTEGER,
+                        `reminderDaysBefore` INTEGER NOT NULL,
+                        `referencePriceCents` INTEGER,
+                        `sourceOrderId` TEXT,
+                        `note` TEXT,
+                        `depletedAtEpochMillis` INTEGER,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pantry_items_merchantId` " +
+                        "ON `pantry_items` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pantry_items_expiresOnEpochDay` " +
+                        "ON `pantry_items` (`expiresOnEpochDay`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -269,6 +313,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
+                    MIGRATION_16_17,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

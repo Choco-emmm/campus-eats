@@ -35,6 +35,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.MealRecord
+import com.campuseats.storage.PantryItem
 import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
@@ -60,6 +63,7 @@ import com.campuseats.ui.components.AddChannelEntryButton
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.SupplyModePill
 import com.campuseats.ui.meal.MealLedgerSection
+import com.campuseats.ui.pantry.PantryHomeCard
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -70,10 +74,16 @@ import java.time.format.DateTimeFormatter
  */
 enum class HomeTab(val label: String, val subtitle: String) {
     HOME("首页", "今天吃什么 · 当日校园团餐"),
-    GROUP_BUYS("开团", "开团活动与捕获线索"),
+    GROUP_BUYS("开团囤货", "开团活动与捕获线索 · 囤货批次"),
     MERCHANTS("商家", "商家库、分组与收藏截图导入"),
     MEALS("用餐记录", "全部吃过与下单记录"),
     PROFILE("我的", "设置、备份与解析偏好"),
+}
+
+/** 第 2 个底部 Tab 内部的顶部双页签：开团 / 囤货（ADR-0008 五 Tab 上限内合页）。 */
+private enum class GroupSubtab(val label: String) {
+    GROUP("开团"),
+    PANTRY("囤货"),
 }
 
 data class HomeScreenSlots(
@@ -86,6 +96,7 @@ data class HomeScreenSlots(
     val priceCheckSection: @Composable () -> Unit = {},
     val groupQuickCapture: @Composable () -> Unit = {},
     val groupActivityContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
+    val pantryBody: @Composable (Modifier, PaddingValues) -> Unit = { _, _ -> },
     val todayCampusMeals: @Composable () -> Unit = {},
     val merchantManagementBody: @Composable () -> Unit = {},
     val tasteProfileEntry: @Composable () -> Unit = {},
@@ -113,9 +124,13 @@ fun HomeScreen(
     mealRecords: List<MealRecord> = emptyList(),
     onEditMealRecord: (MealRecord) -> Unit = {},
     onCreateMealRecord: () -> Unit = {},
+    pantryUrgent: List<PantryItem> = emptyList(),
+    pantryMerchantNames: Map<String, String> = emptyMap(),
+    todayEpochDay: Int = 0,
     zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.HOME) }
+    var groupSubtab by rememberSaveable { mutableStateOf(GroupSubtab.GROUP) }
 
     val dailyMerchants = merchants.filter {
         it.merchant.supplyMode == SupplyMode.DELIVERY ||
@@ -208,17 +223,50 @@ fun HomeScreen(
                 onOpenMerchantDetail = onOpenMerchantDetail,
                 onLaunchPreferred = onLaunchPreferred,
                 onEditMerchant = onEditMerchant,
+                pantryUrgent = pantryUrgent,
+                pantryMerchantNames = pantryMerchantNames,
+                todayEpochDay = todayEpochDay,
+                onOpenPantry = {
+                    selectedTab = HomeTab.GROUP_BUYS
+                    groupSubtab = GroupSubtab.PANTRY
+                },
             )
-            HomeTab.GROUP_BUYS -> GroupBuysAndLeadsTabBody(
-                merchants = groupBuyMerchants,
-                slots = slots,
-                contentPadding = innerPadding,
-                onCreateMerchant = { onCreateMerchant(SupplyMode.ONLINE_BAKERY) },
-                onOpenMerchants = onOpenMerchants,
-                onOpenMerchantDetail = onOpenMerchantDetail,
-                onLaunchPreferred = onLaunchPreferred,
-                onEditMerchant = onEditMerchant,
-            )
+            HomeTab.GROUP_BUYS -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                TabRow(
+                    selectedTabIndex = if (groupSubtab == GroupSubtab.GROUP) 0 else 1,
+                    containerColor = MaterialTheme.colorScheme.background,
+                ) {
+                    GroupSubtab.entries.forEachIndexed { index, subtab ->
+                        Tab(
+                            selected = groupSubtab == subtab,
+                            onClick = { groupSubtab = subtab },
+                            text = { Text(subtab.label) },
+                            modifier = Modifier.testTag("group_subtab_${subtab.name}"),
+                        )
+                    }
+                }
+                when (groupSubtab) {
+                    GroupSubtab.GROUP -> GroupBuysAndLeadsTabBody(
+                        merchants = groupBuyMerchants,
+                        slots = slots,
+                        contentPadding = PaddingValues(0.dp),
+                        onCreateMerchant = { onCreateMerchant(SupplyMode.ONLINE_BAKERY) },
+                        onOpenMerchants = onOpenMerchants,
+                        onOpenMerchantDetail = onOpenMerchantDetail,
+                        onLaunchPreferred = onLaunchPreferred,
+                        onEditMerchant = onEditMerchant,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                    GroupSubtab.PANTRY -> slots.pantryBody(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        PaddingValues(0.dp),
+                    )
+                }
+            }
             HomeTab.MERCHANTS -> slots.merchantManagementBody()
             HomeTab.MEALS -> MealRecordsTabBody(
                 records = mealRecords,
@@ -309,6 +357,10 @@ private fun WhatToEatTabBody(
     onOpenMerchantDetail: (String) -> Unit,
     onLaunchPreferred: (MerchantProfile) -> Unit,
     onEditMerchant: (String) -> Unit,
+    pantryUrgent: List<PantryItem>,
+    pantryMerchantNames: Map<String, String>,
+    todayEpochDay: Int,
+    onOpenPantry: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -320,6 +372,14 @@ private fun WhatToEatTabBody(
         slots.keepAliveHint?.let { hint -> item { hint() } }
         slots.updateBanner?.let { banner -> item { banner() } }
         slots.urgentBanner?.let { banner -> item { banner() } }
+        item {
+            PantryHomeCard(
+                urgent = pantryUrgent,
+                merchantNames = pantryMerchantNames,
+                todayEpochDay = todayEpochDay,
+                onClick = onOpenPantry,
+            )
+        }
         item { slots.todayCampusMeals() }
 
         if (slots.eatDecisionContent != null) {
@@ -368,9 +428,10 @@ private fun GroupBuysAndLeadsTabBody(
     onOpenMerchantDetail: (String) -> Unit,
     onLaunchPreferred: (MerchantProfile) -> Unit,
     onEditMerchant: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     LazyColumn(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(contentPadding),
         contentPadding = PaddingValues(16.dp),
