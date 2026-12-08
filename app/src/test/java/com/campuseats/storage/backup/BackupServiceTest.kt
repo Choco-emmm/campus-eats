@@ -312,6 +312,57 @@ class BackupServiceTest {
         assertThat(byId["c-3"]!!.label).isEqualTo("小程序店")
     }
 
+    @Test
+    fun importFull_legacyMealWithoutSlotAndUntimedRoundTripsSafely() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-legacy-meal",
+                    name = "旧版小馆",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.DELIVERY.name,
+                    stance = "FAVORITE",
+                )
+            ),
+            meals = listOf(
+                MealDto(
+                    id = "r-legacy",
+                    merchantId = "m-legacy-meal",
+                    channelEntryId = null,
+                    eatenAtEpochMillis = null,
+                    itemNames = listOf("双拼"),
+                    paidPriceCents = 1200,
+                    // 旧备份缺 mealSlot 字段，反序列化应为 null。
+                )
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val records = meals.observeRecords("m-legacy-meal").first()
+        assertThat(records).hasSize(1)
+        val restored = records.single()
+        assertThat(restored.eatenAtEpochMillis).isNull()
+        assertThat(restored.mealSlot).isNull()
+        assertThat(restored.paidPriceCents).isEqualTo(1200L)
+
+        val profile = merchants.observeMerchant("m-legacy-meal").first()
+        assertThat(profile!!.merchant.stance).isEqualTo(MerchantStance.FAVORITE)
+
+        // 全量导出回带餐段枚举名；带餐段的记录可再次往返。
+        val withSlot = MealRecordDraft(
+            merchantId = "m-legacy-meal",
+            mealSlot = com.campuseats.storage.MealSlot.DINNER,
+            itemNames = listOf("串"),
+        )
+        meals.upsert(withSlot)
+        val text = service.encode(service.exportFull())
+        assertThat(text).contains("DINNER")
+    }
+
     // ---------------------------------------------------------------------
     // 验收 2：模板增量合并去重幂等、保留本地编辑
     // ---------------------------------------------------------------------

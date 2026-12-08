@@ -48,7 +48,7 @@ data class MerchantDto(
     val name: String,
     val aliases: List<String>,
     val supplyMode: String,
-    /** 仅全量备份携带；模板模式固定为 null，剥离主观店铺立场。 */
+    /** 仅全量备份携带；模板模式固定为 null，剥离主观商家印象。 */
     val stance: String? = null,
     /** 仅全量备份携带；模板模式固定为 null，剥离私人备注外链。 */
     val noteUrl: String? = null,
@@ -79,7 +79,10 @@ data class MealDto(
     val id: String,
     val merchantId: String,
     val channelEntryId: String? = null,
-    val eatenAtEpochMillis: Long,
+    /** 用餐时间可选：null 表示「不记时间」；旧备份非空时间戳原样保留。 */
+    val eatenAtEpochMillis: Long? = null,
+    /** 可空餐段枚举名；旧备份缺该字段时按 null 处理。 */
+    val mealSlot: String? = null,
     val itemNames: List<String>,
     val paidPriceCents: Long? = null,
     val couponNote: String? = null,

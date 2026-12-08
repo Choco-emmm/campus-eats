@@ -8,6 +8,7 @@ import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -398,14 +399,15 @@ class BackupService(
                 merchantId = targetMerchantId,
                 channelEntryId = dto.channelEntryId,
                 eatenAtEpochMillis = dto.eatenAtEpochMillis,
+                mealSlot = MealSlot.fromRaw(dto.mealSlot),
                 itemNames = dto.itemNames,
                 paidPriceCents = dto.paidPriceCents,
                 couponNote = dto.couponNote,
                 sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
                 reviewNote = dto.reviewNote,
                 photoPaths = emptyList(),
-                createdAtEpochMillis = dto.eatenAtEpochMillis,
-                updatedAtEpochMillis = dto.eatenAtEpochMillis,
+                createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
+                updatedAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
             )
             mealDao.upsert(entity)
             summary.mealsAdded++
@@ -560,14 +562,15 @@ class BackupService(
                     merchantId = dto.merchantId,
                     channelEntryId = dto.channelEntryId,
                     eatenAtEpochMillis = dto.eatenAtEpochMillis,
+                    mealSlot = MealSlot.fromRaw(dto.mealSlot),
                     itemNames = dto.itemNames,
                     paidPriceCents = dto.paidPriceCents,
                     couponNote = dto.couponNote,
                     sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
                     reviewNote = dto.reviewNote,
                     photoPaths = emptyList(),
-                    createdAtEpochMillis = clock.nowEpochMillis(),
-                    updatedAtEpochMillis = clock.nowEpochMillis(),
+                    createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
+                    updatedAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
                 )
             )
         }
@@ -682,6 +685,7 @@ class BackupService(
         merchantId = merchantId,
         channelEntryId = channelEntryId,
         eatenAtEpochMillis = eatenAtEpochMillis,
+        mealSlot = mealSlot?.name,
         itemNames = itemNames,
         paidPriceCents = paidPriceCents,
         couponNote = couponNote,
