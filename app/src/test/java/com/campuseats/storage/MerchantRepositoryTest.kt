@@ -83,6 +83,37 @@ class MerchantRepositoryTest {
     }
 
     @Test
+    fun createMerchant_taobaoChannel_perservesWholeShareSegmentVerbatim() = runTest {
+        val taobaoSample =
+            "67💲ulUK6kUQ4Oi£ https://m.tb.cn/h.jtYJsYz  HU591 我分享给你了一个超赞的内容，快来看看吧"
+
+        val created = repository.createMerchant(
+            MerchantDraft(
+                name = "甜品商家A",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.TAOBAO_SHANGOU,
+                        label = "淘宝闪购",
+                        rawTarget = taobaoSample,
+                        isPreferred = true,
+                    ),
+                ),
+            ),
+        )
+
+        val fetched = requireNotNull(repository.observeMerchant(created.merchant.id).first())
+        val channel = fetched.channels.single()
+        assertThat(channel.platform).isEqualTo(ChannelPlatform.TAOBAO_SHANGOU)
+        assertThat(channel.rawTarget).isEqualTo(taobaoSample)
+        assertThat(channel.rawTarget).contains("💲")
+        assertThat(channel.rawTarget).contains("£")
+        assertThat(channel.rawTarget).contains("HU591")
+        assertThat(channel.rawTarget)
+            .contains("我分享给你了一个超赞的内容，快来看看吧")
+    }
+
+    @Test
     fun createMerchant_rejectsBlankNameButAllowsZeroChannels() = runTest {
         assertThrows(IllegalArgumentException::class.java) {
             kotlinx.coroutines.runBlocking {
