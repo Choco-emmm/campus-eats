@@ -978,6 +978,7 @@ fun CampusEatsApp(
                             },
                             onCreateMealRecord = { mealMerchantPickerVisible = true },
                             pantryUrgent = pantryTracked.urgent,
+                            pantryStock = pantryTracked.stock,
                             pantryMerchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name },
                             todayEpochDay = todayEpochDay,
                             zoneId = container.clock.zoneId(),

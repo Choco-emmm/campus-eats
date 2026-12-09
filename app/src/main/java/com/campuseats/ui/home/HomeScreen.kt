@@ -125,6 +125,7 @@ fun HomeScreen(
     onEditMealRecord: (MealRecord) -> Unit = {},
     onCreateMealRecord: () -> Unit = {},
     pantryUrgent: List<PantryItem> = emptyList(),
+    pantryStock: List<PantryItem> = emptyList(),
     pantryMerchantNames: Map<String, String> = emptyMap(),
     todayEpochDay: Int = 0,
     zoneId: ZoneId = ZoneId.systemDefault(),
@@ -224,6 +225,7 @@ fun HomeScreen(
                 onLaunchPreferred = onLaunchPreferred,
                 onEditMerchant = onEditMerchant,
                 pantryUrgent = pantryUrgent,
+                pantryStock = pantryStock,
                 pantryMerchantNames = pantryMerchantNames,
                 todayEpochDay = todayEpochDay,
                 onOpenPantry = {
@@ -358,6 +360,7 @@ private fun WhatToEatTabBody(
     onLaunchPreferred: (MerchantProfile) -> Unit,
     onEditMerchant: (String) -> Unit,
     pantryUrgent: List<PantryItem>,
+    pantryStock: List<PantryItem>,
     pantryMerchantNames: Map<String, String>,
     todayEpochDay: Int,
     onOpenPantry: () -> Unit,
@@ -375,6 +378,7 @@ private fun WhatToEatTabBody(
         item {
             PantryHomeCard(
                 urgent = pantryUrgent,
+                stock = pantryStock,
                 merchantNames = pantryMerchantNames,
                 todayEpochDay = todayEpochDay,
                 onClick = onOpenPantry,

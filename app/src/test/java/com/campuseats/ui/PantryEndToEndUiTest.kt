@@ -123,6 +123,8 @@ class PantryEndToEndUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("home_pantry_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_pantry_stock_count").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_pantry_stock_count").assert(hasText("现货 1"))
 
         composeRule.onNodeWithTag("home_pantry_card").performClick()
 

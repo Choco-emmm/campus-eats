@@ -23,10 +23,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.PantryItem
 
-/** 首页临期 / 现货轻量卡片：点击直达「囤货」页签。 */
+/** 首页临期 / 现货轻量卡片：展示现货批次总数与最近临期项，点击直达「囤货」页签。 */
 @Composable
 fun PantryHomeCard(
     urgent: List<PantryItem>,
+    stock: List<PantryItem>,
     merchantNames: Map<String, String>,
     todayEpochDay: Int,
     onClick: () -> Unit,
@@ -56,11 +57,22 @@ fun PantryHomeCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "现货 ${stock.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("home_pantry_stock_count"),
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
             urgent.take(3).forEach { item ->
                 val merchant = merchantNames[item.merchantId]
