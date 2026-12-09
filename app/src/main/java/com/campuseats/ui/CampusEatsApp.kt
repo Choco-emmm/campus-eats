@@ -755,6 +755,7 @@ fun CampusEatsApp(
                         onMerchantClick = { profile ->
                             navController.navigate(AppRoutes.merchantDetail(profile.merchant.id))
                         },
+                        zoneId = container.clock.zoneId(),
                     )
                 }
             },

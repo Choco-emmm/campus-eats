@@ -115,6 +115,10 @@ class DailyRecommendationServiceTest {
         scope.cancel()
     }
 
+    private val lastAiStore by lazy {
+        LastAiRecommendationStore(preferences, merchants, clock)
+    }
+
     private fun service() = DailyRecommendationService(
         merchantRepository = merchants,
         mealRecordRepository = records,
@@ -126,6 +130,7 @@ class DailyRecommendationServiceTest {
         clock = clock,
         pantryContext = pantry,
         trackedContext = tracked,
+        lastAiStore = lastAiStore,
     )
 
     private suspend fun configureByok() {
@@ -497,5 +502,70 @@ class DailyRecommendationServiceTest {
 
         assertThat(highLines).isEqualTo(lowLines)
         assertThat(lowLines).contains("- 关注：[泡面店] 卤蛋（想买），备注：2 元以内")
+    }
+
+    @Test
+    fun manualAiSuccessIsPersistedForRecallWhileAutomaticLoadDoesNot() = runTest {
+        configureByok()
+        merchant("一号店")
+        merchant("二号店")
+        transport.response = aiResponse("M1", "SAFE", "回购")
+
+        // 进入首页的自动加载不算手动请求，不写回看快照。
+        svc.recommend(slot = null, oneShotDemand = null)
+        assertThat(lastAiStore.recall()).isNull()
+
+        // 手动请求成功后连同需求与条目落盘。
+        svc.recommend(slot = null, oneShotDemand = "想吃香锅", manual = true)
+        val recalled = lastAiStore.recall()
+        assertThat(recalled).isNotNull()
+        assertThat(recalled!!.demandSnapshot).isEqualTo("想吃香锅")
+        assertThat(recalled.items).isNotEmpty()
+    }
+
+    @Test
+    fun failureAndLocalFallbackDoNotOverwritePersistedSuccess() = runTest {
+        configureByok()
+        merchant("老店")
+        merchant("陪跑店")
+        transport.response = aiResponse("M1", "SAFE", "首推")
+        svc.recommend(slot = null, oneShotDemand = null, manual = true)
+        val first = lastAiStore.recall()!!
+        assertThat(first.items).isNotEmpty()
+
+        // 请求失败降级本地：上次成功快照保持不变。
+        transport.response = Result.failure(IllegalStateException("网关 500"))
+        val fallback = svc.recommend(slot = null, oneShotDemand = "换个口味", manual = true)
+        assertThat(fallback.source).isEqualTo(RecommendationSource.LOCAL_FALLBACK)
+        val recalledAfterFailure = lastAiStore.recall()
+        assertThat(recalledAfterFailure!!.demandSnapshot).isEqualTo(first.demandSnapshot)
+        assertThat(recalledAfterFailure.items.map { it.profile.merchant.id })
+            .isEqualTo(first.items.map { it.profile.merchant.id })
+
+        // 下一次手动 AI 成功才整体替换快照。
+        transport.response = aiResponse("M1", "SAFE", "次推")
+        val replaced = svc.recommend(
+            slot = null,
+            oneShotDemand = "新店需求",
+            forceRefresh = true,
+            manual = true,
+        )
+        assertThat(replaced.source).isEqualTo(RecommendationSource.AI)
+        val recalledAfterSuccess = lastAiStore.recall()
+        assertThat(recalledAfterSuccess!!.demandSnapshot).isEqualTo("新店需求")
+        assertThat(recalledAfterSuccess.items).isNotEmpty()
+    }
+
+    @Test
+    fun localFlipIsPurelyOfflineAndDoesNotWriteRecallSnapshot() = runTest {
+        configureByok()
+        val a = merchant("本地店")
+
+        val flipped = svc.localFlip(slot = null)
+
+        assertThat(transport.callCount).isEqualTo(0)
+        assertThat(flipped.source).isEqualTo(RecommendationSource.LOCAL_FALLBACK)
+        assertThat(flipped.items.map { it.profile.merchant.id }).contains(a.merchant.id)
+        assertThat(lastAiStore.recall()).isNull()
     }
 }

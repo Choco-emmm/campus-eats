@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.recommend.BudgetVerdict
 import com.campuseats.recommend.DailyRecommendationResult
+import com.campuseats.recommend.LastAiRecommendation
 import com.campuseats.recommend.RecommendedMerchant
 import com.campuseats.recommend.RecommendationSource
 import com.campuseats.storage.MealSlot
@@ -42,51 +44,81 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.TemporaryStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
- * 首页 AI 每日推荐状态协调器：持有推荐结果、单次当下需求输入与加载态，
- * 对外暴露常规 / 换一批 / 单次需求触发与缓存标脏入口。
+ * 首页「今天吃什么」状态协调器：持有当前推荐结果、上次成功手动 AI 回看快照、
+ * 单次当下需求输入与加载态。本地翻牌与 AI 请求走不同 runner，失败 / 降级不覆盖回看快照。
  */
 class DailyRecommendationCoordinator(
-    private val runner: suspend (MealSlot?, String?, Boolean) -> DailyRecommendationResult,
+    private val runner: suspend (MealSlot?, String?, Boolean, Boolean) -> DailyRecommendationResult,
+    private val localRunner: suspend (MealSlot?) -> DailyRecommendationResult,
     private val onDirty: () -> Unit,
     private val scope: CoroutineScope,
     private val slot: MealSlot?,
 ) {
     var result by mutableStateOf<DailyRecommendationResult?>(null)
+    var lastAi by mutableStateOf<LastAiRecommendation?>(null)
     var oneShotInput by mutableStateOf("")
     var loading by mutableStateOf(false)
 
+    /** 进入首页的自动加载：不算手动请求，不写回看快照。 */
     fun load(forceRefresh: Boolean = false) {
         if (loading) return
         scope.launch {
             loading = true
-            result = runner(slot, oneShotInput.ifBlank { null }, forceRefresh)
+            result = runner(slot, oneShotInput.ifBlank { null }, forceRefresh, false)
             loading = false
         }
     }
 
-    /** 换一批：把最近批次放入滑动排除队列后重召回。 */
-    fun refresh() = load(forceRefresh = true)
+    /** 纯本地离线翻牌：不触发 AI 请求。 */
+    fun flipLocal() {
+        if (loading) return
+        scope.launch {
+            loading = true
+            result = localRunner(slot)
+            loading = false
+        }
+    }
 
-    /** 提交单次当下需求：走临时结果，不覆盖常规缓存。 */
-    fun submitOneShot() = load(forceRefresh = true)
+    /** 手动「AI 帮我选」：可空需求提交；成功后整体替换回看快照。 */
+    fun requestAi() {
+        if (loading) return
+        scope.launch {
+            loading = true
+            result = runner(slot, oneShotInput.ifBlank { null }, true, true)
+            loading = false
+        }
+    }
+
+    /** 提交单次当下需求：按手动 AI 请求处理。 */
+    fun submitOneShot() = requestAi()
+
+    fun recallLastAi(snapshot: LastAiRecommendation?) {
+        lastAi = snapshot
+    }
 
     fun markDirty() = onDirty()
 }
 
 @Composable
 fun rememberDailyRecommendationCoordinator(
-    runner: suspend (MealSlot?, String?, Boolean) -> DailyRecommendationResult,
+    runner: suspend (MealSlot?, String?, Boolean, Boolean) -> DailyRecommendationResult,
+    localRunner: suspend (MealSlot?) -> DailyRecommendationResult,
     onDirty: () -> Unit,
     slot: MealSlot?,
     scope: CoroutineScope = rememberCoroutineScope(),
-): DailyRecommendationCoordinator = remember(runner, onDirty, slot) {
-    DailyRecommendationCoordinator(runner = runner, onDirty = onDirty, scope = scope, slot = slot)
+): DailyRecommendationCoordinator = remember(runner, localRunner, onDirty, slot) {
+    DailyRecommendationCoordinator(runner = runner, localRunner = localRunner, onDirty = onDirty, scope = scope, slot = slot)
 }
 
+private val recallTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
 /**
- * AI 每日推荐区：单次当下需求输入、生效中临时状态只读胶囊、
+ * AI 每日推荐区：单次当下需求输入、生效中临时状态只读胶囊、上次 AI 成功回看块、
  * 推荐卡槽位徽标 + 一到两句理由，以及降级时的一行克制提示。
  */
 @Composable
@@ -96,6 +128,7 @@ fun DailyRecommendationSection(
     onOpenProfile: () -> Unit,
     onMerchantClick: (MerchantProfile) -> Unit,
     modifier: Modifier = Modifier,
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -136,7 +169,7 @@ fun DailyRecommendationSection(
         OutlinedTextField(
             value = coordinator.oneShotInput,
             onValueChange = { coordinator.oneShotInput = it },
-            placeholder = { Text("这一顿想吃点什么") },
+            placeholder = { Text("这一顿想吃点什么，留空也可以") },
             singleLine = true,
             trailingIcon = {
                 IconButton(
@@ -151,6 +184,14 @@ fun DailyRecommendationSection(
                 .fillMaxWidth()
                 .testTag("eat_oneshot_input"),
         )
+
+        coordinator.lastAi?.let { last ->
+            LastAiRecallBlock(
+                snapshot = last,
+                zoneId = zoneId,
+                onMerchantClick = onMerchantClick,
+            )
+        }
 
         coordinator.result?.fallbackNotice?.let { notice ->
             Text(
@@ -170,29 +211,82 @@ fun DailyRecommendationSection(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         ) {
-            val offline = coordinator.result?.source == RecommendationSource.LOCAL_FALLBACK
-            val refreshLabel = when {
-                coordinator.loading -> "推荐中…"
-                offline -> "换一批（本地）"
-                else -> "让 AI 重新推荐"
+            TextButton(
+                onClick = { coordinator.flipLocal() },
+                enabled = !coordinator.loading,
+                modifier = Modifier.testTag("eat_local_flip_button"),
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("换一批（本地）")
             }
             TextButton(
-                onClick = { coordinator.refresh() },
+                onClick = { coordinator.requestAi() },
                 enabled = !coordinator.loading,
-                modifier = Modifier.testTag("eat_refresh_button"),
+                modifier = Modifier.testTag("eat_ai_request_button"),
             ) {
-                if (coordinator.loading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(refreshLabel)
+                Text(if (coordinator.loading) "推荐中…" else "AI 帮我选")
+            }
+        }
+    }
+}
+
+/** 上次成功手动 AI 推荐回看块：原需求快照 + 生成时间 + 当时条目，跨日 / 重启后仍可查看。 */
+@Composable
+private fun LastAiRecallBlock(
+    snapshot: LastAiRecommendation,
+    zoneId: ZoneId,
+    onMerchantClick: (MerchantProfile) -> Unit,
+) {
+    val timeText = recallTimeFormatter.format(
+        Instant.ofEpochMilli(snapshot.generatedAtEpochMillis).atZone(zoneId),
+    )
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("eat_last_ai_block"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "上次 AI 推荐",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    timeText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("eat_last_ai_time"),
+                )
+            }
+            snapshot.demandSnapshot?.takeIf { it.isNotBlank() }?.let { demand ->
+                Text(
+                    "需求：$demand",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("eat_last_ai_demand"),
+                )
+            }
+            snapshot.items.forEach { item ->
+                RecommendationCard(
+                    item = item,
+                    onClick = { onMerchantClick(item.profile) },
+                    tag = "eat_last_ai_card",
+                )
             }
         }
     }
@@ -202,6 +296,7 @@ fun DailyRecommendationSection(
 private fun RecommendationCard(
     item: RecommendedMerchant,
     onClick: () -> Unit,
+    tag: String = "eat_ai_card",
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -209,7 +304,7 @@ private fun RecommendationCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("eat_ai_card"),
+            .testTag(tag),
         onClick = onClick,
     ) {
         Column(

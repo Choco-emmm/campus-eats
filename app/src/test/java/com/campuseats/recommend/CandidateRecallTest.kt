@@ -139,7 +139,7 @@ class CandidateRecallTest {
     }
 
     @Test
-    fun antiRepeatExcludesRecentlyEatenButKeepsUrgentCampusMeal() {
+    fun recentlyEatenDeliveryIsDowngradedButStillReachableAndUrgentCampusKept() {
         val eatenDelivery = profile("delivery-1", "刚吃外卖")
         val urgentCampus = profile("campus-1", "今日团餐", mode = SupplyMode.CAMPUS_GROUP_MEAL)
         val records = listOf(
@@ -167,9 +167,77 @@ class CandidateRecallTest {
             now = now,
         )
 
+        // 72h 内吃过的外卖店不再硬排除，仍可翻到，仅标记降权；今日开团校园团餐不降级。
+        val eaten = result.single { it.profile.merchant.id == eatenDelivery.merchant.id }
+        assertThat(eaten.recentlyEatenWithinWindow).isTrue()
+        val campus = result.single { it.profile.merchant.id == urgentCampus.merchant.id }
+        assertThat(campus.recentlyEatenWithinWindow).isFalse()
+    }
+
+    @Test
+    fun antiRepeatBoundaryStrictlyUnder72HoursDowngrades() {
+        val eaten71h = profile("m-71", "71 小时前吃过")
+        val eaten73h = profile("m-73", "73 小时前吃过")
+        val eaten72h = profile("m-72", "恰好 72 小时前吃过")
+        val records = listOf(
+            TestFixtures.mealRecord(
+                id = "r-71",
+                merchantId = eaten71h.merchant.id,
+                eatenAtEpochMillis = now - 71 * hour,
+            ),
+            TestFixtures.mealRecord(
+                id = "r-73",
+                merchantId = eaten73h.merchant.id,
+                eatenAtEpochMillis = now - 73 * hour,
+            ),
+            TestFixtures.mealRecord(
+                id = "r-72",
+                merchantId = eaten72h.merchant.id,
+                eatenAtEpochMillis = now - 72 * hour,
+            ),
+        )
+
+        val result = recall.recall(
+            profiles = listOf(eaten71h, eaten73h, eaten72h),
+            records = records,
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+        )
+
+        val byId = result.associateBy { it.profile.merchant.id }
+        assertThat(byId[eaten71h.merchant.id]!!.recentlyEatenWithinWindow).isTrue()
+        assertThat(byId[eaten73h.merchant.id]!!.recentlyEatenWithinWindow).isFalse()
+        assertThat(byId[eaten72h.merchant.id]!!.recentlyEatenWithinWindow).isFalse()
+    }
+
+    @Test
+    fun downgradedCandidateRanksAfterFreshOneWithinSafeBucket() {
+        val fresh = profile("fresh", "没吃过", stance = MerchantStance.FAVORITE)
+        val eaten = profile("eaten", "71 小时前吃过", stance = MerchantStance.FAVORITE)
+        val records = listOf(
+            TestFixtures.mealRecord(
+                id = "r-eaten",
+                merchantId = eaten.merchant.id,
+                eatenAtEpochMillis = now - 71 * hour,
+                sentiment = MealSentiment.GOOD,
+            ),
+        )
+
+        val result = recall.recall(
+            profiles = listOf(fresh, eaten),
+            records = records,
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+        )
+
         assertThat(result.map { it.profile.merchant.id })
-            .doesNotContain(eatenDelivery.merchant.id)
-        assertThat(result.map { it.profile.merchant.id }).contains(urgentCampus.merchant.id)
+            .containsExactly(fresh.merchant.id, eaten.merchant.id)
     }
 
     @Test
