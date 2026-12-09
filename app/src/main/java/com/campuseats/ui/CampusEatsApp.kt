@@ -503,8 +503,16 @@ fun CampusEatsApp(
             openDocumentLauncher.launch(arrayOf("application/json", "text/plain"))
         }
 
-        fun startMealRecord(order: com.campuseats.capture.ParsedBillOrder, merchantId: String) {
-            mealPrefill = container.mealCaptureService.toDraft(order, merchantId)
+        fun startMealRecord(
+            order: com.campuseats.capture.ParsedBillOrder,
+            merchantId: String,
+            sourceImageUri: String? = null,
+        ) {
+            mealPrefill = container.mealCaptureService.toDraft(
+                order,
+                merchantId,
+                sourcePhotoUri = sourceImageUri,
+            )
             navController.navigate(AppRoutes.newMealRecord(merchantId)) {
                 popUpTo(AppRoutes.MEAL_CAPTURE) { inclusive = true }
             }
@@ -1426,7 +1434,7 @@ fun CampusEatsApp(
                                         }
                                     }
                                     withContext(Dispatchers.Main.immediate) {
-                                        startMealRecord(order, merchantId)
+                                        startMealRecord(order, merchantId, sourceImageUri = imageUri)
                                     }
                                 }
                             },
@@ -1447,7 +1455,7 @@ fun CampusEatsApp(
                                     }
                                         .onSuccess { created ->
                                             withContext(Dispatchers.Main.immediate) {
-                                                startMealRecord(order, created.merchant.id)
+                                                startMealRecord(order, created.merchant.id, sourceImageUri = imageUri)
                                             }
                                             showMessage("已新建商家，记得补上真实渠道入口")
                                         }
