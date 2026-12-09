@@ -26,6 +26,7 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryStorageType
+import com.campuseats.storage.expiryFromProducedOn
 import com.campuseats.ui.components.MerchantSelectorField
 
 /**
@@ -68,8 +69,7 @@ fun PantryEditorDialog(
     fun resolveExpiry(): Int? {
         val produced = producedOn ?: return expiresOn
         if (shelfLifeAmount != null && shelfLifeAmount > 0) {
-            val days = if (shelfLifeUnit == ShelfLifeUnit.MONTH) shelfLifeAmount * 30 else shelfLifeAmount
-            return produced + days
+            return expiryFromProducedOn(produced, shelfLifeAmount, shelfLifeUnit == ShelfLifeUnit.MONTH)
         }
         return expiresOn
     }

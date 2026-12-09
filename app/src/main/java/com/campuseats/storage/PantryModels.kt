@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import com.campuseats.core.Money
+import java.time.LocalDate
 
 /** 囤货条目存放方式：常温 / 冷藏 / 冷冻。 */
 enum class PantryStorageType(val displayName: String) {
@@ -104,10 +105,22 @@ data class PantryConsumeSnapshot(
 )
 
 /**
- * 由生产日期 + 保质期推算到期日；保质期天数必须为正。
+ * 由生产日期 + 保质期推算到期日：天数直接叠加；月数按真实日历月推进
+ * （月末日期自动收敛到目标月最后一天），不用「每月 30 天」近似。
  */
-fun expiryFromProducedOn(producedOnEpochDay: Int, shelfLifeDays: Int): Int =
-    producedOnEpochDay + shelfLifeDays
+fun expiryFromProducedOn(
+    producedOnEpochDay: Int,
+    shelfLifeAmount: Int,
+    shelfLifeInMonths: Boolean,
+): Int {
+    val produced = LocalDate.ofEpochDay(producedOnEpochDay.toLong())
+    val expiry = if (shelfLifeInMonths) {
+        produced.plusMonths(shelfLifeAmount.toLong())
+    } else {
+        produced.plusDays(shelfLifeAmount.toLong())
+    }
+    return expiry.toEpochDay().toInt()
+}
 
 /**
  * 统一的到期日相对文案：daysUntilExpiry 为 null 表示无到期日；
