@@ -3,8 +3,18 @@ package com.campuseats.storage
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
+import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyOrderDraft
+import com.campuseats.storage.GroupBuyOrderItem
+import com.campuseats.storage.GroupBuyOrderRepository
+import com.campuseats.storage.GroupBuyRepository
+import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.WatchSourceRepository
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -23,6 +33,10 @@ class PickupPointRepositoryTest {
     private lateinit var database: CampusEatsDatabase
     private lateinit var clock: FakeClock
     private lateinit var repository: PickupPointRepository
+    private lateinit var merchantRepository: MerchantRepository
+    private lateinit var watchSourceRepository: WatchSourceRepository
+    private lateinit var groupBuyRepository: GroupBuyRepository
+    private lateinit var orderRepository: GroupBuyOrderRepository
 
     @Before
     fun setUp() {
@@ -32,6 +46,10 @@ class PickupPointRepositoryTest {
             .build()
         clock = FakeClock(1_760_000_000_000L)
         repository = PickupPointRepository(database, clock)
+        merchantRepository = MerchantRepository(database, clock)
+        watchSourceRepository = WatchSourceRepository(database, clock)
+        groupBuyRepository = GroupBuyRepository(database, clock)
+        orderRepository = GroupBuyOrderRepository(database, clock)
     }
 
     @After
@@ -83,6 +101,52 @@ class PickupPointRepositoryTest {
         repository.delete(saved.id)
 
         assertThat(repository.observeAll().first()).isEmpty()
+    }
+
+    @Test
+    fun delete_clearsSourceLinksAndNullsActivityOrderAndSourceReferences() = runTest {
+        val merchant = merchantRepository.createMerchant(
+            MerchantDraft(
+                id = "m-1",
+                name = "午团商家",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            ),
+        )
+        val point = repository.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        val source = watchSourceRepository.save(
+            merchantId = merchant.merchant.id,
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("pp-1"),
+        )
+        watchSourceRepository.setLastPickupPointId(source.id, "pp-1")
+        val activity = groupBuyRepository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "周五团",
+                pickupPointId = "pp-1",
+            ),
+        )
+        orderRepository.upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointId = "pp-1",
+            ),
+        )
+
+        repository.delete(point.id)
+
+        // 父行已删，且不残留任何指向该点的悬空引用。
+        assertThat(repository.observeAll().first()).isEmpty()
+        assertThat(database.sourcePickupPointDao().listPointIdsForSource(source.id)).isEmpty()
+        val clearedActivity = groupBuyRepository.observeActivities().first().single()
+        assertThat(clearedActivity.pickupPointId).isNull()
+        val clearedOrder = orderRepository.observeOrders().first().single()
+        assertThat(clearedOrder.pickupPointId).isNull()
+        val clearedSource = watchSourceRepository.observeAll().first().single()
+        assertThat(clearedSource.lastPickupPointId).isNull()
     }
 
     @Test

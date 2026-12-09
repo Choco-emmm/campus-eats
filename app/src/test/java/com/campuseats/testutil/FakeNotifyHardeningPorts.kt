@@ -1,5 +1,6 @@
 package com.campuseats.testutil
 
+import android.content.ComponentName
 import com.campuseats.notify.KeepAlivePort
 import com.campuseats.notify.NotificationReconnectPort
 import com.campuseats.notify.WakeLockPort
@@ -29,9 +30,13 @@ class FakeWakeLockPort : WakeLockPort {
 class FakeNotificationReconnectPort : NotificationReconnectPort {
 
     var requestRebindCount: Int = 0
+    var lastComponentName: ComponentName? = null
+    var succeed: Boolean = true
 
-    override fun requestRebind() {
+    override fun requestRebind(component: ComponentName): Boolean {
         requestRebindCount++
+        lastComponentName = component
+        return succeed
     }
 }
 

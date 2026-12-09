@@ -818,6 +818,8 @@ class BackupServiceTest {
         assertThat(restoredActivity.pickupPointId).isEqualTo("pp-1")
         assertThat(restoredOrder.pickupPointId).isEqualTo("pp-1")
         assertThat(restoredSource.lastPickupPointId).isEqualTo("pp-1")
+        assertThat(targetDb.sourcePickupPointDao().listPointIdsForSource(source.id))
+            .containsExactly("pp-1")
         targetDb.close()
     }
 

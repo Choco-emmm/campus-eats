@@ -221,6 +221,10 @@ interface GroupBuyOrderDao {
     @Query("DELETE FROM group_buy_orders WHERE id = :orderId")
     suspend fun delete(orderId: String)
 
+    /** 取餐点被删除后，把引用它的跟团订单记忆置空；不依赖数据库级联在所有驱动上生效。 */
+    @Query("UPDATE group_buy_orders SET pickupPointId = NULL WHERE pickupPointId = :pointId")
+    suspend fun clearPickupPointId(pointId: String)
+
     @Query("UPDATE group_buy_orders SET calendarEventId = :eventId, updatedAtEpochMillis = :updatedAt WHERE id = :orderId")
     suspend fun updateCalendarEventId(orderId: String, eventId: String?, updatedAt: Long)
 }
@@ -275,6 +279,10 @@ interface GroupBuyActivityDao {
 
     @Query("DELETE FROM group_buy_activities WHERE id = :activityId")
     suspend fun delete(activityId: String)
+
+    /** 取餐点被删除后，把引用它的活动记忆置空；不依赖数据库级联在所有驱动上生效。 */
+    @Query("UPDATE group_buy_activities SET pickupPointId = NULL WHERE pickupPointId = :pointId")
+    suspend fun clearPickupPointId(pointId: String)
 }
 
 @Dao
