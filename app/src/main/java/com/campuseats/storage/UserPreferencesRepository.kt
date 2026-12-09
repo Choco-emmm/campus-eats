@@ -68,6 +68,8 @@ data class UserPreferences(
     val expirySummaryMinute: Int = 0,
     /** 最近一次已发临期汇总的自然日（epoch day），用于同一天重复触发时去重。 */
     val lastExpirySummaryEpochDay: Int? = null,
+    /** 三温区空间配置：默认全部未设置、无上限、无备注，不打扰用户。 */
+    val pantrySpace: Map<PantryStorageType, PantrySpaceConfig> = emptyMap(),
 )
 
 class UserPreferencesRepository(
@@ -99,6 +101,16 @@ class UserPreferencesRepository(
             expirySummaryHour = prefs[KEY_EXPIRY_SUMMARY_HOUR] ?: DEFAULT_EXPIRY_SUMMARY_HOUR,
             expirySummaryMinute = prefs[KEY_EXPIRY_SUMMARY_MINUTE] ?: DEFAULT_EXPIRY_SUMMARY_MINUTE,
             lastExpirySummaryEpochDay = prefs[KEY_LAST_EXPIRY_SUMMARY_EPOCH_DAY],
+            pantrySpace = PantryStorageType.entries.associateWith { type ->
+                val status = prefs[spaceStatusKey(type)]
+                    ?.let { runCatching { PantrySpaceStatus.valueOf(it) }.getOrNull() }
+                    ?: PantrySpaceStatus.UNSET
+                PantrySpaceConfig(
+                    status = status,
+                    softItemCap = prefs[spaceCapKey(type)],
+                    capacityNote = prefs[spaceNoteKey(type)]?.takeIf { it.isNotBlank() },
+                )
+            },
         )
     }
 
@@ -277,6 +289,40 @@ class UserPreferencesRepository(
     suspend fun markExpirySummaryNotified(epochDay: Int) {
         dataStore.edit { it[KEY_LAST_EXPIRY_SUMMARY_EPOCH_DAY] = epochDay }
     }
+
+    /** 切换某温区手动饱和度；回到「未设置」时清除手动标记，不影响上限与备注。 */
+    suspend fun setPantrySpaceStatus(storage: PantryStorageType, status: PantrySpaceStatus) {
+        dataStore.edit { prefs ->
+            val key = spaceStatusKey(storage)
+            if (status == PantrySpaceStatus.UNSET) prefs.remove(key) else prefs[key] = status.name
+        }
+    }
+
+    /** 设置某温区建议件数上限；传 null 清除。仅接受正整数。 */
+    suspend fun setPantrySoftItemCap(storage: PantryStorageType, cap: Int?) {
+        require(cap == null || cap >= 1) { "件数上限需为正整数" }
+        dataStore.edit { prefs ->
+            val key = spaceCapKey(storage)
+            if (cap == null) prefs.remove(key) else prefs[key] = cap
+        }
+    }
+
+    /** 保存某温区一句话容积备注；空白传入时清除。 */
+    suspend fun setPantryCapacityNote(storage: PantryStorageType, note: String?) {
+        dataStore.edit { prefs ->
+            val key = spaceNoteKey(storage)
+            if (note.isNullOrBlank()) prefs.remove(key) else prefs[key] = note.trim()
+        }
+    }
+
+    private fun spaceStatusKey(storage: PantryStorageType): Preferences.Key<String> =
+        stringPreferencesKey("space_status_${storage.name}")
+
+    private fun spaceCapKey(storage: PantryStorageType): Preferences.Key<Int> =
+        intPreferencesKey("space_cap_${storage.name}")
+
+    private fun spaceNoteKey(storage: PantryStorageType): Preferences.Key<String> =
+        stringPreferencesKey("space_note_${storage.name}")
 
     private fun customKey(category: LocalKeywordCategory): Preferences.Key<Set<String>> = when (category) {
         LocalKeywordCategory.OPEN -> KEY_CUSTOM_OPEN_KEYWORDS
