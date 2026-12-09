@@ -59,7 +59,9 @@ import com.campuseats.storage.CustomGroup
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.NoteKind
 import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.components.NoteVisibilityTag
 
 private data class EditableChannelRow(
     val id: String? = null,
@@ -353,7 +355,15 @@ fun MerchantEditorScreen(
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                label = { Text("商家备注（选填）") },
+                label = {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("商家备注（选填）")
+                        NoteVisibilityTag(NoteKind.MERCHANT_PRIVATE)
+                    }
+                },
                 placeholder = { Text("如：微辣就很辣 / 顺丰冷链满 88 包邮 / 周五不上新") },
                 minLines = 2,
                 modifier = Modifier

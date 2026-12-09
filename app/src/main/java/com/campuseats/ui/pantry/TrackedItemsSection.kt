@@ -36,9 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.storage.NoteKind
 import com.campuseats.storage.TrackedItem
 import com.campuseats.storage.TrackedItemDraft
 import com.campuseats.storage.TrackedItemTag
+import com.campuseats.ui.components.NoteVisibilityTag
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.ui.theme.LocalSemanticColors
 
@@ -109,11 +111,17 @@ fun TrackedItemsSection(
                             )
                         }
                         item.targetPriceNote?.takeIf { it.isNotBlank() }?.let { note ->
-                            Text(
-                                text = "目标好价：$note",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "目标好价：$note",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                NoteVisibilityTag(NoteKind.TRACKED_ITEM_NOTE)
+                            }
                         }
                     }
                     IconButton(
@@ -200,7 +208,15 @@ internal fun TrackedItemEditorDialog(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("目标好价备注（选填）") },
+                    label = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("目标好价备注（选填）")
+                            NoteVisibilityTag(NoteKind.TRACKED_ITEM_NOTE)
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("tracked_note_input"),
