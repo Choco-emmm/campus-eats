@@ -70,6 +70,12 @@ data class UserPreferences(
     val lastExpirySummaryEpochDay: Int? = null,
     /** 三温区空间配置：默认全部未设置、无上限、无备注，不打扰用户。 */
     val pantrySpace: Map<PantryStorageType, PantrySpaceConfig> = emptyMap(),
+    /** 通知设置三步引导是否已看过（只展示一次）。 */
+    val notifyGuideSeen: Boolean = false,
+    /** 是否显示后台常驻保活通知（默认关闭）。 */
+    val keepAliveNotificationEnabled: Boolean = false,
+    /** 最近一次监听断连重绑的时间戳（毫秒），未重绑过为 null。 */
+    val lastNotifyRebindEpochMillis: Long? = null,
 )
 
 class UserPreferencesRepository(
@@ -111,6 +117,9 @@ class UserPreferencesRepository(
                     capacityNote = prefs[spaceNoteKey(type)]?.takeIf { it.isNotBlank() },
                 )
             },
+            notifyGuideSeen = prefs[KEY_NOTIFY_GUIDE_SEEN] ?: false,
+            keepAliveNotificationEnabled = prefs[KEY_KEEP_ALIVE_NOTIFICATION_ENABLED] ?: false,
+            lastNotifyRebindEpochMillis = prefs[KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS],
         )
     }
 
@@ -315,6 +324,21 @@ class UserPreferencesRepository(
         }
     }
 
+    /** 标记通知设置三步引导已看过；之后不再展示。 */
+    suspend fun markNotifyGuideSeen() {
+        dataStore.edit { it[KEY_NOTIFY_GUIDE_SEEN] = true }
+    }
+
+    /** 后台常驻保活通知开关。 */
+    suspend fun setKeepAliveNotificationEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_KEEP_ALIVE_NOTIFICATION_ENABLED] = enabled }
+    }
+
+    /** 记录最近一次监听断连重绑时间。 */
+    suspend fun setLastNotifyRebindEpochMillis(epochMillis: Long) {
+        dataStore.edit { it[KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS] = epochMillis }
+    }
+
     private fun spaceStatusKey(storage: PantryStorageType): Preferences.Key<String> =
         stringPreferencesKey("space_status_${storage.name}")
 
@@ -364,6 +388,9 @@ class UserPreferencesRepository(
         private val KEY_EXPIRY_SUMMARY_HOUR = intPreferencesKey("expiry_summary_hour")
         private val KEY_EXPIRY_SUMMARY_MINUTE = intPreferencesKey("expiry_summary_minute")
         private val KEY_LAST_EXPIRY_SUMMARY_EPOCH_DAY = intPreferencesKey("last_expiry_summary_epoch_day")
+        private val KEY_NOTIFY_GUIDE_SEEN = booleanPreferencesKey("notify_guide_seen")
+        private val KEY_KEEP_ALIVE_NOTIFICATION_ENABLED = booleanPreferencesKey("keep_alive_notification_enabled")
+        private val KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS = longPreferencesKey("last_notify_rebind_epoch_millis")
 
         const val DEFAULT_EXPIRY_SUMMARY_HOUR = 10
         const val DEFAULT_EXPIRY_SUMMARY_MINUTE = 0

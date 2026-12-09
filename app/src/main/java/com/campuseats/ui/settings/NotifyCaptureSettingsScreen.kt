@@ -82,6 +82,10 @@ fun NotifyCaptureSettingsScreen(
     expirySummaryMinute: Int = 0,
     onToggleExpirySummary: (Boolean) -> Unit = {},
     onSetExpirySummaryTime: (hour: Int, minute: Int) -> Unit = { _, _ -> },
+    notifyGuideSeen: Boolean = false,
+    onGuideDismissed: () -> Unit = {},
+    keepAliveNotificationEnabled: Boolean = false,
+    onToggleKeepAlive: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onRequestBatteryOptimization: () -> Unit = {},
@@ -126,6 +130,10 @@ fun NotifyCaptureSettingsScreen(
                 onOpenSettings = onOpenPermissionSettings,
             )
 
+            if (!notifyGuideSeen) {
+                NotifyGuideCard(onDismiss = onGuideDismissed)
+            }
+
             BatteryKeepAliveCard(
                 ignoredBatteryOptimizations = batteryOptimizationIgnored,
                 onRequestBatteryOptimization = onRequestBatteryOptimization,
@@ -139,6 +147,11 @@ fun NotifyCaptureSettingsScreen(
                 minute = expirySummaryMinute,
                 onToggle = onToggleExpirySummary,
                 onSetTime = onSetExpirySummaryTime,
+            )
+
+            KeepAliveNotificationCard(
+                enabled = keepAliveNotificationEnabled,
+                onToggle = onToggleKeepAlive,
             )
 
             WatchSourceCard(
@@ -220,6 +233,68 @@ private fun PermissionCard(
             modifier = Modifier.testTag("notify_permission_button"),
         ) {
             Text(if (granted) "重新检查通知使用权" else "打开系统通知使用权设置")
+        }
+    }
+}
+
+@Composable
+private fun NotifyGuideCard(onDismiss: () -> Unit) {
+    SettingsCard(title = "通知监听三步引导") {
+        Text(
+            "通知监听三步引导",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            "按下面三步设置，锁屏和后台才能正常收到微信群消息：",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "① 微信通知显示消息详情：在微信「我 → 设置 → 新消息通知」打开「通知显示消息详情」，锁屏也能看到群消息正文。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "② 系统锁屏显示通知内容：在系统通知设置里允许在锁屏上显示通知内容。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "③ 电池与后台：允许后台运行、不受电池优化限制，消息才不会被系统清掉。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        FilledTonalButton(
+            onClick = onDismiss,
+            modifier = Modifier.testTag("notify_guide_dismiss"),
+        ) {
+            Text("我知道了")
+        }
+    }
+}
+
+@Composable
+private fun KeepAliveNotificationCard(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    SettingsCard(title = "后台常驻保活通知") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "后台常驻保活通知",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "开启后显示一条常驻通知，保持后台监听微信群消息；不想被通知打扰时可以随时关闭。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag("keep_alive_switch"),
+            )
         }
     }
 }
