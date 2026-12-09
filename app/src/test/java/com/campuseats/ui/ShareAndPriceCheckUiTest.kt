@@ -141,13 +141,14 @@ class ShareAndPriceCheckUiTest {
             )
         }
 
-        val key = "https://m.tb.cn/h.abc123".hashCode()
+        val key = shared.hashCode()
         composeRule.onNodeWithTag("share_list").performScrollToNode(hasTestTag("share_new_name_$key"))
         composeRule.onNodeWithTag("share_new_name_$key").performTextClearance()
         composeRule.onNodeWithTag("share_new_name_$key").performTextInput("商家Z")
         composeRule.onNodeWithTag("share_create_$key").performClick()
 
         assertThat(created?.first?.platform).isEqualTo(ChannelPlatform.TAOBAO_SHANGOU)
+        assertThat(created?.first?.rawTarget).isEqualTo(shared)
         assertThat(created?.second).isEqualTo("商家Z")
     }
 

@@ -30,6 +30,8 @@ data class ChannelLaunchOutcome(
     val status: ChannelLaunchStatus,
     val message: String,
     val guide: LaunchGuide? = null,
+    /** 淘宝整段分享复制后拉起 App 的一次性粘贴提示，协调器只首次转发给界面。 */
+    val taobaoShareHint: Boolean = false,
 )
 
 class ChannelLauncher(
@@ -57,8 +59,8 @@ class ChannelLauncher(
 
         return when (entry.platform) {
             ChannelPlatform.MEITUAN -> launchMeituan(entry, target, merchantName, skipGuide)
-            ChannelPlatform.TAOBAO_SHANGOU -> launchTaobao(entry, target, merchantName)
-            ChannelPlatform.TAOBAO_TMALL -> launchTaobao(entry, target, merchantName)
+            ChannelPlatform.TAOBAO_SHANGOU -> launchTaobao(target)
+            ChannelPlatform.TAOBAO_TMALL -> launchTaobao(target)
             ChannelPlatform.JD -> launchEcommerceApp(entry, target, merchantName, PlatformPackages.JD, LaunchCopy.JD_APP_NAME)
             ChannelPlatform.PDD -> launchEcommerceApp(entry, target, merchantName, PlatformPackages.PDD, LaunchCopy.PDD_APP_NAME)
             ChannelPlatform.OFFLINE_MARKET -> launchUrlOrCopy(
@@ -146,13 +148,11 @@ class ChannelLauncher(
     }
 
     /**
-     * 淘宝优先级：直达协议 > 口令/分享原文/链接（复制后唤起淘宝原生口令弹窗）> 纯店名（复制店名搜索）。
+     * 淘宝整段分享文本原样复制后唤起淘宝原生口令识别窗；店名 / 别名不覆盖原始分享文本。
      * 淘宝会自动拉起识别窗，不弹二次确认。
      */
     private fun launchTaobao(
-        entry: ChannelEntry,
         target: String,
-        merchantName: String?,
     ): ChannelLaunchOutcome {
         val appName = LaunchCopy.TAOBAO_APP_NAME
         if (PlatformSchemes.isTaobaoDirectUri(target)) {
@@ -170,29 +170,13 @@ class ChannelLauncher(
                 )
             }
         }
-        if (PlatformSchemes.isHttpUrl(target)) {
-            return copyAndLaunchApp(
-                label = LaunchCopy.TAOBAO_LINK_LABEL,
-                text = target,
-                packageName = PlatformPackages.TAOBAO,
-                appName = appName,
-                launchedMessage = LaunchCopy.copiedTaobaoShareHint(LaunchCopy.TAOBAO_LINK_LABEL),
-            )
-        }
-        val looksLikeShareCode = target.contains("￥") || target.contains("淘口令") || target.startsWith("【")
-        val storeName = merchantName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: entry.label.trim().takeIf { it.isNotEmpty() && it != ChannelPlatform.TAOBAO_SHANGOU.displayName }
-        val text = if (looksLikeShareCode) target else (storeName ?: target)
         return copyAndLaunchApp(
             label = LaunchCopy.TAOBAO_CODE_LABEL,
-            text = text,
+            text = target,
             packageName = PlatformPackages.TAOBAO,
             appName = appName,
-            launchedMessage = if (looksLikeShareCode) {
-                LaunchCopy.copiedAndOpening(LaunchCopy.TAOBAO_CODE_LABEL, appName)
-            } else {
-                LaunchCopy.copiedTaobaoStoreHint(text)
-            },
+            launchedMessage = LaunchCopy.TAOBAO_PASTE_HINT,
+            taobaoShareHint = true,
         )
     }
 
@@ -405,12 +389,14 @@ class ChannelLauncher(
         packageName: String,
         appName: String,
         launchedMessage: String = LaunchCopy.copiedAndOpening(label, appName),
+        taobaoShareHint: Boolean = false,
     ): ChannelLaunchOutcome {
         port.copyToClipboard(label, text)
         return when (port.launchApp(packageName)) {
             LaunchAttemptResult.LAUNCHED -> ChannelLaunchOutcome(
                 ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP,
                 launchedMessage,
+                taobaoShareHint = taobaoShareHint,
             )
             LaunchAttemptResult.APP_NOT_INSTALLED -> ChannelLaunchOutcome(
                 ChannelLaunchStatus.COPIED_APP_NOT_INSTALLED,
