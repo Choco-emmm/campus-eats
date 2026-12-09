@@ -139,6 +139,8 @@ data class GroupBuyActivityDto(
     val cutoffLeadMinutesOverride: Int? = null,
     /** 已同步的系统日历事件 id（仅本机有效，恢复后按需重建）。 */
     val calendarEventId: String? = null,
+    /** 活动标签；旧备份缺该字段时按空标签恢复，不报错。 */
+    val tags: List<String> = emptyList(),
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 )

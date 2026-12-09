@@ -32,7 +32,8 @@ import com.campuseats.storage.ChannelPlatform
     // 批次级囤货条目表升到 17。
     // 跨全形态轻量关注单品表升到 18。
     // 囤货条目允许无商家私人来源并新增可选来源说明列，升到 19。
-    version = 19,
+    // 开团活动新增可多选复用的标签列，升到 20。
+    version = 20,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -387,6 +388,18 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 19 → 20：开团活动新增可多选、可复用的标签列（JSON 字符串数组）。
+         * 旧活动标签默认为空，不回填历史内容。
+         */
+        internal val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `tags` TEXT NOT NULL DEFAULT '[]'"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -406,6 +419,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_16_17,
                     MIGRATION_17_18,
                     MIGRATION_18_19,
+                    MIGRATION_19_20,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

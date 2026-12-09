@@ -376,6 +376,9 @@ fun CampusEatsApp(
                 .map { it.merchantId }
                 .distinct()
         }
+        val existingActivityTags = remember(groupBuyActivities) {
+            groupBuyActivities.flatMap { it.tags }.distinct()
+        }
 
         // 活动编辑页内嵌的商家编辑表单：覆盖层返回后活动草稿保持不变。
         val activityMerchantEditorSlot: @Composable (MerchantProfile, () -> Unit) -> Unit = { profile, onBack ->
@@ -1942,6 +1945,7 @@ fun CampusEatsApp(
                             nowEpochMillis = container.clock.nowEpochMillis(),
                             defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
                             recentMerchantIds = recentMerchantIds,
+                            existingTags = existingActivityTags,
                             onQuickCreateMerchant = quickCreateMerchant,
                             merchantEditorSlot = activityMerchantEditorSlot,
                             onBack = { navController.popBackStack() },
@@ -1979,6 +1983,7 @@ fun CampusEatsApp(
                                 nowEpochMillis = container.clock.nowEpochMillis(),
                                 defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
                                 recentMerchantIds = recentMerchantIds,
+                                existingTags = existingActivityTags,
                                 onQuickCreateMerchant = quickCreateMerchant,
                                 merchantEditorSlot = activityMerchantEditorSlot,
                                 onBack = { navController.popBackStack() },

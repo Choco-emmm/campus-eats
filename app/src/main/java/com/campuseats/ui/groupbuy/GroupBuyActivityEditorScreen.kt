@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.ActivitySummary
+import com.campuseats.storage.ActivityTags
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
@@ -92,6 +93,8 @@ fun GroupBuyActivityEditorScreen(
     onSave: (GroupBuyActivityDraft) -> Unit,
     onDelete: ((String) -> Unit)? = null,
     recentMerchantIds: List<String> = emptyList(),
+    /** 本机已有活动标签，供编辑时复用；按归一结果去重展示。 */
+    existingTags: List<String> = emptyList(),
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
     /** 进入归属商家的编辑表单；返回后本页草稿保持不变。 */
     onEditMerchant: (String) -> Unit = {},
@@ -127,6 +130,8 @@ fun GroupBuyActivityEditorScreen(
     var modeOverride by remember(existing?.id) {
         mutableStateOf(existing?.activityMode)
     }
+    var tags by remember(existing?.id) { mutableStateOf(existing?.tags ?: emptyList()) }
+    var tagInput by remember { mutableStateOf("") }
     var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
     var showMerchantEditor by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -210,6 +215,7 @@ fun GroupBuyActivityEditorScreen(
                                 disposition = disposition,
                                 openLeadMinutesOverride = openOverride,
                                 cutoffLeadMinutesOverride = cutoffOverride,
+                                tags = ActivityTags.normalize(tags),
                             )
                         )
                     },
@@ -309,6 +315,52 @@ fun GroupBuyActivityEditorScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("activity_mode_hint"),
             )
+
+            Text("活动标签", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                tags.forEachIndexed { index, tag ->
+                    FilterChip(
+                        selected = true,
+                        onClick = { tags = tags.filter { it != tag } },
+                        label = { Text(tag) },
+                        modifier = Modifier.testTag("activity_tag_chip_$index"),
+                    )
+                }
+                existingTags.filter { candidate ->
+                    tags.none { ActivityTags.normalizeKey(it) == ActivityTags.normalizeKey(candidate) }
+                }.forEachIndexed { index, tag ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { tags = (tags + ActivityTags.normalize(listOf(tag))).distinct() },
+                        label = { Text(tag) },
+                        modifier = Modifier.testTag("activity_tag_suggestion_$index"),
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = tagInput,
+                    onValueChange = { tagInput = it },
+                    label = { Text("新增标签（可选）", style = MaterialTheme.typography.labelSmall) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("activity_tag_input"),
+                )
+                TextButton(
+                    onClick = {
+                        ActivityTags.normalize(listOf(tagInput)).forEach { candidate ->
+                            if (tags.none { ActivityTags.normalizeKey(it) == ActivityTags.normalizeKey(candidate) }) {
+                                tags = tags + candidate
+                            }
+                        }
+                        tagInput = ""
+                    },
+                    modifier = Modifier.testTag("activity_tag_add"),
+                ) {
+                    Text("添加")
+                }
+            }
 
             Text("日期", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

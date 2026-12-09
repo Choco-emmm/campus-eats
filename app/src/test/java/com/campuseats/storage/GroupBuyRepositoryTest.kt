@@ -323,4 +323,107 @@ class GroupBuyRepositoryTest {
         assertThat(kept.cutoffAtEpochMillis).isEqualTo(manualCutoff)
         assertThat(kept.summary).isEqualTo("人工调整过的活动")
     }
+
+    @Test
+    fun upsert_normalizesTags_andPersistsAcrossReload() = runTest {
+        val merchant = createMerchant("标签小馆")
+
+        val saved = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "面包甜品团",
+                tags = listOf("面包", " 甜品 ", "面包", "  BREAD "),
+            )
+        )
+
+        assertThat(saved.tags).containsExactly("面包", "甜品", "bread")
+        val reloaded = repository.getActivity(saved.id)!!
+        assertThat(reloaded.tags).containsExactly("面包", "甜品", "bread")
+    }
+
+    @Test
+    fun savedActivity_tagsCanBeReusedOnAnotherActivity() = runTest {
+        val merchant = createMerchant("同店两团")
+        val first = repository.upsert(
+            GroupBuyActivityDraft(merchantId = merchant.merchant.id, tags = listOf("面包"))
+        )
+        val second = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                tags = listOf("面包", "饭团"),
+            )
+        )
+
+        assertThat(repository.getActivity(first.id)!!.tags).containsExactly("面包")
+        assertThat(repository.getActivity(second.id)!!.tags).containsExactly("面包", "饭团")
+    }
+
+    @Test
+    fun filter_combineModeAndTag_includingUntaggedLegacyActivities() = runTest {
+        val campus = createMerchant("校园馆", SupplyMode.CAMPUS_GROUP_MEAL)
+        val online = createMerchant("线上店", SupplyMode.ONLINE_BAKERY)
+        // 商家是校园团餐，但本活动按次指定为线上团购（覆盖用例）。
+        val campusMerchantOnlineActivity = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = campus.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                tags = listOf("面包"),
+            )
+        )
+        val campusTagged = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = campus.merchant.id,
+                tags = listOf("面包"),
+            )
+        )
+        // 旧活动：没有标签，仍应在全部与对应形态下可见。
+        val campusUntagged = repository.upsert(
+            GroupBuyActivityDraft(merchantId = campus.merchant.id)
+        )
+        val onlineTagged = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = online.merchant.id,
+                tags = listOf("饭团"),
+            )
+        )
+        val onlineUntagged = repository.upsert(
+            GroupBuyActivityDraft(merchantId = online.merchant.id)
+        )
+
+        data class Case(
+            val mode: GroupBuyActivityMode?,
+            val tag: String?,
+            val expected: Set<String>,
+        )
+        val cases = listOf(
+            Case(
+                null,
+                null,
+                setOf(
+                    campusMerchantOnlineActivity.id, campusTagged.id, campusUntagged.id,
+                    onlineTagged.id, onlineUntagged.id,
+                ),
+            ),
+            Case(GroupBuyActivityMode.CAMPUS_GROUP_MEAL, null, setOf(campusTagged.id, campusUntagged.id)),
+            Case(
+                GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                null,
+                setOf(campusMerchantOnlineActivity.id, onlineTagged.id, onlineUntagged.id),
+            ),
+            Case(null, "面包", setOf(campusMerchantOnlineActivity.id, campusTagged.id)),
+            Case(GroupBuyActivityMode.CAMPUS_GROUP_MEAL, "面包", setOf(campusTagged.id)),
+            Case(GroupBuyActivityMode.ONLINE_GROUP_BUY, "饭团", setOf(onlineTagged.id)),
+            Case(GroupBuyActivityMode.ONLINE_GROUP_BUY, "面包", setOf(campusMerchantOnlineActivity.id)),
+            Case(GroupBuyActivityMode.CAMPUS_GROUP_MEAL, "饭团", emptySet()),
+        )
+
+        cases.forEachIndexed { index, case ->
+            val filtered = repository.observeActivities(
+                GroupBuyActivityFilter(mode = case.mode, tag = case.tag),
+            ).first().map { it.id }.toSet()
+            check(filtered == case.expected) {
+                "case #$index mode=${case.mode} tag=${case.tag} expected=${case.expected} actual=$filtered"
+            }
+        }
+    }
 }

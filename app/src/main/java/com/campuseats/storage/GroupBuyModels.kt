@@ -127,6 +127,28 @@ object ActivitySummary {
 }
 
 /**
+ * 活动标签：多选、可复用；保存前归一（去首尾空白、合并内部空白、转小写）并按归一结果去重。
+ */
+object ActivityTags {
+    /** 单标签归一：去空白、压缩内部空格、转小写；空串归一为空串。 */
+    fun normalizeKey(raw: String): String =
+        raw.trim().replace(Regex("\\s+"), " ").lowercase()
+
+    /** 整批标签归一并去重，保留首次出现顺序。 */
+    fun normalize(raw: List<String>): List<String> =
+        raw.mapNotNull { tag -> normalizeKey(tag).takeIf { it.isNotEmpty() } }.distinct()
+}
+
+/**
+ * 开团活动列表筛选：形态为 null 表示「全部」；标签为 null / 空表示不限标签。
+ * 形态按活动实际保存值计算，不回查商家供给形态。
+ */
+data class GroupBuyActivityFilter(
+    val mode: GroupBuyActivityMode? = null,
+    val tag: String? = null,
+)
+
+/**
  * 开团活动 — 由某个商家发起的一次限时供给事件（GLOSSARY.md）。
  */
 data class GroupBuyActivity(
@@ -149,6 +171,8 @@ data class GroupBuyActivity(
     val cutoffLeadMinutesOverride: Int? = null,
     /** 已写入系统日历的事件 id；未同步或已删除时为 null。 */
     val calendarEventId: String? = null,
+    /** 用户维护的活动标签（面包 / 甜品 / 饭团等），可多选、可复用。 */
+    val tags: List<String> = emptyList(),
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -187,6 +211,8 @@ data class GroupBuyActivityDraft(
     val disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
     val openLeadMinutesOverride: Int? = null,
     val cutoffLeadMinutesOverride: Int? = null,
+    /** 活动标签：保存时归一去重；空表示未打标签。 */
+    val tags: List<String> = emptyList(),
     /** 自动捕获写入标记：人工编辑 / 既有处置不被自动捕获覆盖。 */
     val autoCaptured: Boolean = false,
 )

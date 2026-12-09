@@ -56,6 +56,7 @@ import com.campuseats.parser.L2Draft
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.ActivitySummary
+import com.campuseats.storage.ActivityTags
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
@@ -133,6 +134,20 @@ fun GroupBuysAndLeadsSection(
     var quickMerchantPickerOpen by remember { mutableStateOf(false) }
     var quickEditor by remember { mutableStateOf<QuickOrderTarget?>(null) }
 
+    var selectedMode by remember { mutableStateOf<GroupBuyActivityMode?>(null) }
+    var selectedTag by remember { mutableStateOf<String?>(null) }
+
+    val availableTags = remember(activities) {
+        activities.flatMap { it.tags }.distinct()
+    }
+    val filteredActivities = remember(activities, selectedMode, selectedTag) {
+        activities.filter { activity ->
+            (selectedMode == null || activity.activityMode == selectedMode) &&
+                (selectedTag == null ||
+                    activity.tags.any { ActivityTags.normalizeKey(it) == ActivityTags.normalizeKey(selectedTag!!) })
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -208,14 +223,26 @@ fun GroupBuysAndLeadsSection(
             }
         }
 
-        if (activities.isEmpty()) {
+        FilterChipsRow(
+            selectedMode = selectedMode,
+            onModeChange = { selectedMode = it },
+            availableTags = availableTags,
+            selectedTag = selectedTag,
+            onTagChange = { selectedTag = it },
+        )
+
+        if (filteredActivities.isEmpty()) {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。",
+                    text = if (activities.isEmpty()) {
+                        "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。"
+                    } else {
+                        "当前筛选条件下没有开团活动。"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(14.dp),
@@ -223,7 +250,7 @@ fun GroupBuysAndLeadsSection(
             }
         } else {
             ActivityTimeline(
-                activities = activities,
+                activities = filteredActivities,
                 merchants = merchants,
                 zoneId = zoneId,
                 nowEpochMillis = nowEpochMillis,
@@ -405,6 +432,47 @@ private fun ReminderSettingsCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FilterChipsRow(
+    selectedMode: GroupBuyActivityMode?,
+    onModeChange: (GroupBuyActivityMode?) -> Unit,
+    availableTags: List<String>,
+    selectedTag: String?,
+    onTagChange: (String?) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = selectedMode == null,
+                onClick = { onModeChange(null) },
+                label = { Text("全部") },
+                modifier = Modifier.testTag("filter_mode_ALL"),
+            )
+            GroupBuyActivityMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = selectedMode == mode,
+                    onClick = { onModeChange(mode) },
+                    label = { Text(mode.displayName) },
+                    modifier = Modifier.testTag("filter_mode_${mode.name}"),
+                )
+            }
+        }
+        if (availableTags.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                availableTags.forEachIndexed { index, tag ->
+                    FilterChip(
+                        selected = selectedTag == tag,
+                        onClick = { onTagChange(if (selectedTag == tag) null else tag) },
+                        label = { Text(tag) },
+                        modifier = Modifier.testTag("filter_tag_$index"),
+                    )
+                }
             }
         }
     }
@@ -830,6 +898,18 @@ private fun ActivityCard(
                     text = activity.summary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            }
+
+            if (activity.tags.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    activity.tags.forEach { tag ->
+                        StatusPill(
+                            text = tag,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
             }
 
             // 非「已跟团」活动也可直接记跟团：保存后由服务流转为已跟团并挂载订单。
