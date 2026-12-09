@@ -57,6 +57,8 @@ data class GroupBuyOrder(
     val orderImagePaths: List<String> = emptyList(),
     /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
     val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -83,6 +85,8 @@ data class GroupBuyOrderDraft(
     val orderImagePaths: List<String> = emptyList(),
     /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
     val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
 )
 
 /** 每笔跟团订单最多保留的本地回看附图数。 */
@@ -155,6 +159,10 @@ data class GroupBuyActivity(
     val calendarEventId: String? = null,
     /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
     val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
+    /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
+    val timeSource: TimeSource = TimeSource.MANUAL,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -197,6 +205,10 @@ data class GroupBuyActivityDraft(
     val autoCaptured: Boolean = false,
     /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
     val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
+    /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
+    val timeSource: TimeSource = TimeSource.MANUAL,
 )
 
 /**

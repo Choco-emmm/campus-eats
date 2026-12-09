@@ -84,6 +84,7 @@ class GroupBuyOrderRepository(
             notes = draft.notes?.trim()?.takeIf { it.isNotEmpty() },
             orderImagePaths = draft.orderImagePaths.map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_ORDER_IMAGES),
             pickupPointId = draft.pickupPointId?.takeIf { it.isNotBlank() },
+            pickupPointRaw = draft.pickupPointRaw?.trim()?.takeIf { it.isNotEmpty() },
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )

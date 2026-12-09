@@ -135,6 +135,10 @@ fun GroupBuyActivityEditorScreen(
         mutableStateOf(existing?.activityMode)
     }
     var pickupPointId by remember(existing?.id) { mutableStateOf(existing?.pickupPointId) }
+    var pickupPointRaw by remember(existing?.id) { mutableStateOf(existing?.pickupPointRaw) }
+    var timeSource by remember(existing?.id) {
+        mutableStateOf(existing?.timeSource ?: com.campuseats.storage.TimeSource.MANUAL)
+    }
     var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
     var showMerchantEditor by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -222,6 +226,8 @@ fun GroupBuyActivityEditorScreen(
                                 openLeadMinutesOverride = openOverride,
                                 cutoffLeadMinutesOverride = cutoffOverride,
                                 pickupPointId = pickupPointId,
+                                pickupPointRaw = pickupPointRaw,
+                                timeSource = timeSource,
                             )
                         )
                     },
@@ -304,7 +310,7 @@ fun GroupBuyActivityEditorScreen(
                 supportedPoints = pickupCandidates,
                 selectedPointId = pickupPointId,
                 rememberedPointId = rememberedPickupPointId,
-                recognizedText = null,
+                recognizedText = pickupPointRaw,
                 onSelect = { pickupPointId = it },
                 onAddFavorite = onAddPickupFavorite,
                 tagPrefix = "activity_pickup_point",
@@ -363,6 +369,7 @@ fun GroupBuyActivityEditorScreen(
                 TimeCard(
                     label = "开团时刻",
                     value = openMinute,
+                    badge = timeSource.displayName,
                     onClick = { timePickerTarget = TimeTarget.OPEN },
                     onClear = { openMinute = null },
                     tag = "activity_open_time",
@@ -371,7 +378,11 @@ fun GroupBuyActivityEditorScreen(
                 TimeCard(
                     label = "截单时刻",
                     value = effectiveCutoffMinute,
-                    badge = if (cutoffMinute == null && effectiveCutoffMinute != null) "推算" else null,
+                    badge = if (cutoffMinute == null && effectiveCutoffMinute != null) {
+                        "推算"
+                    } else {
+                        timeSource.displayName
+                    },
                     placeholder = GroupBuyTimes.CUTOFF_UNKNOWN_LABEL,
                     onClick = { timePickerTarget = TimeTarget.CUTOFF },
                     onClear = {
@@ -385,6 +396,7 @@ fun GroupBuyActivityEditorScreen(
                     TimeCard(
                         label = "取餐时刻",
                         value = pickupMinute,
+                        badge = timeSource.displayName,
                         onClick = { timePickerTarget = TimeTarget.PICKUP },
                         onClear = {
                             pickupMinute = null
@@ -594,6 +606,8 @@ fun GroupBuyActivityEditorScreen(
                         pickupMinute = minuteOfDay
                     }
                 }
+                // 人工点选任一时刻后，该活动时刻记为人工锁定，后续 AI / 规则不再覆盖。
+                timeSource = com.campuseats.storage.TimeSource.MANUAL
                 timePickerTarget = null
             }
             AlertDialog(

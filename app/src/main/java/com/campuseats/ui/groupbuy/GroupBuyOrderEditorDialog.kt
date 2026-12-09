@@ -139,6 +139,7 @@ fun GroupBuyOrderEditorDialog(
     var showEtaPicker by remember { mutableStateOf(false) }
     var notes by remember(existing?.id) { mutableStateOf(existing?.notes.orEmpty()) }
     var pickupPointId by remember(existing?.id) { mutableStateOf(existing?.pickupPointId) }
+    var pickupPointRaw by remember(existing?.id) { mutableStateOf(existing?.pickupPointRaw) }
     var showDatePicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -536,7 +537,7 @@ fun GroupBuyOrderEditorDialog(
                     supportedPoints = pickupSupportedPoints,
                     selectedPointId = pickupPointId,
                     rememberedPointId = rememberedPickupPointId,
-                    recognizedText = null,
+                    recognizedText = pickupPointRaw,
                     onSelect = { pickupPointId = it },
                     onAddFavorite = onAddPickupFavorite,
                     tagPrefix = "order_pickup_point",
@@ -573,6 +574,7 @@ fun GroupBuyOrderEditorDialog(
                             notes = notes,
                             orderImagePaths = imagePaths.toList(),
                             pickupPointId = pickupPointId,
+                            pickupPointRaw = pickupPointRaw,
                         )
                     )
                 },

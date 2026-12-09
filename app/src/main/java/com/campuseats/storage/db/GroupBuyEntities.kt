@@ -20,6 +20,7 @@ import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.LeadSlot
+import com.campuseats.storage.TimeSource
 import com.campuseats.storage.MerchantMatchTier
 import kotlinx.coroutines.flow.Flow
 
@@ -63,6 +64,8 @@ data class GroupBuyActivityEntity(
     val cutoffLeadMinutesOverride: Int?,
     val calendarEventId: String?,
     val pickupPointId: String? = null,
+    val pickupPointRaw: String? = null,
+    val timeSource: TimeSource = TimeSource.MANUAL,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -83,6 +86,8 @@ data class GroupBuyActivityEntity(
         cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
         calendarEventId = calendarEventId,
         pickupPointId = pickupPointId,
+        pickupPointRaw = pickupPointRaw,
+        timeSource = timeSource,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
@@ -163,6 +168,7 @@ data class GroupBuyOrderEntity(
     val notes: String?,
     val orderImagePaths: List<String> = emptyList(),
     val pickupPointId: String? = null,
+    val pickupPointRaw: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -185,6 +191,7 @@ data class GroupBuyOrderEntity(
         notes = notes,
         orderImagePaths = orderImagePaths,
         pickupPointId = pickupPointId,
+        pickupPointRaw = pickupPointRaw,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

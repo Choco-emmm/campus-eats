@@ -26,6 +26,7 @@ import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.TimeSource
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MealSession
@@ -356,15 +357,22 @@ class GroupBuyCaptureService(
             if (reuse && history != null) append("（参考上次）")
         }
 
+        val cutoffEstimated = explicitCutoffMinute == null && cutoffAt != null
+        val source = when {
+            cutoffEstimated -> TimeSource.ESTIMATE
+            reuse -> TimeSource.HISTORY
+            else -> TimeSource.LOCAL_RULE
+        }
         return GroupBuyActivityDraft(
             merchantId = merchant.id,
             activityMode = mode,
             channelEntryId = match.profile.preferredChannel?.id,
             openAtEpochMillis = openAt,
             cutoffAtEpochMillis = cutoffAt,
-            cutoffIsEstimated = explicitCutoffMinute == null && cutoffAt != null,
+            cutoffIsEstimated = cutoffEstimated,
             pickupAtEpochMillis = pickupAt,
             summary = summary,
+            timeSource = source,
         )
     }
 
@@ -403,14 +411,16 @@ class GroupBuyCaptureService(
         val pickup = slot.pickupMinuteOfDay?.let { slot.millis(zone, it) }
         val explicitCutoff = slot.cutoffMinuteOfDay?.let { slot.millis(zone, it) }
         val cutoff = explicitCutoff ?: pickup?.minus(ESTIMATED_CUTOFF_LEAD_MILLIS)
+        val cutoffEstimated = explicitCutoff == null && cutoff != null
         return GroupBuyActivityDraft(
             merchantId = match.profile.merchant.id,
             channelEntryId = match.profile.preferredChannel?.id,
             openAtEpochMillis = slot.openMinuteOfDay?.let { slot.millis(zone, it) },
             cutoffAtEpochMillis = cutoff,
-            cutoffIsEstimated = explicitCutoff == null && cutoff != null,
+            cutoffIsEstimated = cutoffEstimated,
             pickupAtEpochMillis = pickup,
             summary = rawText.lineSequence().firstOrNull().orEmpty(),
+            timeSource = if (cutoffEstimated) TimeSource.ESTIMATE else TimeSource.LOCAL_RULE,
         )
     }
 
