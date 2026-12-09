@@ -6,12 +6,32 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TemporaryStatus
+import com.campuseats.storage.expiryRelativeLabel
 
 /**
  * 低 Token 推荐 Prompt 装配：候选池用内存短码 `M1..M16` 映射并压成单行管道表；
  * 用户区、生效中临时状态、AI 提炼区、近期滑窗与可选单次当下需求分段内联。
  */
 class RecommendationPromptBuilder {
+
+    /** 囤货现货上下文行：商家名已由编排层解析，装配层只负责内联成文。 */
+    data class PantryContextRow(
+        val merchantName: String,
+        val itemName: String,
+        val quantity: Int,
+        val unit: String,
+        val storageLabel: String,
+        val freshnessLabel: String,
+        val daysUntilExpiry: Int?,
+    )
+
+    /** 关注单品上下文行：三档状态与可选好价备注。 */
+    data class TrackedContextRow(
+        val merchantName: String,
+        val itemName: String,
+        val tagLabel: String,
+        val note: String?,
+    )
 
     data class Assembly(
         val systemPrompt: String,
@@ -28,6 +48,8 @@ class RecommendationPromptBuilder {
         oneShotDemand: String?,
         slot: MealSlot?,
         ratio: SlotContract.Ratio,
+        pantryItems: List<PantryContextRow> = emptyList(),
+        trackedItems: List<TrackedContextRow> = emptyList(),
     ): Assembly {
         val codeToMerchant = LinkedHashMap<String, String>()
         val merchantToCode = LinkedHashMap<String, String>()
@@ -59,6 +81,7 @@ class RecommendationPromptBuilder {
         val sections = buildList {
             profileSection(profile, activeStatuses, slot)?.let { add(it) }
             recentRecordsSection(recentRecords, slot)?.let { add(it) }
+            pantryTrackedSection(pantryItems, trackedItems)?.let { add(it) }
             oneShotDemand?.takeIf { it.isNotBlank() }?.let { add("【这一顿当下需求】\n$it") }
             add("【候选池（只能从下表短码中选择）】\n$poolTable")
             add(
@@ -116,6 +139,25 @@ class RecommendationPromptBuilder {
         }
     }
 
+    private fun pantryTrackedSection(
+        pantryItems: List<PantryContextRow>,
+        trackedItems: List<TrackedContextRow>,
+    ): String? {
+        if (pantryItems.isEmpty() && trackedItems.isEmpty()) return null
+        val lines = mutableListOf<String>()
+        pantryItems.forEach { item ->
+            val expiry = item.daysUntilExpiry
+                ?.let { "，${expiryRelativeLabel(it)}" } ?: ""
+            lines += "- 囤货：[${item.merchantName}] ${item.itemName} ×${item.quantity}${item.unit}" +
+                "（存放：${item.storageLabel}；${item.freshnessLabel}$expiry）"
+        }
+        trackedItems.forEach { item ->
+            val note = item.note?.takeIf { it.isNotBlank() }?.let { "，备注：$it" } ?: ""
+            lines += "- 关注：[${item.merchantName}] ${item.itemName}（${item.tagLabel}）$note"
+        }
+        return "【当前囤货现货与关注单品（补充参考，不挤占主推位）】\n" + lines.joinToString("\n")
+    }
+
     private fun recentRecordsSection(records: List<MealRecord>, slot: MealSlot?): String? {
         if (records.isEmpty()) return null
         val lines = records.map { record ->
@@ -141,6 +183,8 @@ class RecommendationPromptBuilder {
         private val SYSTEM_PROMPT = """
             你是本地餐饮推荐助手，只根据给定候选池与用户偏好推荐这一顿吃什么。
             只能从候选池短码 M1..M16 中选择，不得编造池外商家、价格或菜品；不要复述忌口以外的隐私信息。
+            囤货现货与关注单品只是补充上下文：常规正餐优先常驻外卖 / 校园团餐店，囤货与单品不挤占主推位；
+            只有在临期或已过期需优先消耗、下午加餐或夜宵、需要省预算或处于特殊阶段状态、或用户当下明确需要时，才把对应单品灵活穿插进推荐。
             输出 JSON 数组，每个元素：{"code":"M1","slot":"SAFE|FIT|EXPLORE","reason":"一到两句自然理由"}。
             slot 取值：SAFE 稳妥复购，FIT 贴合当下 / 今日团餐，EXPLORE 待探尝鲜。
             理由基于口味、餐段、近期好评与今日团餐截单情况，简短自然，不要罗列原始字段。

@@ -58,6 +58,13 @@ class ChannelLauncher(
         return when (entry.platform) {
             ChannelPlatform.MEITUAN -> launchMeituan(entry, target, merchantName, skipGuide)
             ChannelPlatform.TAOBAO_SHANGOU -> launchTaobao(entry, target, merchantName)
+            ChannelPlatform.TAOBAO_TMALL -> launchTaobao(entry, target, merchantName)
+            ChannelPlatform.JD -> launchEcommerceApp(entry, target, merchantName, PlatformPackages.JD, LaunchCopy.JD_APP_NAME)
+            ChannelPlatform.PDD -> launchEcommerceApp(entry, target, merchantName, PlatformPackages.PDD, LaunchCopy.PDD_APP_NAME)
+            ChannelPlatform.OFFLINE_MARKET -> launchUrlOrCopy(
+                target = target,
+                label = entry.label.ifBlank { ChannelPlatform.OFFLINE_MARKET.displayName },
+            )
             ChannelPlatform.WEIDIAN -> launchWeidian(target)
             ChannelPlatform.WECHAT_GROUP -> launchWechatGroup(entry, target, skipGuide)
             ChannelPlatform.MINI_PROGRAM -> launchMiniProgram(entry, target, skipGuide)
@@ -186,6 +193,50 @@ class ChannelLauncher(
             } else {
                 LaunchCopy.copiedTaobaoStoreHint(text)
             },
+        )
+    }
+
+    /**
+     * 京东 / 拼多多等综合电商入口：链接在 App 已安装时复制后唤起原生 App 走识别弹窗，
+     * 未安装时降级系统浏览器；纯店名 / 备注则复制后唤起 App 粘贴搜索。
+     */
+    private fun launchEcommerceApp(
+        entry: ChannelEntry,
+        target: String,
+        merchantName: String?,
+        packageName: String,
+        appName: String,
+    ): ChannelLaunchOutcome {
+        if (!port.isAppInstalled(packageName)) {
+            return if (PlatformSchemes.isHttpUrl(target)) {
+                openInBrowser(target, appName)
+            } else {
+                copyAndLaunchApp(
+                    label = LaunchCopy.ECOMMERCE_STORE_LABEL,
+                    text = target,
+                    packageName = packageName,
+                    appName = appName,
+                )
+            }
+        }
+        if (PlatformSchemes.isHttpUrl(target)) {
+            return copyAndLaunchApp(
+                label = LaunchCopy.ECOMMERCE_LINK_LABEL,
+                text = target,
+                packageName = packageName,
+                appName = appName,
+                launchedMessage = LaunchCopy.copiedAndOpening(LaunchCopy.ECOMMERCE_LINK_LABEL, appName),
+            )
+        }
+        val storeName = merchantName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: entry.label.trim().takeIf { it.isNotEmpty() && it != appName }
+        val text = storeName ?: target
+        return copyAndLaunchApp(
+            label = LaunchCopy.ECOMMERCE_STORE_LABEL,
+            text = text,
+            packageName = packageName,
+            appName = appName,
+            launchedMessage = LaunchCopy.copiedEcommerceStoreHint(text, appName),
         )
     }
 

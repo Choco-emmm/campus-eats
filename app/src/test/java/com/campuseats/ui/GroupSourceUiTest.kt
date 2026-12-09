@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.semantics.SemanticsActions
@@ -146,11 +147,22 @@ class GroupSourceUiTest {
         }
         composeRule.onNodeWithText("发团来源（1）").assertIsDisplayed()
 
-        // 卡片开关即时启停
+        // 卡片开关即时启停：轮询仓储直到启停态落库，避免异步写库未落地时读到旧快照。
         composeRule.onNodeWithTag("detail_source_switch_0").performScrollTo().performClick()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
-        assertThat(sources().single().enabled).isFalse()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            sources().singleOrNull()?.enabled == false
+        }
+
+        val after = sources().single()
+        // 未被合并语义误路由到卡片行：编辑弹窗不应弹出。
+        val editDialogOpen = composeRule
+            .onAllNodesWithTag("detail_source_edit_name_input")
+            .fetchSemanticsNodes().isNotEmpty()
+        assertThat(editDialogOpen).isFalse()
+        assertThat(after.enabled).isFalse()
     }
 
     @Test
@@ -178,6 +190,11 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("detail_source_edit_save").performClick()
         composeRule.waitForIdle()
 
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            val source = sources().singleOrNull()
+            source?.sourceName == "晚团群" && source.ignoredKeywords == listOf("外卖红包")
+        }
+
         val source = sources().single()
         assertThat(source.sourceName).isEqualTo("晚团群")
         assertThat(source.ignoredKeywords).containsExactly("外卖红包")
@@ -203,6 +220,7 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("detail_source_edit_delete").performClick()
         composeRule.waitForIdle()
 
+        composeRule.waitUntil(timeoutMillis = 5_000L) { sources().isEmpty() }
         assertThat(sources()).isEmpty()
     }
 
@@ -230,6 +248,9 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
         // 总览与详情页共享同一仓库，新增来源应同步出现在总览列表
         composeRule.waitForNode(hasText("午团群"), timeoutMillis = 5_000L)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            sources().any { it.sourceName == "午团群" }
+        }
         assertThat(sources().map { it.sourceName }).contains("午团群")
     }
 

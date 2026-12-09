@@ -115,6 +115,69 @@ class MerchantRepositoryTest {
     }
 
     @Test
+    fun retailBrandMerchant_persistsWithNewEcommerceAndOfflineChannels() = runTest {
+        val created = repository.createMerchant(
+            MerchantDraft(
+                name = "农心",
+                aliases = listOf("三养"),
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                stance = MerchantStance.TO_EXPLORE,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.TAOBAO_TMALL,
+                        rawTarget = "https://detail.tmall.com/item.htm?id=1",
+                        isPreferred = true,
+                    ),
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.JD,
+                        rawTarget = "https://item.jd.com/10001.html",
+                    ),
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.PDD,
+                        rawTarget = "农心辛拉面五连包",
+                    ),
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.OFFLINE_MARKET,
+                        rawTarget = "学校南门商超",
+                    ),
+                ),
+            )
+        )
+
+        assertThat(created.merchant.supplyMode).isEqualTo(SupplyMode.RETAIL_BRAND)
+        assertThat(created.channels.map { it.platform })
+            .containsExactly(
+                ChannelPlatform.TAOBAO_TMALL,
+                ChannelPlatform.JD,
+                ChannelPlatform.PDD,
+                ChannelPlatform.OFFLINE_MARKET,
+            ).inOrder()
+
+        val fetched = repository.observeMerchant(created.merchant.id).first()
+        assertThat(fetched?.merchant?.supplyMode).isEqualTo(SupplyMode.RETAIL_BRAND)
+        assertThat(fetched?.channels?.map { it.platform })
+            .containsExactly(
+                ChannelPlatform.TAOBAO_TMALL,
+                ChannelPlatform.JD,
+                ChannelPlatform.PDD,
+                ChannelPlatform.OFFLINE_MARKET,
+            ).inOrder()
+
+        val other = repository.createMerchant(
+            MerchantDraft(
+                name = "外卖店",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            )
+        )
+        val filtered = repository.observeMerchants(
+            MerchantFilter(supplyMode = SupplyMode.RETAIL_BRAND),
+        ).first()
+        assertThat(filtered.map { it.merchant.id }).containsExactly(created.merchant.id)
+        assertThat(filtered.none { it.merchant.id == other.merchant.id }).isTrue()
+    }
+
+    @Test
     fun updateMerchant_canDropChannelsDownToZero() = runTest {
         val created = repository.createMerchant(
             MerchantDraft(

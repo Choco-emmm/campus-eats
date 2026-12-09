@@ -42,10 +42,12 @@ fun StatusPill(
 @Composable
 fun SupplyModePill(mode: SupplyMode, modifier: Modifier = Modifier) {
     val semantic = LocalSemanticColors.current
+    val colors = MaterialTheme.colorScheme
     val (bg, fg) = when (mode) {
         SupplyMode.DELIVERY -> semantic.blueContainer to semantic.blue
         SupplyMode.CAMPUS_GROUP_MEAL -> semantic.amberContainer to semantic.amber
         SupplyMode.ONLINE_BAKERY -> semantic.purpleContainer to semantic.purple
+        SupplyMode.RETAIL_BRAND -> colors.secondaryContainer to colors.onSecondaryContainer
     }
     StatusPill(text = mode.displayName, containerColor = bg, contentColor = fg, modifier = modifier)
 }

@@ -180,6 +180,52 @@ class NotifySettingsUiTest {
     }
 
     @Test
+    fun expirySummaryCard_showsTimeRow_whenEnabled_andTogglesCallback() {
+        var toggled: Boolean? = null
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = false,
+                ignoredSources = emptyList(),
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                expirySummaryEnabled = true,
+                expirySummaryHour = 10,
+                expirySummaryMinute = 0,
+                onToggleExpirySummary = { toggled = it },
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("expiry_summary_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("expiry_summary_time_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("expiry_summary_switch").performClick()
+        assertThat(toggled).isFalse()
+    }
+
+    @Test
+    fun expirySummaryCard_hidesTimeRow_whenDisabled() {
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = false,
+                ignoredSources = emptyList(),
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                expirySummaryEnabled = false,
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("expiry_summary_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("expiry_summary_time_button").assertDoesNotExist()
+    }
+
+    @Test
     fun permissionButton_opensSystemSettingsThroughGateway() {
         composeRule.setContent { CampusEatsApp(container = container) }
 

@@ -1,6 +1,7 @@
 package com.campuseats.storage.backup
 
 import com.campuseats.storage.AiInferredProfile
+import com.campuseats.storage.PantryItem
 import com.campuseats.storage.UserLockedProfile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -165,6 +166,44 @@ data class GroupBuyOrderDto(
     val updatedAtEpochMillis: Long,
 )
 
+/**
+ * 囤货条目备份视图：批次级实物存货，仅个人全量备份携带；
+ * 同校清单模板严格剥离私人库存，不导出本 DTO。
+ */
+@Serializable
+data class PantryItemDto(
+    val id: String,
+    val merchantId: String,
+    val itemName: String,
+    val quantity: Int,
+    val unit: String,
+    val storageType: String,
+    val producedOnEpochDay: Int? = null,
+    val expiresOnEpochDay: Int? = null,
+    val reminderDaysBefore: Int = PantryItem.DEFAULT_REMINDER_DAYS_BEFORE,
+    val referencePriceCents: Long? = null,
+    val sourceOrderId: String? = null,
+    val note: String? = null,
+    val depletedAtEpochMillis: Long? = null,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+/**
+ * 关注单品备份视图：单品级偏好标记；全量备份与同校清单模板都携带，
+ * 模板场景下作为同校可参考的单品线索，不附带任何库存数量信息。
+ */
+@Serializable
+data class TrackedItemDto(
+    val id: String,
+    val merchantId: String,
+    val itemName: String,
+    val tag: String,
+    val targetPriceNote: String? = null,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
 @Serializable
 data class BackupFile(
     val schemaVersion: Int,
@@ -177,6 +216,10 @@ data class BackupFile(
     val priceCheckPlans: List<PriceCheckPlanDto> = emptyList(),
     val groupBuyActivities: List<GroupBuyActivityDto> = emptyList(),
     val groupBuyOrders: List<GroupBuyOrderDto> = emptyList(),
+    /** 仅个人全量备份携带；模板导出固定为空，私人库存不随同校清单外泄。 */
+    val pantryItems: List<PantryItemDto> = emptyList(),
+    /** 关注单品：全量备份与模板均携带；旧备份缺该字段时按空列表处理。 */
+    val trackedItems: List<TrackedItemDto> = emptyList(),
     /** 仅个人全量备份携带；缺省（旧备份或模板）表示「无画像数据」，导入时不覆盖本机画像。 */
     val tasteProfile: TasteProfileDto? = null,
     /** 仅个人全量备份携带；缺省（旧备份或模板）表示「无词表定制」，导入时不覆盖本机词表。 */

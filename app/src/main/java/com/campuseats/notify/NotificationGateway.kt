@@ -1,5 +1,12 @@
 package com.campuseats.notify
 
+/** 一条本地汇总通知：编排层合并多条临期 / 过期现货后只发这一条。 */
+data class LocalSummaryNotification(
+    val id: String,
+    val title: String,
+    val body: String,
+)
+
 /**
  * 通知系统交互薄端口。
  *
@@ -13,9 +20,13 @@ interface NotificationGateway {
 
     /** 跳转系统「通知使用权」设置页。 */
     fun openPermissionSettings()
+
+    /** 发布一条本地汇总通知；Fake 记录调用，不触碰 NotificationManager。 */
+    fun postSummaryNotification(message: LocalSummaryNotification)
 }
 
 object NoOpNotificationGateway : NotificationGateway {
     override fun isPermissionGranted(): Boolean = false
     override fun openPermissionSettings() = Unit
+    override fun postSummaryNotification(message: LocalSummaryNotification) = Unit
 }

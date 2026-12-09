@@ -14,7 +14,9 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TrackedItemTag
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -26,6 +28,18 @@ class RoomConverters {
 
     @TypeConverter
     fun toSupplyMode(raw: String): SupplyMode = SupplyMode.valueOf(raw)
+
+    @TypeConverter
+    fun fromPantryStorageType(value: PantryStorageType): String = value.name
+
+    @TypeConverter
+    fun toPantryStorageType(raw: String?): PantryStorageType = PantryStorageType.fromRaw(raw)
+
+    @TypeConverter
+    fun fromTrackedItemTag(value: TrackedItemTag): String = value.name
+
+    @TypeConverter
+    fun toTrackedItemTag(raw: String?): TrackedItemTag = TrackedItemTag.fromRaw(raw)
 
     @TypeConverter
     fun fromMerchantStance(value: MerchantStance): String = value.name

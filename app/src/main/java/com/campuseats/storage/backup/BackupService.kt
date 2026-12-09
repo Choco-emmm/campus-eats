@@ -11,9 +11,11 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TasteProfileRepository
+import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.ChannelEntryEntity
 import com.campuseats.storage.db.CustomGroupEntity
@@ -22,7 +24,9 @@ import com.campuseats.storage.db.GroupBuyOrderEntity
 import com.campuseats.storage.db.MealRecordEntity
 import com.campuseats.storage.db.MerchantEntity
 import com.campuseats.storage.db.MerchantGroupCrossRef
+import com.campuseats.storage.db.PantryItemEntity
 import com.campuseats.storage.db.PriceCheckPlanEntity
+import com.campuseats.storage.db.TrackedItemEntity
 import com.campuseats.storage.db.dayMaskToDays
 import com.campuseats.storage.db.daysToDayMask
 import kotlinx.serialization.encodeToString
@@ -78,6 +82,8 @@ class BackupService(
     private val activityDao get() = database.groupBuyActivityDao()
     private val orderDao get() = database.groupBuyOrderDao()
     private val planDao get() = database.priceCheckPlanDao()
+    private val pantryDao get() = database.pantryItemDao()
+    private val trackedDao get() = database.trackedItemDao()
 
     // ---------------------------------------------------------------------
     // 导出
@@ -90,6 +96,7 @@ class BackupService(
         val channels = channelDao.getAllChannels().filter { it.merchantId in merchantIds }
         val groups = groupDao.getAllGroups()
         val refs = merchantDao.getAllCrossRefs()
+        val tracked = trackedDao.getAll().filter { it.merchantId in merchantIds }
 
         return BackupFile(
             schemaVersion = BACKUP_SCHEMA_VERSION,
@@ -111,6 +118,8 @@ class BackupService(
             meals = emptyList(),
             priceCheckPlans = emptyList(),
             groupBuyActivities = emptyList(),
+            // 模板保留关注单品线索；私人囤货库存整段剥离，不写入 pantryItems。
+            trackedItems = tracked.map { it.toDto() },
         )
     }
 
@@ -149,6 +158,12 @@ class BackupService(
             groupBuyActivities = activities.map { it.toDto() },
             groupBuyOrders = orderDao.getAllOrders()
                 .filter { it.activityId in activityIds }
+                .map { it.toDto() },
+            pantryItems = pantryDao.getAll()
+                .filter { it.merchantId in merchantIds }
+                .map { it.toDto() },
+            trackedItems = trackedDao.getAll()
+                .filter { it.merchantId in merchantIds }
                 .map { it.toDto() },
             // 画像与词表定制都属于个人偏好：模板导出不带，全量备份才同步；未定制时不写空字段。
             tasteProfile = profiles?.profile()?.toBackupDto(),
@@ -210,6 +225,7 @@ class BackupService(
             insertMissingChannels(dto, entity.id, file, existingChannels, summary)
             attachGroups(dto, entity.id, groupIdMap)
         }
+        mergeTracked(file, merchantIdMap)
         return summary
     }
 
@@ -292,6 +308,8 @@ class BackupService(
         mergePlans(file, merchantIdMap, summary)
         val activityIdMap = mergeActivities(file, merchantIdMap, summary)
         mergeOrders(file, activityIdMap, summary)
+        mergePantry(file)
+        mergeTracked(file, merchantIdMap)
         // 增量合并保留本机画像手改，不被备份覆盖；画像随清空恢复路径整行覆写。
         return summary
     }
@@ -516,6 +534,29 @@ class BackupService(
         }
     }
 
+    private suspend fun mergePantry(file: BackupFile) {
+        val existingIds = pantryDao.getAll().map { it.id }.toSet()
+        for (dto in file.pantryItems) {
+            if (dto.id in existingIds) continue
+            pantryDao.insert(dto.toEntity())
+        }
+    }
+
+    private suspend fun mergeTracked(
+        file: BackupFile,
+        merchantIdMap: Map<String, String>,
+    ) {
+        val existing = trackedDao.getAll()
+        val existingIds = existing.map { it.id }.toSet()
+        val existingKeys = existing.map { it.merchantId to it.itemName.trim() }.toSet()
+        for (dto in file.trackedItems) {
+            val targetMerchantId = merchantIdMap[dto.merchantId] ?: continue
+            val key = targetMerchantId to dto.itemName.trim()
+            if (dto.id in existingIds || key in existingKeys) continue
+            trackedDao.insert(dto.toEntity(targetMerchantId))
+        }
+    }
+
     private suspend fun insertAll(file: BackupFile) {
         file.groups.forEach { dto ->
             groupDao.insertGroup(
@@ -643,6 +684,8 @@ class BackupService(
                 )
             )
         }
+        file.pantryItems.forEach { dto -> pantryDao.insert(dto.toEntity()) }
+        file.trackedItems.forEach { dto -> trackedDao.insert(dto.toEntity(dto.merchantId)) }
     }
 
     // ---------------------------------------------------------------------
@@ -763,6 +806,62 @@ class BackupService(
         dto ?: return
         repository.persistRestored(dto.toDomain())
     }
+
+    private fun PantryItemEntity.toDto(): PantryItemDto = PantryItemDto(
+        id = id,
+        merchantId = merchantId,
+        itemName = itemName,
+        quantity = quantity,
+        unit = unit,
+        storageType = storageType.name,
+        producedOnEpochDay = producedOnEpochDay,
+        expiresOnEpochDay = expiresOnEpochDay,
+        reminderDaysBefore = reminderDaysBefore,
+        referencePriceCents = referencePriceCents,
+        sourceOrderId = sourceOrderId,
+        note = note,
+        depletedAtEpochMillis = depletedAtEpochMillis,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+
+    private fun TrackedItemEntity.toDto(): TrackedItemDto = TrackedItemDto(
+        id = id,
+        merchantId = merchantId,
+        itemName = itemName,
+        tag = tag.name,
+        targetPriceNote = targetPriceNote,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+
+    private fun PantryItemDto.toEntity(): PantryItemEntity = PantryItemEntity(
+        id = id,
+        merchantId = merchantId,
+        itemName = itemName,
+        quantity = quantity,
+        unit = unit,
+        storageType = PantryStorageType.fromRaw(storageType),
+        producedOnEpochDay = producedOnEpochDay,
+        expiresOnEpochDay = expiresOnEpochDay,
+        reminderDaysBefore = reminderDaysBefore,
+        referencePriceCents = referencePriceCents,
+        sourceOrderId = sourceOrderId,
+        note = note,
+        depletedAtEpochMillis = depletedAtEpochMillis,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+
+    private fun TrackedItemDto.toEntity(targetMerchantId: String): TrackedItemEntity = TrackedItemEntity(
+        id = id,
+        merchantId = targetMerchantId,
+        itemName = itemName,
+        tag = TrackedItemTag.fromRaw(tag),
+        targetPriceNote = targetPriceNote,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
 
     private fun TasteProfile.toBackupDto(): TasteProfileDto = TasteProfileDto(
         userLocked = userLocked,

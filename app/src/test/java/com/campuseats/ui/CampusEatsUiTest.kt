@@ -135,7 +135,7 @@ class CampusEatsUiTest {
 
         // 开团 Tab
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithText("捕获线索收件箱").assertIsDisplayed()
+        composeRule.onNodeWithText("捕获线索收件箱").performScrollTo().assertIsDisplayed()
 
         // 我的 Tab：只保留设置类入口，不再有商家管理
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
