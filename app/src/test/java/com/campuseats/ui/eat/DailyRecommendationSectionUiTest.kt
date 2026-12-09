@@ -35,7 +35,8 @@ class DailyRecommendationSectionUiTest {
     val composeRule = createComposeRule()
 
     private fun coordinator(result: DailyRecommendationResult) = DailyRecommendationCoordinator(
-        runner = { _, _, _ -> result },
+        runner = { _, _, _, _ -> result },
+        localRunner = { result },
         onDirty = {},
         scope = TestScope(UnconfinedTestDispatcher()),
         slot = null,
@@ -68,11 +69,12 @@ class DailyRecommendationSectionUiTest {
             )
         }
 
-        composeRule.onNodeWithText("这一顿想吃点什么").assertExists()
+        composeRule.onNodeWithText("这一顿想吃点什么，留空也可以").assertExists()
         composeRule.onNodeWithText("上火忌口辣").assertExists()
         composeRule.onNodeWithText("今日团餐").assertExists()
         composeRule.onNodeWithText("今天想吃点辣的，这家口碑稳定").assertExists()
-        composeRule.onNodeWithTag("eat_refresh_button").assertExists()
+        composeRule.onNodeWithTag("eat_local_flip_button").assertExists()
+        composeRule.onNodeWithTag("eat_ai_request_button").assertExists()
     }
 
     @Test
@@ -133,7 +135,7 @@ class DailyRecommendationSectionUiTest {
     }
 
     @Test
-    fun refreshButtonShowsAiLabelWhenOnline() {
+    fun bothActionButtonsAreEnabledWhenIdle() {
         val result = DailyRecommendationResult(
             items = emptyList(),
             source = RecommendationSource.AI,
@@ -149,33 +151,12 @@ class DailyRecommendationSectionUiTest {
             )
         }
 
-        composeRule.onNodeWithText("让 AI 重新推荐").assertExists()
-        composeRule.onNodeWithTag("eat_refresh_button").assertIsEnabled()
+        composeRule.onNodeWithTag("eat_local_flip_button").assertIsEnabled()
+        composeRule.onNodeWithTag("eat_ai_request_button").assertIsEnabled()
     }
 
     @Test
-    fun refreshButtonShowsLocalLabelWhenOffline() {
-        val result = DailyRecommendationResult(
-            items = emptyList(),
-            source = RecommendationSource.LOCAL_FALLBACK,
-            fallbackNotice = "当前为本地离线推荐，配置 AI 助手后可获得个性化建议",
-        )
-
-        composeRule.setScrollableThemedContent {
-            DailyRecommendationSection(
-                coordinator = coordinator(result),
-                activeStatuses = emptyList(),
-                onOpenProfile = {},
-                onMerchantClick = {},
-            )
-        }
-
-        composeRule.onNodeWithText("换一批（本地）").assertExists()
-        composeRule.onNodeWithTag("eat_refresh_button").assertIsEnabled()
-    }
-
-    @Test
-    fun refreshButtonIsDisabledWithLoadingLabelWhileRequestInFlight() {
+    fun actionButtonsAreDisabledWithLoadingLabelWhileRequestInFlight() {
         var calls = 0
         val result = DailyRecommendationResult(
             items = emptyList(),
@@ -183,7 +164,8 @@ class DailyRecommendationSectionUiTest {
             fallbackNotice = null,
         )
         val coord = DailyRecommendationCoordinator(
-            runner = { _, _, _ -> calls++; result },
+            runner = { _, _, _, _ -> calls++; result },
+            localRunner = { calls++; result },
             onDirty = {},
             scope = TestScope(UnconfinedTestDispatcher()),
             slot = null,
@@ -198,9 +180,10 @@ class DailyRecommendationSectionUiTest {
             )
         }
 
-        composeRule.onNodeWithTag("eat_refresh_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("eat_local_flip_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("eat_ai_request_button").assertIsNotEnabled()
         composeRule.onNodeWithText("推荐中…").assertExists()
-        composeRule.onNodeWithTag("eat_refresh_button").performClick()
+        composeRule.onNodeWithTag("eat_local_flip_button").performClick()
         assertThat(calls).isEqualTo(0)
     }
 

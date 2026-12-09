@@ -61,6 +61,7 @@ import com.campuseats.purchase.NoOpAdviceAlarmPort
 import com.campuseats.purchase.PurchaseAdviceService
 import com.campuseats.purchase.ScheduledAdviceService
 import com.campuseats.recommend.DailyRecommendationService
+import com.campuseats.recommend.LastAiRecommendationStore
 import com.campuseats.recommend.RecommendationEngine
 import com.campuseats.recommend.RecommendationService
 import com.campuseats.recommend.UrgentGroupMealProvider
@@ -231,6 +232,15 @@ open class AppContainer(
         )
     }
 
+    /** 上次成功手动 AI 推荐的跨日回看快照接缝。 */
+    val lastAiRecommendationStore: LastAiRecommendationStore by lazy {
+        LastAiRecommendationStore(
+            preferences = preferencesRepository,
+            merchants = merchantRepository,
+            clock = clock,
+        )
+    }
+
     val dailyRecommendationService: DailyRecommendationService by lazy {
         DailyRecommendationService(
             merchantRepository = merchantRepository,
@@ -243,6 +253,7 @@ open class AppContainer(
             clock = clock,
             pantryContext = pantryRepository,
             trackedContext = trackedItemRepository,
+            lastAiStore = lastAiRecommendationStore,
         )
     }
 

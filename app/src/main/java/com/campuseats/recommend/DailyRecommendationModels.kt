@@ -40,6 +40,8 @@ data class RecalledCandidate(
     val historyRecordCount: Int = 0,
     val historyGoodCount: Int = 0,
     val budgetVerdict: BudgetVerdict = BudgetVerdict.NO_BUDGET,
+    /** 严格小于 72 小时内吃过：排序靠后但仍可翻到；≥72 小时不标记。 */
+    val recentlyEatenWithinWindow: Boolean = false,
 )
 
 /** 最终落地到首页的一条推荐：槽位徽标、命中理由与本地画像一并透出。 */

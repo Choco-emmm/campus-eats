@@ -47,6 +47,7 @@ class DailyRecommendationService(
     private val cache: RecommendationCache = RecommendationCache(clock),
     private val pantryContext: PantryContextSource? = null,
     private val trackedContext: TrackedItemContextSource? = null,
+    private val lastAiStore: LastAiRecommendationStore? = null,
 ) {
     private val configResolver = ByokConfigResolver(preferencesRepository, secretStore)
 
@@ -59,6 +60,7 @@ class DailyRecommendationService(
         slot: MealSlot?,
         oneShotDemand: String?,
         forceRefresh: Boolean = false,
+        manual: Boolean = false,
     ): DailyRecommendationResult {
         val demand = oneShotDemand?.takeIf { it.isNotBlank() }
 
@@ -126,10 +128,24 @@ class DailyRecommendationService(
             noteShownBatch(slot, items.map { it.profile.merchant.id })
             val result = DailyRecommendationResult(items, RecommendationSource.AI, null)
             persistCache(slot, demand, result)
+            // 仅用户手动发起且 AI 成功的结果写入跨日回看快照；自动加载 / 失败 / 降级都不落盘。
+            if (manual) lastAiStore?.saveSuccess(demand, slot, result)
             result
         }.getOrElse {
             localFallback(profiles, records, urgent, slot, demand, profile.userLocked.budget)
         }
+    }
+
+    /**
+     * 纯本地离线翻牌：不触发 AI 请求，沿用候选与商家印象筛选，72 小时内吃过降权排后。
+     * 结果只留会话内缓存，不写入上次 AI 成功回看快照。
+     */
+    suspend fun localFlip(slot: MealSlot?): DailyRecommendationResult {
+        val profiles = merchantRepository.observeMerchants().first()
+        val records = mealRecordRepository.observeAllRecords().first()
+        val urgent = urgentProvider.observeUrgentCutoffs().first()
+        val budget = tasteProfileRepository.profile().userLocked.budget
+        return localFallback(profiles, records, urgent, slot, null, budget)
     }
 
     /** 画像 / 记录 / 避雷变更：仅把本地缓存标脏，不立即触发后台 API 请求。 */
