@@ -16,6 +16,8 @@ import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantrySpaceSnapshot
+import com.campuseats.storage.PantrySpaceStatus
+import com.campuseats.storage.PantryStorageType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -51,6 +53,9 @@ class PurchaseAdviceCoordinator(
 
     /** 手动重生成：忽略当日缓存，按当前一次性需求重新请求。 */
     fun regenerate() = load(forceRefresh = true)
+
+    /** 空间配置变更后标脏建议缓存，避免下次生成命中旧结果。 */
+    fun markCacheDirty() = service.markCacheDirty()
 
     fun setDisposition(activityId: String, disposition: GroupBuyDisposition) {
         scope.launch {
@@ -112,6 +117,30 @@ class PurchaseAdviceHostState(
         hostScope.launch {
             preferencesRepository.setAdviceDailyTime(hour, minute)
             adviceReminderScheduler.onTimeChanged()
+        }
+    }
+
+    /** 回写某温区手动饱和度；写库后标脏建议缓存，下次生成读取最新空间配置。 */
+    fun setSpaceStatus(storage: PantryStorageType, status: PantrySpaceStatus) {
+        hostScope.launch {
+            preferencesRepository.setPantrySpaceStatus(storage, status)
+            coordinator.markCacheDirty()
+        }
+    }
+
+    /** 回写某温区建议件数上限；传 null 清除。写库后标脏建议缓存。 */
+    fun setSpaceCap(storage: PantryStorageType, cap: Int?) {
+        hostScope.launch {
+            preferencesRepository.setPantrySoftItemCap(storage, cap)
+            coordinator.markCacheDirty()
+        }
+    }
+
+    /** 回写某温区一句话容积备注；空白清除。写库后标脏建议缓存。 */
+    fun setSpaceNote(storage: PantryStorageType, note: String?) {
+        hostScope.launch {
+            preferencesRepository.setPantryCapacityNote(storage, note)
+            coordinator.markCacheDirty()
         }
     }
 }

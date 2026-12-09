@@ -36,6 +36,7 @@ import com.campuseats.purchase.PurchaseSuggestion
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.ui.pantry.InflightOrderLine
+import com.campuseats.ui.pantry.SpaceInflightOverviewBar
 import com.campuseats.ui.pantry.ZoneSummaryLine
 import java.time.Instant
 import java.time.ZoneId
@@ -68,7 +69,13 @@ fun PurchaseAdviceSheet(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
-            SpaceInflightOverview(host.snapshot)
+            SpaceInflightOverviewBar(
+                snapshot = host.snapshot,
+                onSetStatus = host::setSpaceStatus,
+                onSetCap = host::setSpaceCap,
+                onSetNote = host::setSpaceNote,
+                testTag = "purchase_space_overview_bar",
+            )
 
             OutlinedTextField(
                 value = host.coordinator.oneShotDemand,
@@ -102,34 +109,6 @@ fun PurchaseAdviceSheet(
                 LocalFallbackPanel(result, host.onOpenByokSettings)
             } else {
                 AiAdviceContent(result, host)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpaceInflightOverview(snapshot: com.campuseats.storage.PantrySpaceSnapshot) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = "空间与在途排单",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            snapshot.zones.forEach { zone -> ZoneSummaryLine(zone) }
-            if (snapshot.inflightOrders.isEmpty()) {
-                Text(
-                    text = "在途：无尚未入库的线上团购订单",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                snapshot.inflightOrders.forEach { order -> InflightOrderLine(order) }
             }
         }
     }
