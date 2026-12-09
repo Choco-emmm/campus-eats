@@ -30,6 +30,7 @@ class ChannelGuideCoordinator internal constructor(
         private set
     var pendingGuideNeverAsk by mutableStateOf(false)
         private set
+    private var taobaoShareHintShown = false
 
     fun launchPreferred(profile: MerchantProfile, skipGuide: Boolean) {
         present(launcher.launchPreferred(profile, skipGuide = skipGuide))
@@ -49,6 +50,10 @@ class ChannelGuideCoordinator internal constructor(
             pendingGuideNeverAsk = false
             pendingGuide = outcome.guide
         } else {
+            if (outcome.taobaoShareHint) {
+                if (taobaoShareHintShown) return
+                taobaoShareHintShown = true
+            }
             onMessage(outcome.message)
         }
     }
