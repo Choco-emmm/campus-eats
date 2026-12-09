@@ -183,6 +183,8 @@ data class GroupBuyActivityDto(
     val pickupPointId: String? = null,
     /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
     val pickupPointRaw: String? = null,
+    /** 这场活动提供的常用取餐点 id 集合；旧版备份无此字段，恢复时回退到主点 / 原文。 */
+    val providedPickupPointIds: List<String> = emptyList(),
     /** 时刻可信度来源枚举名；旧备份缺字段 / 非法枚举名时按 MANUAL 回退。 */
     val timeSource: String = TimeSource.MANUAL.name,
     /** 用餐日 epoch day；旧备份缺字段按 null（归属含糊保留）恢复。 */

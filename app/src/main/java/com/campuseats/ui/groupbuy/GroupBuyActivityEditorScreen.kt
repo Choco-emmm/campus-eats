@@ -143,7 +143,13 @@ fun GroupBuyActivityEditorScreen(
     }
     var tags by remember(existing?.id) { mutableStateOf(existing?.tags ?: emptyList()) }
     var tagInput by remember { mutableStateOf("") }
-    var pickupPointId by remember(existing?.id) { mutableStateOf(existing?.pickupPointId) }
+    // 这场活动提供的取餐点集合；主点取首个选中。旧活动只有主点时回填为唯一提供点。
+    var providedPointIds by remember(existing?.id) {
+        mutableStateOf(
+            existing?.providedPickupPointIds?.takeIf { it.isNotEmpty() }
+                ?: listOfNotNull(existing?.pickupPointId),
+        )
+    }
     var pickupPointRaw by remember(existing?.id) { mutableStateOf(existing?.pickupPointRaw) }
     var timeSource by remember(existing?.id) {
         mutableStateOf(existing?.timeSource ?: com.campuseats.storage.TimeSource.MANUAL)
@@ -154,7 +160,6 @@ fun GroupBuyActivityEditorScreen(
     var timePickerTarget by remember { mutableStateOf<TimeTarget?>(null) }
 
     val pickupCandidates = pickupPointsForMerchant(merchantId)
-    val rememberedPickupPointId = rememberedPickupPointIdForMerchant(merchantId)
 
     val selectedProfile = merchants.firstOrNull { it.merchant.id == merchantId }
     // 快建或首屏无商家时，商家列表流入后自动选中第一家，避免保存按钮永久禁用。
@@ -235,8 +240,9 @@ fun GroupBuyActivityEditorScreen(
                                 openLeadMinutesOverride = openOverride,
                                 cutoffLeadMinutesOverride = cutoffOverride,
                                 tags = ActivityTags.normalize(tags),
-                                pickupPointId = pickupPointId,
+                                pickupPointId = providedPointIds.firstOrNull(),
                                 pickupPointRaw = pickupPointRaw,
+                                providedPickupPointIds = providedPointIds,
                                 timeSource = timeSource,
                                 mealDateEpochDay = if (isCampusMeal) mealDate.toEpochDay() else null,
                                 mealSlot = if (isCampusMeal) mealSlot else null,
@@ -320,12 +326,17 @@ fun GroupBuyActivityEditorScreen(
                 tagPrefix = "activity_merchant_picker",
             )
 
-            PickupPointSelector(
+            ActivityPickupPointMultiSelector(
                 supportedPoints = pickupCandidates,
-                selectedPointId = pickupPointId,
-                rememberedPointId = rememberedPickupPointId,
+                selectedIds = providedPointIds,
                 recognizedText = pickupPointRaw,
-                onSelect = { pickupPointId = it },
+                onToggle = { id ->
+                    providedPointIds = if (id in providedPointIds) {
+                        providedPointIds - id
+                    } else {
+                        providedPointIds + id
+                    }
+                },
                 onAddFavorite = onAddPickupFavorite,
                 tagPrefix = "activity_pickup_point",
             )

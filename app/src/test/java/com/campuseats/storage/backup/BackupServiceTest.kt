@@ -941,6 +941,107 @@ class BackupServiceTest {
     }
 
     @Test
+    fun fullBackupRoundTripsActivityProvidedPointsAndOrderActualPoint() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(name = "吐司店", supplyMode = SupplyMode.CAMPUS_GROUP_MEAL, channels = emptyList()),
+        )
+        pickup.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickup.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "周五团",
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+            ),
+        )
+        GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointId = "pp-2",
+            ),
+        )
+
+        val file = service.exportFull()
+        assertThat(file.groupBuyActivities.single().providedPickupPointIds).containsExactly("pp-1", "pp-2")
+        assertThat(file.groupBuyOrders.single().pickupPointId).isEqualTo("pp-2")
+
+        val text = service.encode(file)
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snap-provided-rt")),
+        )
+
+        val restoredActivity = GroupBuyRepository(targetDb, clock).observeActivities().first().single()
+        val restoredOrder = GroupBuyOrderRepository(targetDb, clock).observeOrders().first().single()
+        assertThat(restoredActivity.providedPickupPointIds).containsExactly("pp-1", "pp-2")
+        assertThat(restoredActivity.pickupPointId).isEqualTo("pp-1")
+        assertThat(restoredOrder.pickupPointId).isEqualTo("pp-2")
+        targetDb.close()
+    }
+
+    @Test
+    fun legacyBackupWithoutProvidedField_restoresPrimaryAndRawWithoutCrash() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {"id": "m-legacy", "name": "旧版小店", "aliases": [], "supplyMode": "CAMPUS_GROUP_MEAL"}
+              ],
+              "pickupPoints": [
+                {"id": "pp-1", "name": "三饭", "aliases": [], "sortOrder": 0, "createdAtEpochMillis": 1, "updatedAtEpochMillis": 1}
+              ],
+              "groupBuyActivities": [
+                {
+                  "id": "a-1",
+                  "merchantId": "m-legacy",
+                  "activityMode": "CAMPUS_GROUP_MEAL",
+                  "summary": "旧团",
+                  "isClosed": false,
+                  "disposition": "PENDING",
+                  "pickupPointId": "pp-1",
+                  "pickupPointRaw": "三饭",
+                  "createdAtEpochMillis": 1,
+                  "updatedAtEpochMillis": 1
+                }
+              ],
+              "groupBuyOrders": [
+                {
+                  "id": "o-1",
+                  "activityId": "a-1",
+                  "items": [{"name": "吐司", "quantity": 1, "unitPriceCents": 800}],
+                  "totalPaidCents": 800,
+                  "totalManuallyOverridden": false,
+                  "pickupPointId": "pp-1",
+                  "pickupPointRaw": "三饭",
+                  "createdAtEpochMillis": 1,
+                  "updatedAtEpochMillis": 1
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val file = service.decode(legacy)
+        assertThat(file.groupBuyActivities.single().providedPickupPointIds).isEmpty()
+
+        service.importFull(file, FullImportMode.MERGE, store)
+
+        val restoredActivity = GroupBuyRepository(database, clock).observeActivities().first().single()
+        assertThat(restoredActivity.pickupPointId).isEqualTo("pp-1")
+        assertThat(restoredActivity.pickupPointRaw).isEqualTo("三饭")
+        // 旧备份无多点字段：主点回填为唯一提供点，订单实际点原样接续。
+        assertThat(restoredActivity.providedPickupPointIds).containsExactly("pp-1")
+        val restoredOrder = GroupBuyOrderRepository(database, clock).observeOrders().first().single()
+        assertThat(restoredOrder.pickupPointId).isEqualTo("pp-1")
+    }
+
+    @Test
     fun fullBackupRoundTripsRetailBrandAndNewPlatforms() = runTest {
         val merchant = merchants.createMerchant(
             MerchantDraft(

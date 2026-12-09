@@ -946,20 +946,30 @@ private fun ActivityCard(
                     }
                 }
             }
-            pickupPointName(activity.pickupPointId)?.let { name ->
+            val providedNames = activity.offeredPickupPointIds.mapNotNull { pickupPointName(it) }
+            if (providedNames.size > 1) {
                 Text(
-                    text = "取餐点：$name",
+                    text = "取餐点：" + providedNames.joinToString("、"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("activity_pickup_label_${activity.id}"),
                 )
-            } ?: activity.pickupPointRaw?.takeIf { it.isNotBlank() }?.let { raw ->
+            } else if (providedNames.size == 1) {
                 Text(
-                    text = "未匹配：$raw",
+                    text = "取餐点：${providedNames.first()}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("activity_pickup_unmatched_${activity.id}"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("activity_pickup_label_${activity.id}"),
                 )
+            } else {
+                activity.pickupPointRaw?.takeIf { it.isNotBlank() }?.let { raw ->
+                    Text(
+                        text = "未匹配：$raw",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("activity_pickup_unmatched_${activity.id}"),
+                    )
+                }
             }
 
             // 非「已跟团」活动也可直接记跟团：保存后由服务流转为已跟团并挂载订单。
@@ -1106,7 +1116,11 @@ private fun ActivityCard(
                 orderDialogOpen = false
                 editingOrder = null
             },
-            pickupSupportedPoints = pickupPointsForMerchant(activity.merchantId),
+            pickupSupportedPoints = run {
+                val sourceCandidates = pickupPointsForMerchant(activity.merchantId)
+                val offered = sourceCandidates.filter { it.id in activity.offeredPickupPointIds }
+                offered.ifEmpty { sourceCandidates }
+            },
             rememberedPickupPointId = rememberedPickupPointIdForMerchant(activity.merchantId),
             onAddPickupFavorite = onAddPickupFavorite,
             onSave = { draft ->
