@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /**
  * 饮食偏好仓库：单行表持久化、响应式读取与事务级原子写入。
@@ -169,10 +170,26 @@ class TasteProfileRepository(
         dao.upsert(encode(profile))
     }
 
+    /**
+     * 解码我的固定偏好；旧数据里无法识别的餐段键直接丢弃，不让整条画像回退为空。
+     * 仅供仓储内部与定向测试使用。
+     */
+    internal fun decodeUserLocked(raw: String): UserLockedProfile = runCatching {
+        json.decodeFromString(UserLockedProfile.serializer(), sanitizeLockedJson(raw))
+    }.getOrDefault(UserLockedProfile())
+
+    private fun sanitizeLockedJson(raw: String): String {
+        val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return raw
+        val budget = root["budget"] as? JsonObject ?: return raw
+        val overrides = budget["slotOverrides"] as? JsonObject ?: return raw
+        val cleanedOverrides = JsonObject(overrides.filterKeys { MealSlot.fromRaw(it) != null })
+        val cleanedBudget = JsonObject(budget.toMap() + ("slotOverrides" to cleanedOverrides))
+        val cleanedRoot = JsonObject(root.toMap() + ("budget" to cleanedBudget))
+        return json.encodeToString(JsonObject.serializer(), cleanedRoot)
+    }
+
     private fun decode(entity: TasteProfileEntity): TasteProfile {
-        val locked = runCatching {
-            json.decodeFromString(UserLockedProfile.serializer(), entity.userLockedJson)
-        }.getOrDefault(UserLockedProfile())
+        val locked = decodeUserLocked(entity.userLockedJson)
         val ai = runCatching {
             json.decodeFromString(AiInferredProfile.serializer(), entity.aiInferredJson)
         }.getOrDefault(AiInferredProfile())
