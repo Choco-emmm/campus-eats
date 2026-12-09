@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import com.campuseats.capture.AndroidCaptureAlertPort
+import com.campuseats.notify.AndroidNotificationGateway
 import com.campuseats.ui.CampusEatsApp
 import kotlinx.coroutines.launch
 
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
     private var sharedText by mutableStateOf<String?>(null)
     private var sharedImageUris by mutableStateOf<List<String>>(emptyList())
     private var openActivityId by mutableStateOf<String?>(null)
+    private var openPurchaseAdvice by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +35,7 @@ class MainActivity : ComponentActivity() {
         sharedText = extractSharedText(intent)
         sharedImageUris = extractSharedImages(intent)
         openActivityId = extractCaptureActivityId(intent)
+        openPurchaseAdvice = extractsOpenPurchaseAdvice(intent)
         requestNotificationPermissionIfNeeded()
         setContent {
             CampusEatsApp(
@@ -40,6 +43,7 @@ class MainActivity : ComponentActivity() {
                 sharedText = sharedText,
                 sharedImageUris = sharedImageUris,
                 openGroupActivityId = openActivityId,
+                openPurchaseAdvice = openPurchaseAdvice,
             )
         }
     }
@@ -50,11 +54,15 @@ class MainActivity : ComponentActivity() {
         extractSharedText(intent)?.let { sharedText = it }
         extractSharedImages(intent).takeIf { it.isNotEmpty() }?.let { sharedImageUris = it }
         extractCaptureActivityId(intent)?.let { openActivityId = it }
+        if (extractsOpenPurchaseAdvice(intent)) openPurchaseAdvice = true
     }
 
     private fun extractCaptureActivityId(intent: Intent?): String? =
         intent?.getStringExtra(AndroidCaptureAlertPort.EXTRA_CAPTURE_ACTIVITY_ID)
             ?.takeIf { it.isNotBlank() }
+
+    private fun extractsOpenPurchaseAdvice(intent: Intent?): Boolean =
+        intent?.getBooleanExtra(AndroidNotificationGateway.EXTRA_OPEN_PURCHASE_ADVICE, false) == true
 
     private fun extractSharedText(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND) return null

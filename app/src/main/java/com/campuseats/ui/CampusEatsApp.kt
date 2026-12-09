@@ -175,6 +175,7 @@ fun CampusEatsApp(
     sharedText: String? = null,
     sharedImageUris: List<String> = emptyList(),
     openGroupActivityId: String? = null,
+    openPurchaseAdvice: Boolean = false,
 ) {
     CampusEatsTheme {
         val navController = rememberNavController()
@@ -278,6 +279,12 @@ fun CampusEatsApp(
             onLaunchPreferred = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
         )
         var showPurchaseAdvice by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(openPurchaseAdvice) {
+            if (openPurchaseAdvice) {
+                showPurchaseAdvice = true
+                purchaseHost.coordinator.load()
+            }
+        }
         val pendingOnlineGroupActivities = remember(groupBuyActivities) {
             groupBuyActivities.filter {
                 it.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY &&
@@ -1708,6 +1715,27 @@ fun CampusEatsApp(
                                 scope.launch {
                                     container.preferencesRepository.setExpirySummaryTime(hour, minute)
                                     container.expiryReminderScheduler.onTimeChanged()
+                                }
+                            },
+                            adviceAutoGenerateEnabled = preferences.adviceAutoGenerateEnabled,
+                            adviceDailyHour = preferences.adviceDailyHour,
+                            adviceDailyMinute = preferences.adviceDailyMinute,
+                            adviceNotifyEnabled = preferences.adviceNotifyEnabled,
+                            onToggleAdviceAutoGenerate = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setAdviceAutoGenerateEnabled(enabled)
+                                    container.adviceReminderScheduler.onEnabledToggled(enabled)
+                                }
+                            },
+                            onSetAdviceTime = { hour, minute ->
+                                scope.launch {
+                                    container.preferencesRepository.setAdviceDailyTime(hour, minute)
+                                    container.adviceReminderScheduler.onTimeChanged()
+                                }
+                            },
+                            onToggleAdviceNotify = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setAdviceNotifyEnabled(enabled)
                                 }
                             },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
