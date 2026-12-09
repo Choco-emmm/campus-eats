@@ -23,6 +23,8 @@ data class FavoritesImportAnalysis(
     val candidates: List<FavoritesCandidate>,
     val warnings: List<String>,
     val rawText: String,
+    /** AI 不可用后回退离线识别的用户可见提示；直传成功时为空。 */
+    val fallbackHint: String? = null,
 )
 
 /**

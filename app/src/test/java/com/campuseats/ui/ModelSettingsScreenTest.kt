@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTextInput
 import com.campuseats.core.ConnectionFailureReason
 import com.campuseats.core.ConnectionTestResult
 import com.campuseats.core.ModelServicePresets
+import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionProbeOutcome
 import com.campuseats.core.VisionSupport
 import com.campuseats.ui.settings.ModelSettingsScreen
@@ -36,11 +37,12 @@ class ModelSettingsScreenTest {
         initialKeyConfigured: Boolean = false,
         initialVisionSupport: VisionSupport? = null,
         initialVisionOverride: VisionSupport? = null,
-        visionDirectEnabled: Boolean = false,
+        initialVisionMode: VisionMode = VisionMode.AUTO,
         visionPrivacyAcknowledged: Boolean = true,
         onSave: (url: String, model: String, key: String) -> Unit = { _, _, _ -> },
         onClearKey: () -> Unit = {},
-        onSetVisionDirect: (Boolean) -> Unit = {},
+        onSetVisionMode: (VisionMode) -> Unit = {},
+        onAcknowledgePrivacy: () -> Unit = {},
         onTestConnection: (
             url: String, model: String, key: String?,
             onResult: (ConnectionTestResult) -> Unit,
@@ -60,9 +62,10 @@ class ModelSettingsScreenTest {
                 initialKeyConfigured = initialKeyConfigured,
                 initialVisionSupport = initialVisionSupport,
                 initialVisionOverride = initialVisionOverride,
-                visionDirectEnabled = visionDirectEnabled,
+                initialVisionMode = initialVisionMode,
                 visionPrivacyAcknowledged = visionPrivacyAcknowledged,
-                onSetVisionDirect = onSetVisionDirect,
+                onSetVisionMode = onSetVisionMode,
+                onAcknowledgePrivacy = onAcknowledgePrivacy,
                 onBack = {},
                 onSave = onSave,
                 onClearKey = onClearKey,
@@ -244,39 +247,74 @@ class ModelSettingsScreenTest {
     }
 
     @Test
-    fun visionToggleAsksPrivacyConfirmationBeforeEnabling() {
-        val calls = mutableListOf<Boolean>()
+    fun aiOnlyTierAsksPrivacyConfirmationBeforeApplying() {
+        val modes = mutableListOf<VisionMode>()
+        var acknowledgements = 0
         render(
             initialBaseUrl = "https://api.example.com/v1",
             initialModelName = "demo-model",
             initialKeyConfigured = true,
-            visionDirectEnabled = false,
+            initialVisionMode = VisionMode.AUTO,
             visionPrivacyAcknowledged = false,
-            onSetVisionDirect = { calls += it },
+            onSetVisionMode = { modes += it },
+            onAcknowledgePrivacy = { acknowledgements += 1 },
         )
 
-        composeRule.onNodeWithTag("vision_direct_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vision_mode_AI_ONLY").performScrollTo().performClick()
         composeRule.onNodeWithTag("vision_privacy_confirm").assertIsDisplayed()
-        assertThat(calls).isEmpty()
+        assertThat(modes).isEmpty()
 
         composeRule.onNodeWithTag("vision_privacy_confirm").performClick()
-        assertThat(calls).containsExactly(true)
+        assertThat(modes).containsExactly(VisionMode.AI_ONLY)
+        assertThat(acknowledgements).isEqualTo(1)
     }
 
     @Test
-    fun visionToggleSkipsDialogOnceAcknowledged() {
-        val calls = mutableListOf<Boolean>()
+    fun aiOnlyTierSkipsDialogOnceAcknowledged() {
+        val modes = mutableListOf<VisionMode>()
         render(
             initialBaseUrl = "https://api.example.com/v1",
             initialModelName = "demo-model",
             initialKeyConfigured = true,
-            visionDirectEnabled = false,
+            initialVisionMode = VisionMode.AUTO,
             visionPrivacyAcknowledged = true,
-            onSetVisionDirect = { calls += it },
+            onSetVisionMode = { modes += it },
         )
 
-        composeRule.onNodeWithTag("vision_direct_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vision_mode_AI_ONLY").performScrollTo().performClick()
 
-        assertThat(calls).containsExactly(true)
+        assertThat(modes).containsExactly(VisionMode.AI_ONLY)
+    }
+
+    @Test
+    fun offlineTierNeverRequiresPrivacyConfirmation() {
+        val modes = mutableListOf<VisionMode>()
+        var acknowledgements = 0
+        render(
+            initialVisionMode = VisionMode.AUTO,
+            visionPrivacyAcknowledged = false,
+            onSetVisionMode = { modes += it },
+            onAcknowledgePrivacy = { acknowledgements += 1 },
+        )
+
+        composeRule.onNodeWithTag("vision_mode_OFFLINE_ONLY").performScrollTo().performClick()
+
+        assertThat(modes).containsExactly(VisionMode.OFFLINE_ONLY)
+        assertThat(acknowledgements).isEqualTo(0)
+        composeRule.onNodeWithTag("vision_privacy_confirm").assertDoesNotExist()
+    }
+
+    @Test
+    fun autoTierAsksConfirmationBeforeApplyingWhenNotAcknowledged() {
+        val modes = mutableListOf<VisionMode>()
+        render(
+            initialVisionMode = VisionMode.OFFLINE_ONLY,
+            visionPrivacyAcknowledged = false,
+            onSetVisionMode = { modes += it },
+        )
+
+        composeRule.onNodeWithTag("vision_mode_AUTO").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vision_privacy_confirm").assertIsDisplayed()
+        assertThat(modes).isEmpty()
     }
 }

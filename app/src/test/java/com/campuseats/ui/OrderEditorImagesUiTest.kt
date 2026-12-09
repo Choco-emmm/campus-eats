@@ -2,12 +2,18 @@ package com.campuseats.ui
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.campuseats.capture.MealPhotoPort
+import com.campuseats.core.VisionDecision
+import com.campuseats.core.VisionEntryDisabledReason
+import com.campuseats.core.VisionEnvironment
+import com.campuseats.core.VisionMode
+import com.campuseats.core.VisionSupport
 import com.campuseats.order.OrderRecognitionService
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
@@ -58,8 +64,9 @@ class OrderEditorImagesUiTest {
         ocrEngine = FakeOcrEngine("吐司 x1 ¥13.80"),
         l2Client = FakeL2ParserClient(Result.success("""{"totalPaidCents":1380}""")),
         clock = FakeClock(now),
-        aiConfigured = { true },
-        visionDirectEnabled = { false },
+        resolveVision = {
+            VisionEnvironment(VisionMode.OFFLINE_ONLY, configured = true, VisionSupport.SUPPORTED, isOnline = true)
+        },
     )
 
     @Test
@@ -127,7 +134,7 @@ class OrderEditorImagesUiTest {
     }
 
     @Test
-    fun unconfiguredAiShowsOfflineHintAndOpensSettings() {
+    fun aiOnlyNotConfigured_disablesEntryAndOpensSettings() {
         var opened = false
         composeRule.setThemedContent {
             GroupBuyOrderEditorDialog(
@@ -138,6 +145,7 @@ class OrderEditorImagesUiTest {
                 photoPort = photoPort(),
                 recognition = recognition(),
                 aiConfigured = false,
+                visionDecision = VisionDecision.EntryDisabled(VisionEntryDisabledReason.NOT_CONFIGURED),
                 onOpenAiSettings = { opened = true },
                 onDismiss = {},
                 onSave = {},
@@ -145,6 +153,7 @@ class OrderEditorImagesUiTest {
         }
 
         composeRule.onNodeWithTag("order_scan_screenshot").assertIsDisplayed()
+        composeRule.onNodeWithTag("order_scan_screenshot").assertIsNotEnabled()
         composeRule.onNodeWithTag("order_open_ai_settings").performClick()
 
         assertThat(opened).isTrue()
