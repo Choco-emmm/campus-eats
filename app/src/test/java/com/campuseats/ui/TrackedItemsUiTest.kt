@@ -149,7 +149,7 @@ class TrackedItemsUiTest {
         composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
 
         composeRule.onNodeWithTag("replenishment_header").assertIsDisplayed()
-        composeRule.onNodeWithText(WISH_NAME).assertIsDisplayed()
+        composeRule.onNodeWithText(WISH_NAME).performScrollTo().assertIsDisplayed()
 
         composeRule.onAllNodesWithText("去购买").onFirst().performClick()
 
