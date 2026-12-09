@@ -461,6 +461,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                         `cutoffLeadMinutesOverride` INTEGER,
                         `calendarEventId` TEXT,
                         `pickupPointId` TEXT,
+                        `pickupPointRaw` TEXT,
+                        `timeSource` TEXT NOT NULL DEFAULT 'MANUAL',
                         `createdAtEpochMillis` INTEGER NOT NULL,
                         `updatedAtEpochMillis` INTEGER NOT NULL,
                         PRIMARY KEY(`id`),
@@ -477,11 +479,11 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                         (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, cutoffAtEpochMillis,
                          cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, manuallyEdited,
                          openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, pickupPointId,
-                         createdAtEpochMillis, updatedAtEpochMillis)
+                         pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis)
                     SELECT id, merchantId, activityMode, channelEntryId, openAtEpochMillis, cutoffAtEpochMillis,
                         cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, manuallyEdited,
                         openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, NULL,
-                        createdAtEpochMillis, updatedAtEpochMillis
+                        NULL, 'MANUAL', createdAtEpochMillis, updatedAtEpochMillis
                     FROM `group_buy_activities`
                     """.trimIndent()
                 )
@@ -526,6 +528,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                         `notes` TEXT,
                         `orderImagePaths` TEXT NOT NULL,
                         `pickupPointId` TEXT,
+                        `pickupPointRaw` TEXT,
                         `createdAtEpochMillis` INTEGER NOT NULL,
                         `updatedAtEpochMillis` INTEGER NOT NULL,
                         PRIMARY KEY(`id`),
@@ -542,11 +545,12 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                         (id, activityId, items, totalPaidCents, totalManuallyOverridden, shipDateEpochDay,
                          courier, origin, destinationProvince, distanceTierOverride, etaStartEpochDay,
                          etaEndEpochDay, etaManuallyOverridden, calendarEventId, calendarSyncEnabled,
-                         notes, orderImagePaths, pickupPointId, createdAtEpochMillis, updatedAtEpochMillis)
+                         notes, orderImagePaths, pickupPointId, pickupPointRaw,
+                         createdAtEpochMillis, updatedAtEpochMillis)
                     SELECT id, activityId, items, totalPaidCents, totalManuallyOverridden, shipDateEpochDay,
                         courier, origin, destinationProvince, distanceTierOverride, etaStartEpochDay,
                         etaEndEpochDay, etaManuallyOverridden, calendarEventId, calendarSyncEnabled,
-                        notes, orderImagePaths, NULL, createdAtEpochMillis, updatedAtEpochMillis
+                        notes, orderImagePaths, NULL, NULL, createdAtEpochMillis, updatedAtEpochMillis
                     FROM `group_buy_orders`
                     """.trimIndent()
                 )

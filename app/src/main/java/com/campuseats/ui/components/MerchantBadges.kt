@@ -23,6 +23,7 @@ fun StatusPill(
     contentColor: Color,
     modifier: Modifier = Modifier,
     fontFeatureSettings: String? = null,
+    textModifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier
@@ -35,6 +36,7 @@ fun StatusPill(
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = fontFeatureSettings),
             fontWeight = FontWeight.Medium,
             color = contentColor,
+            modifier = textModifier,
         )
     }
 }

@@ -68,6 +68,7 @@ import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PickupPoint
+import com.campuseats.storage.TimeSource
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantPickerSheet
@@ -836,6 +837,13 @@ private fun ActivityCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            StatusPill(
+                text = activity.timeSource.displayName,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                textModifier = Modifier.testTag("activity_time_source_${activity.id}"),
+            )
+
             if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders &&
                 activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
             ) {
@@ -859,6 +867,13 @@ private fun ActivityCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("activity_pickup_label_${activity.id}"),
+                )
+            } ?: activity.pickupPointRaw?.takeIf { it.isNotBlank() }?.let { raw ->
+                Text(
+                    text = "未匹配：$raw",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("activity_pickup_unmatched_${activity.id}"),
                 )
             }
 

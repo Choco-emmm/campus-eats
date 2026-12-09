@@ -117,6 +117,8 @@ class GroupBuyRepository(
             cutoffLeadMinutesOverride = draft.cutoffLeadMinutesOverride?.coerceIn(0, 120),
             calendarEventId = existing?.calendarEventId,
             pickupPointId = draft.pickupPointId?.takeIf { it.isNotBlank() },
+            pickupPointRaw = draft.pickupPointRaw?.trim()?.takeIf { it.isNotEmpty() },
+            timeSource = draft.timeSource,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
@@ -244,6 +246,7 @@ class GroupBuyRepository(
 
     private suspend fun mergeCaptured(existing: GroupBuyActivity, draft: GroupBuyActivityDraft): GroupBuyActivity {
         val protectedByUser = existing.manuallyEdited ||
+            existing.timeSource.isManuallyLocked() ||
             existing.disposition == GroupBuyDisposition.JOINED ||
             existing.disposition == GroupBuyDisposition.SKIPPED
         if (protectedByUser) return existing
@@ -264,6 +267,8 @@ class GroupBuyRepository(
             },
             pickupAtEpochMillis = existing.pickupAtEpochMillis ?: draft.pickupAtEpochMillis,
             summary = existing.summary.ifBlank { draft.summary },
+            pickupPointRaw = existing.pickupPointRaw ?: draft.pickupPointRaw,
+            timeSource = mergeTimeSource(existing.timeSource, draft.timeSource),
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         upsertActivity(entityOf(merged))
@@ -346,6 +351,8 @@ class GroupBuyRepository(
         cutoffLeadMinutesOverride = activity.cutoffLeadMinutesOverride,
         calendarEventId = activity.calendarEventId,
         pickupPointId = activity.pickupPointId,
+        pickupPointRaw = activity.pickupPointRaw,
+        timeSource = activity.timeSource,
         createdAtEpochMillis = activity.createdAtEpochMillis,
         updatedAtEpochMillis = activity.updatedAtEpochMillis,
     )

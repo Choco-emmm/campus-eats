@@ -605,17 +605,35 @@ class CampusEatsMigrationTest {
             assertThat(cursor.getString(0)).isEqualTo("旧团群")
             assertThat(cursor.isNull(1)).isTrue()
         }
-        // 既有活动行原样保留，取餐点列默认空。
-        db.query("SELECT summary, pickupPointId FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+        // 既有活动行原样保留，取餐点列默认空；时间来源回退人工，取餐点原文为 null。
+        db.query("SELECT summary, pickupPointId, pickupPointRaw, timeSource FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
             assertThat(cursor.moveToFirst()).isTrue()
             assertThat(cursor.getString(0)).isEqualTo("旧团摘要")
             assertThat(cursor.isNull(1)).isTrue()
+            assertThat(cursor.isNull(2)).isTrue()
+            assertThat(cursor.getString(3)).isEqualTo("MANUAL")
         }
-        // 既有订单行原样保留，取餐点列默认空。
-        db.query("SELECT notes, pickupPointId FROM group_buy_orders WHERE id = 'o-1'").use { cursor ->
+        // 既有订单行原样保留，取餐点列与原文列默认空。
+        db.query("SELECT notes, pickupPointId, pickupPointRaw FROM group_buy_orders WHERE id = 'o-1'").use { cursor ->
             assertThat(cursor.moveToFirst()).isTrue()
             assertThat(cursor.getString(0)).isEqualTo("旧备注")
             assertThat(cursor.isNull(1)).isTrue()
+            assertThat(cursor.isNull(2)).isTrue()
+        }
+
+        // 迁移后可写入新列：时间来源非空默认人工，取餐点原文可空保留。
+        db.execSQL(
+            "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                "pickupPointId, pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('a-2', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1500, 0, 1700, '新团', 0, " +
+                "'PENDING', 0, NULL, NULL, NULL, NULL, '七饭天台', 'AI', 2, 2)"
+        )
+        db.query("SELECT pickupPointRaw, timeSource FROM group_buy_activities WHERE id = 'a-2'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("七饭天台")
+            assertThat(cursor.getString(1)).isEqualTo("AI")
         }
 
         // 新表为空，迁移后可写入取餐点（名称、别名、排序序号、时间戳齐全）。
