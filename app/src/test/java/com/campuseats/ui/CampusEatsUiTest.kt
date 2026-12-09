@@ -25,6 +25,7 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
+import com.campuseats.core.PlatformPackages
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MerchantDraft
@@ -235,6 +236,48 @@ class CampusEatsUiTest {
         // 引导确认窗：确认后才真正拉起微信
         composeRule.onNodeWithText("前往微信").performClick()
         assertThat(launchPort.launchedPackages).contains("com.tencent.mm")
+    }
+
+    @Test
+    fun merchantEditor_perservesTaobaoWholeShareSegmentAndCopiesItOnLaunch() {
+        val taobaoSample =
+            "67💲ulUK6kUQ4Oi£ https://m.tb.cn/h.jtYJsYz  HU591 我分享给你了一个超赞的内容，快来看看吧"
+
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
+        composeRule.onNodeWithTag("merchant_name_input").performTextInput("整段分享商家")
+        composeRule.onNodeWithTag("channel_0_platform_TAOBAO_SHANGOU").performScrollTo().performClick()
+        composeRule.onNodeWithTag("channel_0_target_input").performScrollTo()
+            .performTextInput(taobaoSample)
+
+        composeRule.onNodeWithTag("save_merchant_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("tab_PROFILE")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.mainClock.advanceTimeBy(5_000L)
+        composeRule.waitForIdle()
+
+        val stored = runBlocking { container.merchantRepository.observeMerchants().first() }
+        val storedChannel = stored.single().channels.single()
+        assertThat(storedChannel.platform).isEqualTo(ChannelPlatform.TAOBAO_SHANGOU)
+        assertThat(storedChannel.rawTarget).isEqualTo(taobaoSample)
+        assertThat(storedChannel.rawTarget).contains("💲")
+        assertThat(storedChannel.rawTarget).contains("£")
+        assertThat(storedChannel.rawTarget).contains("HU591")
+        assertThat(storedChannel.rawTarget)
+            .contains("我分享给你了一个超赞的内容，快来看看吧")
+
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("整段分享商家").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("launch_preferred_button").performSemanticsAction(SemanticsActions.OnClick)
+
+        assertThat(launchPort.clipboardCopies.map { it.text }).contains(taobaoSample)
+        assertThat(launchPort.launchedPackages).contains(PlatformPackages.TAOBAO)
     }
 
     @Test

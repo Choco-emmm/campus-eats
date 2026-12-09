@@ -476,7 +476,7 @@ fun MerchantEditorScreen(
                             },
                             label = { Text("链接 / 口令 / 群名 *") },
                             placeholder = { Text(channelHint(row.platform)) },
-                            singleLine = true,
+                            minLines = 2,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("channel_${index}_target_input"),
@@ -576,8 +576,8 @@ private fun SectionHeader(title: String) {
 
 private fun channelHint(platform: ChannelPlatform): String = when (platform) {
     ChannelPlatform.MEITUAN -> "https://dpurl.cn/... 或美团口令"
-    ChannelPlatform.TAOBAO_SHANGOU -> "淘宝闪购口令或分享链接"
-    ChannelPlatform.TAOBAO_TMALL -> "淘宝/天猫商品链接、口令或品牌店名"
+    ChannelPlatform.TAOBAO_SHANGOU -> "整段淘宝闪购分享文本 / 口令 / 链接，原样粘贴保留"
+    ChannelPlatform.TAOBAO_TMALL -> "整段淘宝/天猫分享文本、链接、口令或品牌店名"
     ChannelPlatform.JD -> "京东商品链接或品牌店名"
     ChannelPlatform.PDD -> "拼多多商品链接或品牌店名"
     ChannelPlatform.OFFLINE_MARKET -> "商超名称、门店位置等备注（不跳转外部 App）"
