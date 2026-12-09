@@ -432,6 +432,59 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration17To18_addsTrackedItemsTableWithNullablePriceNote() {
+        helper.createDatabase(DB_NAME_17_18, 17).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '零售品牌', '[]', 'RETAIL_BRAND', 'FAVORITE', NULL, 0, NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_17_18,
+            18,
+            true,
+            CampusEatsDatabase.MIGRATION_17_18,
+        )
+
+        db.execSQL(
+            "INSERT INTO tracked_items (id, merchantId, itemName, tag, targetPriceNote, " +
+                "createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('t-1', 'm-1', '辛拉面', 'STAPLE', NULL, 1, 1)"
+        )
+        db.query(
+            "SELECT itemName, tag, targetPriceNote FROM tracked_items WHERE id = 't-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("辛拉面")
+            assertThat(cursor.getString(1)).isEqualTo("STAPLE")
+            assertThat(cursor.isNull(2)).isTrue()
+        }
+
+        // 列齐全与可空性：品名 / 状态 / 时间戳非空，目标好价备注可空。
+        val expectedNotNull = setOf("id", "merchantId", "itemName", "tag", "createdAtEpochMillis", "updatedAtEpochMillis")
+        val columns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`tracked_items`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                columns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(columns.keys).containsExactly(
+            "id", "merchantId", "itemName", "tag", "targetPriceNote",
+            "createdAtEpochMillis", "updatedAtEpochMillis",
+        )
+        expectedNotNull.forEach { column ->
+            assertThat(columns[column]).isTrue()
+        }
+        assertThat(columns["targetPriceNote"]).isFalse()
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -444,5 +497,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_13_15 = "migration-13-15-test"
         const val DB_NAME_15_16 = "migration-15-16-test"
         const val DB_NAME_16_17 = "migration-16-17-test"
+        const val DB_NAME_17_18 = "migration-17-18-test"
     }
 }
