@@ -27,9 +27,19 @@ class NotificationCaptureOrchestrator(
     private val auditRepository: CaptureAuditLogRepository,
     private val preferences: UserPreferencesRepository,
     private val policy: NotificationChannelPolicy = NotificationChannelPolicy(),
+    private val wakeLockPort: WakeLockPort = NoOpWakeLockPort,
 ) {
 
     suspend fun handle(snapshot: NotificationSnapshot): NotificationHandleResult {
+        wakeLockPort.acquire(WAKE_LOCK_TIMEOUT_MILLIS)
+        return try {
+            handleLocked(snapshot)
+        } finally {
+            wakeLockPort.release()
+        }
+    }
+
+    private suspend fun handleLocked(snapshot: NotificationSnapshot): NotificationHandleResult {
         val prefs = preferences.observePreferences().first()
         val decision = policy.decide(snapshot, prefs.toNotificationPolicy())
 
@@ -90,8 +100,9 @@ class NotificationCaptureOrchestrator(
         return NotificationHandleResult(decision, outcome)
     }
 
-    private companion object {
+    companion object {
         const val FAILED_OUTCOME = "Failed"
         const val UNKNOWN_OUTCOME = "Unknown"
+        const val WAKE_LOCK_TIMEOUT_MILLIS = 10_000L
     }
 }

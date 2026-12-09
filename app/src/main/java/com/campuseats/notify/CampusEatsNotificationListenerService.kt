@@ -57,4 +57,14 @@ class CampusEatsNotificationListenerService : NotificationListenerService() {
             container.notificationOrchestrator.handle(snapshot)
         }
     }
+
+    override fun onListenerConnected() {
+        val container = (application as? CampusEatsApplication)?.container ?: return
+        container.notificationListenerConnectionController.onConnected()
+    }
+
+    override fun onListenerDisconnected() {
+        val container = (application as? CampusEatsApplication)?.container ?: return
+        scope.launch { container.notificationListenerConnectionController.onDisconnected() }
+    }
 }
