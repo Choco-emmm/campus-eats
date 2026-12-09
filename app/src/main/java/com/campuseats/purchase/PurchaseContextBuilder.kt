@@ -21,7 +21,7 @@ data class AdviceAssembly(
 /**
  * AI 采购建议上下文拼装器（纯 Kotlin、可注入、可单测）：
  * - 只纳入非避雷的零售品牌 / 线上团购商家与线上团购活动，严格排除常驻外卖与校园团餐；
- * - 口味画像只读，硬忌口、偏好、探索欲与生效中临时状态进入上下文，画像单餐预算不进入；
+ * - 饮食偏好只读，硬忌口、偏好、探索欲与生效中临时状态进入上下文，单餐参考预算不进入；
  * - 采购预算只来自本次输入的一次性需求文本，不读取画像预算、不落持久字段。
  */
 class PurchaseContextBuilder {
@@ -47,7 +47,7 @@ class PurchaseContextBuilder {
         appendLine(context.oneShotDemand?.takeIf { it.isNotBlank() } ?: "（未填写）")
 
         appendLine()
-        appendLine("【口味画像（只读）】")
+        appendLine("【饮食偏好（只读）】")
         val locked = context.profile.userLocked
         appendLine("硬忌口：${locked.hardTaboos.joinToString("、").ifEmpty { "无" }}")
         appendLine("偏好：${locked.lockedLikes.joinToString("、").ifEmpty { "无" }}")

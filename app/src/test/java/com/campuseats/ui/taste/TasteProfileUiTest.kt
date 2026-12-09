@@ -7,8 +7,12 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
+import com.campuseats.core.DAY_MILLIS
 import com.campuseats.storage.ExplorationLevel
+import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.TasteProfile
+import com.campuseats.storage.TemporaryStatus
+import com.campuseats.storage.UserLockedProfile
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
@@ -88,7 +92,25 @@ class TasteProfileUiTest {
             if (cond(profile)) return profile
             delay(50)
         }
-        error("口味画像条件未满足")
+        error("饮食偏好条件未满足")
+    }
+
+    private suspend fun seedLockedProfile() {
+        container.tasteProfileRepository.updateUserLocked(
+            UserLockedProfile(
+                hardTaboos = listOf("香菜"),
+                lockedLikes = listOf("清淡"),
+                temporaryStatuses = listOf(
+                    TemporaryStatus(
+                        id = "t-seed",
+                        label = "最近减脂",
+                        expiresAtEpochMillis = clock.nowEpochMillis() + 7 * DAY_MILLIS,
+                    ),
+                ),
+                budget = TasteBudget(globalMaxCents = 1500L),
+                note = "不要太咸",
+            ),
+        )
     }
 
     @Test
@@ -136,5 +158,86 @@ class TasteProfileUiTest {
         assertThat(afterClear.userLocked.hardTaboos).isEmpty()
         assertThat(afterClear.userLocked.temporaryStatuses).isEmpty()
         assertThat(afterClear.userLocked.note).isEmpty()
+    }
+
+    @Test
+    fun terminologyRendersNewLabels() {
+        runBlocking {
+            composeRule.setContent { CampusEatsApp(container = container) }
+
+            composeRule.onNodeWithTag("tab_PROFILE").performClick()
+            composeRule.onNodeWithText("我的饮食偏好").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("taste_profile_entry").performClick()
+            composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
+
+            composeRule.onNodeWithText("饮食偏好").assertIsDisplayed()
+            composeRule.onNodeWithText("我的固定偏好").performScrollTo().assertIsDisplayed()
+            composeRule
+                .onNodeWithText("默认单餐参考预算（元，可留空）")
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun clearUserArea_cancelDialog_keepsOriginalData() {
+        runBlocking {
+            seedLockedProfile()
+            composeRule.setContent { CampusEatsApp(container = container) }
+
+            composeRule.onNodeWithTag("tab_PROFILE").performClick()
+            composeRule.onNodeWithTag("taste_profile_entry").performClick()
+            composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("taste_clear_user").performScrollTo().performClick()
+            composeRule.onNodeWithText("清空我的固定偏好？").assertIsDisplayed()
+            composeRule.onNodeWithText("取消").performClick()
+
+            val profile = container.tasteProfileRepository.profile()
+            assertThat(profile.userLocked.hardTaboos).containsExactly("香菜")
+            assertThat(profile.userLocked.lockedLikes).containsExactly("清淡")
+            assertThat(profile.userLocked.note).isEqualTo("不要太咸")
+            assertThat(profile.userLocked.budget.globalMaxCents).isEqualTo(1500L)
+        }
+    }
+
+    @Test
+    fun clearUserArea_confirmThenUndo_restoresOriginalData() {
+        runBlocking {
+            seedLockedProfile()
+            composeRule.setContent { CampusEatsApp(container = container) }
+
+            composeRule.onNodeWithTag("tab_PROFILE").performClick()
+            composeRule.onNodeWithTag("taste_profile_entry").performClick()
+            composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("taste_clear_user").performScrollTo().performClick()
+            composeRule.onNodeWithTag("taste_clear_confirm_button").performClick()
+
+            val afterClear = awaitProfile {
+                it.userLocked.hardTaboos.isEmpty() &&
+                    it.userLocked.lockedLikes.isEmpty() &&
+                    it.userLocked.note.isEmpty() &&
+                    it.userLocked.budget.globalMaxCents == null &&
+                    it.userLocked.temporaryStatuses.isEmpty()
+            }
+            assertThat(afterClear.userLocked.hardTaboos).isEmpty()
+
+            composeRule.onNodeWithTag("taste_clear_undo_bar").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("taste_clear_undo").performScrollTo().performClick()
+
+            val restored = awaitProfile {
+                it.userLocked.hardTaboos.contains("香菜") &&
+                    it.userLocked.lockedLikes.contains("清淡") &&
+                    it.userLocked.note == "不要太咸" &&
+                    it.userLocked.budget.globalMaxCents == 1500L &&
+                    it.userLocked.temporaryStatuses.any { s -> s.label == "最近减脂" }
+            }
+            assertThat(restored.userLocked.hardTaboos).containsExactly("香菜")
+            assertThat(restored.userLocked.lockedLikes).containsExactly("清淡")
+            assertThat(restored.userLocked.note).isEqualTo("不要太咸")
+            assertThat(restored.userLocked.budget.globalMaxCents).isEqualTo(1500L)
+            assertThat(restored.userLocked.temporaryStatuses.map { it.label }).containsExactly("最近减脂")
+        }
     }
 }

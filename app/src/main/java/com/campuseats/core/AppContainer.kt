@@ -21,9 +21,19 @@ import com.campuseats.parser.L2Transport
 import com.campuseats.parser.OpenAiCompatibleL2Client
 import com.campuseats.parser.SecretStore
 import com.campuseats.notify.AndroidNotificationGateway
+import com.campuseats.notify.AndroidKeepAlivePort
+import com.campuseats.notify.AndroidNotificationReconnectPort
+import com.campuseats.notify.AndroidWakeLockPort
+import com.campuseats.notify.KeepAlivePort
+import com.campuseats.notify.NoOpKeepAlivePort
 import com.campuseats.notify.NoOpNotificationGateway
+import com.campuseats.notify.NoOpNotificationReconnectPort
+import com.campuseats.notify.NoOpWakeLockPort
 import com.campuseats.notify.NotificationCaptureOrchestrator
 import com.campuseats.notify.NotificationGateway
+import com.campuseats.notify.NotificationListenerConnectionController
+import com.campuseats.notify.NotificationReconnectPort
+import com.campuseats.notify.WakeLockPort
 import com.campuseats.notify.toLocalCaptureRules
 import com.campuseats.reminder.AndroidCalendarPort
 import com.campuseats.reminder.AndroidExpiryAlarmPort
@@ -97,6 +107,9 @@ open class AppContainer(
     l2TransportOverride: L2Transport? = null,
     l2ClientOverride: L2ParserClient? = null,
     notificationGateway: NotificationGateway = NoOpNotificationGateway,
+    wakeLockPort: WakeLockPort = NoOpWakeLockPort,
+    reconnectPort: NotificationReconnectPort = NoOpNotificationReconnectPort,
+    keepAlivePort: KeepAlivePort = NoOpKeepAlivePort,
     appUpdateTransportOverride: com.campuseats.update.AppUpdateTransport? = null,
     val apkInstallerPort: com.campuseats.update.ApkInstallerPort =
         com.campuseats.update.NoOpApkInstallerPort,
@@ -104,6 +117,9 @@ open class AppContainer(
         java.io.File(System.getProperty("java.io.tmpdir"), "campus-eats-updates"),
 ) {
     private val injectedNotificationGateway: NotificationGateway = notificationGateway
+    private val injectedWakeLockPort: WakeLockPort = wakeLockPort
+    private val injectedReconnectPort: NotificationReconnectPort = reconnectPort
+    private val injectedKeepAlivePort: KeepAlivePort = keepAlivePort
     private val injectedAppUpdateTransport = appUpdateTransportOverride
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
     private val injectedSecretStore: SecretStore? = secretStoreOverride
@@ -295,8 +311,20 @@ open class AppContainer(
             sink = groupBuyCaptureService,
             auditRepository = captureAuditLogRepository,
             preferences = preferencesRepository,
+            wakeLockPort = injectedWakeLockPort,
         )
     }
+
+    val notificationListenerConnectionController: NotificationListenerConnectionController by lazy {
+        NotificationListenerConnectionController(
+            reconnectPort = injectedReconnectPort,
+            preferences = preferencesRepository,
+            clock = clock,
+        )
+    }
+
+    val keepAlivePort: KeepAlivePort
+        get() = injectedKeepAlivePort
 
     val orderRecognitionService: com.campuseats.order.OrderRecognitionService by lazy {
         com.campuseats.order.OrderRecognitionService(
@@ -475,6 +503,9 @@ open class AppContainer(
                 backupDocumentStoreOverride = AndroidBackupDocumentStore(appContext),
                 secretStoreOverride = AndroidSecretStore(appContext),
                 notificationGateway = AndroidNotificationGateway(appContext),
+                wakeLockPort = AndroidWakeLockPort(appContext),
+                reconnectPort = AndroidNotificationReconnectPort(appContext),
+                keepAlivePort = AndroidKeepAlivePort(appContext),
                 apkInstallerPort = com.campuseats.update.AndroidApkInstallerPort(appContext),
                 updatesDir = java.io.File(appContext.cacheDir, "updates"),
             )

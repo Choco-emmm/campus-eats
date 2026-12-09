@@ -120,13 +120,25 @@ class TasteProfileAiZoneUiTest {
             if (cond(profile)) return
             delay(50)
         }
-        error("口味画像条件未满足")
+        error("饮食偏好条件未满足")
     }
 
     private fun openProfileScreen() {
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
         composeRule.onNodeWithTag("taste_profile_entry").performClick()
         composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun aiZoneLabelsUseNewTerminology() {
+        runBlocking {
+            seedRecords(10)
+            composeRule.setContent { CampusEatsApp(container = container) }
+            openProfileScreen()
+
+            composeRule.onNodeWithText("AI 推测 · 随时可改").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("重置 AI 推测").performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test

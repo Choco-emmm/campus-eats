@@ -78,7 +78,7 @@ data class GroupDto(
 )
 
 /**
- * 口味画像备份视图：只携带长期沉淀的三区内容，单步回滚快照属临时状态，不进入备份文件。
+ * 饮食偏好备份视图：只携带长期沉淀的三区内容，单步回滚快照属临时状态，不进入备份文件。
  */
 @Serializable
 data class TasteProfileDto(
@@ -101,7 +101,7 @@ data class MealDto(
     val couponNote: String? = null,
     val sentiment: String? = null,
     val reviewNote: String? = null,
-    /** 是否不计入口味画像；旧备份缺该字段时按 false 处理。 */
+    /** 是否不计入饮食偏好；旧备份缺该字段时按 false 处理。 */
     val excludeFromTasteProfile: Boolean = false,
     // 注意：photoPaths 故意不出现在契约里 —— 本机回看配图绝不进入 JSON（ADR-0003）。
 )

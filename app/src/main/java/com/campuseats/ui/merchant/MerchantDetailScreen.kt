@@ -58,11 +58,13 @@ import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.NoteKind
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.parseWatchKeywords
 import com.campuseats.ui.components.AddChannelEntryButton
+import com.campuseats.ui.components.NoteVisibilityTag
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.ui.components.SupplyModePill
@@ -217,7 +219,13 @@ fun MerchantDetailScreen(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
                             ) {
-                                Text("商家备注", style = MaterialTheme.typography.labelMedium)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("商家备注", style = MaterialTheme.typography.labelMedium)
+                                    NoteVisibilityTag(NoteKind.MERCHANT_PRIVATE)
+                                }
                                 Text(notes, style = MaterialTheme.typography.bodyMedium)
                             }
                         }

@@ -2,7 +2,6 @@ package com.campuseats.recommend
 
 import com.campuseats.core.Money
 import com.campuseats.storage.MealRecord
-import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TemporaryStatus
@@ -10,7 +9,7 @@ import com.campuseats.storage.expiryRelativeLabel
 
 /**
  * 低 Token 推荐 Prompt 装配：候选池用内存短码 `M1..M16` 映射并压成单行管道表；
- * 用户区、生效中临时状态、AI 提炼区、近期滑窗与可选单次当下需求分段内联。
+ * 我的固定偏好、生效中临时状态、AI 推测、近期滑窗与可选单次当下需求分段内联。
  */
 class RecommendationPromptBuilder {
 
@@ -50,6 +49,7 @@ class RecommendationPromptBuilder {
         ratio: SlotContract.Ratio,
         pantryItems: List<PantryContextRow> = emptyList(),
         trackedItems: List<TrackedContextRow> = emptyList(),
+        knownItems: List<String> = emptyList(),
     ): Assembly {
         val codeToMerchant = LinkedHashMap<String, String>()
         val merchantToCode = LinkedHashMap<String, String>()
@@ -81,18 +81,21 @@ class RecommendationPromptBuilder {
         val sections = buildList {
             profileSection(profile, activeStatuses, slot)?.let { add(it) }
             recentRecordsSection(recentRecords, slot)?.let { add(it) }
+            knownItemsSection(knownItems)?.let { add(it) }
             pantryTrackedSection(pantryItems, trackedItems)?.let { add(it) }
             oneShotDemand?.takeIf { it.isNotBlank() }?.let { add("【这一顿当下需求】\n$it") }
             add("【候选池（只能从下表短码中选择）】\n$poolTable")
             add(
                 "【槽位合同】\n" +
                     "稳妥 / 贴合 ${ratio.safe} 个，待探尝鲜 ${ratio.explore} 个；" +
-                    "今日临期校园团餐优先占用贴合位。",
+                    "今日临期校园团餐优先占用贴合位。" +
+                    "稳妥复购只给收藏或有正向历史的一般商家；待探尝鲜只给待探或冷门新店；" +
+                    "贴合当下可与任意印象并存。",
             )
         }
 
         return Assembly(
-            systemPrompt = SYSTEM_PROMPT,
+            systemPrompt = SYSTEM_PROMPT + "\n" + KNOWN_ITEMS_GUARD,
             userText = sections.joinToString("\n\n"),
             codeToMerchantId = codeToMerchant,
             merchantIdToCode = merchantToCode,
@@ -107,10 +110,10 @@ class RecommendationPromptBuilder {
         val locked = profile.userLocked
         val lines = mutableListOf<String>()
         locked.hardTaboos.takeIf { it.isNotEmpty() }?.let { lines += "硬性忌口：${it.joinToString("、")}" }
-        locked.lockedLikes.takeIf { it.isNotEmpty() }?.let { lines += "锁定偏好：${it.joinToString("、")}" }
+        locked.lockedLikes.takeIf { it.isNotEmpty() }?.let { lines += "手动偏好：${it.joinToString("、")}" }
         val budget = locked.budget
-        budget.globalMaxCents?.let { lines += "参考预算：${Money.formatYuan(it)} 以内" }
-        slotOverrideBudget(budget.slotOverrides)?.let { lines += it }
+        // 预算上下文只带当前餐段的一个有效值：餐段覆盖优先，缺省回落默认，其余覆盖值不出现。
+        budget.effectiveFor(slot)?.let { lines += "参考预算：${Money.formatYuan(it)} 以内" }
         locked.note.takeIf { it.isNotBlank() }?.let { lines += "备注：$it" }
         activeStatuses.takeIf { it.isNotEmpty() }?.let {
             lines += "阶段性临时状态：${it.joinToString("、") { s -> s.label }}"
@@ -129,14 +132,7 @@ class RecommendationPromptBuilder {
         ai.summary.takeIf { it.isNotBlank() }?.let { lines += "一句话摘要：$it" }
 
         if (lines.isEmpty()) return null
-        return "【我的口味画像】\n" + lines.joinToString("\n")
-    }
-
-    private fun slotOverrideBudget(overrides: Map<MealSlot, Long>): String? {
-        if (overrides.isEmpty()) return null
-        return overrides.entries.joinToString("、") { (slot, cents) ->
-            "${slot.displayName} ${Money.formatYuan(cents)}"
-        }
+        return "【我的饮食偏好】\n" + lines.joinToString("\n")
     }
 
     private fun pantryTrackedSection(
@@ -156,6 +152,11 @@ class RecommendationPromptBuilder {
             lines += "- 关注：[${item.merchantName}] ${item.itemName}（${item.tagLabel}）$note"
         }
         return "【当前囤货现货与关注单品（补充参考，不挤占主推位）】\n" + lines.joinToString("\n")
+    }
+
+    private fun knownItemsSection(items: List<String>): String? {
+        if (items.isEmpty()) return null
+        return "【我吃过 / 关注过的菜品】\n" + items.joinToString("、")
     }
 
     private fun recentRecordsSection(records: List<MealRecord>, slot: MealSlot?): String? {
@@ -179,6 +180,11 @@ class RecommendationPromptBuilder {
         const val MAX_CODES = 16
         const val COLD_START_INLINE_MAX = 9
         const val WINDOW_RECORDS_MAX = 10
+
+        private const val KNOWN_ITEMS_GUARD =
+            "已知菜品规则：理由中出现的菜品必须出自「我吃过 / 关注过的菜品」清单；" +
+                "清单为空时不要猜菜品，理由只写「还没吃过，去试试」，" +
+                "不得根据店名、品类或备注臆测、扩展具体菜品。"
 
         private val SYSTEM_PROMPT = """
             你是本地餐饮推荐助手，只根据给定候选池与用户偏好推荐这一顿吃什么。
