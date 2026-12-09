@@ -8,8 +8,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -36,6 +38,7 @@ import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
@@ -563,6 +566,122 @@ class GroupBuyUiTest {
         assertThat(draft.items.single().name).isEqualTo("贝果")
         assertThat(draft.items.single().unitPriceCents).isEqualTo(900)
         assertThat(draft.courier).isEqualTo(CourierType.SF_EXPRESS_COLD)
+    }
+
+    @Test
+    fun orderImportDialog_prefillsItemsAndConfirmsDraftsWithSourceOrderId() {
+        val merchant = profile("m-a", "甜品商家A")
+        val joined = activity(
+            "a-1",
+            merchant.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            disposition = GroupBuyDisposition.JOINED,
+        )
+        val order = GroupBuyOrder(
+            id = "o-1",
+            activityId = joined.id,
+            items = listOf(
+                GroupBuyOrderItem("原味贝果", 2, 900),
+                GroupBuyOrderItem("碱水面包", 1, 1200),
+            ),
+            totalPaidCents = null,
+            totalManuallyOverridden = false,
+            shipDateEpochDay = null,
+            courier = null,
+            origin = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        var confirmed: Pair<GroupBuyOrder, List<PantryItemDraft>>? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(joined),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    ordersByActivity = mapOf(joined.id to listOf(order)),
+                    onImportOrder = { _, targetOrder, drafts -> confirmed = targetOrder to drafts },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("import_order_${joined.id}_0").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("import_item_name_0").assert(hasText("原味贝果"))
+        composeRule.onNodeWithTag("import_item_qty_0").assert(hasText("2"))
+        composeRule.onNodeWithTag("import_item_price_0").assert(hasText("9.00"))
+        composeRule.onNodeWithTag("import_item_name_1").assert(hasText("碱水面包"))
+        composeRule.onNodeWithTag("import_item_price_1").assert(hasText("12.00"))
+
+        composeRule.onNodeWithTag("import_order_confirm").performClick()
+
+        val drafts = requireNotNull(confirmed).second
+        assertThat(drafts).hasSize(2)
+        drafts.forEach { draft ->
+            assertThat(draft.sourceOrderId).isEqualTo("o-1")
+            assertThat(draft.merchantId).isEqualTo(merchant.merchant.id)
+        }
+        val bagel = drafts.first { it.itemName == "原味贝果" }
+        assertThat(bagel.quantity).isEqualTo(2)
+        assertThat(bagel.referencePriceCents).isEqualTo(900)
+        val pretzel = drafts.first { it.itemName == "碱水面包" }
+        assertThat(pretzel.quantity).isEqualTo(1)
+        assertThat(pretzel.referencePriceCents).isEqualTo(1200)
+    }
+
+    @Test
+    fun importedOrderShowsBadgeAndBackfillEntryLabel() {
+        val merchant = profile("m-a", "甜品商家A")
+        val joined = activity(
+            "a-1",
+            merchant.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            disposition = GroupBuyDisposition.JOINED,
+        )
+        val order = GroupBuyOrder(
+            id = "o-1",
+            activityId = joined.id,
+            items = listOf(GroupBuyOrderItem("贝果", 1, 900)),
+            totalPaidCents = null,
+            totalManuallyOverridden = false,
+            shipDateEpochDay = null,
+            courier = null,
+            origin = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(joined),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    ordersByActivity = mapOf(joined.id to listOf(order)),
+                    importedOrderIds = setOf("o-1"),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("已入库").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_order_${joined.id}_0").assert(hasText("补录入库"))
     }
 
     @Test
