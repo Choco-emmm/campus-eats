@@ -46,7 +46,7 @@ data class PantryItem(
     val expiresOnEpochDay: Int?,
     val reminderDaysBefore: Int = DEFAULT_REMINDER_DAYS_BEFORE,
     val referencePriceCents: Long?,
-    /** 来源跟团订单 ID（本期仅建列，供后续跟团订单一键入库使用）。 */
+    /** 来源跟团订单 ID：跟团订单一键入库时回填，用于标记该囤货条目所对应的原订单。 */
     val sourceOrderId: String?,
     val note: String?,
     val depletedAtEpochMillis: Long?,
