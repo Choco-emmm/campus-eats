@@ -49,6 +49,7 @@ import com.campuseats.storage.PantrySpaceSnapshot
 import com.campuseats.storage.PantrySpaceStatus
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.ReplenishmentEntry
+import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.expiryRelativeLabel
 import com.campuseats.ui.theme.LocalSemanticColors
 import kotlinx.coroutines.delay
@@ -78,6 +79,7 @@ fun PantryTabContent(
     onSetSpaceCap: (PantryStorageType, Int?) -> Unit,
     onSetSpaceNote: (PantryStorageType, String?) -> Unit,
     modifier: Modifier = Modifier,
+    onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
 ) {
     var showDepleted by rememberSaveable { mutableStateOf(false) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
@@ -229,6 +231,7 @@ fun PantryTabContent(
                 onSaveDraft(draft)
                 showEditor = false
             },
+            onQuickCreateMerchant = onQuickCreateMerchant,
         )
     }
 }

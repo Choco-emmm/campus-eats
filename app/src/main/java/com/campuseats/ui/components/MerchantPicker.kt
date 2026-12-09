@@ -356,7 +356,11 @@ private fun QuickCreateMerchantDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !submitting) { Text("取消") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !submitting,
+                modifier = Modifier.testTag("${tagPrefix}_new_cancel"),
+            ) { Text("取消") }
         },
     )
 }
