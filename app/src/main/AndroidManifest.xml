@@ -103,6 +103,10 @@
             android:name=".reminder.GroupBuyChannelLaunchReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".reminder.ExpiryAlarmReceiver"
+            android:exported="false" />
+
         <service
             android:name=".notify.CampusEatsNotificationListenerService"
             android:exported="true"

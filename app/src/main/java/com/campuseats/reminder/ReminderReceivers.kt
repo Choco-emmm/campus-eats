@@ -53,6 +53,24 @@ class GroupBuyAlarmReceiver : BroadcastReceiver() {
 }
 
 /**
+ * 每日临期汇总闹钟到点：交编排层合并发出当天第一条汇总，再串排下一次闹钟。
+ */
+class ExpiryAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val container = context.appContainerOrNull() ?: return
+        val pending = goAsync()
+        receiverScope.launch {
+            try {
+                container.expirySummaryService.onDailyAlarm()
+                container.expiryReminderScheduler.scheduleNextAfterAlarm()
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
+/**
  * 汇总通知里的「直达」动作：按活动归属商家的首选渠道入口拉起外部平台。
  */
 class GroupBuyChannelLaunchReceiver : BroadcastReceiver() {
@@ -88,6 +106,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
             try {
                 container.priceCheckScheduler.rescheduleAll()
                 container.groupBuyReminderScheduler.rescheduleAll()
+                container.expiryReminderScheduler.rescheduleAll()
             } finally {
                 pending.finish()
             }
