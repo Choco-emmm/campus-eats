@@ -21,6 +21,7 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PantrySpaceInflightService
+import com.campuseats.storage.PantrySpaceStatus
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.ReplenishmentListProvider
 import com.campuseats.storage.SupplyMode
@@ -297,6 +298,51 @@ class PurchaseAdviceServiceTest {
         assertThat(result.decisions).hasSize(1)
         assertThat(result.decisions.first().activityId).isEqualTo(onlineActivity.id)
         assertThat(result.suggestions).hasSize(1)
+    }
+
+    @Test
+    fun unavailableZoneExcludesAffiliatedCandidatesAndRecordsReason() = runTest {
+        configureByok()
+        val fridgeMerchant = retailMerchant("冷藏面包店")
+        val roomMerchant = retailMerchant("干货铺")
+
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = fridgeMerchant.merchant.id,
+                itemName = "冷藏鲜奶",
+                quantity = 1,
+                unit = "份",
+                storageType = PantryStorageType.FRIDGE,
+            ),
+        )
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = roomMerchant.merchant.id,
+                itemName = "干木耳",
+                quantity = 1,
+                unit = "份",
+                storageType = PantryStorageType.ROOM_TEMP,
+            ),
+        )
+        preferences.setPantrySpaceStatus(PantryStorageType.FRIDGE, PantrySpaceStatus.UNAVAILABLE)
+        transport.response = openAiBody(
+            """{"summary":"干货优先补常备。","groupBuyDecisions":[],
+            "purchaseSuggestions":[{"merchantId":"${roomMerchant.merchant.id}","reason":"干货快吃完了","targetPriceNote":null}],
+            "openInspirations":[]}""".trimIndent(),
+        )
+
+        val result = svc.advise(oneShotDemand = null)
+
+        assertThat(result.source).isEqualTo(AdviceSource.AI)
+        val request = transport.requests.single()
+        val body = request.systemPrompt + "\n" + request.userText
+
+        // 冷藏温区已标记无此空间：有冷藏囤货证据的商家被确定性剔除并记录理由，常温商家保留。
+        assertThat(body).contains("干货铺")
+        assertThat(body).contains("已因无对应空间剔除的候选")
+        assertThat(body).contains("冷藏面包店：现有囤货归属已标记无此空间的温区")
+        // 系统提示明确要求避开需要冷藏 / 冷冻保存的商品。
+        assertThat(request.systemPrompt).contains("无此空间")
     }
 
     @Test
