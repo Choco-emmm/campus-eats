@@ -38,7 +38,8 @@ import com.campuseats.storage.ChannelPlatform
     // 常用取餐点表 + 来源↔取餐点多对多关联、活动/订单取餐点外键与时间来源，以及活动标签列，升到 20。
     // 活动补用餐日 / 用餐段 / 独立接龙标识与可订状态列，旧活动归为含糊保留，升到 21。
     // 活动↔取餐点多对多关联表，一场团餐可提供多个取餐点，旧主点回填为关联点，升到 22。
-    version = 22,
+    // 商家表补午餐 / 晚餐常用预订窗口两列，辅助通知归属场次，升到 23。
+    version = 23,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -642,6 +643,19 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /** 22 → 23：商家表补午餐 / 晚餐常用预订窗口两列，辅助通知归属场次。 */
+        internal val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 仅对商家表追加两个可空窗口列；不重建活动 / 订单 / 取餐点表。
+                db.execSQL(
+                    "ALTER TABLE `merchants` ADD COLUMN `lunchBookingWindow` TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE `merchants` ADD COLUMN `dinnerBookingWindow` TEXT"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -664,6 +678,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_19_20,
                     MIGRATION_20_21,
                     MIGRATION_21_22,
+                    MIGRATION_22_23,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

@@ -833,6 +833,11 @@ class BackupServiceTest {
                 name = "吐司专门店",
                 supplyMode = SupplyMode.ONLINE_BAKERY,
                 notes = "微辣就很辣 / 周五不上新",
+                lunchBookingWindow = com.campuseats.storage.MealBookingWindow(
+                    openMinuteOfDay = 19 * 60,
+                    cutoffMinuteOfDay = 10 * 60 + 30,
+                    openDayOffset = 1,
+                ),
                 channels = listOf(
                     ChannelEntryDraft(
                         platform = ChannelPlatform.WEIDIAN,
@@ -879,6 +884,9 @@ class BackupServiceTest {
         assertThat(summary.ordersAdded).isEqualTo(1)
         assertThat(targetDb.merchantDao().getAllMerchants().single().notes)
             .isEqualTo("微辣就很辣 / 周五不上新")
+        val restoredMerchant = MerchantRepository(targetDb, clock).observeMerchant(merchant.merchant.id).first()!!
+        assertThat(restoredMerchant.merchant.lunchBookingWindow.cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
+        assertThat(restoredMerchant.merchant.lunchBookingWindow.openDayOffset).isEqualTo(1)
         val restored = GroupBuyOrderRepository(targetDb, clock).observeOrders().first().single()
         assertThat(restored.notes).isEqualTo("切 6 片 / 放自提柜")
         assertThat(restored.totalPaidCents).isEqualTo(3200)

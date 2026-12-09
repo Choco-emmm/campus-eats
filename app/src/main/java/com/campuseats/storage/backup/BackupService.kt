@@ -11,6 +11,7 @@ import com.campuseats.storage.ActivityTags
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderItem
+import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantRepository
@@ -166,6 +167,8 @@ class BackupService(
                     stance = m.stance.name,
                     noteUrl = m.noteUrl,
                     notes = m.notes,
+                    lunchBookingWindow = m.lunchBookingWindow.encodeWindow(),
+                    dinnerBookingWindow = m.dinnerBookingWindow.encodeWindow(),
                     groupIds = refs.filter { it.merchantId == m.id }.map { it.groupId }.distinct(),
                 )
             },
@@ -208,8 +211,15 @@ class BackupService(
      * 备份契约版本门禁：接受 v1（缺新字段按默认值回退）与当前版本；
      * 高于当前支持版本的文件明确拒绝并给可读原因，不静默降级丢字段。
      */
-    private fun requireSupportedSchema(file: BackupFile) {
-        require(file.schemaVersion in BACKUP_SCHEMA_MIN_SUPPORTED..BACKUP_SCHEMA_VERSION) {
+    private fun MealBookingWindow?.encodeWindow(): String? =
+        this?.takeIf { it.isConfigured }?.let { backupJson.encodeToString(it) }
+
+    private fun decodeWindow(raw: String?): MealBookingWindow? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { backupJson.decodeFromString<MealBookingWindow>(raw) }.getOrNull()
+    }
+
+    private fun requireSupportedSchema(file: BackupFile) {        require(file.schemaVersion in BACKUP_SCHEMA_MIN_SUPPORTED..BACKUP_SCHEMA_VERSION) {
             "备份文件版本 ${file.schemaVersion} 高于当前应用支持的版本 ${BACKUP_SCHEMA_VERSION}，请升级应用后再导入"
         }
     }
@@ -251,6 +261,8 @@ class BackupService(
                 stance = MerchantStance.TO_EXPLORE,
                 noteUrl = null,
                 notes = null,
+                lunchBookingWindow = null,
+                dinnerBookingWindow = null,
                 isArchived = false,
                 deletedAtEpochMillis = null,
                 createdAtEpochMillis = now,
@@ -339,6 +351,8 @@ class BackupService(
                 stance = parseStance(dto.stance),
                 noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
                 notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
+                lunchBookingWindow = decodeWindow(dto.lunchBookingWindow),
+                dinnerBookingWindow = decodeWindow(dto.dinnerBookingWindow),
                 isArchived = false,
                 deletedAtEpochMillis = null,
                 createdAtEpochMillis = now,
@@ -680,6 +694,8 @@ class BackupService(
                     stance = parseStance(dto.stance),
                     noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
                     notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
+                    lunchBookingWindow = decodeWindow(dto.lunchBookingWindow),
+                    dinnerBookingWindow = decodeWindow(dto.dinnerBookingWindow),
                     isArchived = false,
                     deletedAtEpochMillis = null,
                     createdAtEpochMillis = clock.nowEpochMillis(),

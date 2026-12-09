@@ -250,6 +250,95 @@ class GroupBuyRepository(
         activityDao.listByMerchant(merchantId).toDomainWithLinks()
 
     /**
+     * 按作用域定位未结束活动；[mealDateEpochDay] / [mealSlot] / [bookingKey] 为 null 时不约束该维度。
+     * 已停接、已跟团、本期跳过的活动不作为倒计时 / 停接联动的目标。
+     */
+    suspend fun locateOpenActivities(
+        merchantId: String,
+        mealDateEpochDay: Long?,
+        mealSlot: CampusMealSlot?,
+        bookingKey: String?,
+    ): List<GroupBuyActivity> {
+        val zone = clock.zoneId()
+        return activityDao.listByMerchant(merchantId)
+            .map { it.toDomain() }
+            .filter { activity ->
+                !activity.isClosed &&
+                    activity.disposition != GroupBuyDisposition.JOINED &&
+                    activity.disposition != GroupBuyDisposition.SKIPPED &&
+                    scopeMatches(activity, mealDateEpochDay, mealSlot, bookingKey, zone)
+            }
+    }
+
+    /**
+     * 倒计时更新截单时间：仍记为正在接单；人工确认 / 已跟团 / 已跳过的受保护场次不被覆盖，
+     * 返回 null 由编排层落待确认线索。
+     */
+    suspend fun applyCountdownCutoff(
+        activityId: String,
+        cutoffAtEpochMillis: Long,
+    ): GroupBuyActivity? {
+        val existing = activityDao.getById(activityId)?.toDomain() ?: return null
+        if (existing.isCutoffProtected()) return null
+        val updated = existing.copy(
+            cutoffAtEpochMillis = cutoffAtEpochMillis,
+            cutoffIsEstimated = false,
+            timeSource = TimeSource.LOCAL_RULE,
+            bookingState = BookingState.ACCEPTING,
+            updatedAtEpochMillis = clock.nowEpochMillis(),
+        )
+        upsertActivity(entityOf(updated))
+        return updated
+    }
+
+    /**
+     * 明确停接联动：唯一定位后关闭该场；已跟团 / 本期跳过的场次不在候选内（见定位过滤）。
+     * 自动停接不把活动标为人工编辑。
+     */
+    suspend fun autoCloseActivity(activityId: String): GroupBuyActivity? {
+        val existing = activityDao.getById(activityId)?.toDomain() ?: return null
+        if (existing.disposition == GroupBuyDisposition.JOINED ||
+            existing.disposition == GroupBuyDisposition.SKIPPED
+        ) return null
+        val updated = existing.copy(
+            isClosed = true,
+            bookingState = BookingState.CLOSED,
+            updatedAtEpochMillis = clock.nowEpochMillis(),
+        )
+        upsertActivity(entityOf(updated))
+        return updated
+    }
+
+    /** 截单时间保护：人工编辑、已跟团 / 本期跳过的场次不被自动倒计时改写。 */
+    private fun GroupBuyActivity.isCutoffProtected(): Boolean =
+        manuallyEdited ||
+            disposition == GroupBuyDisposition.JOINED ||
+            disposition == GroupBuyDisposition.SKIPPED
+
+    private fun scopeMatches(
+        activity: GroupBuyActivity,
+        mealDateEpochDay: Long?,
+        mealSlot: CampusMealSlot?,
+        bookingKey: String?,
+        zone: java.time.ZoneId,
+    ): Boolean {
+        val activityKey = activity.bookingKey?.takeIf { it.isNotBlank() }
+        if (bookingKey != null && activityKey != null && bookingKey != activityKey) return false
+
+        if (mealDateEpochDay != null) {
+            val activityDate = activity.mealDateEpochDay ?: activityDateEpochDay(activity, zone)
+            if (activityDate != null && activityDate != mealDateEpochDay) return false
+        }
+        if (mealSlot != null) {
+            val activitySlot = activity.mealSlot ?: MealIdentity.mealSlot(
+                activity.openAtEpochMillis, activity.cutoffAtEpochMillis, activity.pickupAtEpochMillis, zone,
+            )
+            if (activitySlot != null && activitySlot != mealSlot) return false
+        }
+        return true
+    }
+
+    /**
      * 最近一次同场次历史活动：校园团餐无时刻消息沿用上次同场次开团 / 截单 / 取餐时刻。
      */
     suspend fun latestActivityForMerchantInSession(

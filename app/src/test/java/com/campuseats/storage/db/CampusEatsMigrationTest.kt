@@ -826,6 +826,64 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration22To23_addsMerchantBookingWindowColumnsKeepingExistingRows() {
+        // 本迁移只对 merchants 表追加两个可空窗口列，直接在 v21 库上执行 22→23 迁移验证；
+        // 21→22 的活动↔取餐点多对多由相邻迁移负责，见上一个用例。
+        val db = helper.createDatabase(DB_NAME_21_23, 21)
+        db.execSQL(
+            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, isArchived, " +
+                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 0, NULL, 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                "tags, pickupPointId, pickupPointRaw, timeSource, mealDateEpochDay, mealSlot, bookingKey, " +
+                "bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1000, 0, 1200, '旧团', 0, " +
+                "'PENDING', 0, NULL, NULL, NULL, '[]', NULL, NULL, 'MANUAL', 20000, 'LUNCH', NULL, " +
+                "'ACCEPTING', 1, 1)"
+        )
+
+        CampusEatsDatabase.MIGRATION_22_23.migrate(db)
+
+        // 既有商家行与活动行原样保留。
+        db.query("SELECT name FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+        }
+        db.query("SELECT summary FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧团")
+        }
+
+        // 两个新列可空、可读写；未配置窗口时为 NULL。
+        val columns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`merchants`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                columns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(columns.keys).containsAtLeast("lunchBookingWindow", "dinnerBookingWindow")
+        assertThat(columns["lunchBookingWindow"]).isFalse()
+        assertThat(columns["dinnerBookingWindow"]).isFalse()
+
+        db.execSQL(
+            "UPDATE merchants SET lunchBookingWindow = ?, dinnerBookingWindow = ? WHERE id = 'm-1'",
+            arrayOf("{\"openMinuteOfDay\":1140,\"cutoffMinuteOfDay\":630,\"openDayOffset\":1}", null),
+        )
+        db.query("SELECT lunchBookingWindow, dinnerBookingWindow FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).contains("1140")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -843,5 +901,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_19_20 = "migration-19-20-test"
         const val DB_NAME_20_21 = "migration-20-21-test"
         const val DB_NAME_21_22 = "migration-21-22-test"
+        const val DB_NAME_21_23 = "migration-21-23-test"
     }
 }

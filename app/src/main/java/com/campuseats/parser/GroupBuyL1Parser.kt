@@ -2,8 +2,8 @@ package com.campuseats.parser
 
 import com.campuseats.core.Clock
 
-/** 解析出的动作类型：开团 / 停接截单 / 中性待核实。 */
-enum class CaptureAction { OPEN, STOP_CLOSED, NEUTRAL }
+/** 解析出的动作类型：开团 / 截单倒计时 / 停接截单 / 中性待核实。 */
+enum class CaptureAction { OPEN, COUNTDOWN_CUTOFF, STOP_CLOSED, NEUTRAL }
 
 /**
  * L1 离线解析结果（纯 Kotlin，零 Android 依赖）。
@@ -12,6 +12,7 @@ enum class CaptureAction { OPEN, STOP_CLOSED, NEUTRAL }
  * @param explicitDate 是否任一场次带明确日期表达式。
  * @param specificTime 是否任一场次带具体时刻。
  * @param candidateMerchantName 文本中提取出的候选商家名（可能为空，待三级匹配）。
+ * @param countdownCutoffMinutes 截单倒计时距截单的分钟数；非倒计时消息为 null。
  */
 data class L1ParseResult(
     val slots: List<ParsedSlot>,
@@ -20,6 +21,7 @@ data class L1ParseResult(
     val specificTime: Boolean,
     val candidateMerchantName: String?,
     val isNoise: Boolean,
+    val countdownCutoffMinutes: Int? = null,
 )
 
 /**
@@ -51,7 +53,10 @@ class GroupBuyL1Parser {
 
         val slots = GroupBuyTimeParser.parse(cleaned, clock)
         val watchSignal = watchType != null && WatchSignals.matches(watchType, cleaned, clock, rules)
+        // 倒计时先于停接词判定：「还有 10 分钟截单」仍在接单，不算明确停接。
+        val countdown = CountdownCutoffDetector.minutes(cleaned)
         val action = when {
+            countdown != null -> CaptureAction.COUNTDOWN_CUTOFF
             GroupBuyKeywords.hasStopAction(cleaned, rules) -> CaptureAction.STOP_CLOSED
             GroupBuyKeywords.hasOpenAction(cleaned, rules) -> CaptureAction.OPEN
             watchSignal -> CaptureAction.OPEN
@@ -65,6 +70,7 @@ class GroupBuyL1Parser {
             specificTime = slots.any { it.hasSpecificTime },
             candidateMerchantName = extractMerchantName(cleaned, rules),
             isNoise = false,
+            countdownCutoffMinutes = countdown,
         )
     }
 

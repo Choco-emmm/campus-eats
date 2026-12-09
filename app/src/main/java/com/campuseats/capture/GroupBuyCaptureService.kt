@@ -23,6 +23,7 @@ import com.campuseats.parser.OpenEvidence
 import com.campuseats.parser.OpenIntent
 import com.campuseats.parser.OpenIntentClassifier
 import com.campuseats.parser.TimeBucket
+import com.campuseats.parser.L1ParseResult
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadRepository
@@ -31,6 +32,8 @@ import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.TimeSource
+import com.campuseats.storage.BookingWindowResolver
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.toMealSlot
@@ -62,6 +65,12 @@ sealed interface GroupBuyCaptureOutcome {
     /** 停接联动：已把当日未结束活动标为已停接，未新建活动。 */
     data class ClosedExisting(val activities: List<GroupBuyActivity>) : GroupBuyCaptureOutcome
 
+    /** 截单倒计时：唯一定位到场次并更新截单时间，场次仍在接单；已重排该场提醒。 */
+    data class CutoffUpdated(
+        val activity: GroupBuyActivity,
+        val reason: String? = null,
+    ) : GroupBuyCaptureOutcome
+
     /** 噪声 / 空文本 / 弱信号，忽略。 */
     data object Ignored : GroupBuyCaptureOutcome
 }
@@ -88,6 +97,8 @@ class GroupBuyCaptureService(
     private val parser: GroupBuyL1Parser = GroupBuyL1Parser(),
     private val aggregator: MessageAggregator = MessageAggregator(),
     private val dismissalPort: GroupBuyDismissalPort = NoOpGroupBuyDismissalPort,
+    /** 活动保存后的提醒同步接缝：截单更新 / 关单后重排或撤销对应闹钟。 */
+    private val activitySavedPort: GroupBuyActivitySavePort = NoOpGroupBuyActivitySavePort,
     /** 本地规则识别的可调词表（内置默认 + 用户自定义触发 / 屏蔽词）。 */
     private val rulesProvider: suspend () -> LocalCaptureRules = { LocalCaptureRules.DEFAULT },
     /** 「发团来源」；为空时退化为普通通知门槛。 */
@@ -264,18 +275,30 @@ class GroupBuyCaptureService(
             return GroupBuyCaptureOutcome.Ignored
         }
 
+        if (result.action == CaptureAction.COUNTDOWN_CUTOFF) {
+            return handleCountdownCutoff(
+                text, source, imageUri, effectiveMatch, allMerchants, result, sourceKey,
+            )
+        }
+
         if (result.action == CaptureAction.STOP_CLOSED) {
             // 仅 ① 渠道精确绑定 / ② 名称别名两级可参与停接关单；③ 模糊命中只落线索，绝不自动关单。
+            // 唯一定位到一场才自动关闭；场次含糊时保留线索，其他场次与独立接龙保留原状态。
             if (effectiveMatch != null && effectiveMatch.autoPromotable) {
-                val dateEpochDay = result.slots.firstOrNull()?.dateEpochDay ?: clock.today().toEpochDay()
-                val closed = groupBuyRepository.closeOpenActivitiesForMerchantOnDate(
+                val scope = resolveScope(result, effectiveMatch.profile.merchant)
+                val targets = groupBuyRepository.locateOpenActivities(
                     effectiveMatch.profile.merchant.id,
-                    dateEpochDay,
+                    scope.dateEpochDay,
+                    scope.mealSlot,
+                    scope.bookingKey,
                 )
-                if (closed.isNotEmpty()) {
-                    // 关单后立即撤回这些活动尚未触发的闹钟，并删除已同步的日历事件。
-                    closed.forEach { dismissalPort.dismissActivity(it.id) }
-                    return GroupBuyCaptureOutcome.ClosedExisting(closed)
+                if (targets.size == 1) {
+                    val closed = groupBuyRepository.autoCloseActivity(targets.first().id)
+                    if (closed != null) {
+                        // 关单后立即撤回这些活动尚未触发的闹钟，并删除已同步的日历事件。
+                        dismissalPort.dismissActivity(closed.id)
+                        return GroupBuyCaptureOutcome.ClosedExisting(listOf(closed))
+                    }
                 }
             }
             val stopLead = persistLead(
@@ -354,6 +377,94 @@ class GroupBuyCaptureService(
             )
         }
         return GroupBuyCaptureOutcome.LeadCreated(lead, reason = reason, silent = silent)
+    }
+
+    private data class ResolvedScope(
+        val dateEpochDay: Long?,
+        val mealSlot: CampusMealSlot?,
+        val bookingKey: String?,
+    )
+
+    /**
+     * 倒计时 / 停接消息的场次定位：正文明确日期 / 餐段优先；缺失时用商家预订窗口推断；
+     * 仍不足则保留待确认线索，不静默猜测。
+     */
+    private fun resolveScope(result: L1ParseResult, merchant: com.campuseats.storage.Merchant): ResolvedScope {
+        val slot = result.slots.firstOrNull()
+        val inferred = BookingWindowResolver.resolve(
+            clock.nowEpochMillis(),
+            clock.zoneId(),
+            merchant.lunchBookingWindow,
+            merchant.dinnerBookingWindow,
+        )
+        val date = when {
+            slot?.hasExplicitDate == true -> slot.dateEpochDay
+            else -> slot?.dateEpochDay ?: inferred?.mealDateEpochDay
+        }
+        val mealSlot = slot?.bucket?.toMealSlot() ?: inferred?.slot
+        return ResolvedScope(date, mealSlot, null)
+    }
+
+    private suspend fun handleCountdownCutoff(
+        text: String,
+        source: CaptureLeadSource,
+        imageUri: String?,
+        match: MerchantMatch?,
+        allMerchants: List<MerchantProfile>,
+        result: L1ParseResult,
+        sourceKey: String?,
+    ): GroupBuyCaptureOutcome {
+        if (match == null || !match.autoPromotable) {
+            val lead = persistLead(
+                text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+            )
+            return GroupBuyCaptureOutcome.LeadCreated(
+                lead = lead,
+                reason = "截单倒计时：未绑定到可自动处理的商家",
+                silent = true,
+            )
+        }
+        val merchant = match.profile.merchant
+        val scope = resolveScope(result, merchant)
+        val candidates = groupBuyRepository.locateOpenActivities(
+            merchant.id, scope.dateEpochDay, scope.mealSlot, scope.bookingKey,
+        )
+        if (candidates.size != 1) {
+            val lead = persistLead(
+                text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+            )
+            return GroupBuyCaptureOutcome.LeadCreated(
+                lead = lead,
+                reason = "截单倒计时：场次待确认，其他场次保留原状态",
+                silent = false,
+            )
+        }
+        val target = candidates.first()
+        val minutes = result.countdownCutoffMinutes ?: 0
+        val cutoffAt = clock.nowEpochMillis() + minutes.coerceAtLeast(0) * 60_000L
+        val updated = groupBuyRepository.applyCountdownCutoff(target.id, cutoffAt)
+        if (updated == null) {
+            val lead = persistLead(
+                text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+            )
+            return GroupBuyCaptureOutcome.LeadCreated(
+                lead = lead,
+                reason = "人工确认场次：倒计时不覆盖截单时间",
+                silent = true,
+            )
+        }
+        // 截单时间更新后重排该场未触发的提醒。
+        activitySavedPort.onActivitySaved(updated.id)
+        notifyAlert(
+            sourceKey = sourceKey,
+            title = "截单更新 · ${merchant.name}",
+            body = updated.summary.ifBlank { "已更新截单时间，场次仍在接单" },
+            activityId = updated.id,
+        )
+        return GroupBuyCaptureOutcome.CutoffUpdated(
+            activity = updated,
+            reason = "倒计时 ${minutes} 分钟截单；场次仍在接单",
+        )
     }
 
     /** 场次是否可唯一定位：非空且同属一个用餐日，并带明确日期 / 餐段 / 具体时刻之一。 */
@@ -450,6 +561,10 @@ class GroupBuyCaptureService(
             reuse -> TimeSource.HISTORY
             else -> TimeSource.LOCAL_RULE
         }
+        // 正文日期 / 餐段缺失时用商家预订窗口补缺；推断值不记为人工核实。
+        val inferred = BookingWindowResolver.resolve(
+            clock.nowEpochMillis(), zone, merchant.lunchBookingWindow, merchant.dinnerBookingWindow,
+        )
         return GroupBuyActivityDraft(
             merchantId = merchant.id,
             activityMode = mode,
@@ -460,8 +575,10 @@ class GroupBuyCaptureService(
             pickupAtEpochMillis = pickupAt,
             summary = summary,
             timeSource = source,
-            mealDateEpochDay = slot?.dateEpochDay,
-            mealSlot = slot?.bucket?.toMealSlot(),
+            mealDateEpochDay = slot?.dateEpochDay ?: inferred?.mealDateEpochDay,
+            mealSlot = slot?.bucket?.toMealSlot() ?: inferred?.slot,
+            mealDateResolved = slot?.hasExplicitDate == true,
+            mealSlotResolved = slot?.bucket != TimeBucket.ALL_DAY,
         )
     }
 

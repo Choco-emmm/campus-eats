@@ -95,6 +95,10 @@ data class MerchantDto(
     val noteUrl: String? = null,
     /** 仅全量备份携带；纯文本商家备注。 */
     val notes: String? = null,
+    /** 仅全量备份携带；午餐预订窗口的 JSON 编码串，未配置为 null。 */
+    val lunchBookingWindow: String? = null,
+    /** 仅全量备份携带；晚餐预订窗口的 JSON 编码串，未配置为 null。 */
+    val dinnerBookingWindow: String? = null,
     val groupIds: List<String> = emptyList(),
 )
 

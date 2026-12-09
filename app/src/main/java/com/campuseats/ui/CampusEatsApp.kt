@@ -1350,6 +1350,14 @@ fun CampusEatsApp(
                                     showMessage(if (archived) "已归档该商家" else "已取消归档")
                                 }
                             },
+                            onUpdateBookingWindow = { slot, window ->
+                                scope.launch {
+                                    container.merchantRepository.updateBookingWindow(merchantId, slot, window)
+                                    dailyHost.markDirty()
+                                    val label = if (slot == com.campuseats.storage.CampusMealSlot.LUNCH) "午餐" else "晚餐"
+                                    showMessage(if (window.isConfigured) "已更新${label}预订窗口" else "已清空${label}预订窗口")
+                                }
+                            },
                             onSoftDelete = {
                                 scope.launch {
                                     container.merchantRepository.softDeleteMerchant(merchantId)

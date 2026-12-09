@@ -319,6 +319,11 @@ open class AppContainer(
                     groupBuyReminderScheduler.onActivityDismissed(activityId)
                 }
             },
+            activitySavedPort = object : com.campuseats.capture.GroupBuyActivitySavePort {
+                override suspend fun onActivitySaved(activityId: String) {
+                    groupBuyReminderScheduler.onActivitySaved(activityId)
+                }
+            },
             rulesProvider = {
                 preferencesRepository.observePreferences().first().toLocalCaptureRules()
             },
