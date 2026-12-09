@@ -10,6 +10,7 @@ import androidx.room.Relation
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CustomGroup
+import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
@@ -24,6 +25,8 @@ data class MerchantEntity(
     val stance: MerchantStance,
     val noteUrl: String?,
     val notes: String?,
+    val lunchBookingWindow: MealBookingWindow?,
+    val dinnerBookingWindow: MealBookingWindow?,
     val isArchived: Boolean,
     val deletedAtEpochMillis: Long?,
     val createdAtEpochMillis: Long,
@@ -37,6 +40,8 @@ data class MerchantEntity(
         stance = stance,
         noteUrl = noteUrl,
         notes = notes,
+        lunchBookingWindow = lunchBookingWindow ?: MealBookingWindow(),
+        dinnerBookingWindow = dinnerBookingWindow ?: MealBookingWindow(),
         isArchived = isArchived,
         deletedAtEpochMillis = deletedAtEpochMillis,
         createdAtEpochMillis = createdAtEpochMillis,

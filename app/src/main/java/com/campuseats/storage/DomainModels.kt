@@ -68,6 +68,10 @@ data class Merchant(
     val noteUrl: String?,
     /** 纯文本商家备注（口味避坑 / 包邮门槛 / 上新规律）。 */
     val notes: String? = null,
+    /** 午餐常用预订窗口；未配置时为空窗口，不参与场次推断。 */
+    val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
+    /** 晚餐常用预订窗口；未配置时为空窗口，不参与场次推断。 */
+    val dinnerBookingWindow: MealBookingWindow = MealBookingWindow(),
     val isArchived: Boolean,
     val deletedAtEpochMillis: Long?,
     val createdAtEpochMillis: Long,
@@ -140,6 +144,8 @@ data class MerchantDraft(
     val stance: MerchantStance = MerchantStance.TO_EXPLORE,
     val noteUrl: String? = null,
     val notes: String? = null,
+    val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
+    val dinnerBookingWindow: MealBookingWindow = MealBookingWindow(),
     val groupIds: Set<String> = emptySet(),
     val channels: List<ChannelEntryDraft>,
 )

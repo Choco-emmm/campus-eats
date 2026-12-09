@@ -1030,6 +1030,7 @@ private fun outcomeLabel(outcome: String): String = when (outcome) {
     "AutoPromoted" -> "已生成开团活动"
     "LeadCreated" -> "已捕获线索"
     "ClosedExisting" -> "已联动停接"
+    "CutoffUpdated" -> "已更新截单时间"
     "Failed" -> "写入失败"
     "Ignored", "Rejected" -> "已忽略"
     else -> outcome

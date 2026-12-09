@@ -14,6 +14,7 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TrackedItemTag
@@ -133,5 +134,16 @@ class RoomConverters {
     fun toOrderItems(raw: String): List<GroupBuyOrderItem> {
         if (raw.isBlank()) return emptyList()
         return json.decodeFromString(raw)
+    }
+
+    @TypeConverter
+    fun fromBookingWindow(value: MealBookingWindow?): String? =
+        value?.takeIf { it.isConfigured }?.let { json.encodeToString(it) }
+
+    @TypeConverter
+    fun toBookingWindow(raw: String?): MealBookingWindow? {
+        val value = raw ?: return null
+        if (value.isBlank()) return null
+        return runCatching { json.decodeFromString<MealBookingWindow>(value) }.getOrNull()
     }
 }

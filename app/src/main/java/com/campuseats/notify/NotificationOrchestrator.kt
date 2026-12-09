@@ -89,6 +89,7 @@ class NotificationCaptureOrchestrator(
         val activityId = when (outcome) {
             is GroupBuyCaptureOutcome.AutoPromoted -> outcome.activities.firstOrNull()?.id
             is GroupBuyCaptureOutcome.ClosedExisting -> outcome.activities.firstOrNull()?.id
+            is GroupBuyCaptureOutcome.CutoffUpdated -> outcome.activity.id
             else -> null
         }
         auditRepository.record(

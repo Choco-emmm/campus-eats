@@ -96,6 +96,10 @@ class MerchantRepository(
             stance = draft.stance,
             noteUrl = cleanedNoteUrl,
             notes = cleanedNotes,
+            lunchBookingWindow = draft.lunchBookingWindow.takeIf { it.isConfigured }
+                ?: existing.merchant.lunchBookingWindow,
+            dinnerBookingWindow = draft.dinnerBookingWindow.takeIf { it.isConfigured }
+                ?: existing.merchant.dinnerBookingWindow,
             updatedAtEpochMillis = now,
         )
 
@@ -146,6 +150,25 @@ class MerchantRepository(
         )
     }
 
+    /**
+     * 单独配置或清空某一餐段的常用预订窗口。[window] 未配置（空窗口）即清空该餐段窗口；
+     * 不动商家名称、别名、渠道等其他字段。
+     */
+    suspend fun updateBookingWindow(
+        merchantId: String,
+        slot: CampusMealSlot,
+        window: MealBookingWindow,
+    ) {
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+        val persisted = window.takeIf { it.isConfigured }
+        val updated = existing.merchant.copy(
+            lunchBookingWindow = if (slot == CampusMealSlot.LUNCH) persisted else existing.merchant.lunchBookingWindow,
+            dinnerBookingWindow = if (slot == CampusMealSlot.DINNER) persisted else existing.merchant.dinnerBookingWindow,
+            updatedAtEpochMillis = clock.nowEpochMillis(),
+        )
+        merchantDao.updateMerchant(updated)
+    }
+
     suspend fun softDeleteMerchant(merchantId: String) {
         val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
         val now = clock.nowEpochMillis()
@@ -191,6 +214,8 @@ class MerchantRepository(
             stance = draft.stance,
             noteUrl = cleanedNoteUrl,
             notes = cleanedNotes,
+            lunchBookingWindow = draft.lunchBookingWindow.takeIf { it.isConfigured },
+            dinnerBookingWindow = draft.dinnerBookingWindow.takeIf { it.isConfigured },
             isArchived = false,
             deletedAtEpochMillis = null,
             createdAtEpochMillis = now,
@@ -245,6 +270,8 @@ class MerchantRepository(
             stance = stance,
             noteUrl = null,
             notes = null,
+            lunchBookingWindow = null,
+            dinnerBookingWindow = null,
             isArchived = false,
             deletedAtEpochMillis = null,
             createdAtEpochMillis = now,

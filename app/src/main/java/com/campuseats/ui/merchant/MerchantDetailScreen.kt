@@ -57,6 +57,8 @@ import com.campuseats.core.PlatformSchemes
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.CampusMealSlot
+import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.NoteKind
 import com.campuseats.storage.PickupPoint
@@ -80,6 +82,7 @@ fun MerchantDetailScreen(
     onUpdateStance: (MerchantStance) -> Unit,
     onToggleArchive: (Boolean) -> Unit,
     onSoftDelete: () -> Unit,
+    onUpdateBookingWindow: (CampusMealSlot, MealBookingWindow) -> Unit = { _, _ -> },
     onLaunchChannel: (ChannelEntry) -> Unit,
     onLaunchNoteUrl: (String) -> Unit,
     watchSources: List<WatchSource> = emptyList(),
@@ -248,6 +251,25 @@ fun MerchantDetailScreen(
                     }
                 }
             }
+
+            // 午 / 晚常用预订窗口：辅助通知归属场次；可分别配置或清空。
+            Text(
+                text = "常用预订窗口",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            BookingWindowCard(
+                title = "午餐预订窗口",
+                window = profile.merchant.lunchBookingWindow,
+                tagPrefix = "detail_lunch_window",
+                onSave = { onUpdateBookingWindow(CampusMealSlot.LUNCH, it) },
+            )
+            BookingWindowCard(
+                title = "晚餐预订窗口",
+                window = profile.merchant.dinnerBookingWindow,
+                tagPrefix = "detail_dinner_window",
+                onSave = { onUpdateBookingWindow(CampusMealSlot.DINNER, it) },
+            )
 
             // 0..N 渠道入口 section
             Text(
@@ -506,6 +528,105 @@ fun MerchantDetailScreen(
                 editingSource = null
             },
         )
+    }
+}
+
+@Composable
+private fun BookingWindowCard(
+    title: String,
+    window: MealBookingWindow,
+    tagPrefix: String,
+    onSave: (MealBookingWindow) -> Unit,
+) {
+    var openText by remember(window.openMinuteOfDay, window.cutoffMinuteOfDay) {
+        mutableStateOf(MealBookingWindow.formatMinute(window.openMinuteOfDay))
+    }
+    var cutoffText by remember(window.openMinuteOfDay, window.cutoffMinuteOfDay) {
+        mutableStateOf(MealBookingWindow.formatMinute(window.cutoffMinuteOfDay))
+    }
+    var invalid by remember { mutableStateOf(false) }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("$tagPrefix\u005fcard"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (!window.isConfigured) {
+                    StatusPill(
+                        text = "未配置",
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = openText,
+                    onValueChange = { openText = it; invalid = false },
+                    label = { Text("开订时刻 HH:mm") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("$tagPrefix\u005fopen_input"),
+                )
+                OutlinedTextField(
+                    value = cutoffText,
+                    onValueChange = { cutoffText = it; invalid = false },
+                    label = { Text("截单时刻 HH:mm") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("$tagPrefix\u005fcutoff_input"),
+                )
+            }
+            if (invalid) {
+                Text(
+                    "时刻格式应为 HH:mm（00:00–23:59）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(
+                    onClick = {
+                        val open = MealBookingWindow.parseMinute(openText)
+                        val cutoff = MealBookingWindow.parseMinute(cutoffText)
+                        if (open != null && cutoff != null) {
+                            invalid = false
+                            onSave(MealBookingWindow(openMinuteOfDay = open, cutoffMinuteOfDay = cutoff))
+                        } else {
+                            invalid = true
+                        }
+                    },
+                    modifier = Modifier.testTag("$tagPrefix\u005fsave"),
+                ) {
+                    Text("保存窗口")
+                }
+                OutlinedButton(
+                    onClick = {
+                        openText = ""
+                        cutoffText = ""
+                        invalid = false
+                        onSave(MealBookingWindow())
+                    },
+                    modifier = Modifier.testTag("$tagPrefix\u005fclear"),
+                ) {
+                    Text("清空")
+                }
+            }
+        }
     }
 }
 
