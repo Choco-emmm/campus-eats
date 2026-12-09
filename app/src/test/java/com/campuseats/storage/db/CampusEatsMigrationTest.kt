@@ -485,6 +485,65 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration18To19_allowsPrivatePantryAndKeepsLegacyBoundRow() {
+        helper.createDatabase(DB_NAME_18_19, 18).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'DELIVERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO pantry_items (id, merchantId, itemName, quantity, unit, storageType, " +
+                    "producedOnEpochDay, expiresOnEpochDay, reminderDaysBefore, referencePriceCents, " +
+                    "sourceOrderId, note, depletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('p-1', 'm-1', '冷冻贝果', 3, '袋', 'FREEZER', 20000, 20010, 7, 1200, " +
+                    "NULL, '冰箱冷冻层', NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_18_19,
+            19,
+            true,
+            CampusEatsDatabase.MIGRATION_18_19,
+        )
+
+        // 旧的已绑定商家行原样保留，来源说明列默认为空。
+        db.query("SELECT merchantId, sourceLabel FROM pantry_items WHERE id = 'p-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("m-1")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+
+        // 迁移后允许写入无商家私人条目，并携带来源说明。
+        db.execSQL(
+            "INSERT INTO pantry_items (id, merchantId, itemName, quantity, unit, storageType, " +
+                "producedOnEpochDay, expiresOnEpochDay, reminderDaysBefore, referencePriceCents, " +
+                "sourceOrderId, note, sourceLabel, depletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('p-2', NULL, '私寄核桃', 2, '袋', 'FRIDGE', NULL, NULL, 7, NULL, " +
+                "NULL, NULL, '老妈寄的', NULL, 2, 2)"
+        )
+        db.query("SELECT merchantId, sourceLabel FROM pantry_items WHERE id = 'p-2'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.isNull(0)).isTrue()
+            assertThat(cursor.getString(1)).isEqualTo("老妈寄的")
+        }
+
+        val columns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`pantry_items`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                columns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(columns["merchantId"]).isFalse()
+        assertThat(columns["sourceLabel"]).isFalse()
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -498,5 +557,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_15_16 = "migration-15-16-test"
         const val DB_NAME_16_17 = "migration-16-17-test"
         const val DB_NAME_17_18 = "migration-17-18-test"
+        const val DB_NAME_18_19 = "migration-18-19-test"
     }
 }
