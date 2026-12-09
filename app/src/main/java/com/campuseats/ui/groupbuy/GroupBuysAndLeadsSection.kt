@@ -580,6 +580,13 @@ private fun LeadCard(
                 )
             }
 
+            Text(
+                text = lead.confirmationHint(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("lead_hint_$index"),
+            )
+
             l2Outcome?.let { outcome ->
                 L2LeadDraftCard(index = index, outcome = outcome, zoneId = zoneId)
             }

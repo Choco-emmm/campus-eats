@@ -319,6 +319,17 @@ data class CaptureLead(
 ) {
     val isPending: Boolean get() = status == CaptureLeadStatus.PENDING
     val hasMultipleSlots: Boolean get() = slots.size > 1
+
+    /**
+     * 收件箱展示用的待确认 / 触发依据概要；由既有字段派生，不新增持久化列。
+     * 与捕获结果上的证据文案互补：线索落库后仍能看出是缺商家、缺场次还是多候选场次。
+     */
+    fun confirmationHint(): String = when {
+        merchantId == null && candidateMerchantIds.isEmpty() -> "未匹配到商家，待核对发团来源"
+        slots.isEmpty() -> "场次信息不足，待补用餐日 / 餐段"
+        slots.size > 1 -> "${slots.size} 个候选场次，待确认归属"
+        else -> "待核实"
+    }
 }
 
 /**
