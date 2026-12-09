@@ -33,6 +33,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -75,6 +77,11 @@ fun NotifyCaptureSettingsScreen(
     captureRules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
+    expirySummaryEnabled: Boolean = false,
+    expirySummaryHour: Int = 10,
+    expirySummaryMinute: Int = 0,
+    onToggleExpirySummary: (Boolean) -> Unit = {},
+    onSetExpirySummaryTime: (hour: Int, minute: Int) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onRequestBatteryOptimization: () -> Unit = {},
@@ -124,6 +131,14 @@ fun NotifyCaptureSettingsScreen(
                 onRequestBatteryOptimization = onRequestBatteryOptimization,
                 onOpenAppSettings = onOpenAppSettings,
                 onRefresh = onRefreshBatteryStatus,
+            )
+
+            ExpirySummaryCard(
+                enabled = expirySummaryEnabled,
+                hour = expirySummaryHour,
+                minute = expirySummaryMinute,
+                onToggle = onToggleExpirySummary,
+                onSetTime = onSetExpirySummaryTime,
             )
 
             WatchSourceCard(
@@ -257,6 +272,80 @@ private fun BatteryKeepAliveCard(
         ) {
             Text("打开应用详情设置")
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpirySummaryCard(
+    enabled: Boolean,
+    hour: Int,
+    minute: Int,
+    onToggle: (Boolean) -> Unit,
+    onSetTime: (hour: Int, minute: Int) -> Unit,
+) {
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    SettingsCard(title = "每日临期汇总通知") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "每日临期汇总通知",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "每天固定时刻汇总当天临期 / 已过期的囤货条目，只发一条；仅记生产日期、没有到期日的条目不会误报。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag("expiry_summary_switch"),
+            )
+        }
+        if (enabled) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "触发时刻",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = { showTimePicker = true },
+                    modifier = Modifier.testTag("expiry_summary_time_button"),
+                ) {
+                    Text("%02d:%02d".format(hour, minute))
+                }
+            }
+        }
+    }
+
+    if (showTimePicker) {
+        val pickerState = rememberTimePickerState(
+            initialHour = hour,
+            initialMinute = minute,
+            is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("选择每日提醒时刻") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSetTime(pickerState.hour, pickerState.minute)
+                        showTimePicker = false
+                    },
+                    modifier = Modifier.testTag("expiry_summary_time_confirm"),
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("取消") }
+            },
+        )
     }
 }
 

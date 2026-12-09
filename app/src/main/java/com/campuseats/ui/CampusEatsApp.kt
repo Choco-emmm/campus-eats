@@ -1635,6 +1635,21 @@ fun CampusEatsApp(
                             onToggleCaptureAlerts = { enabled ->
                                 scope.launch { container.preferencesRepository.setCaptureAlertsEnabled(enabled) }
                             },
+                            expirySummaryEnabled = preferences.expirySummaryEnabled,
+                            expirySummaryHour = preferences.expirySummaryHour,
+                            expirySummaryMinute = preferences.expirySummaryMinute,
+                            onToggleExpirySummary = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setExpirySummaryEnabled(enabled)
+                                    container.expiryReminderScheduler.onEnabledToggled(enabled)
+                                }
+                            },
+                            onSetExpirySummaryTime = { hour, minute ->
+                                scope.launch {
+                                    container.preferencesRepository.setExpirySummaryTime(hour, minute)
+                                    container.expiryReminderScheduler.onTimeChanged()
+                                }
+                            },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
                                 watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords)
                             },

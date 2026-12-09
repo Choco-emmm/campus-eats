@@ -26,13 +26,18 @@ import com.campuseats.notify.NotificationCaptureOrchestrator
 import com.campuseats.notify.NotificationGateway
 import com.campuseats.notify.toLocalCaptureRules
 import com.campuseats.reminder.AndroidCalendarPort
+import com.campuseats.reminder.AndroidExpiryAlarmPort
 import com.campuseats.reminder.AndroidGroupBuyReminderPort
 import com.campuseats.reminder.AndroidReminderPort
 import com.campuseats.reminder.CalendarPort
+import com.campuseats.reminder.ExpiryAlarmPort
+import com.campuseats.reminder.ExpiryReminderScheduler
+import com.campuseats.reminder.ExpirySummaryService
 import com.campuseats.reminder.GroupBuyReminderScheduler
 import com.campuseats.reminder.GroupBuyReminderTrigger
 import com.campuseats.reminder.GroupBuyReminderPort
 import com.campuseats.reminder.NoOpCalendarPort
+import com.campuseats.reminder.NoOpExpiryAlarmPort
 import com.campuseats.reminder.NoOpGroupBuyReminderPort
 import com.campuseats.reminder.PriceCheckPlanScheduler
 import com.campuseats.reminder.PriceCheckTrigger
@@ -72,6 +77,7 @@ open class AppContainer(
     val reminderPort: ReminderPort = NoOpReminderPort,
     val groupBuyReminderPort: GroupBuyReminderPort = NoOpGroupBuyReminderPort,
     val calendarPort: CalendarPort = NoOpCalendarPort,
+    val expiryAlarmPort: ExpiryAlarmPort = NoOpExpiryAlarmPort,
     val batteryOptimizationPort: BatteryOptimizationPort = NoOpBatteryOptimizationPort,
     val provinceLocatorPort: ProvinceLocatorPort = NoOpProvinceLocatorPort,
     val captureAlertPort: com.campuseats.capture.CaptureAlertPort =
@@ -353,6 +359,23 @@ open class AppContainer(
         )
     }
 
+    val expirySummaryService: ExpirySummaryService by lazy {
+        ExpirySummaryService(
+            pantry = pantryRepository,
+            preferences = preferencesRepository,
+            notificationGateway = notificationGateway,
+            clock = clock,
+        )
+    }
+
+    val expiryReminderScheduler: ExpiryReminderScheduler by lazy {
+        ExpiryReminderScheduler(
+            preferences = preferencesRepository,
+            alarmPort = expiryAlarmPort,
+            clock = clock,
+        )
+    }
+
     /** 端内版本追踪：默认读构建注入的更新源，测试注入内存传输实现即可完全离线。 */
     val appUpdateService: com.campuseats.update.AppUpdateService by lazy {
         com.campuseats.update.AppUpdateService(
@@ -383,6 +406,7 @@ open class AppContainer(
                 reminderPort = AndroidReminderPort(appContext),
                 groupBuyReminderPort = AndroidGroupBuyReminderPort(appContext),
                 calendarPort = AndroidCalendarPort(appContext, clock),
+                expiryAlarmPort = AndroidExpiryAlarmPort(appContext),
                 batteryOptimizationPort = AndroidBatteryOptimizationPort(appContext),
                 provinceLocatorPort = AndroidProvinceLocatorPort(appContext),
                 captureAlertPort = com.campuseats.capture.AndroidCaptureAlertPort(appContext),

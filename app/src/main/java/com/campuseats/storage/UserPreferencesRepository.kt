@@ -61,6 +61,13 @@ data class UserPreferences(
     val dismissedUpdateVersionCode: Int? = null,
     /** 最近一次成功拉取的更新清单原文，离线时用于回看历史更新日志。 */
     val cachedUpdateManifestJson: String? = null,
+    /** 每日临期汇总通知总开关；关闭后不排每日闹钟也不发汇总。 */
+    val expirySummaryEnabled: Boolean = false,
+    /** 每日临期汇总通知触发时刻（24 小时制，默认 10:00）。 */
+    val expirySummaryHour: Int = 10,
+    val expirySummaryMinute: Int = 0,
+    /** 最近一次已发临期汇总的自然日（epoch day），用于同一天重复触发时去重。 */
+    val lastExpirySummaryEpochDay: Int? = null,
 )
 
 class UserPreferencesRepository(
@@ -88,6 +95,10 @@ class UserPreferencesRepository(
             lastUpdateCheckEpochMillis = prefs[KEY_LAST_UPDATE_CHECK],
             dismissedUpdateVersionCode = prefs[KEY_DISMISSED_UPDATE_VERSION_CODE],
             cachedUpdateManifestJson = prefs[KEY_CACHED_UPDATE_MANIFEST]?.takeIf { it.isNotBlank() },
+            expirySummaryEnabled = prefs[KEY_EXPIRY_SUMMARY_ENABLED] ?: false,
+            expirySummaryHour = prefs[KEY_EXPIRY_SUMMARY_HOUR] ?: DEFAULT_EXPIRY_SUMMARY_HOUR,
+            expirySummaryMinute = prefs[KEY_EXPIRY_SUMMARY_MINUTE] ?: DEFAULT_EXPIRY_SUMMARY_MINUTE,
+            lastExpirySummaryEpochDay = prefs[KEY_LAST_EXPIRY_SUMMARY_EPOCH_DAY],
         )
     }
 
@@ -247,6 +258,26 @@ class UserPreferencesRepository(
         }
     }
 
+    /** 每日临期汇总通知总开关：关闭时调度器撤回每日闹钟。 */
+    suspend fun setExpirySummaryEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_EXPIRY_SUMMARY_ENABLED] = enabled }
+    }
+
+    /** 设置每日临期汇总通知触发时刻（24 小时制）。 */
+    suspend fun setExpirySummaryTime(hour: Int, minute: Int) {
+        require(hour in 0..23) { "小时需在 0 到 23 之间" }
+        require(minute in 0..59) { "分钟需在 0 到 59 之间" }
+        dataStore.edit {
+            it[KEY_EXPIRY_SUMMARY_HOUR] = hour
+            it[KEY_EXPIRY_SUMMARY_MINUTE] = minute
+        }
+    }
+
+    /** 记录临期汇总已在该自然日发出，供同一天重复触发时静默去重。 */
+    suspend fun markExpirySummaryNotified(epochDay: Int) {
+        dataStore.edit { it[KEY_LAST_EXPIRY_SUMMARY_EPOCH_DAY] = epochDay }
+    }
+
     private fun customKey(category: LocalKeywordCategory): Preferences.Key<Set<String>> = when (category) {
         LocalKeywordCategory.OPEN -> KEY_CUSTOM_OPEN_KEYWORDS
         LocalKeywordCategory.STOP -> KEY_CUSTOM_STOP_KEYWORDS
@@ -283,6 +314,13 @@ class UserPreferencesRepository(
         private val KEY_LAST_UPDATE_CHECK = longPreferencesKey("last_update_check_epoch_millis")
         private val KEY_DISMISSED_UPDATE_VERSION_CODE = intPreferencesKey("dismissed_update_version_code")
         private val KEY_CACHED_UPDATE_MANIFEST = stringPreferencesKey("cached_update_manifest_json")
+        private val KEY_EXPIRY_SUMMARY_ENABLED = booleanPreferencesKey("expiry_summary_enabled")
+        private val KEY_EXPIRY_SUMMARY_HOUR = intPreferencesKey("expiry_summary_hour")
+        private val KEY_EXPIRY_SUMMARY_MINUTE = intPreferencesKey("expiry_summary_minute")
+        private val KEY_LAST_EXPIRY_SUMMARY_EPOCH_DAY = intPreferencesKey("last_expiry_summary_epoch_day")
+
+        const val DEFAULT_EXPIRY_SUMMARY_HOUR = 10
+        const val DEFAULT_EXPIRY_SUMMARY_MINUTE = 0
 
         fun create(context: Context): UserPreferencesRepository {
             return UserPreferencesRepository(context.applicationContext.userPreferencesDataStore)
