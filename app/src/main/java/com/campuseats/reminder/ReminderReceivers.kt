@@ -107,6 +107,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 container.priceCheckScheduler.rescheduleAll()
                 container.groupBuyReminderScheduler.rescheduleAll()
                 container.expiryReminderScheduler.rescheduleAll()
+                container.adviceReminderScheduler.rescheduleAll()
             } finally {
                 pending.finish()
             }
