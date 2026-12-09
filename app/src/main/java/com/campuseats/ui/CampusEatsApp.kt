@@ -107,6 +107,10 @@ import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
 import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.core.ModelProbeForm
+import com.campuseats.core.VisionDecision
+import com.campuseats.core.VisionEntryDisabledException
+import com.campuseats.core.VisionEntryDisabledReason
+import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.core.VisionSupport
 import com.campuseats.ui.settings.ModelSettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
@@ -241,6 +245,11 @@ fun CampusEatsApp(
         val preferences by remember {
             container.preferencesRepository.observePreferences()
         }.collectAsState(initial = UserPreferences())
+        val visionDecision by produceState<VisionDecision?>(initialValue = null, preferences.visionMode) {
+            value = runCatching { container.visionEnvironmentResolver.current() }
+                .map { VisionRecognitionPolicy.decide(it.mode, it.configured, it.support, it.isOnline) }
+                .getOrNull()
+        }
         val watchSources by remember {
             container.watchSourceRepository.observeAll()
         }.collectAsState(initial = emptyList())
@@ -859,7 +868,7 @@ fun CampusEatsApp(
                     orderAiConfigured = preferences.l2BaseUrl.isNotBlank() &&
                         preferences.l2ModelName.isNotBlank() &&
                         container.l2SecretStore.read() != null,
-                    orderVisionDirectEnabled = preferences.orderVisionDirectEnabled,
+                    visionDecision = visionDecision,
                     onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                     onSaveOrder = { draft ->
                         scope.launch {
@@ -1151,10 +1160,15 @@ fun CampusEatsApp(
                                         items = container.favoritesImportService.buildPreview(analysis),
                                         warnings = analysis.warnings,
                                         rawText = analysis.rawText,
+                                        fallbackHint = analysis.fallbackHint,
                                     )
                                 },
                                 onFailure = { error ->
-                                    FavoritesImportUiState.Failed(error.message ?: "识别失败")
+                                    when (error) {
+                                        is VisionEntryDisabledException ->
+                                            FavoritesImportUiState.Disabled(visionDisabledMessage(error.reason))
+                                        else -> FavoritesImportUiState.Failed(error.message ?: "识别失败")
+                                    }
                                 },
                             )
                         }
@@ -1539,10 +1553,22 @@ fun CampusEatsApp(
                                     onSuccess = { result ->
                                         result.fold(
                                             onSuccess = { MealCaptureUiState.Ready(it) },
-                                            onFailure = { MealCaptureUiState.Failed(it.message ?: "识别失败") },
+                                            onFailure = { error ->
+                                                when (error) {
+                                                    is VisionEntryDisabledException ->
+                                                        MealCaptureUiState.Disabled(visionDisabledMessage(error.reason))
+                                                    else -> MealCaptureUiState.Failed(error.message ?: "识别失败")
+                                                }
+                                            },
                                         )
                                     },
-                                    onFailure = { MealCaptureUiState.Failed(it.message ?: "识别失败") },
+                                    onFailure = { error ->
+                                        when (error) {
+                                            is VisionEntryDisabledException ->
+                                                MealCaptureUiState.Disabled(visionDisabledMessage(error.reason))
+                                            else -> MealCaptureUiState.Failed(error.message ?: "识别失败")
+                                        }
+                                    },
                                 )
                         }
 
@@ -1617,11 +1643,23 @@ fun CampusEatsApp(
                                 .fold(
                                     onSuccess = { result ->
                                         result.fold(
-                                            onSuccess = { GroupBuyCaptureUiState.Ready(it) },
-                                            onFailure = { GroupBuyCaptureUiState.Failed(it.message ?: "识别失败") },
+                                            onSuccess = { GroupBuyCaptureUiState.Ready(it.outcome, it.fallbackHint) },
+                                            onFailure = { error ->
+                                                when (error) {
+                                                    is VisionEntryDisabledException ->
+                                                        GroupBuyCaptureUiState.Disabled(visionDisabledMessage(error.reason))
+                                                    else -> GroupBuyCaptureUiState.Failed(error.message ?: "识别失败")
+                                                }
+                                            },
                                         )
                                     },
-                                    onFailure = { GroupBuyCaptureUiState.Failed(it.message ?: "识别失败") },
+                                    onFailure = { error ->
+                                        when (error) {
+                                            is VisionEntryDisabledException ->
+                                                GroupBuyCaptureUiState.Disabled(visionDisabledMessage(error.reason))
+                                            else -> GroupBuyCaptureUiState.Failed(error.message ?: "识别失败")
+                                        }
+                                    },
                                 )
                         }
 
@@ -1629,6 +1667,7 @@ fun CampusEatsApp(
                             state = groupState,
                             onBack = { navController.popBackStack() },
                             onRetry = { retryToken += 1 },
+                            onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                         )
                     }
 
@@ -1691,7 +1730,7 @@ fun CampusEatsApp(
                                 aiConfigured = preferences.l2BaseUrl.isNotBlank() &&
                                     preferences.l2ModelName.isNotBlank() &&
                                     container.l2SecretStore.read() != null,
-                                visionDirectEnabled = preferences.orderVisionDirectEnabled,
+                                visionDecision = visionDecision,
                                 onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                                 onDismiss = { pickedActivity = null },
                                 pickupSupportedPoints = supportedPickupPoints(activity.merchantId),
@@ -1775,12 +1814,17 @@ fun CampusEatsApp(
                             initialKeyConfigured = keyConfigured,
                             initialVisionSupport = initialVisionSupport,
                             initialVisionOverride = initialVisionOverride,
-                            visionDirectEnabled = preferences.orderVisionDirectEnabled,
-                            visionPrivacyAcknowledged = preferences.orderVisionPrivacyAcknowledged,
-                            onSetVisionDirect = { enabled ->
+                            initialVisionMode = preferences.visionMode,
+                            visionPrivacyAcknowledged = preferences.visionPrivacyAcknowledged,
+                            onSetVisionMode = { mode ->
                                 scope.launch {
-                                    container.preferencesRepository.setOrderVisionDirect(enabled)
-                                    showMessage(if (enabled) "已开启多模态直传识图" else "已关闭多模态直传识图")
+                                    container.preferencesRepository.setVisionMode(mode)
+                                    showMessage("已切换到「${mode.label}」识图")
+                                }
+                            },
+                            onAcknowledgePrivacy = {
+                                scope.launch {
+                                    container.preferencesRepository.markVisionPrivacyAcknowledged()
                                 }
                             },
                             onBack = { navController.popBackStack() },
@@ -2252,6 +2296,12 @@ private fun importResultMessage(pending: PendingImport, summary: ImportSummary):
     } else {
         "已增量合并：商家 +${summary.merchantsAdded}，记录 +${summary.mealsAdded}，计划 +${summary.plansAdded}，活动 +${summary.activitiesAdded}"
     }
+}
+
+/** 入口禁用原因对应的用户可见文案；离线 OCR 仍可通过切回自动 / 离线档使用，不锁死整条链路。 */
+private fun visionDisabledMessage(reason: VisionEntryDisabledReason): String = when (reason) {
+    VisionEntryDisabledReason.NOT_CONFIGURED -> "尚未配置 AI 模型：当前档位不能直传，可去配置或切回离线识别。"
+    VisionEntryDisabledReason.NOT_SUPPORTED -> "当前模型不支持图片输入：可去配置或切回离线识别。"
 }
 
 @Composable
