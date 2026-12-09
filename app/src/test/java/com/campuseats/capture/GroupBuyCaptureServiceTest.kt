@@ -18,6 +18,7 @@ import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.parser.OrderStatusTemplate
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.reminder.GroupBuyReminderPlanner
 import com.campuseats.reminder.GroupBuyReminderScheduler
@@ -534,5 +535,35 @@ class GroupBuyCaptureServiceTest {
 
         val updated = merchants.observeMerchant(merchant.merchant.id).first()
         assertThat(updated?.merchant?.aliases).contains("栗子泥面包团")
+    }
+
+    @Test
+    fun platformOrderStatusNotification_isIgnoredWithoutLeadOrActivity() = runTest {
+        val cases = listOf(
+            "群接龙: 下单成功",
+            "快团团: 订单已提交",
+            "群接龙: 接龙成功",
+            "快团团: 支付成功",
+            "群接龙: 已付款",
+            "快团团: 发货",
+        )
+        for (body in cases) {
+            val sourceKey = body.substringBefore(":")
+            val outcome = service.ingestNotification(sourceKey, "m-$sourceKey", body, now)
+            assertThat(outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        }
+
+        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun orderStatusPhraseInPlainGroup_isNotDroppedByTemplateRule() = runTest {
+        assertThat(OrderStatusTemplate.isOrderStatusNotification("甜品福利群", "我刚才下单成功了")).isFalse()
+
+        val outcome = service.ingestNotification("甜品福利群", "m-plain", "我刚才下单成功了", now)
+
+        // 不走订单模板闸门；是否落线索仍由既有开团词 / 商家匹配门槛决定。
+        assertThat(outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
     }
 }
