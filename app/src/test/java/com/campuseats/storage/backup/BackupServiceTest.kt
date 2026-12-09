@@ -26,6 +26,8 @@ import com.campuseats.storage.PriceCheckPlanRepository
 import com.campuseats.storage.TrackedItemDraft
 import com.campuseats.storage.TrackedItemRepository
 import com.campuseats.storage.TrackedItemTag
+import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.AiInferredProfile
 import com.campuseats.storage.AiInferredTag
 import com.campuseats.storage.SupplyMode
@@ -66,6 +68,7 @@ class BackupServiceTest {
     private lateinit var pantry: PantryRepository
     private lateinit var tracked: TrackedItemRepository
     private lateinit var pickup: PickupPointRepository
+    private lateinit var watchSources: WatchSourceRepository
     private lateinit var service: BackupService
     private lateinit var store: DirectoryBackupFileStore
     private val keywordStore = InMemoryLocalKeywordStore()
@@ -82,6 +85,7 @@ class BackupServiceTest {
         pantry = PantryRepository(database, clock)
         tracked = TrackedItemRepository(database, clock)
         pickup = PickupPointRepository(database, clock)
+        watchSources = WatchSourceRepository(database, clock)
         service = BackupService(
             database,
             clock,
@@ -1183,5 +1187,102 @@ class BackupServiceTest {
         service.importFull(file, FullImportMode.MERGE, store)
         assertThat(pickup.observeAll().first()).isEmpty()
         assertThat(requireNotNull(merchants.observeMerchant("m-legacy-pickup").first())).isNotNull()
+    }
+
+    @Test
+    fun fullBackupRoundTripsWatchSourcesWithSupportedPoints() = runTest {
+        merchants.createMerchant(
+            MerchantDraft(
+                id = "m-ws",
+                name = "团餐小馆",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            ),
+        )
+        val pointA = pickup.upsert(PickupPointDraft(id = "pp-a", name = "三饭"))
+        val pointB = pickup.upsert(PickupPointDraft(id = "pp-b", name = "南门"))
+
+        val bound = watchSources.save(
+            merchantId = "m-ws",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            ignoredKeywords = listOf("广告"),
+            pickupPointIds = listOf(pointA.id, pointB.id),
+        )
+        watchSources.save(
+            merchantId = "m-ws",
+            sourceName = "晚团群",
+            sourceType = WatchSourceType.MERCHANT_DM,
+            ignoredKeywords = emptyList(),
+            pickupPointIds = emptyList(),
+        )
+
+        val file = service.exportFull()
+        assertThat(file.watchSources).hasSize(2)
+        val boundDto = file.watchSources.first { it.id == bound.id }
+        assertThat(boundDto.supportedPickupPointIds).containsExactly(pointA.id, pointB.id)
+        val emptyDto = file.watchSources.first { it.sourceName == "晚团群" }
+        assertThat(emptyDto.supportedPickupPointIds).isEmpty()
+
+        val text = service.encode(file)
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-watch")),
+        )
+
+        assertThat(targetDb.watchSourceDao().get(bound.id)?.sourceName).isEqualTo("午团群")
+        assertThat(targetDb.sourcePickupPointDao().listPointIdsForSource(bound.id))
+            .containsExactly(pointA.id, pointB.id)
+        val restoredEmpty = targetDb.watchSourceDao().getAll().first { it.sourceName == "晚团群" }
+        assertThat(targetDb.sourcePickupPointDao().listPointIdsForSource(restoredEmpty.id)).isEmpty()
+        targetDb.close()
+    }
+
+    @Test
+    fun exportTemplate_stripsWatchSources() = runTest {
+        merchants.createMerchant(
+            MerchantDraft(
+                id = "m-ws",
+                name = "团餐小馆",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            ),
+        )
+        watchSources.save(
+            merchantId = "m-ws",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            ignoredKeywords = emptyList(),
+            pickupPointIds = emptyList(),
+        )
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+        assertThat(file.watchSources).isEmpty()
+        assertThat(text).doesNotContain("午团群")
+    }
+
+    @Test
+    fun decodeLegacyBackupWithoutWatchSources_defaultsEmptyAndImportsSafely() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {"id": "m-legacy-watch", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY"}
+              ]
+            }
+        """.trimIndent()
+
+        val file = service.decode(legacy)
+        assertThat(file.watchSources).isEmpty()
+
+        service.importFull(file, FullImportMode.MERGE, store)
+        assertThat(watchSources.observeAll().first()).isEmpty()
+        assertThat(requireNotNull(merchants.observeMerchant("m-legacy-watch").first())).isNotNull()
     }
 }

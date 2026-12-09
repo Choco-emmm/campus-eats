@@ -24,6 +24,7 @@ class WatchSourceRepositoryTest {
     private lateinit var clock: FakeClock
     private lateinit var repository: WatchSourceRepository
     private lateinit var merchantRepository: MerchantRepository
+    private lateinit var pickupPointRepository: PickupPointRepository
 
     @Before
     fun setUp() {
@@ -34,6 +35,11 @@ class WatchSourceRepositoryTest {
         clock = FakeClock(1_760_000_000_000L)
         repository = WatchSourceRepository(database, clock)
         merchantRepository = MerchantRepository(database, clock)
+        pickupPointRepository = PickupPointRepository(database, clock)
+    }
+
+    private suspend fun seedPoint(id: String, name: String) {
+        pickupPointRepository.upsert(PickupPointDraft(id = id, name = name))
     }
 
     @After
@@ -100,5 +106,93 @@ class WatchSourceRepositoryTest {
         assertThat(row.enabled).isFalse()
         assertThat(row.ignoredKeywords).containsExactly("广告")
         assertThat(row.sourceType).isEqualTo(WatchSourceType.MERCHANT_DM)
+    }
+
+    @Test
+    fun saveAttachesSupportedPickupPoints_asSetOrderIndependent() = runTest {
+        seedMerchant("m-1")
+        seedPoint("p-1", "三饭")
+        seedPoint("p-2", "南门")
+
+        val saved = repository.save(
+            merchantId = "m-1",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            ignoredKeywords = emptyList(),
+            pickupPointIds = listOf("p-2", "p-1"),
+        )
+
+        val source = repository.observeAll().first().single()
+        assertThat(source.pickupPointIds).containsExactly("p-1", "p-2")
+        assertThat(repository.listSupportedPointIds(saved.id)).containsExactly("p-1", "p-2")
+        assertThat(repository.listSupportedPoints(saved.id).map { it.name })
+            .containsExactly("三饭", "南门")
+    }
+
+    @Test
+    fun replaceSupportedPoints_replacesWholeSetAndAllowsClear() = runTest {
+        seedMerchant("m-1")
+        seedPoint("p-1", "三饭")
+        seedPoint("p-2", "南门")
+        seedPoint("p-3", "东门")
+        val saved = repository.save(
+            merchantId = "m-1",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("p-1"),
+        )
+
+        repository.replaceSupportedPointIds(saved.id, listOf("p-3", "p-2"))
+        assertThat(repository.listSupportedPointIds(saved.id)).containsExactly("p-2", "p-3")
+
+        repository.replaceSupportedPointIds(saved.id, emptyList())
+        assertThat(repository.listSupportedPointIds(saved.id)).isEmpty()
+        assertThat(repository.observeAll().first().single().pickupPointIds).isEmpty()
+    }
+
+    @Test
+    fun replaceSupportedPoints_isIdempotent() = runTest {
+        seedMerchant("m-1")
+        seedPoint("p-1", "三饭")
+        seedPoint("p-2", "南门")
+        val saved = repository.save(
+            merchantId = "m-1",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("p-1", "p-2"),
+        )
+
+        repository.replaceSupportedPointIds(saved.id, listOf("p-1", "p-2"))
+        repository.replaceSupportedPointIds(saved.id, listOf("p-1", "p-2"))
+
+        assertThat(repository.listSupportedPointIds(saved.id)).containsExactly("p-1", "p-2")
+        assertThat(database.sourcePickupPointDao().countAll()).isEqualTo(2)
+    }
+
+    @Test
+    fun deletingPickupPoint_cascadesLinksWithoutRemovingSource() = runTest {
+        seedMerchant("m-1")
+        seedPoint("p-1", "三饭")
+        seedPoint("p-2", "南门")
+        val saved = repository.save(
+            merchantId = "m-1",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("p-1", "p-2"),
+        )
+
+        pickupPointRepository.delete("p-1")
+
+        // 级联清理：p-1 关联行消失，p-2 关联完好，来源本身不被误删。
+        assertThat(database.sourcePickupPointDao().countAll()).isEqualTo(1)
+        assertThat(repository.listSupportedPointIds(saved.id)).containsExactly("p-2")
+        val source = repository.observeAll().first().single()
+        assertThat(source.id).isEqualTo(saved.id)
+        assertThat(source.pickupPointIds).containsExactly("p-2")
+    }
+
+    @Test
+    fun listSupportedPointIds_unknownSourceReturnsEmpty() = runTest {
+        assertThat(repository.listSupportedPointIds("missing")).isEmpty()
     }
 }

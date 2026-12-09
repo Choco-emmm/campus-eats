@@ -18,7 +18,13 @@ class WatchSourceBindingCoordinator internal constructor(
     private val scope: CoroutineScope,
     private val onMessage: (String) -> Unit,
 ) {
-    fun addSource(merchantId: String, name: String, type: WatchSourceType, ignoredKeywords: List<String>) {
+    fun addSource(
+        merchantId: String,
+        name: String,
+        type: WatchSourceType,
+        ignoredKeywords: List<String>,
+        pickupPointIds: List<String> = emptyList(),
+    ) {
         scope.launch {
             runCatching {
                 repository.save(
@@ -26,6 +32,7 @@ class WatchSourceBindingCoordinator internal constructor(
                     sourceName = name,
                     sourceType = type,
                     ignoredKeywords = ignoredKeywords,
+                    pickupPointIds = pickupPointIds,
                 )
             }.onSuccess { onMessage("已绑定发团来源：$name") }
                 .onFailure { onMessage(it.message ?: "绑定发团来源失败") }

@@ -2,6 +2,7 @@ package com.campuseats.storage.backup
 
 import androidx.room.withTransaction
 import com.campuseats.core.Clock
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivityMode
@@ -27,7 +28,9 @@ import com.campuseats.storage.db.MerchantGroupCrossRef
 import com.campuseats.storage.db.PantryItemEntity
 import com.campuseats.storage.db.PriceCheckPlanEntity
 import com.campuseats.storage.db.PickupPointEntity
+import com.campuseats.storage.db.SourcePickupPointEntity
 import com.campuseats.storage.db.TrackedItemEntity
+import com.campuseats.storage.db.WatchSourceEntity
 import com.campuseats.storage.db.dayMaskToDays
 import com.campuseats.storage.db.daysToDayMask
 import kotlinx.serialization.encodeToString
@@ -86,6 +89,8 @@ class BackupService(
     private val pantryDao get() = database.pantryItemDao()
     private val trackedDao get() = database.trackedItemDao()
     private val pickupPointDao get() = database.pickupPointDao()
+    private val watchSourceDao get() = database.watchSourceDao()
+    private val sourceLinkDao get() = database.sourcePickupPointDao()
 
     // ---------------------------------------------------------------------
     // 导出
@@ -171,6 +176,7 @@ class BackupService(
             tasteProfile = profiles?.profile()?.toBackupDto(),
             localKeywords = keywords?.readKeywords()?.takeUnless { it.isEmpty },
             pickupPoints = pickupPointDao.getAll().map { it.toDto() },
+            watchSources = watchSourceDao.getAll().map { it.toDto(sourceLinkDao.listPointIdsForSource(it.id)) },
         )
     }
 
@@ -314,6 +320,7 @@ class BackupService(
         mergePantry(file)
         mergeTracked(file, merchantIdMap)
         mergePickupPoints(file)
+        mergeWatchSources(file)
         // 增量合并保留本机画像手改，不被备份覆盖；画像随清空恢复路径整行覆写。
         return summary
     }
@@ -571,6 +578,25 @@ class BackupService(
         }
     }
 
+    /**
+     * 增量合并发团来源：已存在的来源保留本机启停 / 屏蔽词 / 取餐点关联，只补缺；
+     * 来源所依赖的商家或取餐点在本机缺失时跳过该来源，避免外键悬空。
+     */
+    private suspend fun mergeWatchSources(file: BackupFile) {
+        if (file.watchSources.isEmpty()) return
+        val existingMerchantIds = merchantDao.getAllMerchants().map { it.id }.toSet()
+        val existingPointIds = pickupPointDao.getAll().map { it.id }.toSet()
+        val existingSourceIds = watchSourceDao.getAll().map { it.id }.toSet()
+        for (dto in file.watchSources) {
+            if (dto.id in existingSourceIds || dto.merchantId !in existingMerchantIds) continue
+            watchSourceDao.upsert(dto.toEntity())
+            val links = dto.supportedPickupPointIds.distinct().filter { it in existingPointIds }
+            if (links.isNotEmpty()) {
+                sourceLinkDao.insertAll(links.map { SourcePickupPointEntity(dto.id, it) })
+            }
+        }
+    }
+
     private suspend fun insertAll(file: BackupFile) {
         file.groups.forEach { dto ->
             groupDao.insertGroup(
@@ -701,6 +727,14 @@ class BackupService(
         file.pantryItems.forEach { dto -> pantryDao.insert(dto.toEntity()) }
         file.trackedItems.forEach { dto -> trackedDao.insert(dto.toEntity(dto.merchantId)) }
         file.pickupPoints.forEach { dto -> pickupPointDao.insert(dto.toEntity()) }
+        val restoredPointIds = file.pickupPoints.map { it.id }.toSet()
+        file.watchSources.forEach { dto -> watchSourceDao.upsert(dto.toEntity()) }
+        file.watchSources.forEach { dto ->
+            val links = dto.supportedPickupPointIds.distinct().filter { it in restoredPointIds }
+            if (links.isNotEmpty()) {
+                sourceLinkDao.insertAll(links.map { SourcePickupPointEntity(dto.id, it) })
+            }
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -886,6 +920,27 @@ class BackupService(
         sortOrder = sortOrder,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+
+    private fun WatchSourceEntity.toDto(pointIds: List<String>): WatchSourceDto = WatchSourceDto(
+        id = id,
+        merchantId = merchantId,
+        sourceName = sourceName,
+        sourceType = sourceType.name,
+        enabled = enabled,
+        ignoredKeywords = ignoredKeywords,
+        supportedPickupPointIds = pointIds,
+        createdAtEpochMillis = createdAtEpochMillis,
+    )
+
+    private fun WatchSourceDto.toEntity(): WatchSourceEntity = WatchSourceEntity(
+        id = id,
+        merchantId = merchantId,
+        sourceName = sourceName.trim(),
+        sourceType = runCatching { WatchSourceType.valueOf(sourceType) }.getOrDefault(WatchSourceType.GROUP_CHAT),
+        enabled = enabled,
+        ignoredKeywords = ignoredKeywords.distinct(),
+        createdAtEpochMillis = createdAtEpochMillis,
     )
 
     private fun TrackedItemDto.toEntity(targetMerchantId: String): TrackedItemEntity = TrackedItemEntity(

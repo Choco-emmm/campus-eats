@@ -1299,13 +1299,15 @@ fun CampusEatsApp(
                                 showMessage(outcome.message)
                             },
                             watchSources = watchSources.filter { it.merchantId == merchantId },
-                            onAddWatchSource = { mid, name, type, keywords ->
-                                watchSourceBinding.addSource(mid, name, type, keywords)
+                            pickupPoints = pickupPoints,
+                            onAddWatchSource = { mid, name, type, keywords, pointIds ->
+                                watchSourceBinding.addSource(mid, name, type, keywords, pointIds)
                             },
-                            onUpdateWatchSource = { id, name, keywords ->
+                            onUpdateWatchSource = { id, name, keywords, pointIds ->
                                 scope.launch {
                                     runCatching {
                                         container.watchSourceRepository.updateSource(id, name, keywords)
+                                        container.watchSourceRepository.replaceSupportedPointIds(id, pointIds)
                                     }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
                                 }
                             },
@@ -1821,6 +1823,7 @@ fun CampusEatsApp(
                             ignoredSources = preferences.ignoredSources,
                             watchSources = watchSources,
                             merchants = activeMerchants,
+                            pickupPoints = pickupPoints,
                             captureAlertsEnabled = preferences.captureAlertsEnabled,
                             onToggleCaptureAlerts = { enabled ->
                                 scope.launch { container.preferencesRepository.setCaptureAlertsEnabled(enabled) }
@@ -1855,8 +1858,8 @@ fun CampusEatsApp(
                             onClearNotificationHealth = {
                                 scope.launch { container.preferencesRepository.clearNotificationHealth() }
                             },
-                            onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
-                                watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords)
+                            onAddWatchSource = { merchantId, name, type, ignoredKeywords, pointIds ->
+                                watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords, pointIds)
                             },
                             onRemoveWatchSource = { id ->
                                 scope.launch { container.watchSourceRepository.delete(id) }
@@ -1870,6 +1873,13 @@ fun CampusEatsApp(
                                     showMessage(
                                         if (keywords.isEmpty()) "已清空该来源的屏蔽词" else "已保存 ${keywords.size} 个屏蔽词"
                                     )
+                                }
+                            },
+                            onUpdateWatchSupportedPoints = { id, pointIds ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.replaceSupportedPointIds(id, pointIds)
+                                    }.onFailure { showMessage(it.message ?: "更新来源取餐点失败") }
                                 }
                             },
                             captureRules = preferences.toLocalCaptureRules(),

@@ -13,6 +13,7 @@ import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.WatchSource
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
@@ -63,10 +64,12 @@ class WatchSourceSettingsUiTest {
     private fun render(
         watchSources: List<WatchSource> = emptyList(),
         merchants: List<MerchantProfile> = emptyList(),
+        points: List<PickupPoint> = emptyList(),
         alertsEnabled: Boolean = true,
         onToggleAlerts: (Boolean) -> Unit = {},
-        onAdd: (String, String, WatchSourceType, List<String>) -> Unit = { _, _, _, _ -> },
+        onAdd: (String, String, WatchSourceType, List<String>, List<String>) -> Unit = { _, _, _, _, _ -> },
         onRemove: (String) -> Unit = {},
+        onUpdatePoints: (String, List<String>) -> Unit = { _, _ -> },
     ) {
         composeRule.setContent {
             NotifyCaptureSettingsScreen(
@@ -74,10 +77,12 @@ class WatchSourceSettingsUiTest {
                 ignoredSources = emptyList(),
                 watchSources = watchSources,
                 merchants = merchants,
+                pickupPoints = points,
                 captureAlertsEnabled = alertsEnabled,
                 onToggleCaptureAlerts = onToggleAlerts,
                 onAddWatchSource = onAdd,
                 onRemoveWatchSource = onRemove,
+                onUpdateWatchSupportedPoints = onUpdatePoints,
                 auditLogs = emptyList(),
                 zoneId = ZoneId.of("Asia/Shanghai"),
                 onBack = {},
@@ -90,11 +95,11 @@ class WatchSourceSettingsUiTest {
 
     @Test
     fun addsWatchSourceWithPickedMerchantAndType() {
-        var added: Pair<Triple<String, String, WatchSourceType>, List<String>>? = null
+        var added: Pair<Triple<String, String, WatchSourceType>, Pair<List<String>, List<String>>>? = null
         render(
             merchants = listOf(profile("m-1", "吐司店")),
-            onAdd = { merchantId, name, type, keywords ->
-                added = Triple(merchantId, name, type) to keywords
+            onAdd = { merchantId, name, type, keywords, pointIds ->
+                added = Triple(merchantId, name, type) to (keywords to pointIds)
             },
         )
 
@@ -106,17 +111,15 @@ class WatchSourceSettingsUiTest {
         assertThat(added?.first?.first).isEqualTo("m-1")
         assertThat(added?.first?.second).isEqualTo("吐司店团购群")
         assertThat(added?.first?.third).isEqualTo(WatchSourceType.MERCHANT_DM)
-        assertThat(added?.second).isEmpty()
+        assertThat(added?.second?.second).isEmpty()
     }
 
     @Test
     fun addsWatchSourceWithIgnoredKeywordsAndShowsThem() {
-        var added: Pair<Triple<String, String, WatchSourceType>, List<String>>? = null
+        var addedKeywords: List<String>? = null
         render(
             merchants = listOf(profile("m-1", "吐司店")),
-            onAdd = { merchantId, name, type, keywords ->
-                added = Triple(merchantId, name, type) to keywords
-            },
+            onAdd = { _, _, _, keywords, _ -> addedKeywords = keywords },
         )
 
         composeRule.onNodeWithTag("watch_source_name").performScrollTo().performTextInput("吐司店团购群")
@@ -125,7 +128,81 @@ class WatchSourceSettingsUiTest {
         composeRule.onNodeWithTag("watch_merchant_m-1").performScrollTo().performClick()
         composeRule.onNodeWithTag("watch_add").performScrollTo().performClick()
 
-        assertThat(added?.second).containsExactly("食堂通知", "广告").inOrder()
+        assertThat(addedKeywords).containsExactly("食堂通知", "广告").inOrder()
+    }
+
+    private fun point(id: String, name: String): PickupPoint = PickupPoint(
+        id = id,
+        name = name,
+        aliases = emptyList(),
+        sortOrder = 0,
+        createdAtEpochMillis = now,
+        updatedAtEpochMillis = now,
+    )
+
+    @Test
+    fun addFormMultiSelectsPickupPointsAndPassesOrderedSet() {
+        var addedPointIds: List<String>? = null
+        render(
+            merchants = listOf(profile("m-1", "吐司店")),
+            points = listOf(point("pp-1", "三饭"), point("pp-2", "南门")),
+            onAdd = { _, _, _, _, pointIds -> addedPointIds = pointIds },
+        )
+
+        composeRule.onNodeWithTag("watch_source_name").performScrollTo().performTextInput("吐司店团购群")
+        composeRule.onNodeWithTag("watch_merchant_m-1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_add_point_${"pp-2".hashCode()}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_add_point_${"pp-1".hashCode()}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_add").performScrollTo().performClick()
+
+        assertThat(addedPointIds).containsExactly("pp-1", "pp-2")
+    }
+
+    @Test
+    fun addFormDeselectingChipClearsPointSelection() {
+        var addedPointIds: List<String>? = null
+        render(
+            merchants = listOf(profile("m-1", "吐司店")),
+            points = listOf(point("pp-1", "三饭")),
+            onAdd = { _, _, _, _, pointIds -> addedPointIds = pointIds },
+        )
+
+        composeRule.onNodeWithTag("watch_source_name").performScrollTo().performTextInput("吐司店团购群")
+        composeRule.onNodeWithTag("watch_merchant_m-1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_add_point_${"pp-1".hashCode()}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_add_point_${"pp-1".hashCode()}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_add").performScrollTo().performClick()
+
+        assertThat(addedPointIds).isEmpty()
+    }
+
+    @Test
+    fun existingSourceShowsPointsSummaryAndCanClearThem() {
+        val target = WatchSource(
+            id = "w-3",
+            merchantId = "m-1",
+            sourceName = "吐司店团购群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            enabled = true,
+            ignoredKeywords = emptyList(),
+            pickupPointIds = listOf("pp-1", "pp-2"),
+            createdAtEpochMillis = now,
+        )
+        var updatedPointIds: List<String>? = null
+        render(
+            watchSources = listOf(target),
+            merchants = listOf(profile("m-1", "吐司店")),
+            points = listOf(point("pp-1", "三饭"), point("pp-2", "南门")),
+            onUpdatePoints = { _, pointIds -> updatedPointIds = pointIds },
+        )
+
+        composeRule.onNodeWithText("取餐点：三饭、南门").performScrollTo()
+        composeRule.onNodeWithTag("watch_points_${"w-3".hashCode()}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_point_edit_${"pp-1".hashCode()}").performClick()
+        composeRule.onNodeWithTag("watch_point_edit_${"pp-2".hashCode()}").performClick()
+        composeRule.onNodeWithTag("watch_points_save").performClick()
+
+        assertThat(updatedPointIds).isEmpty()
     }
 
     @Test

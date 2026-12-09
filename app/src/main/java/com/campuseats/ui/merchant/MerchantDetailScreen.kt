@@ -59,6 +59,7 @@ import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.NoteKind
+import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantStance
@@ -81,8 +82,9 @@ fun MerchantDetailScreen(
     onLaunchChannel: (ChannelEntry) -> Unit,
     onLaunchNoteUrl: (String) -> Unit,
     watchSources: List<WatchSource> = emptyList(),
-    onAddWatchSource: (merchantId: String, name: String, type: WatchSourceType, ignoredKeywords: List<String>) -> Unit = { _, _, _, _ -> },
-    onUpdateWatchSource: (id: String, name: String, ignoredKeywords: List<String>) -> Unit = { _, _, _ -> },
+    pickupPoints: List<PickupPoint> = emptyList(),
+    onAddWatchSource: (merchantId: String, name: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
+    onUpdateWatchSource: (id: String, name: String, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _ -> },
     onToggleWatchSource: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
     onDeleteWatchSource: (id: String) -> Unit = {},
     recordsSlot: @Composable (String) -> Unit = {},
@@ -394,6 +396,11 @@ fun MerchantDetailScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Text(
+                                source.pickupPointSummary(pickupPoints),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Checkbox(
                             checked = source.enabled,
@@ -475,9 +482,10 @@ fun MerchantDetailScreen(
     if (showAddSource) {
         WatchSourceAddDialog(
             prefills = plainGroupChannels.map { it.rawTarget },
+            points = pickupPoints,
             onDismiss = { showAddSource = false },
-            onConfirm = { name, type, keywords ->
-                profile?.let { onAddWatchSource(it.merchant.id, name, type, keywords) }
+            onConfirm = { name, type, keywords, pointIds ->
+                profile?.let { onAddWatchSource(it.merchant.id, name, type, keywords, pointIds) }
                 showAddSource = false
             },
         )
@@ -486,9 +494,10 @@ fun MerchantDetailScreen(
     editingSource?.let { source ->
         WatchSourceEditDialog(
             source = source,
+            points = pickupPoints,
             onDismiss = { editingSource = null },
-            onSave = { name, keywords ->
-                onUpdateWatchSource(source.id, name, keywords)
+            onSave = { name, keywords, pointIds ->
+                onUpdateWatchSource(source.id, name, keywords, pointIds)
                 editingSource = null
             },
             onDelete = {
@@ -502,12 +511,14 @@ fun MerchantDetailScreen(
 @Composable
 private fun WatchSourceAddDialog(
     prefills: List<String>,
+    points: List<PickupPoint>,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, type: WatchSourceType, keywords: List<String>) -> Unit,
+    onConfirm: (name: String, type: WatchSourceType, keywords: List<String>, pointIds: List<String>) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
     var keywords by remember { mutableStateOf("") }
+    var selectedPointIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("绑定发团来源") },
@@ -548,13 +559,23 @@ private fun WatchSourceAddDialog(
                         .fillMaxWidth()
                         .testTag("detail_source_keywords_input"),
                 )
+                SourcePickupPointChips(
+                    points = points,
+                    selectedIds = selectedPointIds,
+                    onToggle = { id ->
+                        selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
+                    },
+                    tagPrefix = "detail_source_add_point_",
+                )
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
                     val cleaned = name.trim()
-                    if (cleaned.isNotEmpty()) onConfirm(cleaned, type, parseWatchKeywords(keywords))
+                    if (cleaned.isNotEmpty()) {
+                        onConfirm(cleaned, type, parseWatchKeywords(keywords), selectedPointIds.toList())
+                    }
                 },
                 modifier = Modifier.testTag("detail_source_add_confirm"),
             ) {
@@ -570,14 +591,16 @@ private fun WatchSourceAddDialog(
 @Composable
 private fun WatchSourceEditDialog(
     source: WatchSource,
+    points: List<PickupPoint>,
     onDismiss: () -> Unit,
-    onSave: (name: String, keywords: List<String>) -> Unit,
+    onSave: (name: String, keywords: List<String>, pointIds: List<String>) -> Unit,
     onDelete: () -> Unit,
 ) {
     var name by remember(source.id) { mutableStateOf(source.sourceName) }
     var keywords by remember(source.id) {
         mutableStateOf(source.ignoredKeywords.joinToString("，"))
     }
+    var selectedPointIds by remember(source.id) { mutableStateOf(source.pickupPointIds.toSet()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("编辑发团来源") },
@@ -600,6 +623,14 @@ private fun WatchSourceEditDialog(
                         .fillMaxWidth()
                         .testTag("detail_source_edit_keywords_input"),
                 )
+                SourcePickupPointChips(
+                    points = points,
+                    selectedIds = selectedPointIds,
+                    onToggle = { id ->
+                        selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
+                    },
+                    tagPrefix = "detail_source_edit_point_",
+                )
             }
         },
         confirmButton = {
@@ -614,7 +645,7 @@ private fun WatchSourceEditDialog(
                     Text("解绑")
                 }
                 TextButton(
-                    onClick = { onSave(name.trim(), parseWatchKeywords(keywords)) },
+                    onClick = { onSave(name.trim(), parseWatchKeywords(keywords), selectedPointIds.toList()) },
                     modifier = Modifier.testTag("detail_source_edit_save"),
                 ) {
                     Text("保存")
@@ -625,5 +656,45 @@ private fun WatchSourceEditDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+}
+
+/** 来源支持取餐点多选 Chip 组；不选表示该来源未指定取餐点。 */
+@Composable
+private fun SourcePickupPointChips(
+    points: List<PickupPoint>,
+    selectedIds: Set<String>,
+    onToggle: (String) -> Unit,
+    tagPrefix: String,
+) {
+    if (points.isEmpty()) {
+        Text(
+            "暂无可选取餐点；不选表示该来源未指定取餐点。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            "支持的取餐点（可多选，不选表示未指定）",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            points.forEach { point ->
+                FilterChip(
+                    selected = point.id in selectedIds,
+                    onClick = { onToggle(point.id) },
+                    label = { Text(point.name) },
+                    modifier = Modifier.testTag("$tagPrefix${point.id}"),
+                )
+            }
+        }
+    }
+}
+
+private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
+    val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
+    return if (names.isEmpty()) "取餐点：未指定" else "取餐点：${names.joinToString("、")}"
 }
 

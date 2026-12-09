@@ -218,6 +218,23 @@ data class PickupPointDto(
     val updatedAtEpochMillis: Long,
 )
 
+/**
+ * 发团来源备份视图：仅个人全量备份携带；同校清单模板剥离私人来源绑定。
+ * [supportedPickupPointIds] 为该来源支持的常用取餐点 id 集合（多对多）；
+ * 空集合表示未指定取餐点。旧备份缺该字段时按空集合处理。
+ */
+@Serializable
+data class WatchSourceDto(
+    val id: String,
+    val merchantId: String,
+    val sourceName: String,
+    val sourceType: String,
+    val enabled: Boolean,
+    val ignoredKeywords: List<String> = emptyList(),
+    val supportedPickupPointIds: List<String> = emptyList(),
+    val createdAtEpochMillis: Long,
+)
+
 @Serializable
 data class BackupFile(
     val schemaVersion: Int,
@@ -240,6 +257,8 @@ data class BackupFile(
     val localKeywords: LocalKeywordDto? = null,
     /** 常用取餐点：仅全量备份携带；旧备份缺该字段时按空列表处理，模板导出固定为空。 */
     val pickupPoints: List<PickupPointDto> = emptyList(),
+    /** 发团来源及其支持取餐点集合：仅全量备份携带；旧备份缺该字段时按空列表处理，模板导出固定为空。 */
+    val watchSources: List<WatchSourceDto> = emptyList(),
 )
 
 val backupJson: Json = Json {
