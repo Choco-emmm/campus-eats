@@ -32,6 +32,8 @@ class RecommendationPromptConsentTest {
             likedItems = emptyList(),
             dislikedItems = emptyList(),
             oneShotMatched = false,
+            historyRecordCount = 2,
+            historyGoodCount = 0,
         )
     }
 

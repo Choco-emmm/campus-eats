@@ -340,8 +340,8 @@ class DailyRecommendationServiceTest {
     @Test
     fun refreshBatchExcludesRecentPicksAndGraduallyReleases() = runTest {
         configureByok()
-        val a = merchant("一号店")
-        val b = merchant("二号店")
+        val a = merchant("一号店", stance = MerchantStance.FAVORITE)
+        val b = merchant("二号店", stance = MerchantStance.FAVORITE)
         val c = merchant("三号店")
         transport.response = aiResponse("M1", "SAFE", "回购", "M2", "FIT", "贴合")
 
@@ -415,9 +415,9 @@ class DailyRecommendationServiceTest {
     }
 
     @Test
-    fun balancedLevelCapsSafeFitAndDowngradesOverflowToExplore() = runTest {
+    fun balancedLevelDropsOverflowSafePicksInsteadOfRewritingToExplore() = runTest {
         configureByok()
-        repeat(3) { merchant("稳妥店$it") }
+        repeat(3) { merchant("稳妥店$it", stance = MerchantStance.FAVORITE) }
         taste.updateUserLocked(UserLockedProfile(explorationLevel = ExplorationLevel.BALANCED))
         transport.response = aiResponse(
             "M1", "SAFE", "回购",
@@ -427,14 +427,16 @@ class DailyRecommendationServiceTest {
 
         val result = svc.recommend(slot = null, oneShotDemand = null)
 
+        // 稳妥配额满后第三个收藏候选被丢弃，不被改写为待探尝鲜。
         assertThat(result.items.count { it.slot == RecommendSlot.SAFE }).isEqualTo(2)
-        assertThat(result.items.count { it.slot == RecommendSlot.EXPLORE }).isEqualTo(1)
+        assertThat(result.items.count { it.slot == RecommendSlot.EXPLORE }).isEqualTo(0)
+        assertThat(result.items).hasSize(2)
     }
 
     @Test
     fun cautiousLevelKeepsAllPicksSafe() = runTest {
         configureByok()
-        repeat(3) { merchant("稳妥店$it") }
+        repeat(3) { merchant("稳妥店$it", stance = MerchantStance.FAVORITE) }
         taste.updateUserLocked(UserLockedProfile(explorationLevel = ExplorationLevel.CAUTIOUS))
         transport.response = aiResponse(
             "M1", "SAFE", "回购",
