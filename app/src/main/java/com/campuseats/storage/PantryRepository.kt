@@ -4,6 +4,7 @@ import com.campuseats.core.Clock
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.PantryItemEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
@@ -14,7 +15,7 @@ import java.util.UUID
 class PantryRepository(
     database: CampusEatsDatabase,
     private val clock: Clock,
-) {
+) : PantryStockSource {
     private val dao = database.pantryItemDao()
     private val merchantDao = database.merchantDao()
 
@@ -54,6 +55,8 @@ class PantryRepository(
             items.filter { it.freshness(today) == PantryFreshness.EXPIRED ||
                 it.freshness(today) == PantryFreshness.EXPIRING }
         }
+
+    override suspend fun urgentStock(): List<PantryItem> = observeUrgentStock().first()
 
     suspend fun upsert(draft: PantryItemDraft): PantryItem {
         val merchantId = draft.merchantId.trim()
