@@ -20,7 +20,8 @@ data class NotificationHandleResult(
  * 隐私边界：
  * 1. 非目标应用、用户屏蔽来源与不可监听渠道直接静默丢弃，不留任何日志；
  * 2. 命中开团 / 接龙 / 截单特征的消息才落「捕获线索」，普通私聊连同正文一起丢弃；
- * 3. 应用永不调用系统接口清除用户通知（ADR-0002 已收敛为「绝不清通知」）。
+ * 3. 健康卡只存通知时间、来源 App、正文长度与存在性标志，标题 / 正文 / 群名不落盘；
+ * 4. 应用永不调用系统接口清除用户通知（ADR-0002 已收敛为「绝不清通知」）。
  */
 class NotificationCaptureOrchestrator(
     private val sink: NotificationCaptureSink,
@@ -28,6 +29,7 @@ class NotificationCaptureOrchestrator(
     private val preferences: UserPreferencesRepository,
     private val policy: NotificationChannelPolicy = NotificationChannelPolicy(),
     private val wakeLockPort: WakeLockPort = NoOpWakeLockPort,
+    private val healthRecorder: NotificationHealthRecorder = NotificationHealthRecorder(preferences),
 ) {
 
     suspend fun handle(snapshot: NotificationSnapshot): NotificationHandleResult {
@@ -40,6 +42,8 @@ class NotificationCaptureOrchestrator(
     }
 
     private suspend fun handleLocked(snapshot: NotificationSnapshot): NotificationHandleResult {
+        // 健康卡只记元数据（时间 / 来源 App / 正文长度 / 存在性标志），不记标题、正文、群名。
+        healthRecorder.record(snapshot)
         val prefs = preferences.observePreferences().first()
         val decision = policy.decide(snapshot, prefs.toNotificationPolicy())
 
