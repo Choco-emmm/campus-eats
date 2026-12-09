@@ -45,8 +45,14 @@ class PurchaseAdviceCoordinator(
 
     fun load(forceRefresh: Boolean = false) {
         scope.launch {
+            val demand = oneShotDemand.ifBlank { null }
+            val cached = if (forceRefresh) null else service.peek(demand)
+            if (cached != null) {
+                result = cached
+                return@launch
+            }
             loading = true
-            result = service.advise(oneShotDemand.ifBlank { null }, forceRefresh)
+            result = service.advise(demand, forceRefresh)
             loading = false
         }
     }

@@ -209,6 +209,41 @@ class PurchaseAdviceUiTest {
     }
 
     @Test
+    fun reopenSheetWithinDayReusesPersistedResultWithoutLoadingState() {
+        runBlocking {
+            container.preferencesRepository.updateL2Config("https://api.example.com/v1", "demo-model")
+            secretStore.write("sk-test-key")
+        }
+        val inner = """
+            {"summary":"优先补常回购的面包。",
+            "groupBuyDecisions":[{"activityId":"$activityId","verdict":"RECOMMEND","reason":"本周团购划算","suggestedItems":["全麦面包"]}],
+            "purchaseSuggestions":[{"merchantId":"$merchantId","reason":"面包快吃完了","targetPriceNote":"15 元以内"}],
+            "openInspirations":[]}
+        """.trimIndent()
+        transport.response = openAiBody(inner)
+
+        composeRule.setContent { com.campuseats.ui.CampusEatsApp(container = container) }
+
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { transport.requests.isNotEmpty() }
+        composeRule.onNodeWithText("优先补常回购的面包。").assertIsDisplayed()
+
+        val callsBeforeReopen = transport.callCount
+        composeRule.onNodeWithText("关闭").performClick()
+        composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
+
+        // 当日再次打开命中持久化结果：不新增模型调用，也不出现加载态文案。
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onNodeWithText("优先补常回购的面包。").assertIsDisplayed()
+            true
+        }
+        assertThat(transport.callCount).isEqualTo(callsBeforeReopen)
+        composeRule.onNodeWithText("正在整理采购建议…").assertDoesNotExist()
+    }
+
+    @Test
     fun demandInput_carriesOneShotDemandIntoRequest() {
         runBlocking {
             container.preferencesRepository.updateL2Config("https://api.example.com/v1", "demo-model")

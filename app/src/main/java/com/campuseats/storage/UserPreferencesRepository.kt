@@ -385,6 +385,24 @@ class UserPreferencesRepository(
         }
     }
 
+    /** 读取当日采购建议持久化记录原文；无记录返回 null，解析容错由上层处理。 */
+    suspend fun readAdviceCacheJson(): String? =
+        dataStore.data.first()[KEY_ADVICE_CACHE_JSON]
+
+    /** 写入 / 覆盖当日采购建议持久化记录；传 null 清除。dirty 随记录一并落盘。 */
+    suspend fun writeAdviceCacheJson(json: String?, dirty: Boolean) {
+        dataStore.edit { prefs ->
+            if (json.isNullOrBlank()) prefs.remove(KEY_ADVICE_CACHE_JSON)
+            else prefs[KEY_ADVICE_CACHE_JSON] = json
+            prefs[KEY_ADVICE_CACHE_DIRTY] = dirty
+        }
+    }
+
+    /** 持久化标脏：本地画像 / 避雷 / 现货等变更后，下次打开视为缓存失效。 */
+    suspend fun setAdviceCacheDirty(dirty: Boolean) {
+        dataStore.edit { it[KEY_ADVICE_CACHE_DIRTY] = dirty }
+    }
+
     /** 切换某温区手动饱和度；回到「未设置」时清除手动标记，不影响上限与备注。 */
     suspend fun setPantrySpaceStatus(storage: PantryStorageType, status: PantrySpaceStatus) {
         dataStore.edit { prefs ->
@@ -465,6 +483,8 @@ class UserPreferencesRepository(
         private val KEY_ADVICE_NOTIFY_ENABLED = booleanPreferencesKey("advice_notify_enabled")
         private val KEY_LAST_ADVICE_GENERATED_EPOCH_DAY = intPreferencesKey("last_advice_generated_epoch_day")
         private val KEY_LAST_ADVICE_FINGERPRINT = stringPreferencesKey("last_advice_fingerprint")
+        private val KEY_ADVICE_CACHE_JSON = stringPreferencesKey("advice_cache_json")
+        private val KEY_ADVICE_CACHE_DIRTY = booleanPreferencesKey("advice_cache_dirty")
 
         const val DEFAULT_EXPIRY_SUMMARY_HOUR = 10
         const val DEFAULT_EXPIRY_SUMMARY_MINUTE = 0
