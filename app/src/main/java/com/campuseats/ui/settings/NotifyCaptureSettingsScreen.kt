@@ -249,11 +249,6 @@ private fun BatteryKeepAliveCard(
 ) {
     SettingsCard(title = "后台保活") {
         Text(
-            "后台保活（两步）",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
             "开团提醒、跟团发货与查价都靠本地闹钟。系统清理后台会吞掉提醒，建议两步都做完：",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
