@@ -18,7 +18,13 @@ import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.PantryRepository
+import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TrackedItemDraft
+import com.campuseats.storage.TrackedItemRepository
+import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.UserLockedProfile
 import com.campuseats.storage.UserPreferencesRepository
@@ -59,6 +65,8 @@ class DailyRecommendationServiceTest {
     private lateinit var merchants: MerchantRepository
     private lateinit var records: MealRecordRepository
     private lateinit var taste: TasteProfileRepository
+    private lateinit var pantry: PantryRepository
+    private lateinit var tracked: TrackedItemRepository
     private lateinit var preferences: UserPreferencesRepository
     private lateinit var secretStore: FakeSecretStore
     private lateinit var transport: FakeL2Transport
@@ -81,6 +89,8 @@ class DailyRecommendationServiceTest {
         merchants = MerchantRepository(database, clock)
         records = MealRecordRepository(database, clock)
         taste = TasteProfileRepository(database, clock)
+        pantry = PantryRepository(database, clock)
+        tracked = TrackedItemRepository(database, clock)
         secretStore = FakeSecretStore()
         transport = FakeL2Transport()
         urgent = FakeUrgentProvider()
@@ -113,6 +123,8 @@ class DailyRecommendationServiceTest {
         transport = transport,
         tasteProfileRepository = taste,
         clock = clock,
+        pantryContext = pantry,
+        trackedContext = tracked,
     )
 
     private suspend fun configureByok() {
@@ -168,6 +180,51 @@ class DailyRecommendationServiceTest {
         assertThat(request.userText).contains(b.merchant.name)
         assertThat(result.items).hasSize(1)
         assertThat(result.items.first().profile.merchant.id).isEqualTo(a.merchant.id)
+    }
+
+    @Test
+    fun aiRequestCarriesPantryStockAndTrackedItemsWithInsertionConstraints() = runTest {
+        configureByok()
+        val m = merchant("泡面店")
+        val today = clock.today().toEpochDay().toInt()
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = m.merchant.id,
+                itemName = "红烧泡面",
+                quantity = 2,
+                unit = "桶",
+                storageType = PantryStorageType.ROOM_TEMP,
+                expiresOnEpochDay = today + 3,
+            ),
+        )
+        tracked.upsert(
+            TrackedItemDraft(
+                merchantId = m.merchant.id,
+                itemName = "卤蛋",
+                tag = TrackedItemTag.WANT_TO_TRY,
+                targetPriceNote = "2 元以内",
+            ),
+        )
+        transport.response = aiResponse("M1", "SAFE", "回购")
+
+        svc.recommend(slot = null, oneShotDemand = null)
+
+        val request = transport.requests.single()
+        // 穿插约束显式写入系统提示
+        assertThat(request.systemPrompt).contains("不挤占主推位")
+        assertThat(request.systemPrompt).contains("临期")
+        assertThat(request.systemPrompt).contains("夜宵")
+        assertThat(request.systemPrompt).contains("省预算")
+
+        val body = request.systemPrompt + "\n" + request.userText
+        // 囤货现货（品名 / 商家 / 存放方式 / 临期状态）与关注单品进入请求上下文
+        assertThat(body).contains("泡面店")
+        assertThat(body).contains("红烧泡面")
+        assertThat(body).contains("常温")
+        assertThat(body).contains("临期")
+        assertThat(body).contains("卤蛋")
+        assertThat(body).contains("想买")
+        assertThat(body).contains("2 元以内")
     }
 
     @Test

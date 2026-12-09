@@ -4,6 +4,7 @@ import com.campuseats.core.Clock
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.TrackedItemEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
@@ -14,12 +15,14 @@ import java.util.UUID
 class TrackedItemRepository(
     database: CampusEatsDatabase,
     private val clock: Clock,
-) {
+) : TrackedItemContextSource {
     private val dao = database.trackedItemDao()
     private val merchantDao = database.merchantDao()
 
     fun observeAll(): Flow<List<TrackedItem>> =
         dao.observeAll().map { rows -> rows.map { it.toDomain() } }
+
+    override suspend fun trackedItems(): List<TrackedItem> = observeAll().first()
 
     /** 商家详情页内嵌的关注单品列表，按记录时间倒序。 */
     fun observeForMerchant(merchantId: String): Flow<List<TrackedItem>> =
