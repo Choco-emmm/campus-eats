@@ -14,6 +14,8 @@ import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.delivery.DistanceTier
+import com.campuseats.storage.CampusMealSlot
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyDisposition
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.Flow
         Index(value = ["cutoffAtEpochMillis"]),
         Index(value = ["openAtEpochMillis"]),
         Index(value = ["pickupPointId"]),
+        Index(value = ["merchantId", "mealDateEpochDay", "mealSlot"]),
     ],
 )
 data class GroupBuyActivityEntity(
@@ -67,6 +70,10 @@ data class GroupBuyActivityEntity(
     val pickupPointId: String? = null,
     val pickupPointRaw: String? = null,
     val timeSource: TimeSource = TimeSource.MANUAL,
+    val mealDateEpochDay: Long? = null,
+    val mealSlot: CampusMealSlot? = null,
+    val bookingKey: String? = null,
+    val bookingState: BookingState = BookingState.UNKNOWN,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -90,6 +97,10 @@ data class GroupBuyActivityEntity(
         pickupPointId = pickupPointId,
         pickupPointRaw = pickupPointRaw,
         timeSource = timeSource,
+        mealDateEpochDay = mealDateEpochDay,
+        mealSlot = mealSlot,
+        bookingKey = bookingKey,
+        bookingState = bookingState,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

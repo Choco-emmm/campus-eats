@@ -187,12 +187,23 @@ data class GroupBuyActivity(
     val pickupPointRaw: String? = null,
     /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
     val timeSource: TimeSource = TimeSource.MANUAL,
+    /** 用餐日（本地时区 epoch day）；null 表示归属含糊的历史活动，可人工补充，不强制归场。 */
+    val mealDateEpochDay: Long? = null,
+    /** 用餐段（午餐 / 晚餐）；null 表示归属含糊，待人工核实。 */
+    val mealSlot: CampusMealSlot? = null,
+    /** 同一接龙跨午夜的稳定标识；null 表示尚未解析到独立接龙标识。 */
+    val bookingKey: String? = null,
+    /** 接受预订状态；与 [disposition] 正交，供通知、首页与开团囤货页共用读取。 */
+    val bookingState: BookingState = BookingState.UNKNOWN,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
     /** 未停接且未被「已跟团 / 本期跳过」处置的活动才允许继续打扰用户。 */
     val acceptsReminders: Boolean
         get() = !isClosed && disposition != GroupBuyDisposition.JOINED && disposition != GroupBuyDisposition.SKIPPED
+
+    /** 明确正在接单；状态待核实的旧活动不算确定可订，供首页 / 通知筛选复用。 */
+    val isAccepting: Boolean get() = bookingState == BookingState.ACCEPTING
 
     /**
      * 履约文案：校园团餐固定「到点自提」；线上团购按物流 / 取餐证据判定
@@ -235,6 +246,14 @@ data class GroupBuyActivityDraft(
     val pickupPointRaw: String? = null,
     /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
     val timeSource: TimeSource = TimeSource.MANUAL,
+    /** 用餐日（本地时区 epoch day）；null 时由三段时刻推演，仍缺失则保留含糊。 */
+    val mealDateEpochDay: Long? = null,
+    /** 用餐段；null 时由锚点时刻推演，无法归类则保留 null。 */
+    val mealSlot: CampusMealSlot? = null,
+    /** 同一接龙跨午夜的稳定标识；两条独立接龙各持不同标识分别成场。 */
+    val bookingKey: String? = null,
+    /** 接受预订状态；UNKNOWN 时仓储沿用既有活动状态，新建默认正在接单。 */
+    val bookingState: BookingState = BookingState.UNKNOWN,
 )
 
 /**
@@ -262,6 +281,8 @@ data class LeadSlot(
     val openMinuteOfDay: Int? = null,
     val cutoffMinuteOfDay: Int? = null,
     val pickupMinuteOfDay: Int? = null,
+    /** 用餐段候选；null 表示线索未明确午 / 晚，确认时可人工核实补录。 */
+    val mealSlot: CampusMealSlot? = null,
 ) {
     fun openMillis(zoneId: ZoneId): Long? = openMinuteOfDay?.let { at(zoneId, it) }
     fun cutoffMillis(zoneId: ZoneId): Long? = cutoffMinuteOfDay?.let { at(zoneId, it) }
@@ -313,19 +334,33 @@ data class LeadSlotSelection(
     }
 }
 
-/** 解析候选场次转换为线索场次；开团 / 截单 / 取餐三字段逐一保留。 */
+/** 解析候选场次转换为线索场次；开团 / 截单 / 取餐三字段逐一保留，时段词归入午 / 晚候选。 */
 internal fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
     dateEpochDay = dateEpochDay,
     openMinuteOfDay = openMinuteOfDay,
     cutoffMinuteOfDay = cutoffMinuteOfDay,
     pickupMinuteOfDay = pickupMinuteOfDay,
+    mealSlot = bucket.toMealSlot(),
 )
+
+internal fun com.campuseats.parser.TimeBucket.toMealSlot(): CampusMealSlot? = when (this) {
+    com.campuseats.parser.TimeBucket.MORNING, com.campuseats.parser.TimeBucket.NOON -> CampusMealSlot.LUNCH
+    com.campuseats.parser.TimeBucket.EVENING -> CampusMealSlot.DINNER
+    com.campuseats.parser.TimeBucket.ALL_DAY -> null
+}
 
 internal object GroupBuyTimes {
     const val ESTIMATED_CUTOFF_LEAD_MINUTES = 30L
 
     /** 未解析到截单时间时的兜底文案：以群通知为准，界面不编造默认时间。 */
     const val CUTOFF_UNKNOWN_LABEL = "截单以群通知为准"
+
+    /** 归属 / 状态待核实的旧活动缺截单时间时的提示：先补录再展示群通知口径。 */
+    const val CUTOFF_PENDING_LABEL = "待补截单"
+
+    /** 缺截单时刻时按可订状态选摘要文案：状态待核实用「待补截单」，其余用「以群通知为准」。 */
+    fun cutoffMissingLabel(bookingState: BookingState): String =
+        if (bookingState == BookingState.UNKNOWN) CUTOFF_PENDING_LABEL else CUTOFF_UNKNOWN_LABEL
 
     fun instantText(epochMillis: Long?, zoneId: ZoneId): String {
         if (epochMillis == null) return "—"

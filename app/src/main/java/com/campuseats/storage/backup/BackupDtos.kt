@@ -1,6 +1,7 @@
 package com.campuseats.storage.backup
 
 import com.campuseats.storage.AiInferredProfile
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_HOUR
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_MINUTE
 import com.campuseats.storage.PantryItem
@@ -184,6 +185,14 @@ data class GroupBuyActivityDto(
     val pickupPointRaw: String? = null,
     /** 时刻可信度来源枚举名；旧备份缺字段 / 非法枚举名时按 MANUAL 回退。 */
     val timeSource: String = TimeSource.MANUAL.name,
+    /** 用餐日 epoch day；旧备份缺字段按 null（归属含糊保留）恢复。 */
+    val mealDateEpochDay: Long? = null,
+    /** 用餐段枚举名；旧备份缺字段 / 非法枚举名按 null 恢复。 */
+    val mealSlot: String? = null,
+    /** 同一接龙跨午夜的稳定标识；旧备份缺字段按 null 恢复。 */
+    val bookingKey: String? = null,
+    /** 可订状态枚举名；旧备份缺字段 / 非法枚举名按 UNKNOWN（含糊保留）恢复。 */
+    val bookingState: String = BookingState.UNKNOWN.name,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 )

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
@@ -100,6 +101,7 @@ class GroupBuyActivityPolishUiTest {
         isClosed = false,
         disposition = GroupBuyDisposition.PENDING,
         manuallyEdited = true,
+        bookingState = BookingState.ACCEPTING,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
     )
