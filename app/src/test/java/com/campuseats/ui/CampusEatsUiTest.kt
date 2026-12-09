@@ -342,7 +342,7 @@ class CampusEatsUiTest {
             composeRule.onAllNodes(hasTestTag("favorites_summary")).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("导入收藏商家").assertIsDisplayed()
-        composeRule.onNodeWithText("识别到 1 家候选商家，默认按「常驻外卖 + 收藏」入库。").assertExists()
+        composeRule.onNodeWithText("识别到 1 家候选商家，默认按待探入库。").assertExists()
         composeRule.onNodeWithTag("favorites_save").assertExists()
         assertThat(ocr.requestedUris).containsExactly("content://demo/fav-1.png", "content://demo/fav-2.png")
     }

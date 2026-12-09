@@ -102,7 +102,7 @@ class FavoritesImportServiceTest {
     }
 
     @Test
-    fun multiScreenshotImport_mergesSameNameAndCreatesOthersWithDeliveryFavoriteDefaults() = runTest {
+    fun multiScreenshotImport_mergesSameNameAndCreatesOthersWithDeliveryToExploreDefaults() = runTest {
         ocrEngine.texts["uri-1"] = "美团 我的收藏\n甜品商家A\n4.8分 月售1200\n半糖烘焙"
         ocrEngine.texts["uri-2"] = "淘宝 闪购收藏\n山野面包房"
 
@@ -134,15 +134,86 @@ class FavoritesImportServiceTest {
         assertThat(existing.channels.map { it.platform })
             .containsExactly(ChannelPlatform.MEITUAN, ChannelPlatform.MEITUAN)
         assertThat(existing.channels.last().rawTarget).isEqualTo("甜品商家A")
+        // 库内同名商家保留原印象，导入不覆盖。
+        assertThat(existing.merchant.stance).isEqualTo(MerchantStance.FAVORITE)
 
         val created = repository.observeMerchants().first().single { it.merchant.name == "半糖烘焙" }
         assertThat(created.merchant.supplyMode).isEqualTo(SupplyMode.DELIVERY)
-        assertThat(created.merchant.stance).isEqualTo(MerchantStance.FAVORITE)
+        assertThat(created.merchant.stance).isEqualTo(MerchantStance.TO_EXPLORE)
         assertThat(created.channels.single().platform).isEqualTo(ChannelPlatform.MEITUAN)
         assertThat(created.channels.single().rawTarget).isEqualTo("半糖烘焙")
 
         val taobao = repository.observeMerchants().first().single { it.merchant.name == "山野面包房" }
         assertThat(taobao.channels.single().platform).isEqualTo(ChannelPlatform.TAOBAO_SHANGOU)
+    }
+
+    @Test
+    fun existingMerchant_keepsOriginalStance_evenWhenPreviewChoseOtherStance() = runTest {
+        val avoided = repository.createMerchant(
+            MerchantDraft(
+                name = "避雷老店",
+                supplyMode = SupplyMode.DELIVERY,
+                stance = MerchantStance.AVOID,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        label = "美团店",
+                        rawTarget = "https://dpurl.cn/demo-avoid",
+                        isPreferred = true,
+                    )
+                ),
+            )
+        )
+
+        val previewItem = FavoritesImportPreviewItem(
+            key = "meituan|避雷老店|1",
+            name = "避雷老店",
+            platform = FavoritesPlatform.MEITUAN,
+            existingMerchantId = avoided.merchant.id,
+            existingMerchantName = avoided.merchant.name,
+            existingStance = MerchantStance.AVOID,
+        )
+        // 预览里即便选了「收藏」，合并入库也必须保留库内原印象「避雷」。
+        val summary = service.save(
+            listOf(
+                FavoritesImportDecision(
+                    item = previewItem,
+                    selected = true,
+                    name = previewItem.name,
+                    mergeIntoMerchantId = avoided.merchant.id,
+                    stance = MerchantStance.FAVORITE,
+                )
+            )
+        )
+
+        assertThat(summary.merged).isEqualTo(1)
+        val after = repository.observeMerchant(avoided.merchant.id).first()!!
+        assertThat(after.merchant.stance).isEqualTo(MerchantStance.AVOID)
+        assertThat(after.channels.map { it.rawTarget }).contains("避雷老店")
+    }
+
+    @Test
+    fun newMerchant_importsStanceChosenInPreview() = runTest {
+        val previewItem = FavoritesImportPreviewItem(
+            key = "meituan|城市咖啡|1",
+            name = "城市咖啡",
+            platform = FavoritesPlatform.MEITUAN,
+        )
+
+        service.save(
+            listOf(
+                FavoritesImportDecision(
+                    item = previewItem,
+                    selected = true,
+                    name = previewItem.name,
+                    mergeIntoMerchantId = null,
+                    stance = MerchantStance.NEUTRAL,
+                )
+            )
+        )
+
+        val created = repository.observeMerchants().first().single { it.merchant.name == "城市咖啡" }
+        assertThat(created.merchant.stance).isEqualTo(MerchantStance.NEUTRAL)
     }
 
     @Test
