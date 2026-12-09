@@ -346,12 +346,13 @@ class BackupService(
 
         mergeMeals(file, merchantIdMap, summary)
         mergePlans(file, merchantIdMap, summary)
+        // 父表先于子表：先合并取餐点与发团来源，再合并活动 / 订单，避免引用先于父行落地。
+        mergePickupPoints(file)
+        mergeWatchSources(file)
         val activityIdMap = mergeActivities(file, merchantIdMap, summary)
         mergeOrders(file, activityIdMap, summary)
         mergePantry(file)
         mergeTracked(file, merchantIdMap)
-        mergePickupPoints(file)
-        mergeWatchSources(file)
         // 增量合并保留本机画像手改，不被备份覆盖；画像随清空恢复路径整行覆写。
         return summary
     }
@@ -689,6 +690,21 @@ class BackupService(
                 )
             }
         }
+        // 父表先于子表：先写取餐点，再写发团来源与来源-取餐点关联，最后写活动 / 订单。
+        file.pickupPoints.forEach { dto -> pickupPointDao.insert(dto.toEntity()) }
+        file.watchSources.forEach { dto ->
+            watchSourceDao.upsert(
+                dto.toEntity().copy(
+                    lastPickupPointId = dto.lastPickupPointId?.takeIf { it in restoredPointIds },
+                ),
+            )
+        }
+        file.watchSources.forEach { dto ->
+            val links = dto.supportedPickupPointIds.distinct().filter { it in restoredPointIds }
+            if (links.isNotEmpty()) {
+                sourceLinkDao.insertAll(links.map { SourcePickupPointEntity(dto.id, it) })
+            }
+        }
         file.meals.forEach { dto ->
             mealDao.upsert(
                 MealRecordEntity(
@@ -773,20 +789,6 @@ class BackupService(
         }
         file.pantryItems.forEach { dto -> pantryDao.insert(dto.toEntity()) }
         file.trackedItems.forEach { dto -> trackedDao.insert(dto.toEntity(dto.merchantId)) }
-        file.pickupPoints.forEach { dto -> pickupPointDao.insert(dto.toEntity()) }
-        file.watchSources.forEach { dto ->
-            watchSourceDao.upsert(
-                dto.toEntity().copy(
-                    lastPickupPointId = dto.lastPickupPointId?.takeIf { it in restoredPointIds },
-                ),
-            )
-        }
-        file.watchSources.forEach { dto ->
-            val links = dto.supportedPickupPointIds.distinct().filter { it in restoredPointIds }
-            if (links.isNotEmpty()) {
-                sourceLinkDao.insertAll(links.map { SourcePickupPointEntity(dto.id, it) })
-            }
-        }
     }
 
     // ---------------------------------------------------------------------

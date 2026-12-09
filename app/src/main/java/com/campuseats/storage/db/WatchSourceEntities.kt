@@ -90,6 +90,10 @@ interface WatchSourceDao {
 
     @Query("DELETE FROM watch_sources WHERE id = :id")
     suspend fun delete(id: String)
+
+    /** 取餐点被删除后，清空来源上指向它的上次记忆；不依赖数据库级联在所有驱动上生效。 */
+    @Query("UPDATE watch_sources SET lastPickupPointId = NULL WHERE lastPickupPointId = :pointId")
+    suspend fun clearLastPickupPointId(pointId: String)
 }
 
 @Dao

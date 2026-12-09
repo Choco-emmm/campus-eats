@@ -1,5 +1,6 @@
 package com.campuseats.storage
 
+import androidx.room.withTransaction
 import com.campuseats.core.Clock
 import com.campuseats.parser.PickupPointNormalizer
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -14,10 +15,14 @@ import java.util.UUID
  * 仅覆盖校园团餐 / 线上团购自提点，不碰外卖收货地址簿。
  */
 class PickupPointRepository(
-    database: CampusEatsDatabase,
+    private val database: CampusEatsDatabase,
     private val clock: Clock,
 ) {
     private val dao = database.pickupPointDao()
+    private val sourceLinkDao = database.sourcePickupPointDao()
+    private val activityDao = database.groupBuyActivityDao()
+    private val orderDao = database.groupBuyOrderDao()
+    private val watchSourceDao = database.watchSourceDao()
 
     fun observeAll(): Flow<List<PickupPoint>> =
         dao.observeAll().map { rows -> rows.map { it.toDomain() } }
@@ -60,8 +65,18 @@ class PickupPointRepository(
     suspend fun addFavoritePoint(name: String, aliases: List<String> = emptyList()): PickupPoint =
         upsert(PickupPointDraft(name = name.trim(), aliases = aliases))
 
+    /**
+     * 删除常用取餐点：同一事务内先清掉多对多关联与活动 / 订单 / 来源上指向该点的引用，
+     * 再删父行。清理显式写在仓储层，不依赖数据库外键级联 / 置空在所有驱动与真机上必然开启。
+     */
     suspend fun delete(id: String) {
-        dao.delete(id)
+        database.withTransaction {
+            sourceLinkDao.deleteForPoint(id)
+            activityDao.clearPickupPointId(id)
+            orderDao.clearPickupPointId(id)
+            watchSourceDao.clearLastPickupPointId(id)
+            dao.delete(id)
+        }
     }
 
     /** 上移一位：与列表前一条交换排序序号；已在顶部时保持不变。 */
