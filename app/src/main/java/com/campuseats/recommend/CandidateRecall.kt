@@ -7,6 +7,7 @@ import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.orderedTimedThenUntimed
 
 /**
@@ -37,8 +38,10 @@ class CandidateRecall(
         oneShotDemand: String?,
         slot: MealSlot?,
         now: Long,
+        budget: TasteBudget? = null,
     ): List<RecalledCandidate> {
         val byMerchant = records.groupBy { it.merchantId }
+        val effectiveBudget = budget?.effectiveFor(slot)
         val eligible = profiles.mapNotNull { profile ->
             if (!passesHardFilter(profile, excludedMerchantIds)) return@mapNotNull null
             val stats = stats(profile.merchant.id, byMerchant[profile.merchant.id].orEmpty(), slot, now)
@@ -47,6 +50,9 @@ class CandidateRecall(
             val cutoff = urgentCutoffs[profile.merchant.id]
             // 72h 防重复豁免：今日仍在开团的校园团餐即使刚吃过也保留，避免错过截单。
             if (recentlyEaten && cutoff == null) return@mapNotNull null
+            // 预算软参考：超出容忍上限的候选排除；略超预算保留并在结果上标注。
+            val verdict = BudgetPolicy.verdict(effectiveBudget, stats.referencePriceCents)
+            if (verdict == BudgetVerdict.OVER_BUDGET) return@mapNotNull null
             RecalledCandidate(
                 profile = profile,
                 bucket = classify(profile, stats, cutoff),
@@ -60,6 +66,7 @@ class CandidateRecall(
                 likedItems = stats.likedItems,
                 dislikedItems = stats.dislikedItems,
                 oneShotMatched = false,
+                budgetVerdict = verdict,
             )
         }
 

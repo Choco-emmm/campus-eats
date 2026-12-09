@@ -5,6 +5,7 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TasteBudget
 import com.campuseats.testutil.TestFixtures
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
@@ -194,6 +195,54 @@ class CandidateRecallTest {
         )
 
         assertThat(result.map { it.profile.merchant.id }).containsExactly(kept.merchant.id)
+    }
+
+    @Test
+    fun overBudgetCandidatesAreExcludedWhileSlightlyOverRetained() {
+        val within = profile("within", "平价店")
+        val slightly = profile("slightly", "小贵店")
+        val over = profile("over", "超贵店")
+        val records = listOf(
+            TestFixtures.mealRecord(
+                id = "r-1",
+                merchantId = within.merchant.id,
+                eatenAtEpochMillis = now - 4L * 24 * 3_600_000L,
+                paidPriceCents = 2800,
+            ),
+            TestFixtures.mealRecord(
+                id = "r-2",
+                merchantId = slightly.merchant.id,
+                eatenAtEpochMillis = now - 4L * 24 * 3_600_000L,
+                paidPriceCents = 3100,
+            ),
+            TestFixtures.mealRecord(
+                id = "r-3",
+                merchantId = over.merchant.id,
+                eatenAtEpochMillis = now - 4L * 24 * 3_600_000L,
+                paidPriceCents = 8800,
+            ),
+        )
+        val budget = TasteBudget(globalMaxCents = 3000L)
+
+        val result = recall.recall(
+            profiles = listOf(within, slightly, over),
+            records = records,
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+            budget = budget,
+        )
+
+        val ids = result.map { it.profile.merchant.id }
+        assertThat(ids).contains(within.merchant.id)
+        assertThat(ids).contains(slightly.merchant.id)
+        assertThat(ids).doesNotContain(over.merchant.id)
+        assertThat(result.first { it.profile.merchant.id == within.merchant.id }.budgetVerdict)
+            .isEqualTo(BudgetVerdict.WITHIN_BUDGET)
+        assertThat(result.first { it.profile.merchant.id == slightly.merchant.id }.budgetVerdict)
+            .isEqualTo(BudgetVerdict.SLIGHTLY_OVER)
     }
 
     private val hour = 3_600_000L
