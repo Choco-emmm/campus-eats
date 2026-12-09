@@ -90,7 +90,7 @@ fun DataBackupScreen(
             BackupCard(
                 icon = Icons.Default.Backup,
                 title = "个人全量备份",
-                description = "导出全部结构化业务记录（商家、渠道、分组、用餐记录、查价计划、开团活动）与本地识别词表定制，本机回看配图不落盘。",
+                description = "导出全部结构化业务记录（商家、渠道、分组、用餐记录、查价计划、开团活动、囤货条目、三温区空间配置与自动生成偏好），连同本地识别词表定制一并备份；本机回看配图不落盘。",
                 exportLabel = "导出全量备份",
                 importLabel = null,
                 onExport = onExportFull,
