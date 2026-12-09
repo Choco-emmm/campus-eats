@@ -2,7 +2,6 @@ package com.campuseats.recommend
 
 import com.campuseats.core.Money
 import com.campuseats.storage.MealRecord
-import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TemporaryStatus
@@ -111,8 +110,8 @@ class RecommendationPromptBuilder {
         locked.hardTaboos.takeIf { it.isNotEmpty() }?.let { lines += "硬性忌口：${it.joinToString("、")}" }
         locked.lockedLikes.takeIf { it.isNotEmpty() }?.let { lines += "手动偏好：${it.joinToString("、")}" }
         val budget = locked.budget
-        budget.globalMaxCents?.let { lines += "参考预算：${Money.formatYuan(it)} 以内" }
-        slotOverrideBudget(budget.slotOverrides)?.let { lines += it }
+        // 预算上下文只带当前餐段的一个有效值：餐段覆盖优先，缺省回落默认，其余覆盖值不出现。
+        budget.effectiveFor(slot)?.let { lines += "参考预算：${Money.formatYuan(it)} 以内" }
         locked.note.takeIf { it.isNotBlank() }?.let { lines += "备注：$it" }
         activeStatuses.takeIf { it.isNotEmpty() }?.let {
             lines += "阶段性临时状态：${it.joinToString("、") { s -> s.label }}"
@@ -132,13 +131,6 @@ class RecommendationPromptBuilder {
 
         if (lines.isEmpty()) return null
         return "【我的饮食偏好】\n" + lines.joinToString("\n")
-    }
-
-    private fun slotOverrideBudget(overrides: Map<MealSlot, Long>): String? {
-        if (overrides.isEmpty()) return null
-        return overrides.entries.joinToString("、") { (slot, cents) ->
-            "${slot.displayName} ${Money.formatYuan(cents)}"
-        }
     }
 
     private fun pantryTrackedSection(

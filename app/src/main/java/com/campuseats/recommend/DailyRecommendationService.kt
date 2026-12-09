@@ -15,6 +15,7 @@ import com.campuseats.storage.PRIVATE_SOURCE_FALLBACK
 import com.campuseats.storage.PantryContextSource
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItem
 import com.campuseats.storage.TrackedItemContextSource
@@ -82,11 +83,12 @@ class DailyRecommendationService(
             oneShotDemand = demand,
             slot = slot,
             now = clock.nowEpochMillis(),
+            budget = profile.userLocked.budget,
         )
 
         val config = configResolver.resolve()
         if (!config.isConfigured) {
-            return localFallback(profiles, records, urgent, slot, demand)
+            return localFallback(profiles, records, urgent, slot, demand, profile.userLocked.budget)
         }
 
         return runCatching {
@@ -124,7 +126,7 @@ class DailyRecommendationService(
             persistCache(slot, demand, result)
             result
         }.getOrElse {
-            localFallback(profiles, records, urgent, slot, demand)
+            localFallback(profiles, records, urgent, slot, demand, profile.userLocked.budget)
         }
     }
 
@@ -182,6 +184,7 @@ class DailyRecommendationService(
                 badge = badge,
                 reason = reason,
                 bucket = candidate.bucket,
+                budgetVerdict = candidate.budgetVerdict,
             )
             if (items.size >= FINAL_PICK_COUNT) break
         }
@@ -239,6 +242,7 @@ class DailyRecommendationService(
         urgent: Map<String, Long>,
         slot: MealSlot?,
         demand: String?,
+        budget: TasteBudget?,
     ): DailyRecommendationResult {
         val ranked = engine.rank(
             candidates = profiles,
@@ -247,7 +251,11 @@ class DailyRecommendationService(
             filters = RecommendationFilters(),
             nowEpochMillis = clock.nowEpochMillis(),
         )
-        val items = ranked.take(FALLBACK_PICK_COUNT).map { recommendation ->
+        val effectiveBudget = budget?.effectiveFor(slot)
+        val items = ranked.mapNotNull { recommendation ->
+            val verdict = BudgetPolicy.verdict(effectiveBudget, recommendation.referencePriceCents)
+            // 预算软参考：超出容忍上限的候选在离线兜底中同样排除；略超预算保留并标注。
+            if (verdict == BudgetVerdict.OVER_BUDGET) return@mapNotNull null
             val profile = recommendation.profile
             val isCampus = profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
             val slotAssigned = if (recommendation.urgentCutoffAtEpochMillis != null) {
@@ -261,8 +269,9 @@ class DailyRecommendationService(
                 badge = SlotContract.badge(slotAssigned, CandidateBucket.SAFE, isCampus),
                 reason = recommendation.reasonTexts.joinToString("；"),
                 bucket = if (isCampus) CandidateBucket.CAMPUS else CandidateBucket.SAFE,
+                budgetVerdict = verdict,
             )
-        }
+        }.take(FALLBACK_PICK_COUNT)
         val result = DailyRecommendationResult(
             items = items,
             source = RecommendationSource.LOCAL_FALLBACK,

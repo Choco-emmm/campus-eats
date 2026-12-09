@@ -18,7 +18,13 @@ enum class ExplorationLevel(val displayName: String) {
 data class TasteBudget(
     val globalMaxCents: Long? = null,
     val slotOverrides: Map<MealSlot, Long> = emptyMap(),
-)
+) {
+    /**
+     * 取当前餐段生效预算：餐段覆盖优先，缺省回落默认；餐段未指定时只用默认值。
+     * 两边都为空时返回 null，表示不设预算、不做金额约束。
+     */
+    fun effectiveFor(slot: MealSlot?): Long? = slot?.let { slotOverrides[it] } ?: globalMaxCents
+}
 
 /**
  * 阶段性临时状态：带可选自动过期；到期后自动退出生效状态，也可手动摘除。
