@@ -132,6 +132,11 @@ fun HomeScreen(
     pantryMerchantNames: Map<String, String> = emptyMap(),
     todayEpochDay: Int = 0,
     zoneId: ZoneId = ZoneId.systemDefault(),
+    bookableActivities: List<GroupBuyActivity> = emptyList(),
+    pendingPickupEntries: List<PendingPickupEntry> = emptyList(),
+    homeMerchantNames: Map<String, String> = emptyMap(),
+    onOpenGroupActivity: (GroupBuyActivity) -> Unit = {},
+    pickupPointName: (String?) -> String? = { null },
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.HOME) }
     var groupSubtab by rememberSaveable { mutableStateOf(GroupSubtab.GROUP) }
@@ -231,9 +236,19 @@ fun HomeScreen(
                 pantryStock = pantryStock,
                 pantryMerchantNames = pantryMerchantNames,
                 todayEpochDay = todayEpochDay,
+                zoneId = zoneId,
+                bookableActivities = bookableActivities,
+                pendingPickupEntries = pendingPickupEntries,
+                homeMerchantNames = homeMerchantNames,
+                onOpenGroupActivity = onOpenGroupActivity,
+                pickupPointName = pickupPointName,
                 onOpenPantry = {
                     selectedTab = HomeTab.GROUP_BUYS
                     groupSubtab = GroupSubtab.PANTRY
+                },
+                onOpenAllGroupBuys = {
+                    selectedTab = HomeTab.GROUP_BUYS
+                    groupSubtab = GroupSubtab.GROUP
                 },
             )
             HomeTab.GROUP_BUYS -> Column(
@@ -379,7 +394,14 @@ private fun WhatToEatTabBody(
     pantryStock: List<PantryItem>,
     pantryMerchantNames: Map<String, String>,
     todayEpochDay: Int,
+    zoneId: ZoneId,
+    bookableActivities: List<GroupBuyActivity>,
+    pendingPickupEntries: List<PendingPickupEntry>,
+    homeMerchantNames: Map<String, String>,
+    onOpenGroupActivity: (GroupBuyActivity) -> Unit,
+    pickupPointName: (String?) -> String?,
     onOpenPantry: () -> Unit,
+    onOpenAllGroupBuys: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -398,6 +420,25 @@ private fun WhatToEatTabBody(
                 merchantNames = pantryMerchantNames,
                 todayEpochDay = todayEpochDay,
                 onClick = onOpenPantry,
+            )
+        }
+        item {
+            HomePendingPickupSection(
+                entries = pendingPickupEntries,
+                todayEpochDay = todayEpochDay.toLong(),
+                zoneId = zoneId,
+                pickupPointName = pickupPointName,
+                onOpenActivity = onOpenGroupActivity,
+            )
+        }
+        item {
+            HomeBookableMealsSection(
+                activities = bookableActivities,
+                merchantNames = homeMerchantNames,
+                todayEpochDay = todayEpochDay.toLong(),
+                zoneId = zoneId,
+                onOpenActivity = onOpenGroupActivity,
+                onOpenAll = onOpenAllGroupBuys,
             )
         }
         item { slots.todayCampusMeals() }
