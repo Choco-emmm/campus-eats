@@ -70,6 +70,7 @@ import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PriceCheckPlanRepository
+import com.campuseats.storage.PickupPointRepository
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItemRepository
 import com.campuseats.storage.ReplenishmentListProvider
@@ -169,6 +170,10 @@ open class AppContainer(
 
     val trackedItemRepository: TrackedItemRepository by lazy {
         TrackedItemRepository(database, clock)
+    }
+
+    val pickupPointRepository: PickupPointRepository by lazy {
+        PickupPointRepository(database, clock)
     }
 
     val replenishmentListProvider: ReplenishmentListProvider by lazy {

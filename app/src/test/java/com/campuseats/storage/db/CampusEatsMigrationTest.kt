@@ -544,6 +544,72 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration19To20_addsPickupPointsTableWithoutLosingLegacyRows() {
+        helper.createDatabase(DB_NAME_19_20, 19).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'DELIVERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO pantry_items (id, merchantId, itemName, quantity, unit, storageType, " +
+                    "producedOnEpochDay, expiresOnEpochDay, reminderDaysBefore, referencePriceCents, " +
+                    "sourceOrderId, note, sourceLabel, depletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('p-1', 'm-1', '冷冻贝果', 3, '袋', 'FREEZER', 20000, 20010, 7, 1200, " +
+                    "NULL, '冰箱冷冻层', '老妈寄的', NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_19_20,
+            20,
+            true,
+            CampusEatsDatabase.MIGRATION_19_20,
+        )
+
+        // 既有商家与囤货行原样保留。
+        db.query("SELECT name FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+        }
+        db.query("SELECT sourceLabel FROM pantry_items WHERE id = 'p-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("老妈寄的")
+        }
+
+        // 新表为空，迁移后可写入取餐点（名称、别名、排序序号、时间戳齐全）。
+        db.query("SELECT COUNT(*) FROM pickup_points").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        db.execSQL(
+            "INSERT INTO pickup_points (id, name, aliases, sortOrder, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('pp-1', '三饭', '[\"三饭自提点\"]', 0, 1, 1)"
+        )
+        db.query("SELECT name, aliases, sortOrder FROM pickup_points WHERE id = 'pp-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("三饭")
+            assertThat(cursor.getString(1)).isEqualTo("[\"三饭自提点\"]")
+            assertThat(cursor.getInt(2)).isEqualTo(0)
+        }
+
+        val columns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`pickup_points`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                columns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(columns.keys).containsExactly(
+            "id", "name", "aliases", "sortOrder", "createdAtEpochMillis", "updatedAtEpochMillis",
+        )
+        columns.values.forEach { assertThat(it).isTrue() }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -558,5 +624,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_16_17 = "migration-16-17-test"
         const val DB_NAME_17_18 = "migration-17-18-test"
         const val DB_NAME_18_19 = "migration-18-19-test"
+        const val DB_NAME_19_20 = "migration-19-20-test"
     }
 }

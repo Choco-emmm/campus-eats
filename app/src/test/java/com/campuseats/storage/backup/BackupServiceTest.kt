@@ -18,6 +18,8 @@ import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryRepository
+import com.campuseats.storage.PickupPointDraft
+import com.campuseats.storage.PickupPointRepository
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.PriceCheckPlanDraft
 import com.campuseats.storage.PriceCheckPlanRepository
@@ -63,6 +65,7 @@ class BackupServiceTest {
     private lateinit var profiles: TasteProfileRepository
     private lateinit var pantry: PantryRepository
     private lateinit var tracked: TrackedItemRepository
+    private lateinit var pickup: PickupPointRepository
     private lateinit var service: BackupService
     private lateinit var store: DirectoryBackupFileStore
     private val keywordStore = InMemoryLocalKeywordStore()
@@ -78,6 +81,7 @@ class BackupServiceTest {
         profiles = TasteProfileRepository(database, clock)
         pantry = PantryRepository(database, clock)
         tracked = TrackedItemRepository(database, clock)
+        pickup = PickupPointRepository(database, clock)
         service = BackupService(
             database,
             clock,
@@ -1120,5 +1124,64 @@ class BackupServiceTest {
         val records = meals.observeRecords("m-legacy-profile").first()
         assertThat(records).hasSize(1)
         assertThat(records.single().excludeFromTasteProfile).isFalse()
+    }
+
+    @Test
+    fun fullBackupRoundTripsPickupPoints() = runTest {
+        pickup.upsert(PickupPointDraft(name = "三饭", aliases = listOf("三饭自提点")))
+        pickup.upsert(PickupPointDraft(name = "南门", aliases = listOf("南区南门")))
+
+        val file = service.exportFull()
+        assertThat(file.pickupPoints).hasSize(2)
+        val text = service.encode(file)
+        assertThat(text).contains("三饭自提点")
+        assertThat(text).contains("南区南门")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-pickup")),
+        )
+
+        val restored = targetDb.pickupPointDao().getAll().map { it.toDomain() }
+        assertThat(restored).hasSize(2)
+        val byName = restored.associateBy { it.name }
+        assertThat(byName["三饭"]!!.aliases).containsExactly("三饭自提点")
+        assertThat(byName["南门"]!!.aliases).containsExactly("南区南门")
+        targetDb.close()
+    }
+
+    @Test
+    fun exportTemplate_stripsPersonalPickupPoints() = runTest {
+        pickup.upsert(PickupPointDraft(name = "宿舍", aliases = listOf("宿舍楼下")))
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+
+        assertThat(file.pickupPoints).isEmpty()
+        assertThat(text).doesNotContain("宿舍楼下")
+    }
+
+    @Test
+    fun decodeLegacyBackupWithoutPickupPoints_defaultsEmptyAndImportsSafely() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {"id": "m-legacy-pickup", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY"}
+              ]
+            }
+        """.trimIndent()
+
+        val file = service.decode(legacy)
+        assertThat(file.pickupPoints).isEmpty()
+
+        service.importFull(file, FullImportMode.MERGE, store)
+        assertThat(pickup.observeAll().first()).isEmpty()
+        assertThat(requireNotNull(merchants.observeMerchant("m-legacy-pickup").first())).isNotNull()
     }
 }

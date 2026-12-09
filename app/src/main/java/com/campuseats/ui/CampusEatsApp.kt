@@ -109,6 +109,7 @@ import com.campuseats.ui.settings.ByokL2SettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.settings.KeepAliveHintBar
 import com.campuseats.ui.settings.KeywordLexiconScreen
+import com.campuseats.ui.settings.PickupPointsScreen
 import com.campuseats.ui.settings.ProvinceDialog
 import com.campuseats.ui.settings.rememberProvincePickerController
 import com.campuseats.ui.update.AppUpdateLaunchEffect
@@ -151,6 +152,7 @@ object AppRoutes {
     const val BACKUP = "settings/backup"
     const val BYOK_SETTINGS = "settings/l2"
     const val SETTINGS_NOTIFY = "settings/notify"
+    const val SETTINGS_PICKUP_POINTS = "settings/pickup-points"
     const val SETTINGS_KEYWORDS = "settings/keywords"
     const val UPDATE = "settings/update"
     const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
@@ -236,6 +238,9 @@ fun CampusEatsApp(
         }.collectAsState(initial = UserPreferences())
         val watchSources by remember {
             container.watchSourceRepository.observeAll()
+        }.collectAsState(initial = emptyList())
+        val pickupPoints by remember {
+            container.pickupPointRepository.observeAll()
         }.collectAsState(initial = emptyList())
         var quickImportText by rememberSaveable { mutableStateOf<String?>(null) }
         var showQuickImportDialog by rememberSaveable { mutableStateOf(false) }
@@ -1050,6 +1055,7 @@ fun CampusEatsApp(
                             onOpenBackup = { navController.navigate(AppRoutes.BACKUP) },
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                             onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
+                            onOpenPickupPoints = { navController.navigate(AppRoutes.SETTINGS_PICKUP_POINTS) },
                             keepAlivePending = keepAlivePending,
                             defaultProvince = preferences.defaultProvince,
                             copyGuideDirectJump = preferences.copyGuideDirectJump,
@@ -1812,6 +1818,28 @@ fun CampusEatsApp(
                             },
                             onClearAuditLogs = {
                                 scope.launch { container.captureAuditLogRepository.clearAll() }
+                            },
+                        )
+                    }
+
+                    composable(AppRoutes.SETTINGS_PICKUP_POINTS) {
+                        PickupPointsScreen(
+                            points = pickupPoints,
+                            onBack = { navController.popBackStack() },
+                            onSave = { draft ->
+                                scope.launch {
+                                    runCatching { container.pickupPointRepository.upsert(draft) }
+                                        .onFailure { showMessage(it.message ?: "保存失败") }
+                                }
+                            },
+                            onDelete = { point ->
+                                scope.launch { container.pickupPointRepository.delete(point.id) }
+                            },
+                            onMoveUp = { point ->
+                                scope.launch { container.pickupPointRepository.moveUp(point.id) }
+                            },
+                            onMoveDown = { point ->
+                                scope.launch { container.pickupPointRepository.moveDown(point.id) }
                             },
                         )
                     }
