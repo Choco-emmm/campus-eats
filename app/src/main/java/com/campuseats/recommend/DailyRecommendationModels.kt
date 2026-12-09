@@ -37,6 +37,8 @@ data class RecalledCandidate(
     val likedItems: List<String>,
     val dislikedItems: List<String>,
     val oneShotMatched: Boolean,
+    val historyRecordCount: Int,
+    val historyGoodCount: Int,
 )
 
 /** 最终落地到首页的一条推荐：槽位徽标、命中理由与本地画像一并透出。 */
