@@ -1,5 +1,7 @@
 package com.campuseats.parser
 
+import android.os.SystemClock
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonArray
@@ -13,11 +15,15 @@ import java.net.URL
  *
  * 只在 [OpenAiCompatibleL2Client] 校验 BYOK 配齐、且用户手动触发后被调用；
  * 请求体只含已脱敏文本，不在日志里打印 Key 或原文。
+ *
+ * 每次真实外发都会打一行 `L2CALL` 日志（模型名、是否带图、HTTP 状态、耗时），
+ * 供真机验收用 `adb logcat -s L2CALL` 数调用次数：命中缓存时应当一行都没有。
  */
 class HttpUrlConnectionL2Transport : L2Transport {
 
     override suspend fun postChatCompletion(request: L2ChatRequest): Result<String> =
         withContext(Dispatchers.IO) {
+            val startedAt = SystemClock.elapsedRealtime()
             runCatching {
                 val connection = (URL(request.endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
@@ -75,6 +81,12 @@ class HttpUrlConnectionL2Transport : L2Transport {
                 val responseBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 connection.disconnect()
 
+                Log.i(
+                    L2_CALL_TAG,
+                    "model=${request.model} image=${request.imageDataUrl != null} " +
+                        "status=$status elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
+                )
+
                 if (status !in 200..299) {
                     val detail = responseBody
                         .replace(Regex("""\s+"""), " ")
@@ -87,10 +99,17 @@ class HttpUrlConnectionL2Transport : L2Transport {
                     )
                 }
                 responseBody
+            }.onFailure { error ->
+                Log.i(
+                    L2_CALL_TAG,
+                    "model=${request.model} failed elapsedMs=${SystemClock.elapsedRealtime() - startedAt} " +
+                        "error=${error.javaClass.simpleName}",
+                )
             }
         }
 
     private companion object {
+        const val L2_CALL_TAG = "L2CALL"
         const val CONNECT_TIMEOUT_MILLIS = 10_000
         const val READ_TIMEOUT_MILLIS = 30_000
     }

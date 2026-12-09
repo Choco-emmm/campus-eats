@@ -9,9 +9,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import com.campuseats.capture.AndroidCaptureAlertPort
@@ -38,13 +43,21 @@ class MainActivity : ComponentActivity() {
         openPurchaseAdvice = extractOpenPurchaseAdvice(intent)
         requestNotificationPermissionIfNeeded()
         setContent {
-            CampusEatsApp(
-                container = container,
-                sharedText = sharedText,
-                sharedImageUris = sharedImageUris,
-                openGroupActivityId = openActivityId,
-                openPurchaseAdvice = openPurchaseAdvice,
-            )
+            // 把 Compose 的 testTag 暴露成无障碍 resource-id，真机可用
+            // `uiautomator dump` 按 resource-id 精确定位，不必再按文字猜像素坐标。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .semantics { testTagsAsResourceId = true },
+            ) {
+                CampusEatsApp(
+                    container = container,
+                    sharedText = sharedText,
+                    sharedImageUris = sharedImageUris,
+                    openGroupActivityId = openActivityId,
+                    openPurchaseAdvice = openPurchaseAdvice,
+                )
+            }
         }
     }
 
