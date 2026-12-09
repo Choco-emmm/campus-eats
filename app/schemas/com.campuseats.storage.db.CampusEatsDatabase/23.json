@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 23,
-    "identityHash": "a99623c3c91de2db6d8f365aa2f99f33",
+    "identityHash": "f9bdfb7be0a3aab9cd3c21573fb302a8",
     "entities": [
       {
         "tableName": "merchants",
@@ -1548,11 +1548,71 @@
             ]
           }
         ]
+      },
+      {
+        "tableName": "activity_pickup_points",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`activityId` TEXT NOT NULL, `pickupPointId` TEXT NOT NULL, PRIMARY KEY(`activityId`, `pickupPointId`), FOREIGN KEY(`activityId`) REFERENCES `group_buy_activities`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "activityId",
+            "columnName": "activityId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pickupPointId",
+            "columnName": "pickupPointId",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "activityId",
+            "pickupPointId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_activity_pickup_points_pickupPointId",
+            "unique": false,
+            "columnNames": [
+              "pickupPointId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_activity_pickup_points_pickupPointId` ON `${TABLE_NAME}` (`pickupPointId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "group_buy_activities",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "activityId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "pickup_points",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "pickupPointId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a99623c3c91de2db6d8f365aa2f99f33')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f9bdfb7be0a3aab9cd3c21573fb302a8')"
     ]
   }
 }

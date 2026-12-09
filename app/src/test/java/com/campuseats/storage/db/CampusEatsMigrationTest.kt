@@ -884,6 +884,53 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration21To23_runsChainedMigrationsAndValidatesSchema() {
+        // 串联校验：21→22（活动多点关联）+ 22→23（商家预订窗口）必须能一次性升到当前版本，
+        // 且结果与 23.json 一致（validateDroppedTables = true 会逐表比对）。
+        helper.createDatabase(DB_NAME_21_23_CHAIN, 21).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO pickup_points (id, name, aliases, sortOrder, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('pp-1', '三饭', '[]', 0, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                    "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                    "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                    "tags, pickupPointId, pickupPointRaw, timeSource, mealDateEpochDay, mealSlot, bookingKey, " +
+                    "bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1000, 0, 1200, '旧团', 0, " +
+                    "'PENDING', 0, NULL, NULL, NULL, '[]', 'pp-1', NULL, 'MANUAL', 20000, 'LUNCH', NULL, " +
+                    "'ACCEPTING', 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_21_23_CHAIN,
+            23,
+            true,
+            CampusEatsDatabase.MIGRATION_21_22,
+            CampusEatsDatabase.MIGRATION_22_23,
+        )
+
+        db.query("SELECT pickupPointId FROM activity_pickup_points WHERE activityId = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("pp-1")
+        }
+        db.query("SELECT name, lunchBookingWindow FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -902,5 +949,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_20_21 = "migration-20-21-test"
         const val DB_NAME_21_22 = "migration-21-22-test"
         const val DB_NAME_21_23 = "migration-21-23-test"
+        const val DB_NAME_21_23_CHAIN = "migration-21-23-chain-test"
     }
 }
