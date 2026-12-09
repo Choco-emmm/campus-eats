@@ -60,6 +60,25 @@ class L2ResultParserTest {
     }
 
     @Test
+    fun parse_openCutoffPickupKeysFillThreeRoleFields() {
+        val response = """
+            商家：甜品商家A
+            开团：今晚 21:00
+            截单：明天中午 12:00
+            取餐：13:30
+            品名：招牌菜A
+        """.trimIndent()
+
+        val draft = L2ResultParser.parse(response, clock)
+
+        assertThat(draft.slots).hasSize(1)
+        val slot = draft.slots.first()
+        assertThat(slot.openMinuteOfDay).isEqualTo(21 * 60)
+        assertThat(slot.cutoffMinuteOfDay).isEqualTo(12 * 60)
+        assertThat(slot.pickupMinuteOfDay).isEqualTo(13 * 60 + 30)
+    }
+
+    @Test
     fun parse_jsonQuotedValueIsTrimmed() {
         val draft = L2ResultParser.parse("商家：\"番茄辣松面包店\"", clock)
 
