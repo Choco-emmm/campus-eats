@@ -43,6 +43,7 @@ import com.campuseats.reminder.PriceCheckPlanScheduler
 import com.campuseats.reminder.PriceCheckTrigger
 import com.campuseats.reminder.NoOpReminderPort
 import com.campuseats.reminder.ReminderPort
+import com.campuseats.purchase.PurchaseAdviceService
 import com.campuseats.recommend.DailyRecommendationService
 import com.campuseats.recommend.RecommendationEngine
 import com.campuseats.recommend.RecommendationService
@@ -210,6 +211,24 @@ open class AppContainer(
             clock = clock,
             pantryContext = pantryRepository,
             trackedContext = trackedItemRepository,
+        )
+    }
+
+    /** AI 采购建议编排：零售品牌补货与线上团购跟团决策，与 AI 每日推荐职责互补。 */
+    val purchaseAdviceService: PurchaseAdviceService by lazy {
+        PurchaseAdviceService(
+            merchantRepository = merchantRepository,
+            trackedItemRepository = trackedItemRepository,
+            groupBuyRepository = groupBuyRepository,
+            pantryRepository = pantryRepository,
+            mealRecordRepository = mealRecordRepository,
+            tasteProfileRepository = tasteProfileRepository,
+            preferencesRepository = preferencesRepository,
+            secretStore = l2SecretStore,
+            transport = l2Transport,
+            snapshotProvider = pantrySpaceInflightService,
+            replenishmentProvider = replenishmentListProvider,
+            clock = clock,
         )
     }
 
