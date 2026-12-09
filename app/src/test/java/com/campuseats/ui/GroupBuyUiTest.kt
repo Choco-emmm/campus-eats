@@ -153,7 +153,7 @@ class GroupBuyUiTest {
                     merchants = emptyList(),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -187,7 +187,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, merchantId, selections, _, _ -> converted = merchantId to selections },
+                    onConvertLead = { _, merchantId, selections, _, _, _ -> converted = merchantId to selections },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -205,6 +205,86 @@ class GroupBuyUiTest {
         assertThat(converted?.first).isEqualTo("m-a")
         assertThat(converted?.second).hasSize(1)
         assertThat(converted?.second?.first()?.slot?.pickupMinuteOfDay).isEqualTo(18 * 60)
+    }
+
+    @Test
+    fun batchDialogAliasCheckboxDefaultsOffAndReportsFalse() {
+        val merchant = profile("m-a", "甜品商家A")
+        var capturedAlias: Boolean? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(
+                        lead(
+                            id = "l-alias-off",
+                            merchantId = merchant.merchant.id,
+                            candidateName = "甜品商家A",
+                            slots = listOf(
+                                LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                                LeadSlot(today.plusDays(1).toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                            ),
+                        ),
+                    ),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, rememberAlias -> capturedAlias = rememberAlias },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        // 默认不勾别名：确认后回调 rememberAlias = false
+        composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_alias_checkbox").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("lead_batch_confirm").performClick()
+        assertThat(capturedAlias).isFalse()
+    }
+
+    @Test
+    fun batchDialogAliasCheckboxCheckedReportsTrue() {
+        val merchant = profile("m-a", "甜品商家A")
+        var capturedAlias: Boolean? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(
+                        lead(
+                            id = "l-alias-on",
+                            merchantId = merchant.merchant.id,
+                            candidateName = "甜品商家A",
+                            slots = listOf(
+                                LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                                LeadSlot(today.plusDays(1).toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                            ),
+                        ),
+                    ),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, rememberAlias -> capturedAlias = rememberAlias },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        // 显式勾选后确认：回调 rememberAlias = true
+        composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_alias_checkbox").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_batch_confirm").performClick()
+        assertThat(capturedAlias).isTrue()
     }
 
     @Test
@@ -229,7 +309,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, merchantId, selections, _, _ -> captured = merchantId to selections },
+                    onConvertLead = { _, merchantId, selections, _, _, _ -> captured = merchantId to selections },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -274,7 +354,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -399,7 +479,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -476,7 +556,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -632,7 +712,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -694,7 +774,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -760,7 +840,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -807,7 +887,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -856,7 +936,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -910,7 +990,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -943,7 +1023,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -981,7 +1061,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -1031,7 +1111,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -1086,7 +1166,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -1137,7 +1217,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -1214,7 +1294,7 @@ class GroupBuyUiTest {
                     merchants = listOf(campus, online),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},

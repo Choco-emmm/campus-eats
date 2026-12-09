@@ -133,6 +133,8 @@ fun MerchantPickerSheet(
     title: String = "选择商家",
     bindAsSource: Boolean = false,
     onBindAsSourceChange: ((Boolean) -> Unit)? = null,
+    rememberAlias: Boolean = false,
+    onRememberAliasChange: ((Boolean) -> Unit)? = null,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showQuickCreate by rememberSaveable { mutableStateOf(false) }
@@ -187,6 +189,19 @@ fun MerchantPickerSheet(
                         modifier = Modifier.testTag("${tagPrefix}_bind_source"),
                     )
                     Text("同时绑定为发团来源")
+                }
+            }
+            if (onRememberAliasChange != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = rememberAlias,
+                        onCheckedChange = onRememberAliasChange,
+                        modifier = Modifier.testTag("${tagPrefix}_bind_alias"),
+                    )
+                    Text("把候选名记为商家别名")
                 }
             }
             if (filtered.isEmpty()) {

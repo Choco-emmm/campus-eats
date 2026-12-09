@@ -84,6 +84,7 @@ fun NotifyCaptureSettingsScreen(
     onToggleWatchSource: (String, Boolean) -> Unit = { _, _ -> },
     onUpdateWatchKeywords: (String, List<String>) -> Unit = { _, _ -> },
     onUpdateWatchSupportedPoints: (String, List<String>) -> Unit = { _, _ -> },
+    onOpenMerchant: (String) -> Unit = {},
     captureRules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
@@ -200,6 +201,7 @@ fun NotifyCaptureSettingsScreen(
                 onToggleWatchSource = onToggleWatchSource,
                 onUpdateWatchKeywords = onUpdateWatchKeywords,
                 onUpdateWatchSupportedPoints = onUpdateWatchSupportedPoints,
+                onOpenMerchant = onOpenMerchant,
             )
 
             KeywordLexiconEntryCard(
@@ -599,6 +601,7 @@ private fun WatchSourceCard(
     onToggleWatchSource: (String, Boolean) -> Unit,
     onUpdateWatchKeywords: (String, List<String>) -> Unit,
     onUpdateWatchSupportedPoints: (String, List<String>) -> Unit,
+    onOpenMerchant: (String) -> Unit,
 ) {
     var sourceName by remember { mutableStateOf("") }
     var merchantId by remember { mutableStateOf<String?>(null) }
@@ -672,6 +675,15 @@ private fun WatchSourceCard(
                         modifier = Modifier.testTag("watch_toggle_${source.id.hashCode()}"),
                     )
                     Text("启用", style = MaterialTheme.typography.labelSmall)
+                }
+                IconButton(
+                    onClick = { onOpenMerchant(source.merchantId) },
+                    modifier = Modifier.testTag("watch_open_${source.id.hashCode()}"),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "查看商家 ${source.sourceName}",
+                    )
                 }
                 IconButton(
                     onClick = { onRemoveWatchSource(source.id) },
