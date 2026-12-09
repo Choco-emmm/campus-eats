@@ -2,6 +2,7 @@ package com.campuseats.notify
 
 import com.campuseats.core.PlatformPackages
 import com.campuseats.parser.OrderStatusKeywords
+import com.campuseats.parser.OrderStatusTemplate
 
 /** 渠道拒绝原因；每条都只做静默丢弃，绝不清除用户系统通知。 */
 enum class RejectReason {
@@ -22,6 +23,9 @@ enum class RejectReason {
 
     /** 微店订单 / 物流状态消息（付款成功 / 派送中 / 已签收等）。 */
     WEIDIAN_LOGISTICS,
+
+    /** 团购小程序（群接龙 / 快团团）订单状态回执（下单 / 提交 / 支付 / 付款 / 发货），非新开团。 */
+    ORDER_STATUS_NOTICE,
 
     /** 履约送达通知（到了 / 取餐了 / 已送达），非新开团。 */
     FULFILLMENT_NOTICE,
@@ -84,6 +88,10 @@ class NotificationChannelPolicy {
     fun isFulfillment(snapshot: NotificationSnapshot): Boolean =
         FULFILLMENT_KEYWORDS.any { snapshot.displayText.contains(it) }
 
+    /** 是否为团购小程序订单状态回执（平台来源 + 订单模板同时命中，非新开团）。 */
+    private fun isOrderStatusNotice(sourceKey: String, snapshot: NotificationSnapshot): Boolean =
+        OrderStatusTemplate.isOrderStatusNotification(sourceKey, snapshot.displayText)
+
     private fun decideWechat(snapshot: NotificationSnapshot): ChannelDecision {
         val channelId = snapshot.channelId.orEmpty()
         val category = snapshot.category.orEmpty()
@@ -103,11 +111,17 @@ class NotificationChannelPolicy {
         val title = snapshot.title?.trim().orEmpty()
         if (title == WECHAT_SERVICE_NOTICE_TITLE) {
             val sourceKey = prefixName(snapshot.text) ?: title
+            if (isOrderStatusNotice(sourceKey, snapshot)) {
+                return ChannelDecision.Rejected(RejectReason.ORDER_STATUS_NOTICE)
+            }
             return ChannelDecision.Accepted(NotifySource.WECHAT_SERVICE_NOTICE, sourceKey)
         }
 
         if (isFulfillment(snapshot)) {
             return ChannelDecision.Rejected(RejectReason.FULFILLMENT_NOTICE)
+        }
+        if (isOrderStatusNotice(title, snapshot)) {
+            return ChannelDecision.Rejected(RejectReason.ORDER_STATUS_NOTICE)
         }
         val sourceKey = title.ifBlank { NotifySource.WECHAT_GROUP.displayName }
         return ChannelDecision.Accepted(NotifySource.WECHAT_GROUP, sourceKey)

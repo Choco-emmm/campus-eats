@@ -205,4 +205,51 @@ class NotificationChannelPolicyTest {
         assertThat(policy.isFolded(snapshot(text = "甜品商家A: 明天开团"))).isFalse()
         assertThat(policy.stripFoldedPrefix("[3条]甜品商家A: 明天开团")).isEqualTo("甜品商家A: 明天开团")
     }
+
+    @Test
+    fun groupBuyPlatformOrderStatusNotice_isRejected() {
+        val cases = listOf(
+            "群接龙: 下单成功",
+            "快团团: 订单已提交",
+            "群接龙: 接龙成功",
+            "快团团: 支付成功",
+            "群接龙: 已付款",
+            "快团团: 发货",
+        )
+        for (body in cases) {
+            val decision = policy.decide(snapshot(title = "服务通知", text = body))
+            assertThat((decision as ChannelDecision.Rejected).reason)
+                .isEqualTo(RejectReason.ORDER_STATUS_NOTICE)
+        }
+    }
+
+    @Test
+    fun openGroupBuyCopies_areStillAccepted() {
+        val cases = listOf(
+            snapshot(title = "甜品团", text = "甜品商家A：明天 11:40 快来接龙"),
+            snapshot(title = "面包群", text = "接龙开始了，栗子泥奶酪球"),
+            snapshot(title = "服务通知", text = "快团团: 快来接龙"),
+        )
+        for (snap in cases) {
+            assertThat(policy.decide(snap)).isInstanceOf(ChannelDecision.Accepted::class.java)
+        }
+    }
+
+    @Test
+    fun plainChatOrderPhrase_isNotRejectedByOrderStatusRule() {
+        val decision = policy.decide(
+            snapshot(title = "闲聊群", text = "我刚才下单成功了，大家别买"),
+        )
+        assertThat(decision).isInstanceOf(ChannelDecision.Accepted::class.java)
+    }
+
+    @Test
+    fun sameOrderPhrase_differsBySource() {
+        val platform = policy.decide(snapshot(title = "服务通知", text = "群接龙: 下单成功"))
+        assertThat((platform as ChannelDecision.Rejected).reason)
+            .isEqualTo(RejectReason.ORDER_STATUS_NOTICE)
+
+        val chat = policy.decide(snapshot(title = "闲聊群", text = "我刚才下单成功了"))
+        assertThat(chat).isInstanceOf(ChannelDecision.Accepted::class.java)
+    }
 }
