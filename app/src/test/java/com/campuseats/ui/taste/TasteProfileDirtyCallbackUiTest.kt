@@ -125,6 +125,16 @@ class TasteProfileDirtyCallbackUiTest {
         error("口味画像条件未满足")
     }
 
+    /**
+     * 仓储状态落盘与 [TasteProfileScreen.onDirty] 回调不在同一帧内完成：
+     * CI 负载高时回调会晚于仓储状态到达，直接断言计数会偶发失败。
+     * 这里先把 Compose 主时钟推进到回调真正执行，再断言，避免依赖固定延时。
+     */
+    private fun awaitDirtyAtLeast(expected: Int) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) { dirty >= expected }
+        assertThat(dirty).isAtLeast(expected)
+    }
+
     @Test
     fun aiZoneMutationsMarkCacheDirty() = runBlocking {
         seed()
@@ -140,28 +150,28 @@ class TasteProfileDirtyCallbackUiTest {
         // 忽略 AI 标签 → 标脏。
         composeRule.onNodeWithContentDescription("忽略 油腻").performScrollTo().performClick()
         await { "油腻" in it.suppressedTags }
-        assertThat(dirty).isAtLeast(1)
+        awaitDirtyAtLeast(1)
 
         // 升格 AI 标签 → 标脏。
         composeRule.onNodeWithContentDescription("锁定 清汤").performScrollTo().performClick()
         await { "清汤" in it.userLocked.lockedLikes }
-        assertThat(dirty).isAtLeast(2)
+        awaitDirtyAtLeast(2)
 
         // 恢复已忽略标签 → 标脏。
         composeRule.onNodeWithTag("taste_ai_suppressed_toggle").performScrollTo().performClick()
         composeRule.onNodeWithText("恢复").performScrollTo().performClick()
         await { it.suppressedTags.isEmpty() }
-        assertThat(dirty).isAtLeast(3)
+        awaitDirtyAtLeast(3)
 
         // 撤销本次更新 → 标脏。
         composeRule.onNodeWithTag("taste_ai_undo").performScrollTo().performClick()
         await { it.previousAiSnapshot == null }
-        assertThat(dirty).isAtLeast(4)
+        awaitDirtyAtLeast(4)
 
         // 重置 AI 提炼区 → 标脏。
         composeRule.onNodeWithTag("taste_ai_reset").performScrollTo().performClick()
         composeRule.onNodeWithTag("taste_ai_reset_confirm_button").performClick()
         await { it.aiInferred.inferredLikes.isEmpty() && it.aiInferred.summary.isEmpty() }
-        assertThat(dirty).isAtLeast(5)
+        awaitDirtyAtLeast(5)
     }
 }

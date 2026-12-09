@@ -1,8 +1,10 @@
 name: ci
 
 on:
+  # 只在主干与 PR 上验证：特性分支的 WIP 推送由本地定向测试兜底，
+  # 避免每条 ticket 分支每次推送都排一次约 5 分钟的全量门禁。
   push:
-    branches: ["**"]
+    branches: [master]
   pull_request:
 
 jobs:
