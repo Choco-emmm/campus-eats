@@ -252,6 +252,7 @@ class DailyRecommendationService(
             urgentCutoffs = urgent,
             filters = RecommendationFilters(),
             nowEpochMillis = clock.nowEpochMillis(),
+            antiRepeatMode = AntiRepeatMode.DOWNGRAGE,
         )
         val effectiveBudget = budget?.effectiveFor(slot)
         // 离线兜底同时遵守预算软参考与槽位不变量；槽位内无合法候选时退回预算内原始排序，避免空卡。
