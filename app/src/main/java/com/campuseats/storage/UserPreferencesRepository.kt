@@ -10,12 +10,15 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.campuseats.core.VisionSupport
 import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.storage.backup.LocalKeywordDto
 import com.campuseats.storage.backup.LocalKeywordStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.userPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "campus_eats_user_preferences",
@@ -156,6 +159,30 @@ class UserPreferencesRepository(
         dataStore.edit {
             it[KEY_L2_BASE_URL] = baseUrl.trim()
             it[KEY_L2_MODEL_NAME] = modelName.trim()
+        }
+    }
+
+    /** 读取识图探测缓存：键为归一化「接口地址|模型名」，值为实测能力标记。 */
+    suspend fun readVisionProbeCache(): Map<String, VisionSupport> {
+        return runCatching {
+            val raw = dataStore.data.first()[KEY_VISION_PROBE_CACHE] ?: return emptyMap()
+            Json.decodeFromString<Map<String, String>>(raw)
+                .mapNotNull { (key, value) ->
+                    runCatching { VisionSupport.valueOf(value) }.getOrNull()?.let { key to it }
+                }
+                .toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    /** 写入一条识图实测缓存；仅缓存确定的支持 / 不支持结论。 */
+    suspend fun writeVisionProbeCacheEntry(key: String, support: VisionSupport) {
+        dataStore.edit { prefs ->
+            val current = runCatching {
+                val raw = prefs[KEY_VISION_PROBE_CACHE] ?: return@runCatching emptyMap<String, String>()
+                Json.decodeFromString<Map<String, String>>(raw)
+            }.getOrDefault(emptyMap()).toMutableMap()
+            current[key] = support.name
+            prefs[KEY_VISION_PROBE_CACHE] = Json.encodeToString(current)
         }
     }
 
@@ -345,6 +372,7 @@ class UserPreferencesRepository(
         private val KEY_DND_ENABLED = booleanPreferencesKey("dnd_enabled")
         private val KEY_L2_BASE_URL = stringPreferencesKey("l2_base_url")
         private val KEY_L2_MODEL_NAME = stringPreferencesKey("l2_model_name")
+        private val KEY_VISION_PROBE_CACHE = stringPreferencesKey("vision_probe_cache")
         private val KEY_IGNORED_SOURCES = stringSetPreferencesKey("ignored_notification_sources")
         private val KEY_CUSTOM_OPEN_KEYWORDS = stringSetPreferencesKey("custom_open_keywords")
         private val KEY_CUSTOM_STOP_KEYWORDS = stringSetPreferencesKey("custom_stop_keywords")

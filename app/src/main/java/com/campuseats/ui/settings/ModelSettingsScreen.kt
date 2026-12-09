@@ -2,6 +2,8 @@ package com.campuseats.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,11 +15,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,39 +37,60 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.campuseats.core.ConnectionTestResult
+import com.campuseats.core.ModelServicePresets
+import com.campuseats.core.VisionProbeOutcome
+import com.campuseats.core.VisionSupport
 
 /**
- * 可选的 AI 辅助解析配置页（ADR-0002）：自填 OpenAI 兼容端点与模型，
- * 仅在用户手动点击时调用。
+ * AI 模型设置页：选择服务商预设、填写接口地址 / 模型名 / API Key，
+ * 并可在保存前用当前表单字段测试连接与识图能力。
  *
- * 端点 URL 与模型名存非敏感 DataStore；API Key 只经 Keystore 端口加密落本机，
- * 本页不展示已保存的明文 Key，也不提供 Key 的导出入口。
+ * 接口地址与模型名存非敏感偏好；API Key 只经 Keystore 端口加密落本机，
+ * 本页不回显已保存明文 Key，测试结果与日志也不包含 Key。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ByokL2SettingsScreen(
+fun ModelSettingsScreen(
     initialBaseUrl: String,
     initialModelName: String,
     initialKeyConfigured: Boolean,
+    initialVisionSupport: VisionSupport? = null,
     visionDirectEnabled: Boolean = false,
     visionPrivacyAcknowledged: Boolean = true,
     onSetVisionDirect: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onSave: (baseUrl: String, modelName: String, apiKey: String) -> Unit,
     onClearKey: () -> Unit,
+    onTestConnection: (
+        baseUrl: String,
+        modelName: String,
+        apiKey: String?,
+        onResult: (ConnectionTestResult) -> Unit,
+    ) -> Unit = { _, _, _, _ -> },
+    onTestVision: (
+        baseUrl: String,
+        modelName: String,
+        apiKey: String?,
+        onResult: (VisionProbeOutcome) -> Unit,
+    ) -> Unit = { _, _, _, _ -> },
 ) {
     var baseUrl by remember { mutableStateOf(initialBaseUrl) }
     var modelName by remember { mutableStateOf(initialModelName) }
     var apiKey by remember { mutableStateOf("") }
     var keyConfigured by remember { mutableStateOf(initialKeyConfigured) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var connectionResult by remember { mutableStateOf<ConnectionTestResult?>(null) }
+    var visionOutcome by remember { mutableStateOf<VisionProbeOutcome?>(null) }
     var showVisionPrivacy by remember { mutableStateOf(false) }
+
+    var selectedPresetId by remember { mutableStateOf(ModelServicePresets.CUSTOM_ID) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -83,12 +107,12 @@ fun ByokL2SettingsScreen(
                 title = {
                     Column {
                         Text(
-                            text = "AI 辅助解析",
+                            text = "AI 模型设置",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "自填大模型 API Key，仅手动点击时调用，不填也可离线使用",
+                            text = "配置大模型接口与 Key，仅手动点击时调用，不填也可离线使用",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -119,7 +143,7 @@ fun ByokL2SettingsScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "未配置、或未在捕获页面手动点击「用 AI 辅助解析」时，App 全程不发起任何外网请求。" +
+                        "未配置、或未在捕获页面手动点击 AI 识别时，App 全程不发起任何外网请求。" +
                             "外发文本会先在本机做正则脱敏（手机号、订单号、楼栋宿舍号等），可在发送前展开预览。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -141,12 +165,48 @@ fun ByokL2SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
+                        "服务商预设",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "预设只提示接口地址与默认模型；是否支持识图以实测结果为准，手改字段后按自定义处理。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModelServicePresets.ALL.forEach { preset ->
+                            FilterChip(
+                                selected = selectedPresetId == preset.id,
+                                onClick = {
+                                    selectedPresetId = preset.id
+                                    baseUrl = preset.baseUrl
+                                    modelName = preset.defaultModel
+                                    errorMessage = null
+                                },
+                                label = { Text(preset.label) },
+                                modifier = Modifier.testTag("model_preset_${preset.id}"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
                         "多模态直传识图",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "开启后，在跟团订单里手动点「从截图识别订单」会直接把压缩后的截图发给所配模型，不再每次弹脱敏确认；关闭时默认先本地 OCR、脱敏并由你确认文案后才会外发。任何模式都不会后台静默请求。需要模型支持图片输入（如 glm-4v 系列）；不支持时请求会报错，可改用手填或脱敏文本模式。",
+                        "开启后，在跟团订单里手动点「从截图识别订单」会直接把压缩后的截图发给所配模型，不再每次弹脱敏确认；关闭时默认先本地 OCR、脱敏并由你确认文案后才会外发。任何模式都不会后台静默请求。模型不支持图片时请求会报错，可改用手填或脱敏文本模式。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -198,36 +258,42 @@ fun ByokL2SettingsScreen(
 
             OutlinedTextField(
                 value = baseUrl,
-                onValueChange = { baseUrl = it },
-                label = { Text("OpenAI 兼容端点 URL") },
+                onValueChange = {
+                    baseUrl = it
+                    selectedPresetId = ModelServicePresets.CUSTOM_ID
+                },
+                label = { Text("接口地址 URL") },
                 placeholder = { Text("https://api.example.com/v1") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("byok_url"),
+                    .testTag("model_url"),
             )
 
             OutlinedTextField(
                 value = modelName,
-                onValueChange = { modelName = it },
+                onValueChange = {
+                    modelName = it
+                    selectedPresetId = ModelServicePresets.CUSTOM_ID
+                },
                 label = { Text("模型名") },
                 placeholder = { Text("例如 demo-model") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("byok_model"),
+                    .testTag("model_model"),
             )
 
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it },
                 label = { Text(if (keyConfigured) "API Key（已保存，留空则不覆盖）" else "API Key") },
-                placeholder = { Text("sk-…") },
+                placeholder = { Text("sk-…，仅本次填写，不预填真实 Key") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("byok_key"),
+                    .testTag("model_key"),
             )
 
             errorMessage?.let { message ->
@@ -235,14 +301,87 @@ fun ByokL2SettingsScreen(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("byok_error"),
+                    modifier = Modifier.testTag("model_error"),
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        if (baseUrl.isBlank() || modelName.isBlank()) {
+                            errorMessage = "请填写接口地址与模型名"
+                            return@OutlinedButton
+                        }
+                        errorMessage = null
+                        connectionResult = null
+                        onTestConnection(
+                            baseUrl.trim(),
+                            modelName.trim(),
+                            apiKey.trim().ifBlank { null },
+                        ) { result -> connectionResult = result }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("model_test_connection"),
+                ) { Text("测试连接") }
+
+                OutlinedButton(
+                    onClick = {
+                        if (baseUrl.isBlank() || modelName.isBlank()) {
+                            errorMessage = "请填写接口地址与模型名"
+                            return@OutlinedButton
+                        }
+                        errorMessage = null
+                        visionOutcome = null
+                        onTestVision(
+                            baseUrl.trim(),
+                            modelName.trim(),
+                            apiKey.trim().ifBlank { null },
+                        ) { outcome -> visionOutcome = outcome }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("model_test_vision"),
+                ) { Text("测试识图") }
+            }
+
+            connectionResult?.let { result ->
+                val message = when (result) {
+                    ConnectionTestResult.Success -> "连接成功"
+                    is ConnectionTestResult.Failure -> result.message
+                }
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (result is ConnectionTestResult.Success) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    modifier = Modifier.testTag("model_connection_result"),
+                )
+            }
+
+            visionOutcome?.let { outcome ->
+                Text(
+                    text = visionLabel(outcome.support),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("model_vision_result"),
+                )
+            } ?: initialVisionSupport?.let { support ->
+                Text(
+                    text = visionLabel(support),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("model_vision_result"),
                 )
             }
 
             Button(
                 onClick = {
                     if (baseUrl.isBlank() || modelName.isBlank()) {
-                        errorMessage = "请填写端点 URL 与模型名"
+                        errorMessage = "请填写接口地址与模型名"
                         return@Button
                     }
                     if (!keyConfigured && apiKey.isBlank()) {
@@ -255,7 +394,7 @@ fun ByokL2SettingsScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("byok_save"),
+                    .testTag("model_save"),
             ) {
                 Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.height(18.dp))
                 Spacer(Modifier.height(0.dp))
@@ -271,11 +410,17 @@ fun ByokL2SettingsScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("byok_clear_key"),
+                        .testTag("model_clear_key"),
                 ) {
                     Text("清除本机 API Key")
                 }
             }
         }
     }
+}
+
+private fun visionLabel(support: VisionSupport): String = when (support) {
+    VisionSupport.SUPPORTED -> "支持识图"
+    VisionSupport.NOT_SUPPORTED -> "不支持识图"
+    VisionSupport.UNKNOWN -> "识图能力未知"
 }

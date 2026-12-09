@@ -105,7 +105,9 @@ import com.campuseats.ui.merchant.FavoritesImportUiState
 import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
 import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
-import com.campuseats.ui.settings.ByokL2SettingsScreen
+import com.campuseats.core.ModelProbeForm
+import com.campuseats.core.VisionSupport
+import com.campuseats.ui.settings.ModelSettingsScreen
 import com.campuseats.ui.settings.DataBackupScreen
 import com.campuseats.ui.settings.KeepAliveHintBar
 import com.campuseats.ui.settings.KeywordLexiconScreen
@@ -1681,10 +1683,21 @@ fun CampusEatsApp(
 
                     composable(AppRoutes.BYOK_SETTINGS) {
                         var keyConfigured by remember { mutableStateOf(container.l2SecretStore.read() != null) }
-                        ByokL2SettingsScreen(
+                        val initialVisionSupport by produceState<VisionSupport?>(
+                            initialValue = null,
+                            preferences.l2BaseUrl,
+                            preferences.l2ModelName,
+                        ) {
+                            value = container.modelSettingsProbeService.cachedVision(
+                                preferences.l2BaseUrl,
+                                preferences.l2ModelName,
+                            )
+                        }
+                        ModelSettingsScreen(
                             initialBaseUrl = preferences.l2BaseUrl,
                             initialModelName = preferences.l2ModelName,
                             initialKeyConfigured = keyConfigured,
+                            initialVisionSupport = initialVisionSupport,
                             visionDirectEnabled = preferences.orderVisionDirectEnabled,
                             visionPrivacyAcknowledged = preferences.orderVisionPrivacyAcknowledged,
                             onSetVisionDirect = { enabled ->
@@ -1701,7 +1714,7 @@ fun CampusEatsApp(
                                         if (key.isNotBlank()) container.l2SecretStore.write(key)
                                     }.onSuccess {
                                         keyConfigured = true
-                                        showMessage("AI 辅助解析配置已保存")
+                                        showMessage("AI 模型设置已保存")
                                     }.onFailure { showMessage(it.message ?: "保存失败") }
                                 }
                             },
@@ -1709,6 +1722,26 @@ fun CampusEatsApp(
                                 container.l2SecretStore.clear()
                                 keyConfigured = false
                                 showMessage("已清除本机 API Key")
+                            },
+                            onTestConnection = { url, model, key, onResult ->
+                                scope.launch {
+                                    val resolvedKey = key ?: container.l2SecretStore.read()
+                                    onResult(
+                                        container.modelSettingsProbeService.testConnection(
+                                            ModelProbeForm(url, model, resolvedKey),
+                                        ),
+                                    )
+                                }
+                            },
+                            onTestVision = { url, model, key, onResult ->
+                                scope.launch {
+                                    val resolvedKey = key ?: container.l2SecretStore.read()
+                                    onResult(
+                                        container.modelSettingsProbeService.testVision(
+                                            ModelProbeForm(url, model, resolvedKey),
+                                        ),
+                                    )
+                                }
                             },
                         )
                     }
