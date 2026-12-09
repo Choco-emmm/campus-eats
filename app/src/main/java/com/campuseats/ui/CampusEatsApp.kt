@@ -376,6 +376,34 @@ fun CampusEatsApp(
                 .distinct()
         }
 
+        // 活动编辑页内嵌的商家编辑表单：覆盖层返回后活动草稿保持不变。
+        val activityMerchantEditorSlot: @Composable (MerchantProfile, () -> Unit) -> Unit = { profile, onBack ->
+            MerchantEditorScreen(
+                existingProfile = profile,
+                initialSupplyMode = profile.merchant.supplyMode,
+                groups = groups,
+                onBack = onBack,
+                onCreateGroupInline = { groupName, onCreated ->
+                    scope.launch {
+                        runCatching { container.merchantRepository.createGroup(groupName) }
+                            .onSuccess(onCreated)
+                            .onFailure { showMessage(it.message ?: "创建分组失败") }
+                    }
+                },
+                onSave = { draft ->
+                    scope.launch {
+                        runCatching { container.merchantRepository.updateMerchant(draft) }
+                            .onSuccess {
+                                watchSourceBinding.bindFlagged(it.merchant.id, draft)
+                                onBack()
+                                showMessage("已更新商家「${it.merchant.name}」")
+                            }
+                            .onFailure { showMessage(it.message ?: "更新失败") }
+                    }
+                },
+            )
+        }
+
         LaunchedEffect(sharedText) {
             if (!sharedText.isNullOrBlank()) {
                 navController.navigate(AppRoutes.SHARE_IMPORT)
@@ -1891,6 +1919,7 @@ fun CampusEatsApp(
                             defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
                             recentMerchantIds = recentMerchantIds,
                             onQuickCreateMerchant = quickCreateMerchant,
+                            merchantEditorSlot = activityMerchantEditorSlot,
                             onBack = { navController.popBackStack() },
                             onSave = { draft ->
                                 scope.launch {
@@ -1927,6 +1956,7 @@ fun CampusEatsApp(
                                 defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
                                 recentMerchantIds = recentMerchantIds,
                                 onQuickCreateMerchant = quickCreateMerchant,
+                                merchantEditorSlot = activityMerchantEditorSlot,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {

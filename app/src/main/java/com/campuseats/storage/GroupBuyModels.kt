@@ -102,7 +102,7 @@ enum class GroupBuyActivityMode(
     val fulfillmentLabel: String,
 ) {
     CAMPUS_GROUP_MEAL("校园团餐", "到点自提"),
-    ONLINE_GROUP_BUY("线上团购", "派送到寝"),
+    ONLINE_GROUP_BUY("线上团购", "其他"),
     ;
 
     /** 卡片 / 详情页标题用的组合文案，例如「校园团餐·到点自提」。 */
@@ -113,6 +113,17 @@ enum class GroupBuyActivityMode(
         fun fromSupplyMode(supplyMode: SupplyMode): GroupBuyActivityMode =
             if (supplyMode == SupplyMode.CAMPUS_GROUP_MEAL) CAMPUS_GROUP_MEAL else ONLINE_GROUP_BUY
     }
+}
+
+/**
+ * 活动摘要 / 备注：合并为单字段后的长度约束。超长只在界面提示，不在保存路径静默截断。
+ */
+object ActivitySummary {
+    const val MAX_LENGTH = 240
+
+    fun fits(text: String): Boolean = text.trim().length <= MAX_LENGTH
+
+    fun isTooLong(text: String): Boolean = !fits(text)
 }
 
 /**
@@ -144,6 +155,21 @@ data class GroupBuyActivity(
     /** 未停接且未被「已跟团 / 本期跳过」处置的活动才允许继续打扰用户。 */
     val acceptsReminders: Boolean
         get() = !isClosed && disposition != GroupBuyDisposition.JOINED && disposition != GroupBuyDisposition.SKIPPED
+
+    /**
+     * 履约文案：校园团餐固定「到点自提」；线上团购按物流 / 取餐证据判定
+     * 「快递派送 / 自提 / 其他」，不再默认写成「派送到寝」。
+     */
+    fun fulfillmentLabel(orders: List<GroupBuyOrder>): String {
+        if (activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return GroupBuyActivityMode.CAMPUS_GROUP_MEAL.fulfillmentLabel
+        if (orders.any { it.courier != null }) return "快递派送"
+        if (pickupAtEpochMillis != null) return "自提"
+        return "其他"
+    }
+
+    /** 卡片 / 详情页标题组合文案，履约部分按实际物流 / 取餐证据计算。 */
+    fun title(orders: List<GroupBuyOrder> = emptyList()): String =
+        "${activityMode.displayName}·${fulfillmentLabel(orders)}"
 }
 
 data class GroupBuyActivityDraft(
@@ -251,6 +277,9 @@ internal fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
 
 internal object GroupBuyTimes {
     const val ESTIMATED_CUTOFF_LEAD_MINUTES = 30L
+
+    /** 未解析到截单时间时的兜底文案：以群通知为准，界面不编造默认时间。 */
+    const val CUTOFF_UNKNOWN_LABEL = "截单以群通知为准"
 
     fun instantText(epochMillis: Long?, zoneId: ZoneId): String {
         if (epochMillis == null) return "—"

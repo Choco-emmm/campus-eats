@@ -2,6 +2,7 @@ package com.campuseats.ui.groupbuy
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -58,10 +59,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.storage.ActivitySummary
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantSelectorField
@@ -90,6 +93,10 @@ fun GroupBuyActivityEditorScreen(
     onDelete: ((String) -> Unit)? = null,
     recentMerchantIds: List<String> = emptyList(),
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
+    /** 进入归属商家的编辑表单；返回后本页草稿保持不变。 */
+    onEditMerchant: (String) -> Unit = {},
+    /** 商家编辑表单插槽：宿主注入真实 MerchantEditorScreen，默认直接返回。 */
+    merchantEditorSlot: @Composable (MerchantProfile, onBack: () -> Unit) -> Unit = { _, onBack -> onBack() },
 ) {
     val nowZoned = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
     val today = nowZoned.toLocalDate()
@@ -121,6 +128,7 @@ fun GroupBuyActivityEditorScreen(
         mutableStateOf(existing?.activityMode)
     }
     var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
+    var showMerchantEditor by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var timePickerTarget by remember { mutableStateOf<TimeTarget?>(null) }
 
@@ -251,7 +259,25 @@ fun GroupBuyActivityEditorScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("归属商家", style = MaterialTheme.typography.labelMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("归属商家", style = MaterialTheme.typography.labelMedium)
+                TextButton(
+                    onClick = {
+                        selectedProfile?.let {
+                            onEditMerchant(it.merchant.id)
+                            showMerchantEditor = true
+                        }
+                    },
+                    enabled = selectedProfile != null,
+                    modifier = Modifier.testTag("activity_edit_merchant"),
+                ) {
+                    Text("编辑商家")
+                }
+            }
             MerchantSelectorField(
                 merchants = merchants,
                 selectedMerchantId = merchantId,
@@ -277,7 +303,7 @@ fun GroupBuyActivityEditorScreen(
                 text = if (isCampusMeal) {
                     "到点自提：填取餐时刻，截单可按提前 30 分钟推算，30 分钟内会进首页临期提醒。"
                 } else {
-                    "派送到寝：不设取餐时刻，也不会进入首页校园团餐临期提醒。"
+                    "线上团购不设取餐时刻，也不会进入首页校园团餐临期提醒。"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -324,6 +350,7 @@ fun GroupBuyActivityEditorScreen(
                     label = "截单时刻",
                     value = effectiveCutoffMinute,
                     badge = if (cutoffMinute == null && effectiveCutoffMinute != null) "推算" else null,
+                    placeholder = GroupBuyTimes.CUTOFF_UNKNOWN_LABEL,
                     onClick = { timePickerTarget = TimeTarget.CUTOFF },
                     onClear = {
                         cutoffMinute = null
@@ -355,7 +382,7 @@ fun GroupBuyActivityEditorScreen(
                 )
             } else {
                 Text(
-                    text = "线上团购不设取餐时刻；未填截单时刻时会标注「待补截单」。",
+                    text = "未填截单时刻时，截单时间以群通知为准。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -364,7 +391,18 @@ fun GroupBuyActivityEditorScreen(
             OutlinedTextField(
                 value = summary,
                 onValueChange = { summary = it },
-                label = { Text("活动摘要（如 双拼 13.8 元 / 周二下午团）") },
+                label = { Text("活动摘要 / 备注") },
+                minLines = 3,
+                maxLines = 5,
+                supportingText = {
+                    Text(
+                        if (ActivitySummary.isTooLong(summary)) {
+                            "已填 ${summary.trim().length}/${ActivitySummary.MAX_LENGTH}，超长请精简后再保存"
+                        } else {
+                            "${summary.trim().length}/${ActivitySummary.MAX_LENGTH}"
+                        }
+                    )
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("activity_summary"),
@@ -456,6 +494,12 @@ fun GroupBuyActivityEditorScreen(
             }
 
             Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showMerchantEditor && selectedProfile != null) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            merchantEditorSlot(selectedProfile) { showMerchantEditor = false }
         }
     }
 
@@ -597,6 +641,7 @@ private fun TimeCard(
     tag: String,
     modifier: Modifier = Modifier,
     badge: String? = null,
+    placeholder: String = "未设置",
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -634,7 +679,7 @@ private fun TimeCard(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = value?.let(::minuteText) ?: "未设置",
+                    text = value?.let(::minuteText) ?: placeholder,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (value == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
@@ -770,7 +815,10 @@ fun GroupQuickCaptureBar(
                 Spacer(Modifier.width(4.dp))
                 Text("截屏识别")
             }
-            OutlinedButton(onClick = onCreateActivity) {
+            OutlinedButton(
+                onClick = onCreateActivity,
+                modifier = Modifier.testTag("create_group_activity_button"),
+            ) {
                 Text("新建活动")
             }
         }

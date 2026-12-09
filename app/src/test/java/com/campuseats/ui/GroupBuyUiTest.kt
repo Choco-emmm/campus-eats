@@ -141,8 +141,7 @@ class GroupBuyUiTest {
     )
 
     @Test
-    fun section_showsEmptyStatesAndOpensManualCreation() {
-        var created = 0
+    fun section_showsEmptyStatesAndSingleRecordAction() {
         composeRule.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 GroupBuysAndLeadsSection(
@@ -154,7 +153,7 @@ class GroupBuyUiTest {
                     onConvertLead = { _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
-                    onCreateActivity = { created += 1 },
+                    onCreateActivity = {},
                     onSetDisposition = { _, _ -> },
                     onDeleteActivity = {},
                 )
@@ -167,8 +166,8 @@ class GroupBuyUiTest {
             .onFirst()
             .assertIsDisplayed()
 
-        composeRule.onNodeWithTag("create_group_activity_button").performScrollTo().performClick()
-        assertThat(created).isEqualTo(1)
+        composeRule.onNodeWithTag("quick_record_order").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("create_group_activity_button").assertCountEquals(0)
     }
 
     @Test
@@ -352,7 +351,7 @@ class GroupBuyUiTest {
         composeRule.onNodeWithTag("activity_advanced_toggle_card").performScrollTo().performClick()
         composeRule.onNodeWithTag("activity_open_lead_default").assertExists()
 
-        composeRule.onNodeWithTag("activity_pickup_time").performClick()
+        composeRule.onNodeWithTag("activity_pickup_time").performScrollTo().performClick()
         composeRule.onNodeWithTag("activity_time_quick_1800").performClick()
         composeRule.onNodeWithTag("activity_summary").performTextInput("双拼 13.8 元")
         composeRule.onNodeWithTag("save_activity_button").performClick()
@@ -394,7 +393,7 @@ class GroupBuyUiTest {
             }
         }
 
-        composeRule.onNodeWithText("线上团购·派送到寝").assertIsDisplayed()
+        composeRule.onNodeWithText("线上团购·自提").performScrollTo().assertIsDisplayed()
         assertThat(
             composeRule.onAllNodesWithText("分钟后截单", substring = true).fetchSemanticsNodes()
         ).isEmpty()
@@ -469,7 +468,7 @@ class GroupBuyUiTest {
         }
 
         composeRule.onAllNodesWithTag("activity_pickup_time").assertCountEquals(0)
-        composeRule.onNodeWithText("派送到寝：不设取餐时刻，也不会进入首页校园团餐临期提醒。")
+        composeRule.onNodeWithText("线上团购不设取餐时刻，也不会进入首页校园团餐临期提醒。")
             .performScrollTo()
             .assertIsDisplayed()
 

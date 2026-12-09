@@ -120,7 +120,7 @@ fun ShareOrderPickScreen(
                             )
                         }
                         StatusPill(
-                            text = activity.activityMode.title,
+                            text = activity.title(),
                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

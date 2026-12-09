@@ -154,7 +154,7 @@ class WatchCaptureServiceTest {
         val activity = groupBuys.observeActivities().first().single()
         assertThat(activity.pickupAtEpochMillis).isNull()
         assertThat(activity.cutoffAtEpochMillis).isNull()
-        assertThat(activity.summary).contains("待补截单")
+        assertThat(activity.summary).doesNotContain("待补截单")
     }
 
     @Test
@@ -342,7 +342,7 @@ class WatchCaptureServiceTest {
         assertThat(activity.pickupAtEpochMillis).isNull()
         assertThat(activity.cutoffAtEpochMillis).isNull()
         assertThat(activity.openAtEpochMillis).isEqualTo(now)
-        assertThat(activity.summary).contains("待补截单")
+        assertThat(activity.summary).doesNotContain("待补截单")
         assertThat(activity.summary).doesNotContain("参考上次")
     }
 

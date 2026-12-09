@@ -242,8 +242,8 @@ class GroupBuyCaptureService(
     /**
      * 已绑定发团来源自动建活动的时间填充：
      * - 校园团餐：消息没写时刻时沿用同场次最近一次历史活动的开团 / 截单 / 取餐时刻并标「参考上次」；
-     *   同场次无历史则不跨场次套用另一场的时间，按当前时刻建活动，取餐 / 截单留空并标「待补截单」；
-     * - 线上团购 / 常驻外卖：不填取餐时刻，缺截单时留空并标「待补截单」；
+     *   同场次无历史则不跨场次套用另一场的时间，按当前时刻建活动，取餐 / 截单留空，界面以群通知为准；
+     * - 线上团购 / 常驻外卖：不填取餐时刻，缺截单时留空，界面以群通知为准；
      * - 全新商家无历史：按当前时刻已开团创建。
      */
     private suspend fun buildWatchDraft(
@@ -287,9 +287,8 @@ class GroupBuyCaptureService(
         val cutoffAt = at(explicitCutoffMinute) ?: estimatedCutoff
 
         val summary = buildString {
-            append(rawText.lineSequence().firstOrNull()?.take(40).orEmpty())
+            append(rawText.lineSequence().firstOrNull().orEmpty())
             if (reuse && history != null) append("（参考上次）")
-            if (cutoffAt == null) append("（待补截单）")
         }
 
         return GroupBuyActivityDraft(
@@ -346,7 +345,7 @@ class GroupBuyCaptureService(
             cutoffAtEpochMillis = cutoff,
             cutoffIsEstimated = explicitCutoff == null && cutoff != null,
             pickupAtEpochMillis = pickup,
-            summary = rawText.lineSequence().firstOrNull()?.take(40).orEmpty(),
+            summary = rawText.lineSequence().firstOrNull().orEmpty(),
         )
     }
 

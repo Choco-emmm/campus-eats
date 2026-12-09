@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -53,6 +55,7 @@ import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
+import com.campuseats.storage.ActivitySummary
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
@@ -195,23 +198,13 @@ fun GroupBuysAndLeadsSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionHeader(title = "开团活动时间线", subtitle = "共 ${activities.size} 场")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { quickChooserOpen = true },
-                    modifier = Modifier.testTag("quick_record_order"),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("＋ 记跟团")
-                }
-                FilledTonalButton(
-                    onClick = onCreateActivity,
-                    modifier = Modifier.testTag("create_group_activity_button"),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("新建")
-                }
+            Button(
+                onClick = { quickChooserOpen = true },
+                modifier = Modifier.testTag("quick_record_order"),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("记跟团")
             }
         }
 
@@ -777,7 +770,7 @@ private fun ActivityCard(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     StatusPill(
-                        text = activity.activityMode.title,
+                        text = activity.title(orders),
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
@@ -799,10 +792,14 @@ private fun ActivityCard(
             Text(
                 text = buildString {
                     activity.openAtEpochMillis?.let { append("开团 ${GroupBuyTimes.instantText(it, zoneId)}") }
-                    activity.cutoffAtEpochMillis?.let {
+                    val cutoff = activity.cutoffAtEpochMillis
+                    if (cutoff != null) {
                         if (isNotEmpty()) append(" · ")
-                        append("截单 ${GroupBuyTimes.instantText(it, zoneId)}")
+                        append("截单 ${GroupBuyTimes.instantText(cutoff, zoneId)}")
                         if (activity.cutoffIsEstimated) append("（推算）")
+                    } else {
+                        if (isNotEmpty()) append(" · ")
+                        append(GroupBuyTimes.CUTOFF_UNKNOWN_LABEL)
                     }
                     activity.pickupAtEpochMillis?.let {
                         if (isNotEmpty()) append(" · ")
@@ -1055,7 +1052,7 @@ private fun LeadBatchConvertDialog(
         LeadSlotSelection.defaultsOf(draftSlots ?: lead.slots).toMutableStateList()
     }
     var summary by remember(lead.id, l2Draft?.summary) {
-        mutableStateOf(l2Draft?.summary ?: lead.rawText?.lineSequence()?.firstOrNull()?.take(40).orEmpty())
+        mutableStateOf(l2Draft?.summary ?: lead.rawText?.lineSequence()?.firstOrNull().orEmpty())
     }
     var bindAsSource by remember(lead.id) { mutableStateOf(true) }
 
@@ -1063,7 +1060,12 @@ private fun LeadBatchConvertDialog(
         onDismissRequest = onDismiss,
         title = { Text("批量转为开团活动") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 Text(
                     text = "勾选要生成的场次，时间可用 HH:mm 微调。",
                     style = MaterialTheme.typography.bodySmall,
@@ -1120,8 +1122,18 @@ private fun LeadBatchConvertDialog(
                 OutlinedTextField(
                     value = summary,
                     onValueChange = { summary = it },
-                    label = { Text("活动摘要") },
-                    singleLine = true,
+                    label = { Text("活动摘要 / 备注") },
+                    minLines = 2,
+                    maxLines = 5,
+                    supportingText = {
+                        Text(
+                            if (ActivitySummary.isTooLong(summary)) {
+                                "已填 ${summary.trim().length}/${ActivitySummary.MAX_LENGTH}，超长请精简"
+                            } else {
+                                "${summary.trim().length}/${ActivitySummary.MAX_LENGTH}"
+                            }
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("lead_batch_summary"),
@@ -1272,7 +1284,7 @@ private fun ActivityPickerSheet(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${activity.activityMode.title} · ${activity.disposition.displayName}",
+                                text = "${activity.title()} · ${activity.disposition.displayName}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
