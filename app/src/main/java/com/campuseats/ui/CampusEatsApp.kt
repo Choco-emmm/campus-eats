@@ -58,8 +58,11 @@ import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.FullImportMode
 import com.campuseats.storage.backup.ImportSummary
 import com.campuseats.storage.PriceCheckPlan
+import com.campuseats.storage.ReplenishmentEntry
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TrackedItemDraft
+import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.UserPreferences
 import java.time.Instant
 import com.campuseats.ui.capture.EatQuickCaptureBar
@@ -86,6 +89,9 @@ import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.pantry.PantryMerchantSectionHost
 import com.campuseats.ui.pantry.PantryTabContent
+import com.campuseats.ui.pantry.TrackedItemEditorDialog
+import com.campuseats.ui.pantry.TrackedItemsEditorController
+import com.campuseats.ui.pantry.TrackedItemsSectionHost
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
@@ -207,6 +213,9 @@ fun CampusEatsApp(
         val pantryImportedOrderIds by remember {
             container.pantryRepository.observeImportedOrderIds()
         }.collectAsState(initial = emptySet())
+        val replenishmentList by remember {
+            container.replenishmentListProvider.observeReplenishmentList()
+        }.collectAsState(initial = emptyList())
         val todayEpochDay = container.clock.today().toEpochDay().toInt()
         val groupBuyOrders by remember {
             container.groupBuyOrderRepository.observeOrders()
@@ -533,6 +542,45 @@ fun CampusEatsApp(
             navController.navigate(AppRoutes.newMealRecord(item.merchantId))
         }
 
+        fun saveTrackedDraft(draft: TrackedItemDraft) {
+            scope.launch {
+                runCatching { container.trackedItemRepository.upsert(draft) }
+                    .onSuccess { showMessage("已记录关注单品「${it.itemName}」") }
+                    .onFailure { showMessage(it.message ?: "记录关注单品失败") }
+            }
+        }
+
+        fun setTrackedTag(id: String, tag: TrackedItemTag) {
+            scope.launch {
+                runCatching { container.trackedItemRepository.setTag(id, tag) }
+            }
+        }
+
+        fun deleteTracked(id: String) {
+            scope.launch {
+                runCatching { container.trackedItemRepository.delete(id) }
+            }
+        }
+
+        fun staplePantryAsStaple(item: PantryItem) {
+            scope.launch {
+                runCatching {
+                    container.trackedItemRepository.stapleFromPantry(item.merchantId, item.itemName)
+                }
+                    .onSuccess { showMessage("已加入常回购「${it.itemName}」") }
+                    .onFailure { showMessage(it.message ?: "加入常回购失败") }
+            }
+        }
+
+        fun launchReplenishment(entry: ReplenishmentEntry) {
+            val profile = activeMerchants.firstOrNull { it.merchant.id == entry.tracked.merchantId }
+            if (profile != null && profile.preferredChannel != null) {
+                guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump)
+            } else {
+                navController.navigate(AppRoutes.merchantDetail(entry.tracked.merchantId))
+            }
+        }
+
         /** L2 草稿回填：仍走既有商家匹配 / 新建流程，用户在编辑器点保存才落库。 */
         fun applyMealL2Draft(draft: L2Draft) {
             val order = com.campuseats.capture.ParsedBillOrder(
@@ -847,6 +895,7 @@ fun CampusEatsApp(
                     stock = pantryStock,
                     depleted = pantryDepleted,
                     merchants = activeMerchants,
+                    replenishment = replenishmentList,
                     todayEpochDay = todayEpochDay,
                     contentPadding = contentPadding,
                     modifier = bodyModifier,
@@ -855,6 +904,8 @@ fun CampusEatsApp(
                     onSaveDraft = ::savePantryDraft,
                     onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
                     onLogMeal = ::logPantryMeal,
+                    onLaunchReplenishment = ::launchReplenishment,
+                    onStapleFromPantry = ::staplePantryAsStaple,
                 )
             },
             todayCampusMeals = {
@@ -1168,6 +1219,10 @@ fun CampusEatsApp(
                         val pantryForMerchant by remember(merchantId) {
                             container.pantryRepository.observeForMerchant(merchantId)
                         }.collectAsState(initial = emptyList())
+                        val trackedForMerchant by remember(merchantId) {
+                            container.trackedItemRepository.observeForMerchant(merchantId)
+                        }.collectAsState(initial = emptyList())
+                        val trackedEditor = remember(merchantId) { TrackedItemsEditorController() }
 
                         MerchantDetailScreen(
                             profile = profile,
@@ -1249,7 +1304,29 @@ fun CampusEatsApp(
                                     onSaveDraft = ::savePantryDraft,
                                 )
                             },
+                            trackedSlot = { mid ->
+                                TrackedItemsSectionHost(
+                                    merchantId = mid,
+                                    items = trackedForMerchant,
+                                    controller = trackedEditor,
+                                    onSaveDraft = ::saveTrackedDraft,
+                                    onSetTag = ::setTrackedTag,
+                                    onDelete = ::deleteTracked,
+                                )
+                            },
                         )
+
+                        // 编辑器弹窗在路由级、滚动容器之外发射，避免弹窗挂载在 verticalScroll 子树内触发重组循环。
+                        if (trackedEditor.isOpen) {
+                            TrackedItemEditorDialog(
+                                existing = trackedEditor.editing,
+                                onDismiss = trackedEditor::close,
+                                onSave = { draft ->
+                                    saveTrackedDraft(draft.copy(merchantId = merchantId))
+                                    trackedEditor.close()
+                                },
+                            )
+                        }
                     }
 
                     composable(

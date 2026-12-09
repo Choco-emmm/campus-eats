@@ -85,6 +85,7 @@ fun MerchantDetailScreen(
     onDeleteWatchSource: (id: String) -> Unit = {},
     recordsSlot: @Composable (String) -> Unit = {},
     pantrySlot: @Composable (String) -> Unit = {},
+    trackedSlot: @Composable (String) -> Unit = {},
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAddSource by remember { mutableStateOf(false) }
@@ -396,6 +397,8 @@ fun MerchantDetailScreen(
             }
 
             pantrySlot(profile.merchant.id)
+
+            trackedSlot(profile.merchant.id)
 
             recordsSlot(profile.merchant.id)
 
