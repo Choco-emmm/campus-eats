@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.SupplyMode
 
 /** 商家详情页库存区块宿主：内嵌当前库存列表，并托管快捷入库表单。 */
 @Composable
@@ -19,6 +20,7 @@ fun PantryMerchantSectionHost(
     onConsume: (PantryItem) -> Unit,
     onLogMeal: (PantryItem) -> Unit,
     onSaveDraft: (PantryItemDraft) -> Unit,
+    onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
 ) {
     var showEditor by rememberSaveable { mutableStateOf(false) }
 
@@ -41,6 +43,7 @@ fun PantryMerchantSectionHost(
                 onSaveDraft(draft.copy(merchantId = merchantId))
                 showEditor = false
             },
+            onQuickCreateMerchant = onQuickCreateMerchant,
         )
     }
 }

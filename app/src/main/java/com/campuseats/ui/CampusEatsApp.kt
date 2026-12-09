@@ -904,6 +904,7 @@ fun CampusEatsApp(
                     onSetSpaceStatus = pantryTracked::setSpaceStatus,
                     onSetSpaceCap = pantryTracked::setSpaceCap,
                     onSetSpaceNote = pantryTracked::setSpaceNote,
+                    onQuickCreateMerchant = quickCreateMerchant,
                 )
             },
             pantryPurchaseEntry = {
@@ -1322,6 +1323,7 @@ fun CampusEatsApp(
                                     onConsume = pantryTracked::consumePantry,
                                     onLogMeal = pantryTracked::logPantryMeal,
                                     onSaveDraft = pantryTracked::savePantryDraft,
+                                    onQuickCreateMerchant = quickCreateMerchant,
                                 )
                             },
                             trackedSlot = { mid ->
