@@ -21,6 +21,7 @@ import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TimeSource
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItemTag
+import com.campuseats.storage.db.ActivityPickupPointEntity
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.ChannelEntryEntity
 import com.campuseats.storage.db.CustomGroupEntity
@@ -101,6 +102,7 @@ class BackupService(
     private val pickupPointDao get() = database.pickupPointDao()
     private val watchSourceDao get() = database.watchSourceDao()
     private val sourceLinkDao get() = database.sourcePickupPointDao()
+    private val activityLinkDao get() = database.activityPickupPointDao()
 
     // ---------------------------------------------------------------------
     // 导出
@@ -149,6 +151,7 @@ class BackupService(
         val refs = merchantDao.getAllCrossRefs()
         val activities = activityDao.getAllActivities().filter { it.merchantId in merchantIds }
         val activityIds = activities.map { it.id }.toSet()
+        val activityLinks = activityLinkDao.listAll().groupBy { it.activityId }
 
         return BackupFile(
             schemaVersion = BACKUP_SCHEMA_VERSION,
@@ -172,7 +175,9 @@ class BackupService(
                 .filter { it.merchantId in merchantIds }
                 .map { it.toDto() },
             priceCheckPlans = planDao.getAllPlans().map { it.toDto() },
-            groupBuyActivities = activities.map { it.toDto() },
+            groupBuyActivities = activities.map { activity ->
+                activity.toDto(activityLinks[activity.id].orEmpty().map { it.pickupPointId })
+            },
             groupBuyOrders = orderDao.getAllOrders()
                 .filter { it.activityId in activityIds }
                 .map { it.toDto() },
@@ -524,6 +529,7 @@ class BackupService(
         val existing = activityDao.getAllActivities().map { it.id }.toSet()
         val existingPointIds = pickupPointDao.getAll().map { it.id }.toSet()
         val activityIdMap = mutableMapOf<String, String>()
+        val linkRows = mutableListOf<ActivityPickupPointEntity>()
         for (dto in file.groupBuyActivities) {
             val targetMerchantId = merchantIdMap[dto.merchantId] ?: continue
             activityIdMap[dto.id] = dto.id
@@ -556,8 +562,13 @@ class BackupService(
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
             )
             activityDao.insertActivity(entity)
+            val providedIds = (dto.providedPickupPointIds + listOfNotNull(dto.pickupPointId))
+                .distinct()
+                .filter { it in existingPointIds }
+            linkRows += providedIds.map { ActivityPickupPointEntity(entity.id, it) }
             summary.activitiesAdded++
         }
+        if (linkRows.isNotEmpty()) activityLinkDao.insertAll(linkRows)
         return activityIdMap
     }
 
@@ -750,6 +761,7 @@ class BackupService(
                 )
             )
         }
+        val restoredActivityLinks = mutableListOf<ActivityPickupPointEntity>()
         file.groupBuyActivities.forEach { dto ->
             activityDao.insertActivity(
                 GroupBuyActivityEntity(
@@ -780,7 +792,12 @@ class BackupService(
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
             )
+            val providedIds = (dto.providedPickupPointIds + listOfNotNull(dto.pickupPointId))
+                .distinct()
+                .filter { it in restoredPointIds }
+            restoredActivityLinks += providedIds.map { ActivityPickupPointEntity(dto.id, it) }
         }
+        if (restoredActivityLinks.isNotEmpty()) activityLinkDao.insertAll(restoredActivityLinks)
         file.groupBuyOrders.forEach { dto ->
             orderDao.upsert(
                 GroupBuyOrderEntity(
@@ -883,7 +900,9 @@ class BackupService(
         couponUrl = couponUrl,
     )
 
-    private fun GroupBuyActivityEntity.toDto(): GroupBuyActivityDto = GroupBuyActivityDto(
+    private fun GroupBuyActivityEntity.toDto(
+        providedPointIds: List<String> = emptyList(),
+    ): GroupBuyActivityDto = GroupBuyActivityDto(
         id = id,
         merchantId = merchantId,
         activityMode = activityMode.name,
@@ -902,6 +921,7 @@ class BackupService(
         tags = tags,
         pickupPointId = pickupPointId,
         pickupPointRaw = normalizePickupRaw(pickupPointRaw),
+        providedPickupPointIds = providedPointIds,
         timeSource = timeSource.name,
         mealDateEpochDay = mealDateEpochDay,
         mealSlot = mealSlot?.name,

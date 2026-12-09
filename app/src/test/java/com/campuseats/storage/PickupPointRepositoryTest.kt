@@ -147,6 +147,68 @@ class PickupPointRepositoryTest {
         assertThat(clearedOrder.pickupPointId).isNull()
         val clearedSource = watchSourceRepository.observeAll().first().single()
         assertThat(clearedSource.lastPickupPointId).isNull()
+        // 活动提供点关联行随删除显式清理，不留悬空 FK。
+        assertThat(database.activityPickupPointDao().listPointIdsForActivity(activity.id)).isEmpty()
+    }
+
+    @Test
+    fun delete_clearsActivityProvidedLinksAndKeepsRemainingPoint() = runTest {
+        val merchant = merchantRepository.createMerchant(
+            MerchantDraft(
+                id = "m-1",
+                name = "午团商家",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                channels = emptyList(),
+            ),
+        )
+        repository.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        repository.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        val activity = groupBuyRepository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "周五团",
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+            ),
+        )
+
+        repository.delete("pp-1")
+
+        val links = database.activityPickupPointDao().listPointIdsForActivity(activity.id)
+        assertThat(links).containsExactly("pp-2")
+        val clearedActivity = groupBuyRepository.getActivity(activity.id)!!
+        assertThat(clearedActivity.pickupPointId).isNull()
+        assertThat(clearedActivity.providedPickupPointIds).containsExactly("pp-2")
+    }
+
+    @Test
+    fun rename_keepsActivityReferenceAndResolvesNewNameById() = runTest {
+        val merchant = merchantRepository.createMerchant(
+            MerchantDraft(
+                id = "m-1",
+                name = "午团商家",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                channels = emptyList(),
+            ),
+        )
+        val point = repository.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        val activity = groupBuyRepository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "周五团",
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-1"),
+            ),
+        )
+
+        repository.upsert(PickupPointDraft(id = point.id, name = "三饭新名"))
+
+        val renamed = repository.observeAll().first().single()
+        assertThat(renamed.name).isEqualTo("三饭新名")
+        // 引用不丢：活动仍按 id 关联，展示时解析到新名。
+        val kept = groupBuyRepository.getActivity(activity.id)!!
+        assertThat(kept.pickupPointId).isEqualTo("pp-1")
+        assertThat(kept.providedPickupPointIds).containsExactly("pp-1")
     }
 
     @Test

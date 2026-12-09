@@ -210,6 +210,53 @@ data class GroupBuyOrderEntity(
     )
 }
 
+/**
+ * 活动 ↔ 常用取餐点多对多关联：一场团餐可提供 0..N 个可选取餐点。
+ * 两侧父行删除时关联行级联清理；仓储层删除常用点时也显式清关联，不依赖级联在所有驱动上生效。
+ */
+@Entity(
+    tableName = "activity_pickup_points",
+    primaryKeys = ["activityId", "pickupPointId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = GroupBuyActivityEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["activityId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = PickupPointEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pickupPointId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["pickupPointId"])],
+)
+data class ActivityPickupPointEntity(
+    val activityId: String,
+    val pickupPointId: String,
+)
+
+@Dao
+interface ActivityPickupPointDao {
+
+    @Query("SELECT pickupPointId FROM activity_pickup_points WHERE activityId = :activityId")
+    suspend fun listPointIdsForActivity(activityId: String): List<String>
+
+    @Query("SELECT activityId, pickupPointId FROM activity_pickup_points")
+    suspend fun listAll(): List<ActivityPickupPointEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(rows: List<ActivityPickupPointEntity>)
+
+    @Query("DELETE FROM activity_pickup_points WHERE activityId = :activityId")
+    suspend fun deleteForActivity(activityId: String)
+
+    @Query("DELETE FROM activity_pickup_points WHERE pickupPointId = :pointId")
+    suspend fun deleteForPoint(pointId: String)
+}
+
 @Dao
 interface GroupBuyOrderDao {
 

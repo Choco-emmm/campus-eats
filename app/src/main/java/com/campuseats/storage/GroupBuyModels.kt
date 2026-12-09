@@ -181,10 +181,12 @@ data class GroupBuyActivity(
     val calendarEventId: String? = null,
     /** 用户维护的活动标签（面包 / 甜品 / 饭团等），可多选、可复用。 */
     val tags: List<String> = emptyList(),
-    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。作为主点 / 兼容单点保留。 */
     val pickupPointId: String? = null,
     /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
     val pickupPointRaw: String? = null,
+    /** 这场活动提供的常用取餐点 id 集合（多对多关联）；主点 [pickupPointId] 是其中首个 / 兼容单点。 */
+    val providedPickupPointIds: List<String> = emptyList(),
     /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
     val timeSource: TimeSource = TimeSource.MANUAL,
     /** 用餐日（本地时区 epoch day）；null 表示归属含糊的历史活动，可人工补充，不强制归场。 */
@@ -198,6 +200,10 @@ data class GroupBuyActivity(
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
+    /** 订单可选的实际取餐点：活动提供集合与主点归一并去重；取餐点不参与归场键。 */
+    val offeredPickupPointIds: List<String>
+        get() = (providedPickupPointIds + listOfNotNull(pickupPointId)).distinct()
+
     /** 未停接且未被「已跟团 / 本期跳过」处置的活动才允许继续打扰用户。 */
     val acceptsReminders: Boolean
         get() = !isClosed && disposition != GroupBuyDisposition.JOINED && disposition != GroupBuyDisposition.SKIPPED
@@ -240,10 +246,12 @@ data class GroupBuyActivityDraft(
     val tags: List<String> = emptyList(),
     /** 自动捕获写入标记：人工编辑 / 既有处置不被自动捕获覆盖。 */
     val autoCaptured: Boolean = false,
-    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。作为主点 / 兼容单点保留。 */
     val pickupPointId: String? = null,
     /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
     val pickupPointRaw: String? = null,
+    /** 这场活动提供的常用取餐点 id 集合；空表示沿用既有关联，不覆盖历史多点。 */
+    val providedPickupPointIds: List<String> = emptyList(),
     /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
     val timeSource: TimeSource = TimeSource.MANUAL,
     /** 用餐日（本地时区 epoch day）；null 时由三段时刻推演，仍缺失则保留含糊。 */

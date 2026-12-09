@@ -136,6 +136,86 @@ fun PickupPointSelector(
 }
 
 /**
+ * 活动提供取餐点的多选选择器：一场团餐可勾选多个常用取餐点，订单再从中选实际点。
+ * 候选与别名匹配沿用单选选择器同一套规则；勾选 / 取消勾选都回流宿主草稿，未匹配原文可「加入常用点」。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ActivityPickupPointMultiSelector(
+    supportedPoints: List<PickupPoint>,
+    selectedIds: List<String>,
+    recognizedText: String?,
+    onToggle: (String) -> Unit,
+    onAddFavorite: suspend (String) -> PickupPoint?,
+    tagPrefix: String = "activity_pickup",
+) {
+    val scope = rememberCoroutineScope()
+    val candidates = remember(supportedPoints) { supportedPoints.distinctBy { it.id } }
+    val selected = remember(selectedIds) { selectedIds.toSet() }
+    val recognized = recognizedText?.trim().orEmpty()
+    val matcher = remember { PickupPointMatcher() }
+    val unmatched = recognized.isNotEmpty() &&
+        selected.isEmpty() &&
+        matcher.match(recognized, candidates).isEmpty()
+
+    Column(modifier = Modifier.fillMaxWidth().testTag("${tagPrefix}_section")) {
+        Text("取餐点（可多选）", style = MaterialTheme.typography.labelMedium)
+        Spacer(Modifier.height(8.dp))
+
+        when {
+            candidates.isEmpty() -> {
+                Text(
+                    "未指定",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("${tagPrefix}_unspecified"),
+                )
+            }
+
+            unmatched -> {
+                Text(
+                    "未匹配",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("${tagPrefix}_unmatched"),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    recognized,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("${tagPrefix}_recognized_text"),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            onAddFavorite(recognized)?.let { point -> onToggle(point.id) }
+                        }
+                    },
+                    modifier = Modifier.testTag("${tagPrefix}_add_favorite"),
+                ) {
+                    Text("加入常用点")
+                }
+            }
+
+            else -> {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    candidates.forEach { point ->
+                        FilterChip(
+                            selected = point.id in selected,
+                            onClick = { onToggle(point.id) },
+                            label = { Text(point.name) },
+                            modifier = Modifier.testTag("${tagPrefix}_chip_${point.id}"),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * 纯函数：按「已有选择 → 上次记忆 → 原文匹配 → 唯一候选」的优先级解析初始选中的取餐点 id。
  * 零命中原文返回 null（由 UI 标「未匹配」），不抛错。
  */

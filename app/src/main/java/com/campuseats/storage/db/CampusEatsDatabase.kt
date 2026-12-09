@@ -27,6 +27,7 @@ import com.campuseats.storage.ChannelPlatform
         TrackedItemEntity::class,
         PickupPointEntity::class,
         SourcePickupPointEntity::class,
+        ActivityPickupPointEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
@@ -36,7 +37,8 @@ import com.campuseats.storage.ChannelPlatform
     // 囤货条目允许无商家私人来源并新增可选来源说明列，升到 19。
     // 常用取餐点表 + 来源↔取餐点多对多关联、活动/订单取餐点外键与时间来源，以及活动标签列，升到 20。
     // 活动补用餐日 / 用餐段 / 独立接龙标识与可订状态列，旧活动归为含糊保留，升到 21。
-    version = 21,
+    // 活动↔取餐点多对多关联表，一场团餐可提供多个取餐点，旧主点回填为关联点，升到 22。
+    version = 22,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -55,6 +57,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun trackedItemDao(): TrackedItemDao
     abstract fun pickupPointDao(): PickupPointDao
     abstract fun sourcePickupPointDao(): SourcePickupPointDao
+    abstract fun activityPickupPointDao(): ActivityPickupPointDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -603,6 +606,42 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 21 → 22：新增活动 ↔ 取餐点多对多关联表。
+         * - 一场团餐可提供 0..N 个可选取餐点；既有活动的主点（`pickupPointId`）回填为一条关联，
+         *   保留活动身份与订单接续；悬空主点（父点已不存在）不回填，避免外键悬空。
+         * - 活动既有主点列与订单取餐点列原样保留，作为兼容单点 / 订单实际选择。
+         */
+        internal val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `activity_pickup_points` (
+                        `activityId` TEXT NOT NULL,
+                        `pickupPointId` TEXT NOT NULL,
+                        PRIMARY KEY(`activityId`, `pickupPointId`),
+                        FOREIGN KEY(`activityId`) REFERENCES `group_buy_activities`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_activity_pickup_points_pickupPointId` " +
+                        "ON `activity_pickup_points` (`pickupPointId`)"
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `activity_pickup_points` (`activityId`, `pickupPointId`)
+                    SELECT a.`id`, a.`pickupPointId`
+                    FROM `group_buy_activities` a
+                    JOIN `pickup_points` p ON p.`id` = a.`pickupPointId`
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -624,6 +663,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_18_19,
                     MIGRATION_19_20,
                     MIGRATION_20_21,
+                    MIGRATION_21_22,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

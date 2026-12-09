@@ -18,6 +18,7 @@ class GroupBuyOrderRepository(
 ) {
     private val orderDao: GroupBuyOrderDao = database.groupBuyOrderDao()
     private val activityDao = database.groupBuyActivityDao()
+    private val activityLinkDao = database.activityPickupPointDao()
 
     fun observeOrders(): Flow<List<GroupBuyOrder>> =
         orderDao.observeAll().map { rows -> rows.map { it.toDomain() } }
@@ -30,7 +31,15 @@ class GroupBuyOrderRepository(
     suspend fun getAllOrders(): List<GroupBuyOrder> = orderDao.getAllOrders().map { it.toDomain() }
 
     suspend fun upsert(draft: GroupBuyOrderDraft): GroupBuyOrder {
-        requireNotNull(activityDao.getById(draft.activityId)) { "开团活动不存在，无法记录跟团订单" }
+        val activity = requireNotNull(activityDao.getById(draft.activityId)) { "开团活动不存在，无法记录跟团订单" }
+        // 订单实际点必须落在活动提供的取餐点集合内（主点计入集合）；越界选择拒绝保存，未选择（null）保留。
+        // 活动未显式定义提供集合（旧数据 / 自动捕获未填点）时放宽到旧行为：已知点或空值均可保存。
+        val offeredIds = (activityLinkDao.listPointIdsForActivity(activity.id) + listOfNotNull(activity.pickupPointId)).toSet()
+        if (offeredIds.isNotEmpty()) {
+            require(draft.pickupPointId == null || draft.pickupPointId in offeredIds) {
+                "所选取餐点不属于该活动提供的取餐点"
+            }
+        }
 
         val items = draft.items
             .map {

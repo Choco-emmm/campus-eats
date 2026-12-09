@@ -178,4 +178,64 @@ class GroupBuyOrderRepositoryTest {
         assertThat(unmatched.pickupPointId).isNull()
         assertThat(orders.getOrder(unmatched.id)?.pickupPointId).isNull()
     }
+
+    @Test
+    fun orderPoint_outsideActivityProvidedSet_isRejected_andInsiderSavesWithReadBack() = runTest {
+        val target = activity()
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-3", name = "东门"))
+        activities.upsert(
+            GroupBuyActivityDraft(
+                id = target.id,
+                merchantId = target.merchantId,
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+            )
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                orders.upsert(
+                    GroupBuyOrderDraft(
+                        activityId = target.id,
+                        items = listOf(GroupBuyOrderItem("贝果", 1, 900)),
+                        pickupPointId = "pp-3",
+                    ),
+                )
+            }
+        }
+
+        val saved = orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = target.id,
+                items = listOf(GroupBuyOrderItem("贝果", 1, 900)),
+                pickupPointId = "pp-2",
+            ),
+        )
+        assertThat(saved.pickupPointId).isEqualTo("pp-2")
+        assertThat(orders.getOrder(saved.id)?.pickupPointId).isEqualTo("pp-2")
+    }
+
+    @Test
+    fun legacyActivity_primaryPointAcceptedWithoutProvidedLinks() = runTest {
+        val target = activity()
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        activities.upsert(
+            GroupBuyActivityDraft(
+                id = target.id,
+                merchantId = target.merchantId,
+                pickupPointId = "pp-1",
+            )
+        )
+
+        val saved = orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = target.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointId = "pp-1",
+            ),
+        )
+        assertThat(saved.pickupPointId).isEqualTo("pp-1")
+    }
 }

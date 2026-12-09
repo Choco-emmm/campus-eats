@@ -346,6 +346,78 @@ class GroupBuyRepositoryTest {
     }
 
     @Test
+    fun upsert_persistsProvidedPickupPointIdsAndOfferedSet() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+
+        val saved = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-2", "pp-1"),
+            )
+        )
+
+        assertThat(saved.providedPickupPointIds).containsExactly("pp-2", "pp-1")
+        val reloaded = repository.getActivity(saved.id)!!
+        assertThat(reloaded.providedPickupPointIds).containsExactly("pp-2", "pp-1")
+        assertThat(reloaded.offeredPickupPointIds).containsExactly("pp-2", "pp-1")
+    }
+
+    @Test
+    fun upsert_withoutProvidedIdsKeepsExistingLinks() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        val saved = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+            )
+        )
+
+        val kept = repository.upsert(
+            GroupBuyActivityDraft(
+                id = saved.id,
+                merchantId = merchant.merchant.id,
+                summary = "改摘要",
+            )
+        )
+
+        assertThat(kept.providedPickupPointIds).containsExactly("pp-1", "pp-2")
+    }
+
+    @Test
+    fun autoCapture_sameSessionDifferentPickupPoints_mergesToOneActivityWithMultipleLinks() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+
+        val base = GroupBuyActivityDraft(
+            merchantId = merchant.merchant.id,
+            bookingKey = "bk-1",
+            mealDateEpochDay = 20_000L,
+            mealSlot = CampusMealSlot.LUNCH,
+            cutoffAtEpochMillis = now + 30 * 60_000L,
+            autoCaptured = true,
+        )
+        repository.upsertAutoCaptured(
+            base.copy(pickupPointId = "pp-1", providedPickupPointIds = listOf("pp-1")),
+        )
+        repository.upsertAutoCaptured(
+            base.copy(pickupPointId = "pp-2", providedPickupPointIds = listOf("pp-2")),
+        )
+
+        val activities = repository.observeActivities().first()
+        assertThat(activities).hasSize(1)
+        val activity = activities.first()
+        assertThat(activity.providedPickupPointIds).containsExactly("pp-1", "pp-2")
+        assertThat(activity.offeredPickupPointIds).containsExactly("pp-1", "pp-2")
+    }
+
+    @Test
     fun upsert_normalizesTags_andPersistsAcrossReload() = runTest {
         val merchant = createMerchant("标签小馆")
 
