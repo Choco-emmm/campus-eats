@@ -778,14 +778,16 @@ fun CampusEatsApp(
                     recentMerchantIds = recentMerchantIds,
                     zoneId = container.clock.zoneId(),
                     nowEpochMillis = container.clock.nowEpochMillis(),
-                    onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource ->
+                    onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource, rememberAlias ->
                         scope.launch {
                             runCatching {
                                 val targetId = merchantIdOverride ?: lead.merchantId
                                     ?: error("请先为这条线索指定商家")
-                                // 人工关联时默认把消息候选名记为该商家别名。
-                                lead.candidateMerchantName?.let {
-                                    container.groupBuyCaptureService.rememberAlias(targetId, it)
+                                // 别名只在用户显式勾选后写入；绑定来源不会自动覆盖既有别名。
+                                if (rememberAlias) {
+                                    lead.candidateMerchantName?.let {
+                                        container.groupBuyCaptureService.rememberAlias(targetId, it)
+                                    }
                                 }
                                 // 单条转换不能丢掉 AI 识别结果：未勾选题次时，回退采用 AI 草稿场次。
                                 val l2Draft = leadL2Outcomes[lead.id]?.draft
@@ -1977,6 +1979,9 @@ fun CampusEatsApp(
                                         container.watchSourceRepository.replaceSupportedPointIds(id, pointIds)
                                     }.onFailure { showMessage(it.message ?: "更新来源取餐点失败") }
                                 }
+                            },
+                            onOpenMerchant = { merchantId ->
+                                navController.navigate(AppRoutes.merchantDetail(merchantId))
                             },
                             captureRules = preferences.toLocalCaptureRules(),
                             auditLogs = auditLogs,

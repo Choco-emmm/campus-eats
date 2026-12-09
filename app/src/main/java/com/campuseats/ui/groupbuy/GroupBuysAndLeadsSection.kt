@@ -93,7 +93,7 @@ fun GroupBuysAndLeadsSection(
     merchants: List<MerchantProfile>,
     zoneId: ZoneId,
     nowEpochMillis: Long,
-    onConvertLead: (CaptureLead, String?, List<LeadSlotSelection>, String?, Boolean) -> Unit,
+    onConvertLead: (CaptureLead, String?, List<LeadSlotSelection>, String?, Boolean, Boolean) -> Unit,
     onDiscardLead: (CaptureLead) -> Unit,
     onOpenActivity: (GroupBuyActivity) -> Unit,
     onCreateActivity: () -> Unit,
@@ -136,6 +136,7 @@ fun GroupBuysAndLeadsSection(
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var rebindBindAsSource by remember { mutableStateOf(true) }
+    var rebindRememberAlias by remember { mutableStateOf(false) }
     var quickChooserOpen by remember { mutableStateOf(false) }
     var quickActivityPickerOpen by remember { mutableStateOf(false) }
     var quickMerchantPickerOpen by remember { mutableStateOf(false) }
@@ -205,6 +206,7 @@ fun GroupBuysAndLeadsSection(
                     onBatchConvert = { convertingLead = lead },
                     onBindMerchant = {
                         rebindBindAsSource = true
+                        rebindRememberAlias = false
                         bindingLead = lead
                     },
                     onDiscard = { onDiscardLead(lead) },
@@ -293,9 +295,9 @@ fun GroupBuysAndLeadsSection(
             zoneId = zoneId,
             l2Draft = leadL2Outcomes[batchTarget.id]?.draft,
             onDismiss = { convertingLead = null },
-            onConfirm = { merchantId, selections, summary, bindAsSource ->
+            onConfirm = { merchantId, selections, summary, bindAsSource, rememberAlias ->
                 convertingLead = null
-                onConvertLead(batchTarget, merchantId, selections, summary, bindAsSource)
+                onConvertLead(batchTarget, merchantId, selections, summary, bindAsSource, rememberAlias)
             },
         )
     }
@@ -315,7 +317,7 @@ fun GroupBuysAndLeadsSection(
                         LeadSlotSelection.single(bindTarget.slots.first())
                     else -> emptyList()
                 }
-                onConvertLead(bindTarget, merchantId, selections, null, rebindBindAsSource)
+                onConvertLead(bindTarget, merchantId, selections, null, rebindBindAsSource, rebindRememberAlias)
             },
             onDismiss = { bindingLead = null },
             quickCreate = onQuickCreateMerchant,
@@ -323,6 +325,8 @@ fun GroupBuysAndLeadsSection(
             title = if (bindTarget.merchantId == null) "绑定到哪个商家？" else "改绑到哪个商家？",
             bindAsSource = rebindBindAsSource,
             onBindAsSourceChange = { rebindBindAsSource = it },
+            rememberAlias = rebindRememberAlias,
+            onRememberAliasChange = { rebindRememberAlias = it },
         )
     }
 
@@ -1179,7 +1183,7 @@ private fun LeadBatchConvertDialog(
     zoneId: ZoneId,
     l2Draft: L2Draft? = null,
     onDismiss: () -> Unit,
-    onConfirm: (String?, List<LeadSlotSelection>, String?, Boolean) -> Unit,
+    onConfirm: (String?, List<LeadSlotSelection>, String?, Boolean, Boolean) -> Unit,
 ) {
     val initialMerchantId = lead.merchantId ?: merchants.firstOrNull()?.merchant?.id
     var selectedMerchantId by remember { mutableStateOf(initialMerchantId) }
@@ -1192,6 +1196,8 @@ private fun LeadBatchConvertDialog(
         mutableStateOf(l2Draft?.summary ?: lead.rawText?.lineSequence()?.firstOrNull().orEmpty())
     }
     var bindAsSource by remember(lead.id) { mutableStateOf(true) }
+    // 别名只在用户显式勾选后写入，默认不记，避免覆盖既有商家别名。
+    var rememberAlias by remember(lead.id) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1304,11 +1310,22 @@ private fun LeadBatchConvertDialog(
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = rememberAlias,
+                        onCheckedChange = { rememberAlias = it },
+                        modifier = Modifier.testTag("lead_alias_checkbox"),
+                    )
+                    Text(
+                        "把候选名记为商家别名",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(selectedMerchantId, selections.toList(), summary, bindAsSource) },
+                onClick = { onConfirm(selectedMerchantId, selections.toList(), summary, bindAsSource, rememberAlias) },
                 enabled = selections.any { it.createActivity },
                 modifier = Modifier.testTag("lead_batch_confirm"),
             ) {

@@ -65,6 +65,7 @@ import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.parseWatchKeywords
 import com.campuseats.ui.components.AddChannelEntryButton
+import com.campuseats.ui.components.CollapsibleSectionHeader
 import com.campuseats.ui.components.NoteVisibilityTag
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.StatusPill
@@ -94,6 +95,8 @@ fun MerchantDetailScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAddSource by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<WatchSource?>(null) }
+    // 空来源区块默认收起；已有来源时默认展开。数量变化（新增 / 解绑）时按当前是否有内容重置默认态。
+    var sourceExpanded by remember(watchSources.size) { mutableStateOf(watchSources.isNotEmpty()) }
 
     val plainGroupChannels = profile?.channels.orEmpty().filter {
         it.platform == ChannelPlatform.WECHAT_GROUP && PlatformSchemes.isPlainWechatGroupTarget(it.rawTarget)
@@ -336,17 +339,13 @@ fun MerchantDetailScreen(
             }
 
             // 0..N 发团来源区块
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            CollapsibleSectionHeader(
+                title = "发团来源（${watchSources.size}）",
+                expanded = sourceExpanded,
+                onToggle = { sourceExpanded = !sourceExpanded },
+                expandTag = "detail_source_expand",
+                modifier = Modifier.testTag("detail_source_section"),
             ) {
-                Text(
-                    text = "发团来源（${watchSources.size}）",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.testTag("detail_source_section"),
-                )
                 FilledTonalButton(
                     onClick = { showAddSource = true },
                     modifier = Modifier.testTag("detail_add_source_button"),
@@ -357,56 +356,58 @@ fun MerchantDetailScreen(
                 }
             }
 
-            if (watchSources.isEmpty()) {
-                Text(
-                    text = "尚未绑定发团来源；绑定后该群 / 客服的开团消息可直接生成今日活动。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            if (sourceExpanded) {
+                if (watchSources.isEmpty()) {
+                    Text(
+                        text = "尚未绑定发团来源；绑定后该群 / 客服的开团消息可直接生成今日活动。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
-            watchSources.forEachIndexed { index, source ->
-                Card(
-                    onClick = { editingSource = source },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("detail_source_card_$index"),
-                ) {
-                    Row(
+                watchSources.forEachIndexed { index, source ->
+                    Card(
+                        onClick = { editingSource = source },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .testTag("detail_source_card_$index"),
                     ) {
-                        Column(
-                            Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                source.sourceName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                source.sourceType.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                source.pickupPointSummary(pickupPoints),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    source.sourceName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    source.sourceType.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    source.pickupPointSummary(pickupPoints),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Checkbox(
+                                checked = source.enabled,
+                                onCheckedChange = { onToggleWatchSource(source.id, it) },
+                                modifier = Modifier.testTag("detail_source_switch_$index"),
                             )
                         }
-                        Checkbox(
-                            checked = source.enabled,
-                            onCheckedChange = { onToggleWatchSource(source.id, it) },
-                            modifier = Modifier.testTag("detail_source_switch_$index"),
-                        )
                     }
                 }
             }

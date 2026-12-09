@@ -137,7 +137,7 @@ class MerchantPickerUiTest {
                 merchants = merchants,
                 zoneId = zone,
                 nowEpochMillis = now,
-                onConvertLead = { _, merchantId, _, _, _ -> convertedMerchantId = merchantId },
+                onConvertLead = { _, merchantId, _, _, _, _ -> convertedMerchantId = merchantId },
                 onDiscardLead = {},
                 onOpenActivity = {},
                 onCreateActivity = {},
