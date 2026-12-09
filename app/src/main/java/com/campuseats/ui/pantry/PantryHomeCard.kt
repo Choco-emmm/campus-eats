@@ -65,7 +65,6 @@ fun PantryHomeCard(
                         text = "现货 ${stock.size}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("home_pantry_stock_count"),
                     )
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
