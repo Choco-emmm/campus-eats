@@ -78,12 +78,14 @@ class PantryTrackedHost internal constructor(
     fun setTrackedTag(id: String, tag: TrackedItemTag) {
         scope.launch {
             runCatching { container.trackedItemRepository.setTag(id, tag) }
+                .onFailure { onMessage(it.message ?: "更新单品标记失败") }
         }
     }
 
     fun deleteTracked(id: String) {
         scope.launch {
             runCatching { container.trackedItemRepository.delete(id) }
+                .onFailure { onMessage(it.message ?: "删除关注单品失败") }
         }
     }
 
