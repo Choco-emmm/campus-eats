@@ -72,6 +72,7 @@ import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PriceCheckPlanRepository
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItemRepository
+import com.campuseats.storage.PreferencesVisionOverrideStore
 import com.campuseats.storage.PreferencesVisionProbeCache
 import com.campuseats.storage.ReplenishmentListProvider
 import com.campuseats.storage.UserPreferencesRepository
@@ -407,11 +408,12 @@ open class AppContainer(
         )
     }
 
-    /** 设置页「测试连接 / 测试识图」探测编排；缓存落 DataStore，不碰 Room 与 Key 存储。 */
+    /** 设置页「测试连接 / 测试识图」探测编排；实测缓存与手改标记落 DataStore，不碰 Room 与 Key 存储。 */
     val modelSettingsProbeService: ModelSettingsProbeService by lazy {
         ModelSettingsProbeService(
             transport = l2Transport,
             cache = PreferencesVisionProbeCache(preferencesRepository),
+            overrideStore = PreferencesVisionOverrideStore(preferencesRepository),
         )
     }
 

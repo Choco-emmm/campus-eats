@@ -5,6 +5,8 @@ import com.campuseats.parser.L2HttpException
 import com.campuseats.parser.L2Transport
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.security.MessageDigest
+import kotlin.math.max
 
 /** 设置页待探测的表单字段（用户尚未保存的当前输入）。 */
 data class ModelProbeForm(
@@ -21,17 +23,22 @@ data class ModelProbeForm(
 enum class ConnectionFailureReason {
     AUTH_FAILED,
     MODEL_NOT_FOUND,
+    RATE_LIMITED,
     NETWORK_UNREACHABLE,
     TIMEOUT,
     OTHER,
 }
 
 sealed interface ConnectionTestResult {
-    data object Success : ConnectionTestResult
+    /** 一次连通性探测成功；[elapsedMillis] 为本次请求耗时（毫秒）。 */
+    data class Success(
+        val elapsedMillis: Long,
+    ) : ConnectionTestResult
 
     data class Failure(
         val reason: ConnectionFailureReason,
         val message: String,
+        val elapsedMillis: Long,
     ) : ConnectionTestResult
 }
 
@@ -42,45 +49,92 @@ enum class VisionSupport {
     UNKNOWN,
 }
 
-/** 一次识图探测结果；[cached] 为 true 表示命中按「接口地址 + 模型名」缓存的旧结果。 */
+/** 一次识图探测结果；[cached] 为 true 表示命中手改标记或按「接口地址 + 模型名 + Key 指纹」缓存的旧结果。 */
 data class VisionProbeOutcome(
     val support: VisionSupport,
     val cached: Boolean,
 )
 
-/** 识图探测缓存端口：非敏感的「接口地址 + 模型名 → 能力标记」落 DataStore，不落 Room。 */
+/** 识图实测缓存端口：非敏感的「配置键 → 能力标记」落 DataStore，不落 Room。 */
 interface VisionProbeCache {
     suspend fun get(key: String): VisionSupport?
     suspend fun put(key: String, support: VisionSupport)
 }
 
 /**
+ * 识图能力手改标记端口：用户手动判定结果优先级最高，高于预设提示与实测缓存；
+ * 传 null 表示清除标记，结论回落到实测结果。
+ */
+interface VisionOverrideStore {
+    suspend fun get(key: String): VisionSupport?
+    suspend fun set(key: String, support: VisionSupport?)
+}
+
+/**
  * 设置页探测编排：
  * - [testConnection] 用表单当前未保存的字段发一次极简文本请求，按鉴权 / 模型不存在 /
- *   网络不可达 / 超时 / 其他分类失败原因；
+ *   限流 / 网络不可达 / 超时 / 其他分类失败原因，并记录耗时；
  * - [testVision] 发一张内置最小 PNG 探测识图能力，结果分三态并按配置键缓存；
  * - 所有对外文案与异常消息都不携带 API Key。
  */
 class ModelSettingsProbeService(
     private val transport: L2Transport,
     private val cache: VisionProbeCache,
+    private val overrideStore: VisionOverrideStore,
 ) {
 
-    /** 缓存键：归一化后的接口地址 + 模型名；任一字段改动都会得到不同键，旧结果自然失效。 */
-    fun cacheKey(baseUrl: String, modelName: String): String =
-        "${baseUrl.trim().trimEnd('/')}|${modelName.trim()}"
+    /**
+     * 配置键：归一化后的接口地址 + 模型名 + Key 指纹；地址 / 模型 / Key 任一字段改动都会得到不同键，旧结论自然失效。
+     * Key 本身不落存储，只取单向摘要的前若干位做指纹。
+     */
+    fun cacheKey(baseUrl: String, modelName: String, apiKey: String? = null): String {
+        val base = "${baseUrl.trim().trimEnd('/')}|${modelName.trim()}"
+        val fingerprint = apiKey?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { "|fp:${keyFingerprint(it)}" }
+            .orEmpty()
+        return base + fingerprint
+    }
 
-    /** 读取当前配置已缓存的实测识图结论；无缓存或结论未知时返回 null。 */
-    suspend fun cachedVision(baseUrl: String, modelName: String): VisionSupport? =
-        cache.get(cacheKey(baseUrl, modelName))?.takeIf { it != VisionSupport.UNKNOWN }
+    /**
+     * 生效识图能力判定顺序：手改标记 > 预设提示（当前预设不声明能力，恒为未知）> 实测缓存。
+     * 三者冲突时以靠前的层级为准。
+     */
+    suspend fun effectiveVision(baseUrl: String, modelName: String, apiKey: String?): VisionSupport {
+        val key = cacheKey(baseUrl, modelName, apiKey)
+        overrideStore.get(key)?.let { marked ->
+            if (marked != VisionSupport.UNKNOWN) return marked
+        }
+        cache.get(key)?.let { measured ->
+            if (measured != VisionSupport.UNKNOWN) return measured
+        }
+        return VisionSupport.UNKNOWN
+    }
+
+    /** 读取当前配置的手改标记；未标记返回 null（区别于实测未知）。 */
+    suspend fun currentOverride(
+        baseUrl: String,
+        modelName: String,
+        apiKey: String?,
+    ): VisionSupport? = overrideStore.get(cacheKey(baseUrl, modelName, apiKey))
+
+    /** 记录或清除当前配置的手改标记；[support] 传 null 清除。 */
+    suspend fun setVisionOverride(
+        baseUrl: String,
+        modelName: String,
+        apiKey: String?,
+        support: VisionSupport?,
+    ) {
+        overrideStore.set(cacheKey(baseUrl, modelName, apiKey), support)
+    }
 
     suspend fun testConnection(form: ModelProbeForm): ConnectionTestResult {
         if (!form.hasRequiredFields) {
-            return ConnectionTestResult.Failure(ConnectionFailureReason.OTHER, "请填写接口地址与模型名")
+            return ConnectionTestResult.Failure(ConnectionFailureReason.OTHER, "请填写接口地址与模型名", 0L)
         }
         val key = form.apiKey?.trim()
         if (key.isNullOrEmpty()) {
-            return ConnectionTestResult.Failure(ConnectionFailureReason.OTHER, "请填写 API Key，或先保存后再测试")
+            return ConnectionTestResult.Failure(ConnectionFailureReason.OTHER, "请填写 API Key，或先保存后再测试", 0L)
         }
 
         val request = L2ChatRequest(
@@ -92,11 +146,13 @@ class ModelSettingsProbeService(
             imageDataUrl = null,
         )
 
+        val startedNano = System.nanoTime()
         val result = transport.postChatCompletion(request)
+        val elapsed = elapsedMillis(startedNano)
         return if (result.isSuccess) {
-            ConnectionTestResult.Success
+            ConnectionTestResult.Success(elapsed)
         } else {
-            classifyConnection(result.exceptionOrNull())
+            classifyConnection(result.exceptionOrNull(), elapsed)
         }
     }
 
@@ -106,9 +162,13 @@ class ModelSettingsProbeService(
             return VisionProbeOutcome(VisionSupport.UNKNOWN, cached = false)
         }
 
-        val keyedByConfig = cacheKey(form.baseUrl, form.modelName)
-        cache.get(keyedByConfig)?.let { cached ->
-            return VisionProbeOutcome(cached, cached = true)
+        val configKey = cacheKey(form.baseUrl, form.modelName, key)
+        // 手改标记优先：已标记则直接命中，不再发起实测请求。
+        overrideStore.get(configKey)?.let { marked ->
+            if (marked != VisionSupport.UNKNOWN) return VisionProbeOutcome(marked, cached = true)
+        }
+        cache.get(configKey)?.let { measured ->
+            return VisionProbeOutcome(measured, cached = true)
         }
 
         val request = L2ChatRequest(
@@ -128,16 +188,17 @@ class ModelSettingsProbeService(
         }
         // 未知态多为鉴权 / 网络 / 超时等暂时故障，不写缓存，下次点击重新实测。
         if (support != VisionSupport.UNKNOWN) {
-            cache.put(keyedByConfig, support)
+            cache.put(configKey, support)
         }
         return VisionProbeOutcome(support, cached = false)
     }
 
-    private fun classifyConnection(throwable: Throwable?): ConnectionTestResult.Failure {
+    private fun classifyConnection(throwable: Throwable?, elapsedMillis: Long): ConnectionTestResult.Failure {
         val reason = when (throwable) {
             is L2HttpException -> when (throwable.httpStatus) {
                 401, 403 -> ConnectionFailureReason.AUTH_FAILED
                 404 -> ConnectionFailureReason.MODEL_NOT_FOUND
+                429 -> ConnectionFailureReason.RATE_LIMITED
                 else -> if (mentionsModelMissing(throwable.message)) {
                     ConnectionFailureReason.MODEL_NOT_FOUND
                 } else {
@@ -158,12 +219,13 @@ class ModelSettingsProbeService(
         } else {
             "${reasonLabel(reason)}：$detail"
         }
-        return ConnectionTestResult.Failure(reason, message)
+        return ConnectionTestResult.Failure(reason, message, elapsedMillis)
     }
 
     private fun reasonLabel(reason: ConnectionFailureReason): String = when (reason) {
         ConnectionFailureReason.AUTH_FAILED -> "鉴权失败"
         ConnectionFailureReason.MODEL_NOT_FOUND -> "模型不存在"
+        ConnectionFailureReason.RATE_LIMITED -> "请求限流"
         ConnectionFailureReason.NETWORK_UNREACHABLE -> "网络不可达"
         ConnectionFailureReason.TIMEOUT -> "连接超时"
         ConnectionFailureReason.OTHER -> "连接失败"
@@ -187,6 +249,14 @@ class ModelSettingsProbeService(
     private fun mentionsNetworkUnreachable(message: String?): Boolean {
         val text = message?.lowercase().orEmpty()
         return NETWORK_MARKERS.any { text.contains(it) }
+    }
+
+    private fun elapsedMillis(startedNano: Long): Long =
+        max(0L, (System.nanoTime() - startedNano) / 1_000_000L)
+
+    private fun keyFingerprint(secret: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(secret.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(8)
     }
 
     companion object {

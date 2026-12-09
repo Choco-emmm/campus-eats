@@ -62,6 +62,7 @@ fun ModelSettingsScreen(
     initialModelName: String,
     initialKeyConfigured: Boolean,
     initialVisionSupport: VisionSupport? = null,
+    initialVisionOverride: VisionSupport? = null,
     visionDirectEnabled: Boolean = false,
     visionPrivacyAcknowledged: Boolean = true,
     onSetVisionDirect: (Boolean) -> Unit = {},
@@ -80,6 +81,12 @@ fun ModelSettingsScreen(
         apiKey: String?,
         onResult: (VisionProbeOutcome) -> Unit,
     ) -> Unit = { _, _, _, _ -> },
+    onSetVisionOverride: (
+        baseUrl: String,
+        modelName: String,
+        apiKey: String?,
+        support: VisionSupport?,
+    ) -> Unit = { _, _, _, _ -> },
 ) {
     var baseUrl by remember { mutableStateOf(initialBaseUrl) }
     var modelName by remember { mutableStateOf(initialModelName) }
@@ -88,6 +95,7 @@ fun ModelSettingsScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var connectionResult by remember { mutableStateOf<ConnectionTestResult?>(null) }
     var visionOutcome by remember { mutableStateOf<VisionProbeOutcome?>(null) }
+    var visionOverride by remember { mutableStateOf(initialVisionOverride) }
     var showVisionPrivacy by remember { mutableStateOf(false) }
 
     var selectedPresetId by remember { mutableStateOf(ModelServicePresets.CUSTOM_ID) }
@@ -347,8 +355,8 @@ fun ModelSettingsScreen(
 
             connectionResult?.let { result ->
                 val message = when (result) {
-                    ConnectionTestResult.Success -> "连接成功"
-                    is ConnectionTestResult.Failure -> result.message
+                    is ConnectionTestResult.Success -> "连接成功（${result.elapsedMillis} ms）"
+                    is ConnectionTestResult.Failure -> "${result.message}（${result.elapsedMillis} ms）"
                 }
                 Text(
                     text = message,
@@ -360,6 +368,71 @@ fun ModelSettingsScreen(
                     },
                     modifier = Modifier.testTag("model_connection_result"),
                 )
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "识图能力手改标记",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "手改标记优先于预设提示与实测结果；清除标记后结论按实测缓存判定。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = visionOverride == VisionSupport.SUPPORTED,
+                            onClick = {
+                                visionOverride = VisionSupport.SUPPORTED
+                                onSetVisionOverride(
+                                    baseUrl.trim(),
+                                    modelName.trim(),
+                                    apiKey.trim().ifBlank { null },
+                                    VisionSupport.SUPPORTED,
+                                )
+                            },
+                            label = { Text("支持识图") },
+                            modifier = Modifier.testTag("model_vision_override_supported"),
+                        )
+                        FilterChip(
+                            selected = visionOverride == VisionSupport.NOT_SUPPORTED,
+                            onClick = {
+                                visionOverride = VisionSupport.NOT_SUPPORTED
+                                onSetVisionOverride(
+                                    baseUrl.trim(),
+                                    modelName.trim(),
+                                    apiKey.trim().ifBlank { null },
+                                    VisionSupport.NOT_SUPPORTED,
+                                )
+                            },
+                            label = { Text("不支持识图") },
+                            modifier = Modifier.testTag("model_vision_override_not_supported"),
+                        )
+                        FilterChip(
+                            selected = visionOverride == null,
+                            onClick = {
+                                visionOverride = null
+                                onSetVisionOverride(
+                                    baseUrl.trim(),
+                                    modelName.trim(),
+                                    apiKey.trim().ifBlank { null },
+                                    null,
+                                )
+                            },
+                            label = { Text("清除标记") },
+                            modifier = Modifier.testTag("model_vision_override_clear"),
+                        )
+                    }
+                }
             }
 
             visionOutcome?.let { outcome ->

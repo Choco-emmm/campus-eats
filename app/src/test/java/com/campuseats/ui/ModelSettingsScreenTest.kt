@@ -35,6 +35,7 @@ class ModelSettingsScreenTest {
         initialModelName: String = "",
         initialKeyConfigured: Boolean = false,
         initialVisionSupport: VisionSupport? = null,
+        initialVisionOverride: VisionSupport? = null,
         visionDirectEnabled: Boolean = false,
         visionPrivacyAcknowledged: Boolean = true,
         onSave: (url: String, model: String, key: String) -> Unit = { _, _, _ -> },
@@ -48,6 +49,9 @@ class ModelSettingsScreenTest {
             url: String, model: String, key: String?,
             onResult: (VisionProbeOutcome) -> Unit,
         ) -> Unit = { _, _, _, _ -> },
+        onSetVisionOverride: (
+            url: String, model: String, key: String?, support: VisionSupport?,
+        ) -> Unit = { _, _, _, _ -> },
     ) {
         composeRule.setContent {
             ModelSettingsScreen(
@@ -55,6 +59,7 @@ class ModelSettingsScreenTest {
                 initialModelName = initialModelName,
                 initialKeyConfigured = initialKeyConfigured,
                 initialVisionSupport = initialVisionSupport,
+                initialVisionOverride = initialVisionOverride,
                 visionDirectEnabled = visionDirectEnabled,
                 visionPrivacyAcknowledged = visionPrivacyAcknowledged,
                 onSetVisionDirect = onSetVisionDirect,
@@ -63,6 +68,7 @@ class ModelSettingsScreenTest {
                 onClearKey = onClearKey,
                 onTestConnection = onTestConnection,
                 onTestVision = onTestVision,
+                onSetVisionOverride = onSetVisionOverride,
             )
         }
     }
@@ -100,7 +106,7 @@ class ModelSettingsScreenTest {
             initialKeyConfigured = true,
             onTestConnection = { url, model, key, onResult ->
                 submitted += Triple(url, model, key)
-                onResult(ConnectionTestResult.Success)
+                onResult(ConnectionTestResult.Success(0L))
             },
         )
 
@@ -122,7 +128,7 @@ class ModelSettingsScreenTest {
         val typedKey = "sk-secret-xyz"
         render(
             onTestConnection = { _, _, _, onResult ->
-                onResult(ConnectionTestResult.Failure(ConnectionFailureReason.AUTH_FAILED, "鉴权失败：API Key 无效或已过期"))
+                onResult(ConnectionTestResult.Failure(ConnectionFailureReason.AUTH_FAILED, "鉴权失败：API Key 无效或已过期", 0L))
             },
         )
 
@@ -145,6 +151,44 @@ class ModelSettingsScreenTest {
 
     @Test
     fun testVision_unknownShowsLabel() = assertVisionLabel(VisionSupport.UNKNOWN, "识图能力未知")
+
+    @Test
+    fun overrideNotSupportedChip_firesCallbackWithMarker() {
+        val submitted = mutableListOf<Triple<String, String, VisionSupport?>>()
+        render(
+            onSetVisionOverride = { url, model, _, support ->
+                submitted += Triple(url, model, support)
+            },
+        )
+
+        composeRule.onNodeWithTag("model_url").performTextInput("https://api.example.com/v1")
+        composeRule.onNodeWithTag("model_model").performTextInput("demo-model")
+        composeRule.onNodeWithTag("model_key").performTextInput("sk-typed")
+        composeRule.onNodeWithTag("model_vision_override_not_supported").performScrollTo().performClick()
+
+        assertThat(submitted).containsExactly(
+            Triple("https://api.example.com/v1", "demo-model", VisionSupport.NOT_SUPPORTED),
+        )
+    }
+
+    @Test
+    fun overrideClearChip_firesNullCallback() {
+        val submitted = mutableListOf<Triple<String, String, VisionSupport?>>()
+        render(
+            initialVisionOverride = VisionSupport.SUPPORTED,
+            onSetVisionOverride = { url, model, _, support ->
+                submitted += Triple(url, model, support)
+            },
+        )
+
+        composeRule.onNodeWithTag("model_url").performTextInput("https://api.example.com/v1")
+        composeRule.onNodeWithTag("model_model").performTextInput("demo-model")
+        composeRule.onNodeWithTag("model_vision_override_clear").performScrollTo().performClick()
+
+        assertThat(submitted).containsExactly(
+            Triple("https://api.example.com/v1", "demo-model", null),
+        )
+    }
 
     private fun assertVisionLabel(support: VisionSupport, expectedLabel: String) {
         render(

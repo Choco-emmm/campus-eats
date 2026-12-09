@@ -210,6 +210,38 @@ class UserPreferencesRepository(
         }
     }
 
+    /** 读取识图能力手改标记：键与实测缓存同构，值为用户手动判定的能力标记。 */
+    suspend fun readVisionOverrides(): Map<String, VisionSupport> {
+        return runCatching {
+            val raw = dataStore.data.first()[KEY_VISION_OVERRIDE] ?: return emptyMap()
+            Json.decodeFromString<Map<String, String>>(raw)
+                .mapNotNull { (key, value) ->
+                    runCatching { VisionSupport.valueOf(value) }.getOrNull()?.let { key to it }
+                }
+                .toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    /** 写入或清除一条手改标记；[support] 传 null 删除该键，结论回落到实测缓存。 */
+    suspend fun writeVisionOverrideEntry(key: String, support: VisionSupport?) {
+        dataStore.edit { prefs ->
+            val current = runCatching {
+                val raw = prefs[KEY_VISION_OVERRIDE] ?: return@runCatching emptyMap<String, String>()
+                Json.decodeFromString<Map<String, String>>(raw)
+            }.getOrDefault(emptyMap()).toMutableMap()
+            if (support == null) {
+                current.remove(key)
+            } else {
+                current[key] = support.name
+            }
+            if (current.isEmpty()) {
+                prefs.remove(KEY_VISION_OVERRIDE)
+            } else {
+                prefs[KEY_VISION_OVERRIDE] = Json.encodeToString(current)
+            }
+        }
+    }
+
     /** 用整份名单覆盖屏蔽来源（测试与「恢复全部」场景）。 */
     suspend fun setIgnoredSources(names: List<String>) {
         dataStore.edit { it[KEY_IGNORED_SOURCES] = normalizedSet(names) }
@@ -440,6 +472,7 @@ class UserPreferencesRepository(
         private val KEY_L2_BASE_URL = stringPreferencesKey("l2_base_url")
         private val KEY_L2_MODEL_NAME = stringPreferencesKey("l2_model_name")
         private val KEY_VISION_PROBE_CACHE = stringPreferencesKey("vision_probe_cache")
+        private val KEY_VISION_OVERRIDE = stringPreferencesKey("vision_override")
         private val KEY_IGNORED_SOURCES = stringSetPreferencesKey("ignored_notification_sources")
         private val KEY_CUSTOM_OPEN_KEYWORDS = stringSetPreferencesKey("custom_open_keywords")
         private val KEY_CUSTOM_STOP_KEYWORDS = stringSetPreferencesKey("custom_stop_keywords")

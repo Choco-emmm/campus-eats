@@ -2,6 +2,7 @@ package com.campuseats.core
 
 import com.campuseats.parser.L2HttpException
 import com.campuseats.testutil.FakeL2Transport
+import com.campuseats.testutil.FakeVisionOverrideStore
 import com.campuseats.testutil.FakeVisionProbeCache
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.runTest
@@ -19,8 +20,11 @@ class ModelSettingsProbeServiceTest {
         apiKey: String? = probeKey,
     ) = ModelProbeForm(baseUrl = baseUrl, modelName = modelName, apiKey = apiKey)
 
-    private fun service(transport: FakeL2Transport, cache: FakeVisionProbeCache = FakeVisionProbeCache()) =
-        ModelSettingsProbeService(transport = transport, cache = cache)
+    private fun service(
+        transport: FakeL2Transport,
+        cache: FakeVisionProbeCache = FakeVisionProbeCache(),
+        overrides: FakeVisionOverrideStore = FakeVisionOverrideStore(),
+    ) = ModelSettingsProbeService(transport = transport, cache = cache, overrideStore = overrides)
 
     // ---------- 测试连接：未保存字段 ----------
 
@@ -31,7 +35,7 @@ class ModelSettingsProbeServiceTest {
 
         val result = underTest.testConnection(form())
 
-        assertThat(result).isEqualTo(ConnectionTestResult.Success)
+        assertThat(result).isInstanceOf(ConnectionTestResult.Success::class.java)
         assertThat(transport.callCount).isEqualTo(1)
         val request = transport.requests.single()
         assertThat(request.endpoint).isEqualTo("https://api.example.com/v1/chat/completions")
@@ -227,6 +231,121 @@ class ModelSettingsProbeServiceTest {
         val outcome = underTest.testVision(form(modelName = "deepseek-flash"))
 
         assertThat(outcome.support).isEqualTo(VisionSupport.NOT_SUPPORTED)
+    }
+
+    // ---------- 手改标记：优先级 标记 > 预设 > 实测缓存 ----------
+
+    @Test
+    fun override_manualSupported_overridesMeasuredNotSupported() = runTest {
+        val transport = FakeL2Transport(Result.success("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        val cache = FakeVisionProbeCache()
+        val overrides = FakeVisionOverrideStore()
+        val underTest = service(transport, cache, overrides)
+
+        // 实测缓存为不支持，手改标记为支持 → 以手改标记为准，且不再发实测请求。
+        cache.put(underTest.cacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.NOT_SUPPORTED)
+        underTest.setVisionOverride("https://api.example.com/v1", "demo-model", probeKey, VisionSupport.SUPPORTED)
+
+        val effective = underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey)
+        assertThat(effective).isEqualTo(VisionSupport.SUPPORTED)
+
+        val outcome = underTest.testVision(form())
+        assertThat(outcome.support).isEqualTo(VisionSupport.SUPPORTED)
+        assertThat(outcome.cached).isTrue()
+        assertThat(transport.callCount).isEqualTo(0)
+    }
+
+    @Test
+    fun override_manualNotSupported_overridesMeasuredSupported() = runTest {
+        val transport = FakeL2Transport(Result.success("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        val cache = FakeVisionProbeCache()
+        val overrides = FakeVisionOverrideStore()
+        val underTest = service(transport, cache, overrides)
+
+        cache.put(underTest.cacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.SUPPORTED)
+        underTest.setVisionOverride("https://api.example.com/v1", "demo-model", probeKey, VisionSupport.NOT_SUPPORTED)
+
+        val effective = underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey)
+        assertThat(effective).isEqualTo(VisionSupport.NOT_SUPPORTED)
+
+        val outcome = underTest.testVision(form())
+        assertThat(outcome.support).isEqualTo(VisionSupport.NOT_SUPPORTED)
+        assertThat(transport.callCount).isEqualTo(0)
+    }
+
+    @Test
+    fun override_cleared_fallsBackToMeasuredCache() = runTest {
+        val transport = FakeL2Transport(Result.success("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        val cache = FakeVisionProbeCache()
+        val overrides = FakeVisionOverrideStore()
+        val underTest = service(transport, cache, overrides)
+
+        cache.put(underTest.cacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.SUPPORTED)
+        underTest.setVisionOverride("https://api.example.com/v1", "demo-model", probeKey, VisionSupport.NOT_SUPPORTED)
+        assertThat(underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey))
+            .isEqualTo(VisionSupport.NOT_SUPPORTED)
+
+        underTest.setVisionOverride("https://api.example.com/v1", "demo-model", probeKey, null)
+        assertThat(underTest.currentOverride("https://api.example.com/v1", "demo-model", probeKey)).isNull()
+        assertThat(underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey))
+            .isEqualTo(VisionSupport.SUPPORTED)
+    }
+
+    @Test
+    fun effectiveVision_unknown_whenNoOverrideAndNoCache() = runTest {
+        val transport = FakeL2Transport()
+        val underTest = service(transport)
+
+        assertThat(underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey))
+            .isEqualTo(VisionSupport.UNKNOWN)
+    }
+
+    // ---------- 测试连接：耗时与失败分类 ----------
+
+    @Test
+    fun connection_success_recordsElapsedMillis() = runTest {
+        val transport = FakeL2Transport(Result.success("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        val underTest = service(transport)
+
+        val result = underTest.testConnection(form())
+
+        assertThat(result).isInstanceOf(ConnectionTestResult.Success::class.java)
+        assertThat((result as ConnectionTestResult.Success).elapsedMillis).isAtLeast(0L)
+    }
+
+    @Test
+    fun connection_failure_recordsElapsedMillis() = runTest {
+        val transport = FakeL2Transport(Result.failure(L2HttpException(401, "HTTP 401")))
+        val underTest = service(transport)
+
+        val result = underTest.testConnection(form())
+
+        assertThat(result).isInstanceOf(ConnectionTestResult.Failure::class.java)
+        assertThat((result as ConnectionTestResult.Failure).elapsedMillis).isAtLeast(0L)
+    }
+
+    @Test
+    fun connection_rateLimited_classifiedFor429() = runTest {
+        val transport = FakeL2Transport(Result.failure(L2HttpException(429, "Too Many Requests")))
+        val underTest = service(transport)
+
+        val result = underTest.testConnection(form())
+
+        val failure = result as ConnectionTestResult.Failure
+        assertThat(failure.reason).isEqualTo(ConnectionFailureReason.RATE_LIMITED)
+        assertThat(failure.message).doesNotContain(probeKey)
+    }
+
+    @Test
+    fun vision_cacheInvalidates_whenApiKeyChanges() = runTest {
+        val transport = FakeL2Transport(Result.success("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        val underTest = service(transport)
+
+        underTest.testVision(form(apiKey = "sk-key-a"))
+        val second = underTest.testVision(form(apiKey = "sk-key-b"))
+
+        assertThat(second.cached).isFalse()
+        assertThat(transport.callCount).isEqualTo(2)
     }
 
     private data class FailureCase(

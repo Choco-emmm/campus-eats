@@ -183,4 +183,18 @@ class UserPreferencesRepositoryTest {
 
         scope.cancel()
     }
+
+    @Test
+    fun visionOverride_persistsManualMarker_andClearFallsBack() = runTest {
+        val (repository, scope) = buildRepository()
+
+        repository.writeVisionOverrideEntry("https://api.a.com/v1|model-a", VisionSupport.SUPPORTED)
+        assertThat(repository.readVisionOverrides()["https://api.a.com/v1|model-a"]).isEqualTo(VisionSupport.SUPPORTED)
+
+        // 清除标记后该键不落库，结论回落到实测缓存。
+        repository.writeVisionOverrideEntry("https://api.a.com/v1|model-a", null)
+        assertThat(repository.readVisionOverrides()).isEmpty()
+
+        scope.cancel()
+    }
 }

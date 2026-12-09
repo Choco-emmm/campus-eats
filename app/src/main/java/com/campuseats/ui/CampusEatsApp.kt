@@ -1684,14 +1684,29 @@ fun CampusEatsApp(
 
                     composable(AppRoutes.BYOK_SETTINGS) {
                         var keyConfigured by remember { mutableStateOf(container.l2SecretStore.read() != null) }
+                        val savedKey = container.l2SecretStore.read()
                         val initialVisionSupport by produceState<VisionSupport?>(
                             initialValue = null,
                             preferences.l2BaseUrl,
                             preferences.l2ModelName,
+                            savedKey,
                         ) {
-                            value = container.modelSettingsProbeService.cachedVision(
+                            value = container.modelSettingsProbeService.effectiveVision(
                                 preferences.l2BaseUrl,
                                 preferences.l2ModelName,
+                                savedKey,
+                            )
+                        }
+                        val initialVisionOverride by produceState<VisionSupport?>(
+                            initialValue = null,
+                            preferences.l2BaseUrl,
+                            preferences.l2ModelName,
+                            savedKey,
+                        ) {
+                            value = container.modelSettingsProbeService.currentOverride(
+                                preferences.l2BaseUrl,
+                                preferences.l2ModelName,
+                                savedKey,
                             )
                         }
                         ModelSettingsScreen(
@@ -1699,6 +1714,7 @@ fun CampusEatsApp(
                             initialModelName = preferences.l2ModelName,
                             initialKeyConfigured = keyConfigured,
                             initialVisionSupport = initialVisionSupport,
+                            initialVisionOverride = initialVisionOverride,
                             visionDirectEnabled = preferences.orderVisionDirectEnabled,
                             visionPrivacyAcknowledged = preferences.orderVisionPrivacyAcknowledged,
                             onSetVisionDirect = { enabled ->
@@ -1741,6 +1757,17 @@ fun CampusEatsApp(
                                         container.modelSettingsProbeService.testVision(
                                             ModelProbeForm(url, model, resolvedKey),
                                         ),
+                                    )
+                                }
+                            },
+                            onSetVisionOverride = { url, model, key, support ->
+                                scope.launch {
+                                    val resolvedKey = key ?: container.l2SecretStore.read()
+                                    container.modelSettingsProbeService.setVisionOverride(
+                                        url,
+                                        model,
+                                        resolvedKey,
+                                        support,
                                     )
                                 }
                             },
