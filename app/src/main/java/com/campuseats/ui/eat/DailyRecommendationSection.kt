@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.recommend.BudgetVerdict
 import com.campuseats.recommend.DailyRecommendationResult
 import com.campuseats.recommend.RecommendedMerchant
+import com.campuseats.recommend.RecommendationSource
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.TemporaryStatus
@@ -139,6 +141,7 @@ fun DailyRecommendationSection(
             trailingIcon = {
                 IconButton(
                     onClick = { coordinator.submitOneShot() },
+                    enabled = !coordinator.loading,
                     modifier = Modifier.testTag("eat_oneshot_submit"),
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = "按当下需求重推荐")
@@ -169,13 +172,27 @@ fun DailyRecommendationSection(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
         ) {
-            androidx.compose.material3.TextButton(
+            val offline = coordinator.result?.source == RecommendationSource.LOCAL_FALLBACK
+            val refreshLabel = when {
+                coordinator.loading -> "推荐中…"
+                offline -> "换一批（本地）"
+                else -> "让 AI 重新推荐"
+            }
+            TextButton(
                 onClick = { coordinator.refresh() },
+                enabled = !coordinator.loading,
                 modifier = Modifier.testTag("eat_refresh_button"),
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                if (coordinator.loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
                 Spacer(Modifier.width(6.dp))
-                Text("换一批")
+                Text(refreshLabel)
             }
         }
     }
@@ -214,6 +231,14 @@ private fun RecommendationCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Text(
+                        text = item.profile.merchant.stance.displayName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .testTag("eat_stance_badge")
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
                     Text(
                         text = item.badge,
                         style = MaterialTheme.typography.labelMedium,

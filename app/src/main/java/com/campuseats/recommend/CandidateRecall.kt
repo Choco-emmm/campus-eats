@@ -24,6 +24,8 @@ class CandidateRecall(
         val daysSinceLastEaten: Long?,
         val recentGood: Int,
         val recentBad: Int,
+        val recordCount: Int,
+        val goodCount: Int,
         val slotHits: Int,
         val referencePriceCents: Long?,
         val likedItems: List<String>,
@@ -66,6 +68,8 @@ class CandidateRecall(
                 likedItems = stats.likedItems,
                 dislikedItems = stats.dislikedItems,
                 oneShotMatched = false,
+                historyRecordCount = stats.recordCount,
+                historyGoodCount = stats.goodCount,
                 budgetVerdict = verdict,
             )
         }
@@ -139,6 +143,8 @@ class CandidateRecall(
             it.sentiment == MealSentiment.BAD && it.eatenAtEpochMillis!! >= recentFrom
         }
         val slotHits = mine.count { it.mealSlot == slot }
+        val recordCount = mine.size
+        val goodCount = mine.count { it.sentiment == MealSentiment.GOOD }
         val daysSinceLastEaten = lastEatenAt?.let {
             ((now - it).coerceAtLeast(0L) / DAY_MILLIS)
         }
@@ -159,6 +165,8 @@ class CandidateRecall(
             daysSinceLastEaten = daysSinceLastEaten,
             recentGood = recentGood,
             recentBad = recentBad,
+            recordCount = recordCount,
+            goodCount = goodCount,
             slotHits = slotHits,
             referencePriceCents = referencePriceCents,
             likedItems = liked.toList(),

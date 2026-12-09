@@ -37,6 +37,8 @@ data class RecalledCandidate(
     val likedItems: List<String>,
     val dislikedItems: List<String>,
     val oneShotMatched: Boolean,
+    val historyRecordCount: Int = 0,
+    val historyGoodCount: Int = 0,
     val budgetVerdict: BudgetVerdict = BudgetVerdict.NO_BUDGET,
 )
 

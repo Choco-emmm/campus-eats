@@ -42,6 +42,8 @@ class DailyRecommendationService(
     private val promptBuilder: RecommendationPromptBuilder = RecommendationPromptBuilder(),
     private val knownItemsCollector: KnownItemsCollector = KnownItemsCollector(),
     private val parser: AiRecommendationParser = AiRecommendationParser(),
+    private val slotAssigner: SlotAssigner = SlotAssigner,
+    private val reasonGuard: ReasonGuard = ReasonGuard(),
     private val cache: RecommendationCache = RecommendationCache(clock),
     private val pantryContext: PantryContextSource? = null,
     private val trackedContext: TrackedItemContextSource? = null,
@@ -157,27 +159,22 @@ class DailyRecommendationService(
         ratio: SlotContract.Ratio,
     ): List<RecommendedMerchant> {
         val byId = candidates.associateBy { it.profile.merchant.id }
+        val usage = SlotUsage()
         val items = mutableListOf<RecommendedMerchant>()
-        var safeUsed = 0
-        var exploreUsed = 0
         for (pick in picks) {
             val candidate = byId[pick.merchantId] ?: continue
-            var slot = pick.slot ?: SlotContract.defaultSlot(candidate.bucket)
-            when (slot) {
-                RecommendSlot.EXPLORE -> {
-                    if (exploreUsed >= ratio.explore) slot = RecommendSlot.SAFE else exploreUsed++
-                }
-                RecommendSlot.SAFE, RecommendSlot.FIT -> {
-                    // 稳妥 / 贴合位受 ratio.safe 封顶；超额时若尝鲜位尚有配额则让位尝鲜，否则回落稳妥。
-                    if (safeUsed >= ratio.safe) {
-                        slot = if (exploreUsed < ratio.explore) RecommendSlot.EXPLORE else RecommendSlot.SAFE
-                    }
-                    if (slot == RecommendSlot.EXPLORE) exploreUsed++ else safeUsed++
-                }
+            val assigned = slotAssigner.assign(candidate, pick.slot, ratio, usage)
+            val slot = when (assigned) {
+                is SlotDecision.Assigned -> assigned.slot
+                SlotDecision.Dropped -> continue
+            }
+            val guarded = reasonGuard.guard(candidate, slot, pick.reason)
+            val reason = when (guarded) {
+                is GuardDecision.Kept -> guarded.reason
+                GuardDecision.Dropped -> continue
             }
             val isCampus = candidate.profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
             val badge = SlotContract.badge(slot, candidate.bucket, isCampus)
-            val reason = pick.reason.ifBlank { localReason(candidate) }
             items += RecommendedMerchant(
                 profile = candidate.profile,
                 slot = slot,
@@ -225,17 +222,6 @@ class DailyRecommendationService(
         }
     }
 
-    private fun localReason(candidate: RecalledCandidate): String {
-        val reasons = mutableListOf<String>()
-        if (candidate.urgentCutoffAtEpochMillis != null) reasons += "今日校园团餐，留意截单时间"
-        if (candidate.recentGoodCount > 0) reasons += "近 14 天收到 ${candidate.recentGoodCount} 次好评"
-        candidate.daysSinceLastEaten?.let { days ->
-            if (days > 0) reasons += "上次吃过 $days 天前"
-        }
-        if (candidate.likedItems.isNotEmpty()) reasons += "常点：${candidate.likedItems.joinToString("、")}"
-        return reasons.joinToString("；").ifEmpty { "还没打过卡，正好试试" }
-    }
-
     private fun localFallback(
         profiles: List<MerchantProfile>,
         records: List<MealRecord>,
@@ -252,17 +238,28 @@ class DailyRecommendationService(
             nowEpochMillis = clock.nowEpochMillis(),
         )
         val effectiveBudget = budget?.effectiveFor(slot)
-        val items = ranked.mapNotNull { recommendation ->
+        // 离线兜底同时遵守预算软参考与槽位不变量；槽位内无合法候选时退回预算内原始排序，避免空卡。
+        val withinBudget = ranked.filter { recommendation ->
+            BudgetPolicy.verdict(effectiveBudget, recommendation.referencePriceCents) != BudgetVerdict.OVER_BUDGET
+        }
+        val eligible = withinBudget.filter { recommendation ->
+            val stance = recommendation.profile.merchant.stance
+            val recordCount = if (recommendation.lastEatenAtEpochMillis == null) 0 else 2
+            recommendation.urgentCutoffAtEpochMillis != null ||
+                SlotAssigner.safeEligible(stance, recommendation.recentGoodCount) ||
+                SlotAssigner.exploreEligible(stance, recordCount)
+        }
+        val items = eligible.ifEmpty { withinBudget }.take(FALLBACK_PICK_COUNT).map { recommendation ->
             val verdict = BudgetPolicy.verdict(effectiveBudget, recommendation.referencePriceCents)
-            // 预算软参考：超出容忍上限的候选在离线兜底中同样排除；略超预算保留并标注。
-            if (verdict == BudgetVerdict.OVER_BUDGET) return@mapNotNull null
             val profile = recommendation.profile
-            val isCampus = profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
-            val slotAssigned = if (recommendation.urgentCutoffAtEpochMillis != null) {
-                RecommendSlot.FIT
-            } else {
-                RecommendSlot.SAFE
+            val stance = profile.merchant.stance
+            val recordCount = if (recommendation.lastEatenAtEpochMillis == null) 0 else 2
+            val slotAssigned = when {
+                recommendation.urgentCutoffAtEpochMillis != null -> RecommendSlot.FIT
+                SlotAssigner.safeEligible(stance, recommendation.recentGoodCount) -> RecommendSlot.SAFE
+                else -> RecommendSlot.EXPLORE
             }
+            val isCampus = profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
             RecommendedMerchant(
                 profile = profile,
                 slot = slotAssigned,
@@ -271,7 +268,7 @@ class DailyRecommendationService(
                 bucket = if (isCampus) CandidateBucket.CAMPUS else CandidateBucket.SAFE,
                 budgetVerdict = verdict,
             )
-        }.take(FALLBACK_PICK_COUNT)
+        }
         val result = DailyRecommendationResult(
             items = items,
             source = RecommendationSource.LOCAL_FALLBACK,
