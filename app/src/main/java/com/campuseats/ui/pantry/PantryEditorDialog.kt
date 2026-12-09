@@ -8,16 +8,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,18 +27,11 @@ import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.ui.components.MerchantSelectorField
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-
-private val DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
 
 /**
  * 批次入库 / 再次入库表单：生产日期与到期日解耦，可只记生产日期，
  * 也可由「生产日期 + 保质期（天 / 月）」自动推算到期日。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PantryEditorDialog(
     existing: PantryItem?,
@@ -72,7 +60,7 @@ fun PantryEditorDialog(
         )
     }
     var note by remember { mutableStateOf(existing?.note.orEmpty()) }
-    var datePickerTarget by remember { mutableStateOf<DateTarget?>(null) }
+    var datePickerTarget by remember { mutableStateOf<PantryDateTarget?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     val shelfLifeAmount = shelfLifeText.trim().toIntOrNull()
@@ -114,41 +102,23 @@ fun PantryEditorDialog(
         }
     }
 
-    if (datePickerTarget != null) {
-        val current = when (datePickerTarget) {
-            DateTarget.PRODUCED -> producedOn
-            DateTarget.EXPIRES -> expiresOn
-            else -> null
-        }
-        val initialMillis = current?.let {
-            LocalDate.ofEpochDay(it.toLong()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        } ?: LocalDate.ofEpochDay(todayEpochDay.toLong()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val dateState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
-        DatePickerDialog(
-            onDismissRequest = { datePickerTarget = null },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        dateState.selectedDateMillis?.let { millis ->
-                            val day = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-                                .toEpochDay().toInt()
-                            when (datePickerTarget) {
-                                DateTarget.PRODUCED -> producedOn = day
-                                DateTarget.EXPIRES -> expiresOn = day
-                                else -> Unit
-                            }
-                        }
-                        datePickerTarget = null
-                    },
-                    modifier = Modifier.testTag("pantry_date_picker_confirm"),
-                ) { Text("确定") }
+    datePickerTarget?.let { target ->
+        PantryDatePickerDialog(
+            target = target,
+            current = when (target) {
+                PantryDateTarget.PRODUCED -> producedOn
+                PantryDateTarget.EXPIRES -> expiresOn
             },
-            dismissButton = {
-                TextButton(onClick = { datePickerTarget = null }) { Text("取消") }
+            todayEpochDay = todayEpochDay,
+            confirmTag = "pantry_date_picker_confirm",
+            onSelect = { selectedTarget, day ->
+                when (selectedTarget) {
+                    PantryDateTarget.PRODUCED -> producedOn = day
+                    PantryDateTarget.EXPIRES -> expiresOn = day
+                }
             },
-        ) {
-            DatePicker(state = dateState)
-        }
+            onDismiss = { datePickerTarget = null },
+        )
     }
 
     AlertDialog(
@@ -200,18 +170,18 @@ fun PantryEditorDialog(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DateButton(
+                    PantryDateButton(
                         label = "生产日期",
                         epochDay = producedOn,
-                        onClick = { datePickerTarget = DateTarget.PRODUCED },
+                        onClick = { datePickerTarget = PantryDateTarget.PRODUCED },
                         onClear = { producedOn = null },
                         tag = "pantry_produced_button",
                         modifier = Modifier.weight(1f),
                     )
-                    DateButton(
+                    PantryDateButton(
                         label = "到期日",
                         epochDay = expiresOn,
-                        onClick = { datePickerTarget = DateTarget.EXPIRES },
+                        onClick = { datePickerTarget = PantryDateTarget.EXPIRES },
                         onClear = { expiresOn = null },
                         tag = "pantry_expires_button",
                         modifier = Modifier.weight(1f),
@@ -278,25 +248,4 @@ fun PantryEditorDialog(
     )
 }
 
-private enum class DateTarget { PRODUCED, EXPIRES }
-
 private enum class ShelfLifeUnit(val displayName: String) { DAY("天"), MONTH("月") }
-
-@Composable
-private fun DateButton(
-    label: String,
-    epochDay: Int?,
-    onClick: () -> Unit,
-    onClear: () -> Unit,
-    tag: String,
-    modifier: Modifier = Modifier,
-) {
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = onClick, modifier = Modifier.testTag(tag)) {
-            Text(epochDay?.let { LocalDate.ofEpochDay(it.toLong()).format(DAY_FORMATTER) } ?: label)
-        }
-        if (epochDay != null) {
-            TextButton(onClick = onClear) { Text("清除") }
-        }
-    }
-}

@@ -6,6 +6,7 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TemporaryStatus
+import com.campuseats.storage.expiryRelativeLabel
 
 /**
  * 低 Token 推荐 Prompt 装配：候选池用内存短码 `M1..M16` 映射并压成单行管道表；
@@ -145,9 +146,8 @@ class RecommendationPromptBuilder {
         if (pantryItems.isEmpty() && trackedItems.isEmpty()) return null
         val lines = mutableListOf<String>()
         pantryItems.forEach { item ->
-            val expiry = item.daysUntilExpiry?.let { days ->
-                if (days >= 0) "，剩 $days 天" else "，已超 ${-days} 天"
-            } ?: ""
+            val expiry = item.daysUntilExpiry
+                ?.let { "，${expiryRelativeLabel(it)}" } ?: ""
             lines += "- 囤货：[${item.merchantName}] ${item.itemName} ×${item.quantity}${item.unit}" +
                 "（存放：${item.storageLabel}；${item.freshnessLabel}$expiry）"
         }

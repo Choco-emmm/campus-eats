@@ -7,6 +7,7 @@ import com.campuseats.storage.PantryFreshness
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PantryStockSource
 import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.storage.expiryRelativeLabel
 import kotlinx.coroutines.flow.first
 
 /**
@@ -65,15 +66,8 @@ class ExpirySummaryService(
         return "${countLabel}囤货临期或已过期：最紧急「${nearest.itemName}」（${nearestExpiryLabel(nearest, today)}）。记得优先消耗。"
     }
 
-    private fun nearestExpiryLabel(item: PantryItem, today: Int): String {
-        val expires = item.expiresOnEpochDay ?: return "无到期日"
-        val days = expires - today
-        return when {
-            days < 0 -> "已过期 ${-days} 天"
-            days == 0 -> "今天到期"
-            else -> "${days} 天后到期"
-        }
-    }
+    private fun nearestExpiryLabel(item: PantryItem, today: Int): String =
+        expiryRelativeLabel(item.daysUntilExpiry(today))
 
     private fun summaryId(today: Int) = "expiry-summary-$today"
 

@@ -108,3 +108,16 @@ data class PantryConsumeSnapshot(
  */
 fun expiryFromProducedOn(producedOnEpochDay: Int, shelfLifeDays: Int): Int =
     producedOnEpochDay + shelfLifeDays
+
+/**
+ * 统一的到期日相对文案：daysUntilExpiry 为 null 表示无到期日；
+ * 其余按「已过期 N 天 / 今天到期 / N 天后到期」同一口径输出。
+ */
+fun expiryRelativeLabel(daysUntilExpiry: Int?): String {
+    val days = daysUntilExpiry ?: return "无到期日"
+    return when {
+        days < 0 -> "已过期 ${-days} 天"
+        days == 0 -> "今天到期"
+        else -> "${days} 天后到期"
+    }
+}
