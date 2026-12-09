@@ -38,6 +38,7 @@ class PurchaseContextBuilder {
         - 严格遵守用户的硬忌口与生效中的阶段性临时状态；在「探新店 / 试新品」与「稳妥复购」之间按用户探索欲平衡。
         - 本次一次性需求与可选预算只来自用户当次输入，不要套用长期画像里的单餐预算，不要虚构价格、链接或渠道入口。
         - 只引用下方给定的本地商家、活动、单品 ID；ID 不存在、已避雷或单品避雷的不要引用。
+        - 某温区被标记为「无此空间」时，不要推荐需要存入该温区（冷藏 / 冷冻）保存的面包、生鲜或冻品；常温可存放的商品不受影响。
         - 输出固定 JSON：{"summary": "2–3 句采购总览", "groupBuyDecisions": [{"activityId": "", "verdict": "RECOMMEND|WATCH|SKIP", "reason": "", "suggestedItems": []}], "purchaseSuggestions": [{"merchantId": "", "trackedItemId": "", "reason": "", "targetPriceNote": ""}], "openInspirations": [{"label": "", "reason": ""}]}
         - openInspirations 只允许品类或品名方向，不要给任何链接、价格或具体渠道。
     """.trimIndent()
@@ -53,6 +54,8 @@ class PurchaseContextBuilder {
         appendLine("偏好：${locked.lockedLikes.joinToString("、").ifEmpty { "无" }}")
         appendLine("探索欲：${locked.explorationLevel.displayName}")
         appendLine("生效中临时状态：${context.activeStatuses.joinToString("、") { it.label }.ifEmpty { "无" }}")
+
+        val merchantName = context.eligibleMerchants.associate { it.merchant.id to it.merchant.name }
 
         appendLine()
         appendLine("【候选商家（零售品牌 / 线上团购，非避雷）】")
@@ -81,7 +84,6 @@ class PurchaseContextBuilder {
         if (tracked.isEmpty()) {
             appendLine("（无关注单品）")
         } else {
-            val merchantName = context.eligibleMerchants.associate { it.merchant.id to it.merchant.name }
             tracked.forEach { item ->
                 val stockCount = context.pantryItems.count {
                     it.merchantId == item.merchantId &&
@@ -100,7 +102,6 @@ class PurchaseContextBuilder {
         if (context.activities.isEmpty()) {
             appendLine("（无待处理线上团购活动）")
         } else {
-            val merchantName = context.eligibleMerchants.associate { it.merchant.id to it.merchant.name }
             context.activities.forEach { activity ->
                 appendLine(
                     "- 活动 ID ${activity.id}｜${merchantName[activity.merchantId] ?: activity.merchantId}" +
@@ -114,7 +115,6 @@ class PurchaseContextBuilder {
         if (context.pantryItems.isEmpty()) {
             appendLine("（无现货）")
         } else {
-            val merchantName = context.eligibleMerchants.associate { it.merchant.id to it.merchant.name }
             context.pantryItems.forEach { item ->
                 val affiliation = item.merchantId?.let { merchantName[it] } ?: "私人来源"
                 appendLine(
@@ -144,6 +144,14 @@ class PurchaseContextBuilder {
                 )
             }
         }
+
+        if (context.excludedCandidates.isNotEmpty()) {
+            appendLine()
+            appendLine("【已因无对应空间剔除的候选】")
+            context.excludedCandidates.forEach { excluded ->
+                appendLine("- ${excluded.label}：${excluded.reason}")
+            }
+        }
     }
 }
 
@@ -160,4 +168,6 @@ data class AdviceContext(
     val activeStatuses: List<TemporaryStatus>,
     val records: List<MealRecord>,
     val oneShotDemand: String?,
+    /** 因温区「无此空间」被确定性剔除的候选记录，保留剔除原因供测试与界面说明。 */
+    val excludedCandidates: List<FilteredCandidate> = emptyList(),
 )

@@ -48,7 +48,6 @@ import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivityMode
-import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MealInsights
@@ -184,6 +183,7 @@ fun CampusEatsApp(
     sharedText: String? = null,
     sharedImageUris: List<String> = emptyList(),
     openGroupActivityId: String? = null,
+    openPurchaseAdvice: Boolean = false,
 ) {
     CampusEatsTheme {
         val navController = rememberNavController()
@@ -289,14 +289,8 @@ fun CampusEatsApp(
             onNavigateToMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
             onLaunchPreferred = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
         )
-        var showPurchaseAdvice by rememberSaveable { mutableStateOf(false) }
-        val pendingOnlineGroupActivities = remember(groupBuyActivities) {
-            groupBuyActivities.filter {
-                it.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY &&
-                    !it.isClosed &&
-                    (it.disposition == GroupBuyDisposition.PENDING ||
-                        it.disposition == GroupBuyDisposition.WATCHING)
-            }
+        LaunchedEffect(openPurchaseAdvice) {
+            if (openPurchaseAdvice) purchaseHost.open()
         }
 
         val watchSourceBinding = rememberWatchSourceBindingCoordinator(
@@ -916,17 +910,11 @@ fun CampusEatsApp(
                 )
             },
             pantryPurchaseEntry = {
-                PurchaseAdviceEntryCard(onClick = {
-                    showPurchaseAdvice = true
-                    purchaseHost.coordinator.load()
-                })
+                PurchaseAdviceEntryCard(onClick = { purchaseHost.open() })
             },
             groupPurchaseGuide = {
-                if (pendingOnlineGroupActivities.isNotEmpty()) {
-                    PurchaseAdviceGuideBar(onClick = {
-                        showPurchaseAdvice = true
-                        purchaseHost.coordinator.load()
-                    })
+                if (purchaseHost.pendingOnlineActivities.isNotEmpty()) {
+                    PurchaseAdviceGuideBar(onClick = { purchaseHost.open() })
                 }
             },
             todayCampusMeals = {
@@ -1022,10 +1010,10 @@ fun CampusEatsApp(
 
         guide.Dialog()
 
-        if (showPurchaseAdvice) {
+        if (purchaseHost.dialogOpen) {
             PurchaseAdviceSheet(
                 host = purchaseHost,
-                onDismiss = { showPurchaseAdvice = false },
+                onDismiss = { purchaseHost.dismiss() },
             )
         }
 
@@ -1854,6 +1842,21 @@ fun CampusEatsApp(
                             notificationHealth = preferences.toNotificationHealthStatus(),
                             onClearNotificationHealth = {
                                 scope.launch { container.preferencesRepository.clearNotificationHealth() }
+                            },
+                            adviceAutoGenerateEnabled = preferences.adviceAutoGenerateEnabled,
+                            adviceDailyHour = preferences.adviceDailyHour,
+                            adviceDailyMinute = preferences.adviceDailyMinute,
+                            adviceNotifyEnabled = preferences.adviceNotifyEnabled,
+                            onToggleAdviceAutoGenerate = { enabled ->
+                                purchaseHost.toggleAutoGenerate(enabled)
+                            },
+                            onSetAdviceTime = { hour, minute ->
+                                purchaseHost.setDailyTime(hour, minute)
+                            },
+                            onToggleAdviceNotify = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setAdviceNotifyEnabled(enabled)
+                                }
                             },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
                                 watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords)

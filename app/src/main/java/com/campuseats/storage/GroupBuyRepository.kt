@@ -70,6 +70,20 @@ class GroupBuyRepository(
         return cutoff > now && cutoff <= now + URGENT_WINDOW_MILLIS
     }
 
+    /**
+     * 待处理线上团购：线上团购形态、未停接，且处置仍为「未处理 / 关注中」，
+     * 供采购建议引导条与决策现场复用同一口径。
+     */
+    fun observePendingOnlineActivities(): Flow<List<GroupBuyActivity>> =
+        activityDao.observeAll().map { rows ->
+            rows.map { it.toDomain() }.filter {
+                it.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY &&
+                    !it.isClosed &&
+                    (it.disposition == GroupBuyDisposition.PENDING ||
+                        it.disposition == GroupBuyDisposition.WATCHING)
+            }
+        }
+
     suspend fun upsert(draft: GroupBuyActivityDraft): GroupBuyActivity {
         val merchantId = draft.merchantId.trim()
         require(merchantId.isNotEmpty()) { "开团活动必须归属一个商家" }

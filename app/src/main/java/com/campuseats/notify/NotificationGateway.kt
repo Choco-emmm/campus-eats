@@ -5,6 +5,8 @@ data class LocalSummaryNotification(
     val id: String,
     val title: String,
     val body: String,
+    /** 点击通知后直达采购建议视图。 */
+    val openPurchaseAdvice: Boolean = false,
 )
 
 /**

@@ -23,6 +23,7 @@ All external side effects are injected through `AppContainer` constructor parame
 - `Clock` (`FakeClock`)
 - `ExternalLaunchPort` (`FakeExternalLaunchPort`)
 - `ReminderPort` / `GroupBuyReminderPort` / `CalendarPort` (`FakeReminderPort`, `FakeGroupBuyReminderPort`, `FakeCalendarPort`)
+- `ExpiryAlarmPort` / `AdviceAlarmPort` (`FakeExpiryAlarmPort`, `FakeAdviceAlarmPort`)
 - `NotificationGateway` (`FakeNotificationGateway`)
 - `OcrEngine` (`FakeOcrEngine`)
 - `SecretStore` / `L2Transport` / `L2ParserClient` (`FakeSecretStore`, `FakeL2Transport`, `FakeL2ParserClient`)

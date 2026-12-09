@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -57,6 +58,51 @@ class SpaceInflightOverviewBarUiTest {
                 onSetNote = { type, note -> noteCalls += type to note },
             )
         }
+    }
+
+    /** 断言某温区五档状态全部存在、落在视口内且点击热区非空。 */
+    private fun assertAllStatusChipsDisplayed(zone: PantryStorageType) {
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        PantrySpaceStatus.entries.forEach { status ->
+            val tag = "space_status_${zone.name}_${status.name}"
+            composeRule.onNodeWithTag(tag).apply {
+                assertIsDisplayed()
+                val bounds = fetchSemanticsNode().boundsInRoot
+                check(bounds.left >= rootBounds.left && bounds.right <= rootBounds.right) {
+                    "$tag 越出视口：bounds=$bounds，root=$rootBounds"
+                }
+                check(!bounds.isEmpty) { "$tag 点击热区为空" }
+            }
+        }
+    }
+
+    @Test
+    fun narrowViewport_allFiveStatusChipsVisibleClickable_selectableToFull() {
+        mount(defaultSnapshot())
+
+        composeRule.onNodeWithTag("space_overview_toggle").performClick()
+        assertAllStatusChipsDisplayed(PantryStorageType.FRIDGE)
+
+        composeRule.onNodeWithTag("space_status_FRIDGE_GETTING_FULL").performClick()
+        composeRule.onNodeWithTag("space_status_FRIDGE_FULL").performClick()
+
+        assertThat(statusCalls).containsExactly(
+            PantryStorageType.FRIDGE to PantrySpaceStatus.GETTING_FULL,
+            PantryStorageType.FRIDGE to PantrySpaceStatus.FULL,
+        )
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w600dp-h891dp")
+    fun defaultViewport_allFiveStatusChipsVisibleClickable_selectableToFull() {
+        mount(defaultSnapshot())
+
+        composeRule.onNodeWithTag("space_overview_toggle").performClick()
+        assertAllStatusChipsDisplayed(PantryStorageType.FRIDGE)
+
+        composeRule.onNodeWithTag("space_status_FRIDGE_FULL").performClick()
+
+        assertThat(statusCalls).containsExactly(PantryStorageType.FRIDGE to PantrySpaceStatus.FULL)
     }
 
     @Test
