@@ -358,6 +358,7 @@ open class AppContainer(
             merchants = merchantRepository,
             profiles = tasteProfileRepository,
             keywords = preferencesRepository,
+            preferences = preferencesRepository,
         )
     }
 
