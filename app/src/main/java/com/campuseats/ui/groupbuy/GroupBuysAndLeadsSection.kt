@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.core.Money
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
-import com.campuseats.parser.ParsedSlot
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
@@ -62,6 +61,7 @@ import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
+import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.ui.components.StatusPill
@@ -276,13 +276,15 @@ fun GroupBuysAndLeadsSection(
             selectedMerchantId = bindTarget.merchantId,
             onSelect = { merchantId ->
                 bindingLead = null
-                onConvertLead(
-                    bindTarget,
-                    merchantId,
-                    bindTarget.slots.firstOrNull()?.let { LeadSlotSelection.single(it) } ?: emptyList(),
-                    null,
-                    rebindBindAsSource,
-                )
+                val l2Draft = leadL2Outcomes[bindTarget.id]?.draft
+                val selections = when {
+                    l2Draft != null && l2Draft.slots.isNotEmpty() ->
+                        l2Draft.slots.map { LeadSlotSelection(it.toLeadSlot()) }
+                    bindTarget.slots.isNotEmpty() ->
+                        LeadSlotSelection.single(bindTarget.slots.first())
+                    else -> emptyList()
+                }
+                onConvertLead(bindTarget, merchantId, selections, null, rebindBindAsSource)
             },
             onDismiss = { bindingLead = null },
             quickCreate = onQuickCreateMerchant,
@@ -587,13 +589,6 @@ private fun LeadCard(
     }
 }
 
-private fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
-    dateEpochDay = dateEpochDay,
-    openMinuteOfDay = openMinuteOfDay,
-    cutoffMinuteOfDay = cutoffMinuteOfDay,
-    pickupMinuteOfDay = pickupMinuteOfDay,
-)
-
 @Composable
 private fun L2LeadDraftCard(index: Int, outcome: L2AssistOutcome, zoneId: ZoneId) {
     val draft = outcome.draft
@@ -643,10 +638,12 @@ private fun slotLabel(slot: LeadSlot, zoneId: ZoneId): String {
     val date = LocalDate.ofEpochDay(slot.dateEpochDay)
     val open = slot.openMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     val cutoff = slot.cutoffMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
+    val pickup = slot.pickupMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     return buildString {
         append(date.format(DateTimeFormatter.ofPattern("M/d")))
         open?.let { append(" 开团 $it") }
         cutoff?.let { append(" 截单 $it") }
+        pickup?.let { append(" 取餐 $it") }
     }
 }
 
@@ -1105,6 +1102,15 @@ private fun LeadBatchConvertDialog(
                                 ) { minute ->
                                     selections[index] = selections[index].copy(
                                         slot = selections[index].slot.copy(cutoffMinuteOfDay = minute)
+                                    )
+                                }
+                                SlotTimeField(
+                                    label = "取餐",
+                                    initialMinuteOfDay = slot.pickupMinuteOfDay,
+                                    tag = "lead_slot_pickup_$index",
+                                ) { minute ->
+                                    selections[index] = selections[index].copy(
+                                        slot = selections[index].slot.copy(pickupMinuteOfDay = minute)
                                     )
                                 }
                             }

@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import com.campuseats.delivery.DistanceTier
+import com.campuseats.parser.ParsedSlot
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
@@ -239,6 +240,14 @@ data class LeadSlotSelection(
         fun single(slot: LeadSlot): List<LeadSlotSelection> = listOf(LeadSlotSelection(slot))
     }
 }
+
+/** 解析候选场次转换为线索场次；开团 / 截单 / 取餐三字段逐一保留。 */
+internal fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
+    dateEpochDay = dateEpochDay,
+    openMinuteOfDay = openMinuteOfDay,
+    cutoffMinuteOfDay = cutoffMinuteOfDay,
+    pickupMinuteOfDay = pickupMinuteOfDay,
+)
 
 internal object GroupBuyTimes {
     const val ESTIMATED_CUTOFF_LEAD_MINUTES = 30L

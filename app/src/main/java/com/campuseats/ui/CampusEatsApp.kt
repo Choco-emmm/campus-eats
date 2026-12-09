@@ -49,6 +49,8 @@ import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.LeadSlotSelection
+import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
@@ -712,10 +714,15 @@ fun CampusEatsApp(
                                 lead.candidateMerchantName?.let {
                                     container.groupBuyCaptureService.rememberAlias(targetId, it)
                                 }
-                                if (selections.isEmpty()) {
+                                // 单条转换不能丢掉 AI 识别结果：未勾选题次时，回退采用 AI 草稿场次。
+                                val l2Draft = leadL2Outcomes[lead.id]?.draft
+                                val effectiveSelections = selections.ifEmpty {
+                                    l2Draft?.slots?.map { LeadSlotSelection(it.toLeadSlot()) } ?: emptyList()
+                                }
+                                if (effectiveSelections.isEmpty()) {
                                     container.captureLeadRepository.convertSingle(lead.id, targetId)
                                 } else {
-                                    container.captureLeadRepository.convert(lead.id, targetId, selections, summary)
+                                    container.captureLeadRepository.convert(lead.id, targetId, effectiveSelections, summary)
                                 }
                                 if (bindAsSource) {
                                     val sourceName = leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }
