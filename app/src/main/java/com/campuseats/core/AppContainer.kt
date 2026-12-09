@@ -106,6 +106,7 @@ open class AppContainer(
     val provinceLocatorPort: ProvinceLocatorPort = NoOpProvinceLocatorPort,
     val captureAlertPort: com.campuseats.capture.CaptureAlertPort =
         com.campuseats.capture.NoOpCaptureAlertPort,
+    val networkAvailabilityPort: NetworkAvailabilityPort = NoOpNetworkAvailabilityPort,
     /** 本地图片 → 多模态 data URL；默认离线返回 null。 */
     val imageDataUrlProvider: suspend (String) -> String? = { null },
     val ocrEngine: OcrEngine = NoOpOcrEngine,
@@ -279,6 +280,8 @@ open class AppContainer(
             preferences = preferencesRepository,
             secretStore = l2SecretStore,
             l2Client = l2Client,
+            resolveVision = { visionEnvironmentResolver.current() },
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
         )
     }
 
@@ -287,6 +290,9 @@ open class AppContainer(
             ocrEngine = ocrEngine,
             merchants = merchantRepository,
             clock = clock,
+            resolveVision = { visionEnvironmentResolver.current() },
+            l2Client = l2Client,
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
         )
     }
 
@@ -310,6 +316,9 @@ open class AppContainer(
             alertsEnabled = {
                 preferencesRepository.observePreferences().first().captureAlertsEnabled
             },
+            resolveVision = { visionEnvironmentResolver.current() },
+            l2Client = l2Client,
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
         )
     }
 
@@ -344,17 +353,7 @@ open class AppContainer(
             ocrEngine = ocrEngine,
             l2Client = l2Client,
             clock = clock,
-            aiConfigured = {
-                val prefs = preferencesRepository.observePreferences().first()
-                com.campuseats.parser.ByokConfig(
-                    baseUrl = prefs.l2BaseUrl,
-                    modelName = prefs.l2ModelName,
-                    apiKey = l2SecretStore.read(),
-                ).isConfigured
-            },
-            visionDirectEnabled = {
-                preferencesRepository.observePreferences().first().orderVisionDirectEnabled
-            },
+            resolveVision = { visionEnvironmentResolver.current() },
             imageDataUrlProvider = { path -> imageDataUrlProvider(path) },
         )
     }
@@ -427,6 +426,16 @@ open class AppContainer(
             transport = l2Transport,
             cache = PreferencesVisionProbeCache(preferencesRepository),
             overrideStore = PreferencesVisionOverrideStore(preferencesRepository),
+        )
+    }
+
+    /** 三档识图策略所需的环境快照：偏好档位 + BYOK 配置 + 能力判定 + 联网状态，四条链路共用。 */
+    val visionEnvironmentResolver: VisionEnvironmentResolver by lazy {
+        VisionEnvironmentResolver(
+            preferences = preferencesRepository,
+            secretStore = l2SecretStore,
+            probe = modelSettingsProbeService,
+            online = networkAvailabilityPort,
         )
     }
 
@@ -541,6 +550,7 @@ open class AppContainer(
                 batteryOptimizationPort = AndroidBatteryOptimizationPort(appContext),
                 provinceLocatorPort = AndroidProvinceLocatorPort(appContext),
                 captureAlertPort = com.campuseats.capture.AndroidCaptureAlertPort(appContext),
+                networkAvailabilityPort = AndroidNetworkAvailabilityPort(appContext),
                 imageDataUrlProvider = com.campuseats.order.AndroidImageDataUrlProvider(appContext)::toDataUrl,
                 ocrEngine = MlKitChineseOcrEngine(appContext),
                 backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),

@@ -57,10 +57,12 @@ import com.campuseats.ui.components.StatusPill
 sealed interface FavoritesImportUiState {
     data object Loading : FavoritesImportUiState
     data class Failed(val message: String) : FavoritesImportUiState
+    data class Disabled(val message: String) : FavoritesImportUiState
     data class Ready(
         val items: List<FavoritesImportPreviewItem>,
         val warnings: List<String> = emptyList(),
         val rawText: String = "",
+        val fallbackHint: String? = null,
     ) : FavoritesImportUiState
 }
 
@@ -145,6 +147,22 @@ fun FavoritesImportScreen(
                     ) { Text("重新识别") }
                 }
 
+                is FavoritesImportUiState.Disabled -> Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("当前档位下 AI 识图不可用", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("favorites_disabled_hint"),
+                    )
+                    OutlinedButton(
+                        onClick = onOpenAiSettings,
+                        modifier = Modifier.testTag("favorites_open_ai_settings"),
+                    ) { Text("去「AI 模型设置」配置") }
+                }
+
                 is FavoritesImportUiState.Ready -> FavoritesPreviewContent(
                     state = state,
                     aiState = aiState,
@@ -219,6 +237,14 @@ private fun FavoritesPreviewContent(
             text = "· $warning",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    state.fallbackHint?.let { hint ->
+        Text(
+            text = hint,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("favorites_fallback_hint"),
         )
     }
 

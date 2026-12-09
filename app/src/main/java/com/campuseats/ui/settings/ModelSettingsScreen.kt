@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.campuseats.core.ConnectionTestResult
 import com.campuseats.core.ModelServicePresets
+import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionProbeOutcome
 import com.campuseats.core.VisionSupport
 
@@ -63,9 +64,10 @@ fun ModelSettingsScreen(
     initialKeyConfigured: Boolean,
     initialVisionSupport: VisionSupport? = null,
     initialVisionOverride: VisionSupport? = null,
-    visionDirectEnabled: Boolean = false,
+    initialVisionMode: VisionMode = VisionMode.AUTO,
     visionPrivacyAcknowledged: Boolean = true,
-    onSetVisionDirect: (Boolean) -> Unit = {},
+    onSetVisionMode: (VisionMode) -> Unit = {},
+    onAcknowledgePrivacy: () -> Unit = {},
     onBack: () -> Unit,
     onSave: (baseUrl: String, modelName: String, apiKey: String) -> Unit,
     onClearKey: () -> Unit,
@@ -96,6 +98,8 @@ fun ModelSettingsScreen(
     var connectionResult by remember { mutableStateOf<ConnectionTestResult?>(null) }
     var visionOutcome by remember { mutableStateOf<VisionProbeOutcome?>(null) }
     var visionOverride by remember { mutableStateOf(initialVisionOverride) }
+    var visionMode by remember { mutableStateOf(initialVisionMode) }
+    var pendingMode by remember { mutableStateOf<VisionMode?>(null) }
     var showVisionPrivacy by remember { mutableStateOf(false) }
 
     var selectedPresetId by remember { mutableStateOf(ModelServicePresets.CUSTOM_ID) }
@@ -209,57 +213,69 @@ fun ModelSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        "多模态直传识图",
+                        "AI 识图",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "开启后，在跟团订单里手动点「从截图识别订单」会直接把压缩后的截图发给所配模型，不再每次弹脱敏确认；关闭时默认先本地 OCR、脱敏并由你确认文案后才会外发。任何模式都不会后台静默请求。模型不支持图片时请求会报错，可改用手填或脱敏文本模式。",
+                        "自动：联网且模型支持图片时直传 AI，失败 / 离线 / 不支持回退离线 OCR；仅离线 OCR：不发起 AI 请求；" +
+                            "仅 AI 直传：不走离线 OCR，未配置或模型不支持时入口禁用并引导去配置。任何模式都不会后台静默请求。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (visionDirectEnabled) "已开启：直传压缩图片" else "未开启：默认脱敏确认",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                            checked = visionDirectEnabled,
-                            onCheckedChange = { enabled ->
-                                if (enabled && !visionPrivacyAcknowledged) {
-                                    showVisionPrivacy = true
-                                } else {
-                                    onSetVisionDirect(enabled)
-                                }
-                            },
-                            modifier = Modifier.testTag("vision_direct_switch"),
-                        )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VisionMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = visionMode == mode,
+                                onClick = {
+                                    if (mode == VisionMode.OFFLINE_ONLY || visionPrivacyAcknowledged) {
+                                        visionMode = mode
+                                        onSetVisionMode(mode)
+                                    } else {
+                                        pendingMode = mode
+                                        showVisionPrivacy = true
+                                    }
+                                },
+                                label = { Text(mode.label) },
+                                modifier = Modifier.testTag("vision_mode_${mode.name}"),
+                            )
+                        }
                     }
                 }
             }
 
             if (showVisionPrivacy) {
                 AlertDialog(
-                    onDismissRequest = { showVisionPrivacy = false },
-                    title = { Text("开启多模态直传？") },
+                    onDismissRequest = {
+                        showVisionPrivacy = false
+                        pendingMode = null
+                    },
+                    title = { Text("允许 AI 识图发送图片？") },
                     text = {
                         Text(
-                            "开启后，你每次手动点「从截图识别订单」都会把压缩后的订单截图直接发送给当前配置的 AI 模型，" +
-                                "不再展示脱敏确认。截图里可能有姓名、电话、地址等信息，请确认你信任该模型服务后再开启。",
+                            "切到该档位后，你手动触发的订单 / 记一餐 / 识团 / 收藏导入会把压缩后的截图直接发给当前配置的 AI 模型。" +
+                                "截图里可能有姓名、电话、地址等信息，请确认你信任该模型服务后再继续。确认后不再重复询问。",
                         )
                     },
                     confirmButton = {
                         TextButton(
                             onClick = {
                                 showVisionPrivacy = false
-                                onSetVisionDirect(true)
+                                onAcknowledgePrivacy()
+                                pendingMode?.let { mode ->
+                                    visionMode = mode
+                                    onSetVisionMode(mode)
+                                }
+                                pendingMode = null
                             },
                             modifier = Modifier.testTag("vision_privacy_confirm"),
-                        ) { Text("确认开启") }
+                        ) { Text("确认") }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showVisionPrivacy = false }) { Text("取消") }
+                        TextButton(onClick = {
+                            showVisionPrivacy = false
+                            pendingMode = null
+                        }) { Text("取消") }
                     },
                 )
             }

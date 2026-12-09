@@ -29,7 +29,11 @@ import com.campuseats.capture.GroupBuyCaptureOutcome
 sealed interface GroupBuyCaptureUiState {
     data object Loading : GroupBuyCaptureUiState
     data class Failed(val message: String) : GroupBuyCaptureUiState
-    data class Ready(val outcome: GroupBuyCaptureOutcome) : GroupBuyCaptureUiState
+    data class Disabled(val message: String) : GroupBuyCaptureUiState
+    data class Ready(
+        val outcome: GroupBuyCaptureOutcome,
+        val fallbackHint: String? = null,
+    ) : GroupBuyCaptureUiState
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,6 +42,7 @@ fun GroupBuyCaptureScreen(
     state: GroupBuyCaptureUiState,
     onBack: () -> Unit,
     onRetry: () -> Unit,
+    onOpenAiSettings: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -68,11 +73,33 @@ fun GroupBuyCaptureScreen(
                         Text(" 重试")
                     }
                 }
-                is GroupBuyCaptureUiState.Ready -> Text(
-                    text = state.outcome.summary(),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.testTag("group_capture_result"),
-                )
+                is GroupBuyCaptureUiState.Disabled -> {
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("group_capture_disabled_hint"),
+                    )
+                    OutlinedButton(
+                        onClick = onOpenAiSettings,
+                        modifier = Modifier.testTag("group_capture_open_ai_settings"),
+                    ) { Text("去「AI 模型设置」配置") }
+                }
+                is GroupBuyCaptureUiState.Ready -> {
+                    Text(
+                        text = state.outcome.summary(),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.testTag("group_capture_result"),
+                    )
+                    state.fallbackHint?.let { hint ->
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("group_capture_fallback_hint"),
+                        )
+                    }
+                }
             }
         }
     }

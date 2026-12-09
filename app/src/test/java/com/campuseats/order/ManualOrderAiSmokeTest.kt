@@ -1,5 +1,8 @@
 package com.campuseats.order
 
+import com.campuseats.core.VisionEnvironment
+import com.campuseats.core.VisionMode
+import com.campuseats.core.VisionSupport
 import com.campuseats.parser.ByokConfig
 import com.campuseats.parser.HttpUrlConnectionL2Transport
 import com.campuseats.parser.L2ChatRequest
@@ -55,8 +58,7 @@ class ManualOrderAiSmokeTest {
             transport = transport,
         ),
         clock = FakeClock(1_760_000_000_000L),
-        aiConfigured = { true },
-        visionDirectEnabled = { true },
+        resolveVision = { VisionEnvironment(VisionMode.AUTO, configured = true, VisionSupport.SUPPORTED, isOnline = true) },
         imageDataUrlProvider = { path ->
             val bytes = File(path).readBytes()
             "data:image/png;base64," + Base64.getEncoder().encodeToString(bytes)
@@ -178,7 +180,8 @@ class ManualOrderAiSmokeTest {
         val transport = RecordingTransport(HttpUrlConnectionL2Transport())
         val subject = service(transport)
 
-        val prefill = retry { subject.parseWithImage(path!!) }.getOrThrow()
+        val result = retry { subject.recognize(path!!) }.getOrThrow()
+        val prefill = requireNotNull(result.aiPrefill)
         val elapsed = transport.callMillis.lastOrNull() ?: 0
         report("vision supported-model ${elapsed}ms ${summarize(prefill)}")
 
@@ -209,7 +212,7 @@ class ManualOrderAiSmokeTest {
         val transport = RecordingTransport(HttpUrlConnectionL2Transport())
         val subject = service(transport)
 
-        val result = retry { subject.parseWithImage(path!!) }
+        val result = retry { subject.recognize(path!!) }
 
         val error = result.exceptionOrNull()?.message.orEmpty()
         report("vision text-only-model failure=${result.isFailure} error=$error")
