@@ -12,4 +12,9 @@ internal object OrderStatusKeywords {
 
     /** 订单 / 物流状态（付款成功 / 派送中 / 已签收 / 已发货 / 物流）。 */
     val LOGISTICS: List<String> = listOf("付款成功", "派送中", "已签收", "已发货", "物流")
+
+    /** 下单 / 提交 / 接龙 / 支付 / 付款 / 发货等订单回执模板短语，非新开团动作。 */
+    val ORDER_CONFIRMATION: List<String> = listOf(
+        "下单成功", "订单已提交", "接龙成功", "支付成功", "已付款", "发货",
+    )
 }
