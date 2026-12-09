@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
@@ -200,7 +201,7 @@ class PantryEndToEndUiTest {
 
         composeRule.onNodeWithTag("pantry_notice_log").performClick()
 
-        composeRule.onNodeWithTag("meal_items_input").assert(hasText(ITEM_NAME))
+        composeRule.onNodeWithText(ITEM_NAME).assertIsDisplayed()
         composeRule.onNodeWithTag("meal_price_input").assert(hasText("12.00"))
     }
 }

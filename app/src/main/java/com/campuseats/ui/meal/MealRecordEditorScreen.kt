@@ -41,6 +41,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
@@ -73,6 +76,7 @@ import com.campuseats.ui.components.StatusPill
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 private val MEAL_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm")
@@ -89,6 +93,7 @@ fun MealRecordEditorScreen(
     onDelete: ((String) -> Unit)? = null,
     photoPort: MealPhotoPort? = null,
     prefill: MealRecordDraft? = null,
+    suggestions: List<String> = emptyList(),
 ) {
     val baseKey = existing?.id ?: prefill?.id ?: "new"
     val baseEatenAt = existing?.eatenAtEpochMillis ?: prefill?.eatenAtEpochMillis
@@ -116,7 +121,17 @@ fun MealRecordEditorScreen(
     var slotManual by remember(baseKey) { mutableStateOf(baseSlot != null) }
     var showDateTimePicker by remember { mutableStateOf(false) }
     var priceText by remember(baseKey) { mutableStateOf(basePrice?.let { Money.formatYuanPlain(it) } ?: "") }
-    var itemsText by remember(baseKey) { mutableStateOf(baseItems?.joinToString("、").orEmpty()) }
+    val chips = remember(baseKey) {
+        mutableStateListOf<String>().apply { addAll(MealItemChips.parseLegacy(baseItems.orEmpty())) }
+    }
+    var draftText by remember(baseKey) { mutableStateOf("") }
+
+    fun commitDraft() {
+        MealItemChips.parseEntry(draftText).forEach { name ->
+            if (name !in chips) chips.add(name)
+        }
+        draftText = ""
+    }
     var couponText by remember(baseKey) { mutableStateOf(baseCoupon.orEmpty()) }
     var reviewText by remember(baseKey) { mutableStateOf(baseReview.orEmpty()) }
     var sentiment by remember(baseKey) { mutableStateOf(baseSentiment) }
@@ -286,14 +301,61 @@ fun MealRecordEditorScreen(
                     .testTag("meal_price_input"),
             )
 
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                chips.forEachIndexed { index, name ->
+                    AssistChip(
+                        onClick = { draftText = chips.removeAt(index) },
+                        label = { Text(name) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { chips.removeAt(index) },
+                                modifier = Modifier.testTag("meal_item_chip_delete_$index"),
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "删除品名",
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("meal_item_chip_$index"),
+                    )
+                }
+            }
+
             OutlinedTextField(
-                value = itemsText,
-                onValueChange = { itemsText = it },
-                label = { Text("品名（用「、」或逗号分隔，可留空）") },
+                value = draftText,
+                onValueChange = { newValue ->
+                    if (newValue.any { it == ',' || it == '，' || it == '、' || it == '\n' }) {
+                        MealItemChips.parseEntry(newValue).forEach { name ->
+                            if (name !in chips) chips.add(name)
+                        }
+                        draftText = ""
+                    } else {
+                        draftText = newValue
+                    }
+                },
+                label = { Text("品名（回车或逗号生成标签，可留空）") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { commitDraft() }),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("meal_items_input"),
             )
+
+            val availableSuggestions = MealItemChips.suggestions(suggestions, chips)
+            if (availableSuggestions.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    availableSuggestions.forEachIndexed { index, name ->
+                        AssistChip(
+                            onClick = { if (name !in chips) chips.add(name) },
+                            label = { Text(name) },
+                            modifier = Modifier.testTag("meal_item_suggestion_$index"),
+                        )
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = couponText,
@@ -452,6 +514,7 @@ fun MealRecordEditorScreen(
 
             Button(
                 onClick = {
+                    commitDraft()
                     val cents = if (priceText.isBlank()) null else Money.parseYuanToCents(priceText)
                     if (priceText.isNotBlank() && cents == null) {
                         priceError = "请填写数字金额，如 12.5"
@@ -467,7 +530,7 @@ fun MealRecordEditorScreen(
                                 channelEntryId = channelId,
                                 eatenAtEpochMillis = eatenAt,
                                 mealSlot = mealSlot,
-                                itemNames = splitItems(itemsText),
+                                itemNames = chips.toList(),
                                 paidPriceCents = cents,
                                 couponNote = couponText,
                                 sentiment = sentiment,
@@ -518,35 +581,59 @@ fun MealRecordEditorScreen(
     if (showDateTimePicker) {
         val initial = eatenAt ?: nowEpochMillis
         val initialZoned = Instant.ofEpochMilli(initial).atZone(zoneId)
-        val dateState = rememberDatePickerState(initialSelectedDateMillis = initial)
+        val initialDateMillis = initialZoned.toLocalDate()
+            .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val dateState = rememberDatePickerState(initialSelectedDateMillis = initialDateMillis)
         val timeState = rememberTimePickerState(
             initialHour = initialZoned.hour,
             initialMinute = initialZoned.minute,
             is24Hour = true,
         )
+        var step by remember { mutableStateOf(MealPickerStep.DATE) }
         AlertDialog(
             onDismissRequest = { showDateTimePicker = false },
-            title = { Text("选择用餐时间") },
+            title = {
+                Text(if (step == MealPickerStep.DATE) "选择用餐日期" else "选择用餐时间")
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    DatePicker(state = dateState)
-                    TimePicker(state = timeState)
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (step == MealPickerStep.DATE) {
+                        DatePicker(state = dateState)
+                    } else {
+                        TimePicker(state = timeState)
+                    }
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        val dateMillis = dateState.selectedDateMillis ?: initial
-                        val zoned = Instant.ofEpochMilli(dateMillis).atZone(zoneId).toLocalDate()
-                            .atTime(timeState.hour, timeState.minute)
-                            .atZone(zoneId)
-                        applyTimed(zoned.toInstant().toEpochMilli())
-                        showDateTimePicker = false
-                    },
-                ) { Text("确定") }
+                when (step) {
+                    MealPickerStep.DATE -> TextButton(
+                        onClick = { step = MealPickerStep.TIME },
+                        modifier = Modifier.testTag("meal_date_next"),
+                    ) { Text("下一步") }
+                    MealPickerStep.TIME -> TextButton(
+                        onClick = {
+                            val dateMillis = dateState.selectedDateMillis ?: initialDateMillis
+                            val date = MealLocalDateTime.dateFromPicker(dateMillis)
+                            applyTimed(
+                                MealLocalDateTime.combine(date, timeState.hour, timeState.minute, zoneId),
+                            )
+                            showDateTimePicker = false
+                        },
+                        modifier = Modifier.testTag("meal_time_confirm"),
+                    ) { Text("确定") }
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showDateTimePicker = false }) { Text("取消") }
+                when (step) {
+                    MealPickerStep.DATE -> TextButton(onClick = { showDateTimePicker = false }) { Text("取消") }
+                    MealPickerStep.TIME -> TextButton(
+                        onClick = { step = MealPickerStep.DATE },
+                        modifier = Modifier.testTag("meal_time_back"),
+                    ) { Text("上一步") }
+                }
             },
         )
     }
@@ -585,11 +672,7 @@ fun MealRecordEditorScreen(
     }
 }
 
-internal fun splitItems(raw: String): List<String> {
-    return raw.split('、', ',', '，', '/', '\n')
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-}
+private enum class MealPickerStep { DATE, TIME }
 
 @Composable
 internal fun SentimentPill(sentiment: MealSentiment?, modifier: Modifier = Modifier) {
