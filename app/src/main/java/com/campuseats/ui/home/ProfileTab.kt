@@ -82,8 +82,8 @@ fun ProfileTabBody(
             onClick = onOpenNotifySettings,
         )
         ProfileEntryCard(
-            title = "AI 辅助解析",
-            description = "自填大模型 API Key，仅手动点击时调用，不填也可离线使用。",
+            title = "AI 模型设置",
+            description = "配置接口地址、模型与 Key，仅手动点击时调用，不填也可离线使用。",
             tag = "profile_byok",
             onClick = onOpenByokSettings,
         )

@@ -245,14 +245,14 @@ fun GroupBuyOrderEditorDialog(
                     }
                     if (!aiConfigured) {
                         Text(
-                            "未配置 AI 辅助解析：先用本机 OCR 预填，可在下方展开识别原文。",
+                            "未配置 AI 模型：先用本机 OCR 预填，可在下方展开识别原文。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         TextButton(
                             onClick = onOpenAiSettings,
                             modifier = Modifier.testTag("order_open_ai_settings"),
-                        ) { Text("去「AI 辅助解析设置」配置") }
+                        ) { Text("去「AI 模型设置」配置") }
                     }
                 }
 

@@ -514,7 +514,7 @@ private fun LeadCard(
                     onClick = onOpenSettings,
                     modifier = Modifier.testTag("lead_l2_settings_$index"),
                 ) {
-                    Text("前往配置 AI 辅助解析")
+                    Text("前往配置 AI 模型")
                 }
             }
 

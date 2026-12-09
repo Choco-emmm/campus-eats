@@ -41,3 +41,12 @@ interface L2Transport {
 
 /** 用户尚未在设置页配齐 BYOK 时抛出；界面引导前往配置，全程不发外网请求。 */
 class L2NotConfiguredException(message: String) : RuntimeException(message)
+
+/**
+ * 外网调用返回非 2xx 时抛出：携带 HTTP 状态码供上层分类失败原因。
+ * 文案只允许带状态码与响应片段，绝不包含请求方 API Key。
+ */
+class L2HttpException(
+    val httpStatus: Int,
+    message: String,
+) : RuntimeException(message)

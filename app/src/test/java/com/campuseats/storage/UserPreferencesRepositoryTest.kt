@@ -3,6 +3,7 @@ package com.campuseats.storage
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
+import com.campuseats.core.VisionSupport
 import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.storage.backup.LocalKeywordDto
 import com.google.common.truth.Truth.assertThat
@@ -165,6 +166,34 @@ class UserPreferencesRepositoryTest {
                 disabledBuiltInNoise = listOf("[转账]"),
             )
         )
+
+        scope.cancel()
+    }
+
+    @Test
+    fun visionProbeCache_persistsEntriesByConfigKey() = runTest {
+        val (repository, scope) = buildRepository()
+
+        repository.writeVisionProbeCacheEntry("https://api.a.com/v1|model-a", VisionSupport.SUPPORTED)
+        repository.writeVisionProbeCacheEntry("https://api.b.com/v1|model-b", VisionSupport.NOT_SUPPORTED)
+
+        val cached = repository.readVisionProbeCache()
+        assertThat(cached["https://api.a.com/v1|model-a"]).isEqualTo(VisionSupport.SUPPORTED)
+        assertThat(cached["https://api.b.com/v1|model-b"]).isEqualTo(VisionSupport.NOT_SUPPORTED)
+
+        scope.cancel()
+    }
+
+    @Test
+    fun visionOverride_persistsManualMarker_andClearFallsBack() = runTest {
+        val (repository, scope) = buildRepository()
+
+        repository.writeVisionOverrideEntry("https://api.a.com/v1|model-a", VisionSupport.SUPPORTED)
+        assertThat(repository.readVisionOverrides()["https://api.a.com/v1|model-a"]).isEqualTo(VisionSupport.SUPPORTED)
+
+        // 清除标记后该键不落库，结论回落到实测缓存。
+        repository.writeVisionOverrideEntry("https://api.a.com/v1|model-a", null)
+        assertThat(repository.readVisionOverrides()).isEmpty()
 
         scope.cancel()
     }
