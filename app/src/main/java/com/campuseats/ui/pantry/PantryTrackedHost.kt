@@ -11,6 +11,9 @@ import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.PantrySpaceSnapshot
+import com.campuseats.storage.PantrySpaceStatus
+import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.ReplenishmentEntry
 import com.campuseats.storage.TrackedItemDraft
 import com.campuseats.storage.TrackedItemTag
@@ -39,12 +42,14 @@ class PantryTrackedHost internal constructor(
     private val urgentState: State<List<PantryItem>>,
     private val importedOrderIdsState: State<Set<String>>,
     private val replenishmentState: State<List<ReplenishmentEntry>>,
+    private val spaceSnapshotState: State<PantrySpaceSnapshot>,
 ) {
     val stock: List<PantryItem> get() = stockState.value
     val depleted: List<PantryItem> get() = depletedState.value
     val urgent: List<PantryItem> get() = urgentState.value
     val importedOrderIds: Set<String> get() = importedOrderIdsState.value
     val replenishment: List<ReplenishmentEntry> get() = replenishmentState.value
+    val spaceSnapshot: PantrySpaceSnapshot get() = spaceSnapshotState.value
 
     fun savePantryDraft(draft: PantryItemDraft) {
         scope.launch {
@@ -123,6 +128,27 @@ class PantryTrackedHost internal constructor(
             onNavigateToMerchantDetail(entry.tracked.merchantId)
         }
     }
+
+    fun setSpaceStatus(storage: PantryStorageType, status: PantrySpaceStatus) {
+        scope.launch {
+            runCatching { container.preferencesRepository.setPantrySpaceStatus(storage, status) }
+                .onFailure { onMessage(it.message ?: "更新空间状态失败") }
+        }
+    }
+
+    fun setSpaceCap(storage: PantryStorageType, cap: Int?) {
+        scope.launch {
+            runCatching { container.preferencesRepository.setPantrySoftItemCap(storage, cap) }
+                .onFailure { onMessage(it.message ?: "保存件数上限失败") }
+        }
+    }
+
+    fun setSpaceNote(storage: PantryStorageType, note: String?) {
+        scope.launch {
+            runCatching { container.preferencesRepository.setPantryCapacityNote(storage, note) }
+                .onFailure { onMessage(it.message ?: "保存容积备注失败") }
+        }
+    }
 }
 
 @Composable
@@ -147,6 +173,8 @@ fun rememberPantryTrackedHost(
         .collectAsState(initial = emptySet())
     val replenishmentState = container.replenishmentListProvider.observeReplenishmentList()
         .collectAsState(initial = emptyList())
+    val spaceSnapshotState = container.pantrySpaceInflightService.observeSnapshot()
+        .collectAsState(initial = PantrySpaceSnapshot(zones = emptyList(), inflightOrders = emptyList()))
 
     val latestMerchants = rememberUpdatedState(merchants)
     val latestMessage = rememberUpdatedState(onMessage)
@@ -170,6 +198,7 @@ fun rememberPantryTrackedHost(
             urgentState = urgentState,
             importedOrderIdsState = importedOrderIdsState,
             replenishmentState = replenishmentState,
+            spaceSnapshotState = spaceSnapshotState,
         )
     }
 }
