@@ -65,6 +65,12 @@ fun PantryEditorDialog(
     var priceText by remember {
         mutableStateOf(existing?.referencePriceCents?.let { Money.formatYuanPlain(it) }.orEmpty())
     }
+    var reminderDaysText by remember {
+        mutableStateOf(
+            existing?.reminderDaysBefore?.toString()
+                ?: PantryItem.DEFAULT_REMINDER_DAYS_BEFORE.toString(),
+        )
+    }
     var note by remember { mutableStateOf(existing?.note.orEmpty()) }
     var datePickerTarget by remember { mutableStateOf<DateTarget?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -83,10 +89,13 @@ fun PantryEditorDialog(
     fun submit() {
         val cleanedName = itemName.trim()
         val qty = quantityText.trim().toIntOrNull() ?: 0
+        val reminderDays = reminderDaysText.trim().toIntOrNull()
+            ?: PantryItem.DEFAULT_REMINDER_DAYS_BEFORE
         when {
             merchantId == null -> error = "请选择商家"
             cleanedName.isEmpty() -> error = "请填写品名"
             qty <= 0 -> error = "数量需大于 0"
+            reminderDays !in 1..30 -> error = "提前提醒天数需在 1 到 30 之间"
             else -> onSave(
                 PantryItemDraft(
                     id = existing?.id,
@@ -97,6 +106,7 @@ fun PantryEditorDialog(
                     storageType = storageType,
                     producedOnEpochDay = producedOn,
                     expiresOnEpochDay = resolveExpiry(),
+                    reminderDaysBefore = reminderDays,
                     referencePriceCents = Money.parseYuanToCents(priceText),
                     note = note.trim().ifEmpty { null },
                 )
@@ -226,6 +236,15 @@ fun PantryEditorDialog(
                         )
                     }
                 }
+                OutlinedTextField(
+                    value = reminderDaysText,
+                    onValueChange = { reminderDaysText = it; error = null },
+                    label = { Text("提前提醒天数（默认 7 天）") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .width(180.dp)
+                        .testTag("pantry_reminder_days_input"),
+                )
                 OutlinedTextField(
                     value = priceText,
                     onValueChange = { priceText = it },
