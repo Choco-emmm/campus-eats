@@ -25,6 +25,7 @@ class GroupBuyOrderRepositoryTest {
     private lateinit var merchants: MerchantRepository
     private lateinit var activities: GroupBuyRepository
     private lateinit var orders: GroupBuyOrderRepository
+    private lateinit var pickupPoints: PickupPointRepository
 
     @Before
     fun setUp() {
@@ -36,6 +37,7 @@ class GroupBuyOrderRepositoryTest {
         merchants = MerchantRepository(database, clock)
         activities = GroupBuyRepository(database, clock)
         orders = GroupBuyOrderRepository(database, clock)
+        pickupPoints = PickupPointRepository(database, clock)
     }
 
     @After
@@ -148,5 +150,32 @@ class GroupBuyOrderRepositoryTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun upsert_persistsSelectedPickupPointAndAllowsUnknownNullToSave() = runTest {
+        val target = activity()
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+
+        val withPoint = orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = target.id,
+                items = listOf(GroupBuyOrderItem("贝果", 1, 900)),
+                pickupPointId = "pp-1",
+            ),
+        )
+        assertThat(withPoint.pickupPointId).isEqualTo("pp-1")
+        assertThat(orders.getOrder(withPoint.id)?.pickupPointId).isEqualTo("pp-1")
+
+        // 未知取餐点（未匹配）：为空也能保存成功并落库，不抛错。
+        val unmatched = orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = target.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointId = null,
+            ),
+        )
+        assertThat(unmatched.pickupPointId).isNull()
+        assertThat(orders.getOrder(unmatched.id)?.pickupPointId).isNull()
     }
 }

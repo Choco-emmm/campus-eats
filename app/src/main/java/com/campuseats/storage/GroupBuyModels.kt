@@ -55,6 +55,8 @@ data class GroupBuyOrder(
     val notes: String? = null,
     /** 最多 6 张本地私有回看附图（下单截图 / 排单表），仅存应用私有目录引用。 */
     val orderImagePaths: List<String> = emptyList(),
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -79,6 +81,8 @@ data class GroupBuyOrderDraft(
     val calendarSyncEnabled: Boolean = true,
     val notes: String? = null,
     val orderImagePaths: List<String> = emptyList(),
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
 )
 
 /** 每笔跟团订单最多保留的本地回看附图数。 */
@@ -149,6 +153,8 @@ data class GroupBuyActivity(
     val cutoffLeadMinutesOverride: Int? = null,
     /** 已写入系统日历的事件 id；未同步或已删除时为 null。 */
     val calendarEventId: String? = null,
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -189,6 +195,8 @@ data class GroupBuyActivityDraft(
     val cutoffLeadMinutesOverride: Int? = null,
     /** 自动捕获写入标记：人工编辑 / 既有处置不被自动捕获覆盖。 */
     val autoCaptured: Boolean = false,
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
 )
 
 /**

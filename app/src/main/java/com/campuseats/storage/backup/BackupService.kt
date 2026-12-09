@@ -501,6 +501,7 @@ class BackupService(
         summary: ImportSummary,
     ): Map<String, String> {
         val existing = activityDao.getAllActivities().map { it.id }.toSet()
+        val existingPointIds = pickupPointDao.getAll().map { it.id }.toSet()
         val activityIdMap = mutableMapOf<String, String>()
         for (dto in file.groupBuyActivities) {
             val targetMerchantId = merchantIdMap[dto.merchantId] ?: continue
@@ -522,6 +523,7 @@ class BackupService(
                 openLeadMinutesOverride = dto.openLeadMinutesOverride,
                 cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
                 calendarEventId = null,
+                pickupPointId = dto.pickupPointId?.takeIf { it in existingPointIds },
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
             )
@@ -537,6 +539,7 @@ class BackupService(
         summary: ImportSummary,
     ) {
         val existing = orderDao.getAllOrders().map { it.id }.toSet()
+        val existingPointIds = pickupPointDao.getAll().map { it.id }.toSet()
         for (dto in file.groupBuyOrders) {
             val targetActivityId = activityIdMap[dto.activityId] ?: continue
             if (dto.id in existing) continue
@@ -551,6 +554,7 @@ class BackupService(
                     courier = dto.courier?.let { runCatching { CourierType.valueOf(it) }.getOrNull() },
                     origin = dto.origin,
                     notes = dto.notes,
+                    pickupPointId = dto.pickupPointId?.takeIf { it in existingPointIds },
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -612,6 +616,7 @@ class BackupService(
     }
 
     private suspend fun insertAll(file: BackupFile) {
+        val restoredPointIds = file.pickupPoints.map { it.id }.toSet()
         file.groups.forEach { dto ->
             groupDao.insertGroup(
                 CustomGroupEntity(
@@ -716,6 +721,7 @@ class BackupService(
                     openLeadMinutesOverride = dto.openLeadMinutesOverride,
                     cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
                     calendarEventId = null,
+                    pickupPointId = dto.pickupPointId?.takeIf { it in restoredPointIds },
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -733,6 +739,7 @@ class BackupService(
                     courier = dto.courier?.let { runCatching { CourierType.valueOf(it) }.getOrNull() },
                     origin = dto.origin,
                     notes = dto.notes,
+                    pickupPointId = dto.pickupPointId?.takeIf { it in restoredPointIds },
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -741,7 +748,6 @@ class BackupService(
         file.pantryItems.forEach { dto -> pantryDao.insert(dto.toEntity()) }
         file.trackedItems.forEach { dto -> trackedDao.insert(dto.toEntity(dto.merchantId)) }
         file.pickupPoints.forEach { dto -> pickupPointDao.insert(dto.toEntity()) }
-        val restoredPointIds = file.pickupPoints.map { it.id }.toSet()
         file.watchSources.forEach { dto -> watchSourceDao.upsert(dto.toEntity()) }
         file.watchSources.forEach { dto ->
             val links = dto.supportedPickupPointIds.distinct().filter { it in restoredPointIds }
@@ -846,6 +852,7 @@ class BackupService(
         cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
         // 日历事件 id 属于本机系统资源，换机恢复后不复用，交给提醒调度按需重建。
         calendarEventId = null,
+        pickupPointId = pickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
@@ -860,6 +867,7 @@ class BackupService(
         courier = courier?.name,
         origin = origin,
         notes = notes,
+        pickupPointId = pickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
@@ -944,6 +952,7 @@ class BackupService(
         enabled = enabled,
         ignoredKeywords = ignoredKeywords,
         supportedPickupPointIds = pointIds,
+        lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
     )
 
@@ -954,6 +963,7 @@ class BackupService(
         sourceType = runCatching { WatchSourceType.valueOf(sourceType) }.getOrDefault(WatchSourceType.GROUP_CHAT),
         enabled = enabled,
         ignoredKeywords = ignoredKeywords.distinct(),
+        lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
     )
 

@@ -67,6 +67,7 @@ import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.PickupPoint
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantPickerSheet
@@ -124,6 +125,10 @@ fun GroupBuysAndLeadsSection(
     todayEpochDay: Int = 0,
     importedOrderIds: Set<String> = emptySet(),
     onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit = { _, _, _ -> },
+    pickupPointsForMerchant: (String?) -> List<PickupPoint> = { emptyList() },
+    rememberedPickupPointIdForMerchant: (String?) -> String? = { null },
+    onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
+    pickupPointName: (String?) -> String? = { null },
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -243,6 +248,10 @@ fun GroupBuysAndLeadsSection(
                 todayEpochDay = todayEpochDay,
                 importedOrderIds = importedOrderIds,
                 onImportOrder = onImportOrder,
+                pickupPointsForMerchant = pickupPointsForMerchant,
+                rememberedPickupPointIdForMerchant = rememberedPickupPointIdForMerchant,
+                onAddPickupFavorite = onAddPickupFavorite,
+                pickupPointName = pickupPointName,
             )
         }
     }
@@ -662,6 +671,10 @@ private fun ActivityTimeline(
     todayEpochDay: Int,
     importedOrderIds: Set<String>,
     onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit,
+    pickupPointsForMerchant: (String?) -> List<PickupPoint>,
+    rememberedPickupPointIdForMerchant: (String?) -> String?,
+    onAddPickupFavorite: suspend (String) -> PickupPoint?,
+    pickupPointName: (String?) -> String?,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
     val grouped = activities
@@ -707,6 +720,10 @@ private fun ActivityTimeline(
                     todayEpochDay = todayEpochDay,
                     importedOrderIds = importedOrderIds,
                     onImportOrder = { targetOrder, drafts -> onImportOrder(activity, targetOrder, drafts) },
+                    pickupPointsForMerchant = pickupPointsForMerchant,
+                    rememberedPickupPointIdForMerchant = rememberedPickupPointIdForMerchant,
+                    onAddPickupFavorite = onAddPickupFavorite,
+                    pickupPointName = pickupPointName,
                 )
                 flatIndex += 1
             }
@@ -738,6 +755,10 @@ private fun ActivityCard(
     todayEpochDay: Int,
     importedOrderIds: Set<String>,
     onImportOrder: (GroupBuyOrder, List<PantryItemDraft>) -> Unit,
+    pickupPointsForMerchant: (String?) -> List<PickupPoint>,
+    rememberedPickupPointIdForMerchant: (String?) -> String?,
+    onAddPickupFavorite: suspend (String) -> PickupPoint?,
+    pickupPointName: (String?) -> String?,
 ) {
     var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
     var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
@@ -832,6 +853,15 @@ private fun ActivityCard(
                 )
             }
 
+            pickupPointName(activity.pickupPointId)?.let { name ->
+                Text(
+                    text = "取餐点：$name",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("activity_pickup_label_${activity.id}"),
+                )
+            }
+
             // 非「已跟团」活动也可直接记跟团：保存后由服务流转为已跟团并挂载订单。
             if (activity.disposition != GroupBuyDisposition.JOINED) {
                 FilledTonalButton(
@@ -893,6 +923,14 @@ private fun ActivityCard(
                             ) {
                                 Text(if (order.id in importedOrderIds) "补录入库" else "一键入库")
                             }
+                        }
+                        pickupPointName(order.pickupPointId)?.let { name ->
+                            Text(
+                                text = "取餐点：$name",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("order_pickup_label_${order.id}"),
+                            )
                         }
                         if (order.id in importedOrderIds) {
                             StatusPill(
@@ -968,6 +1006,9 @@ private fun ActivityCard(
                 orderDialogOpen = false
                 editingOrder = null
             },
+            pickupSupportedPoints = pickupPointsForMerchant(activity.merchantId),
+            rememberedPickupPointId = rememberedPickupPointIdForMerchant(activity.merchantId),
+            onAddPickupFavorite = onAddPickupFavorite,
             onSave = { draft ->
                 orderDialogOpen = false
                 editingOrder = null

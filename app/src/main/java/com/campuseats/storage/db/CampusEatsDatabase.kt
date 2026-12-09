@@ -395,7 +395,9 @@ abstract class CampusEatsDatabase : RoomDatabase() {
         /**
          * 19 → 20：新增用户级常用取餐点表（名称、别名、排序序号与时间戳）及排序索引；
          * 同时新建发团来源 ↔ 取餐点多对多关联表，两侧父行删除时关联行级联清理。
-         * 旧库无这两张表，建表后为空；既有商家、活动、订单、发团来源等数据原样保留。
+         * 活动与订单各挂一个可空取餐点外键（删除常用点时置空），发团来源记录上次选择的
+         * 取餐点作为记忆。SQLite 无法用 ALTER 追加外键，活动 / 订单按整表重建后回迁既有行。
+         * 旧库无取餐点相关表，建表后为空；既有商家、活动、订单、发团来源等数据原样保留。
          */
         internal val MIGRATION_19_20 = object : Migration(19, 20) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -432,6 +434,135 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_source_pickup_points_pickupPointId` " +
                         "ON `source_pickup_points` (`pickupPointId`)"
+                )
+
+                // 发团来源上次选择的取餐点：纯记忆列，预选时校验仍在支持集合内才采用。
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `lastPickupPointId` TEXT"
+                )
+
+                // 活动整表重建：追加可空取餐点外键与索引，旧行回迁、取餐点默认 null。
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `group_buy_activities_new` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `activityMode` TEXT NOT NULL,
+                        `channelEntryId` TEXT,
+                        `openAtEpochMillis` INTEGER,
+                        `cutoffAtEpochMillis` INTEGER,
+                        `cutoffIsEstimated` INTEGER NOT NULL,
+                        `pickupAtEpochMillis` INTEGER,
+                        `summary` TEXT NOT NULL,
+                        `isClosed` INTEGER NOT NULL,
+                        `disposition` TEXT NOT NULL,
+                        `manuallyEdited` INTEGER NOT NULL,
+                        `openLeadMinutesOverride` INTEGER,
+                        `cutoffLeadMinutesOverride` INTEGER,
+                        `calendarEventId` TEXT,
+                        `pickupPointId` TEXT,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`)
+                            ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `group_buy_activities_new`
+                        (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, cutoffAtEpochMillis,
+                         cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, manuallyEdited,
+                         openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, pickupPointId,
+                         createdAtEpochMillis, updatedAtEpochMillis)
+                    SELECT id, merchantId, activityMode, channelEntryId, openAtEpochMillis, cutoffAtEpochMillis,
+                        cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, manuallyEdited,
+                        openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, NULL,
+                        createdAtEpochMillis, updatedAtEpochMillis
+                    FROM `group_buy_activities`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `group_buy_activities`")
+                db.execSQL("ALTER TABLE `group_buy_activities_new` RENAME TO `group_buy_activities`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_merchantId` " +
+                        "ON `group_buy_activities` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_cutoffAtEpochMillis` " +
+                        "ON `group_buy_activities` (`cutoffAtEpochMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_openAtEpochMillis` " +
+                        "ON `group_buy_activities` (`openAtEpochMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_pickupPointId` " +
+                        "ON `group_buy_activities` (`pickupPointId`)"
+                )
+
+                // 订单整表重建：同上，追加可空取餐点外键与索引。
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `group_buy_orders_new` (
+                        `id` TEXT NOT NULL,
+                        `activityId` TEXT NOT NULL,
+                        `items` TEXT NOT NULL,
+                        `totalPaidCents` INTEGER,
+                        `totalManuallyOverridden` INTEGER NOT NULL,
+                        `shipDateEpochDay` INTEGER,
+                        `courier` TEXT,
+                        `origin` TEXT,
+                        `destinationProvince` TEXT,
+                        `distanceTierOverride` TEXT,
+                        `etaStartEpochDay` INTEGER,
+                        `etaEndEpochDay` INTEGER,
+                        `etaManuallyOverridden` INTEGER NOT NULL,
+                        `calendarEventId` TEXT,
+                        `calendarSyncEnabled` INTEGER NOT NULL,
+                        `notes` TEXT,
+                        `orderImagePaths` TEXT NOT NULL,
+                        `pickupPointId` TEXT,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`activityId`) REFERENCES `group_buy_activities`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`)
+                            ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `group_buy_orders_new`
+                        (id, activityId, items, totalPaidCents, totalManuallyOverridden, shipDateEpochDay,
+                         courier, origin, destinationProvince, distanceTierOverride, etaStartEpochDay,
+                         etaEndEpochDay, etaManuallyOverridden, calendarEventId, calendarSyncEnabled,
+                         notes, orderImagePaths, pickupPointId, createdAtEpochMillis, updatedAtEpochMillis)
+                    SELECT id, activityId, items, totalPaidCents, totalManuallyOverridden, shipDateEpochDay,
+                        courier, origin, destinationProvince, distanceTierOverride, etaStartEpochDay,
+                        etaEndEpochDay, etaManuallyOverridden, calendarEventId, calendarSyncEnabled,
+                        notes, orderImagePaths, NULL, createdAtEpochMillis, updatedAtEpochMillis
+                    FROM `group_buy_orders`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `group_buy_orders`")
+                db.execSQL("ALTER TABLE `group_buy_orders_new` RENAME TO `group_buy_orders`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_activityId` " +
+                        "ON `group_buy_orders` (`activityId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_shipDateEpochDay` " +
+                        "ON `group_buy_orders` (`shipDateEpochDay`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_pickupPointId` " +
+                        "ON `group_buy_orders` (`pickupPointId`)"
                 )
             }
         }

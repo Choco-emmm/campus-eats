@@ -768,6 +768,58 @@ class BackupServiceTest {
     }
 
     @Test
+    fun fullBackupRoundTripsActivityOrderPickupPointAndSourceLastMemory() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(name = "吐司店", supplyMode = SupplyMode.ONLINE_BAKERY, channels = emptyList()),
+        )
+        pickup.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        val source = watchSources.save(
+            merchantId = merchant.merchant.id,
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("pp-1"),
+        )
+        watchSources.setLastPickupPointId(source.id, "pp-1")
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "周五团",
+                pickupPointId = "pp-1",
+            ),
+        )
+        val orders = GroupBuyOrderRepository(database, clock)
+        orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointId = "pp-1",
+            ),
+        )
+
+        val file = service.exportFull()
+        assertThat(file.groupBuyActivities.single().pickupPointId).isEqualTo("pp-1")
+        assertThat(file.groupBuyOrders.single().pickupPointId).isEqualTo("pp-1")
+        assertThat(file.watchSources.single().lastPickupPointId).isEqualTo("pp-1")
+
+        val text = service.encode(file)
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snap-pickup-rt")),
+        )
+
+        val restoredActivity = GroupBuyRepository(targetDb, clock).observeActivities().first().single()
+        val restoredOrder = GroupBuyOrderRepository(targetDb, clock).observeOrders().first().single()
+        val restoredSource = WatchSourceRepository(targetDb, clock).observeAll().first().single()
+        assertThat(restoredActivity.pickupPointId).isEqualTo("pp-1")
+        assertThat(restoredOrder.pickupPointId).isEqualTo("pp-1")
+        assertThat(restoredSource.lastPickupPointId).isEqualTo("pp-1")
+        targetDb.close()
+    }
+
+    @Test
     fun fullBackupRoundTripsRetailBrandAndNewPlatforms() = runTest {
         val merchant = merchants.createMerchant(
             MerchantDraft(

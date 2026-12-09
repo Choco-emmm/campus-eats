@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 20,
-    "identityHash": "a74cf172304bb7f5aaf6027a84023749",
+    "identityHash": "c2aa3663f22c04b16f59dd59c5c72c75",
     "entities": [
       {
         "tableName": "merchants",
@@ -397,7 +397,7 @@
       },
       {
         "tableName": "group_buy_activities",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `merchantId` TEXT NOT NULL, `activityMode` TEXT NOT NULL, `channelEntryId` TEXT, `openAtEpochMillis` INTEGER, `cutoffAtEpochMillis` INTEGER, `cutoffIsEstimated` INTEGER NOT NULL, `pickupAtEpochMillis` INTEGER, `summary` TEXT NOT NULL, `isClosed` INTEGER NOT NULL, `disposition` TEXT NOT NULL, `manuallyEdited` INTEGER NOT NULL, `openLeadMinutesOverride` INTEGER, `cutoffLeadMinutesOverride` INTEGER, `calendarEventId` TEXT, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `merchantId` TEXT NOT NULL, `activityMode` TEXT NOT NULL, `channelEntryId` TEXT, `openAtEpochMillis` INTEGER, `cutoffAtEpochMillis` INTEGER, `cutoffIsEstimated` INTEGER NOT NULL, `pickupAtEpochMillis` INTEGER, `summary` TEXT NOT NULL, `isClosed` INTEGER NOT NULL, `disposition` TEXT NOT NULL, `manuallyEdited` INTEGER NOT NULL, `openLeadMinutesOverride` INTEGER, `cutoffLeadMinutesOverride` INTEGER, `calendarEventId` TEXT, `pickupPointId` TEXT, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
         "fields": [
           {
             "fieldPath": "id",
@@ -483,6 +483,11 @@
             "affinity": "TEXT"
           },
           {
+            "fieldPath": "pickupPointId",
+            "columnName": "pickupPointId",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "createdAtEpochMillis",
             "columnName": "createdAtEpochMillis",
             "affinity": "INTEGER",
@@ -528,6 +533,15 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_openAtEpochMillis` ON `${TABLE_NAME}` (`openAtEpochMillis`)"
+          },
+          {
+            "name": "index_group_buy_activities_pickupPointId",
+            "unique": false,
+            "columnNames": [
+              "pickupPointId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_pickupPointId` ON `${TABLE_NAME}` (`pickupPointId`)"
           }
         ],
         "foreignKeys": [
@@ -541,12 +555,23 @@
             "referencedColumns": [
               "id"
             ]
+          },
+          {
+            "table": "pickup_points",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "pickupPointId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
           }
         ]
       },
       {
         "tableName": "group_buy_orders",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `activityId` TEXT NOT NULL, `items` TEXT NOT NULL, `totalPaidCents` INTEGER, `totalManuallyOverridden` INTEGER NOT NULL, `shipDateEpochDay` INTEGER, `courier` TEXT, `origin` TEXT, `destinationProvince` TEXT, `distanceTierOverride` TEXT, `etaStartEpochDay` INTEGER, `etaEndEpochDay` INTEGER, `etaManuallyOverridden` INTEGER NOT NULL, `calendarEventId` TEXT, `calendarSyncEnabled` INTEGER NOT NULL, `notes` TEXT, `orderImagePaths` TEXT NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`activityId`) REFERENCES `group_buy_activities`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `activityId` TEXT NOT NULL, `items` TEXT NOT NULL, `totalPaidCents` INTEGER, `totalManuallyOverridden` INTEGER NOT NULL, `shipDateEpochDay` INTEGER, `courier` TEXT, `origin` TEXT, `destinationProvince` TEXT, `distanceTierOverride` TEXT, `etaStartEpochDay` INTEGER, `etaEndEpochDay` INTEGER, `etaManuallyOverridden` INTEGER NOT NULL, `calendarEventId` TEXT, `calendarSyncEnabled` INTEGER NOT NULL, `notes` TEXT, `orderImagePaths` TEXT NOT NULL, `pickupPointId` TEXT, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`activityId`) REFERENCES `group_buy_activities`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
         "fields": [
           {
             "fieldPath": "id",
@@ -641,6 +666,11 @@
             "notNull": true
           },
           {
+            "fieldPath": "pickupPointId",
+            "columnName": "pickupPointId",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "createdAtEpochMillis",
             "columnName": "createdAtEpochMillis",
             "affinity": "INTEGER",
@@ -677,6 +707,15 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_shipDateEpochDay` ON `${TABLE_NAME}` (`shipDateEpochDay`)"
+          },
+          {
+            "name": "index_group_buy_orders_pickupPointId",
+            "unique": false,
+            "columnNames": [
+              "pickupPointId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_pickupPointId` ON `${TABLE_NAME}` (`pickupPointId`)"
           }
         ],
         "foreignKeys": [
@@ -686,6 +725,17 @@
             "onUpdate": "NO ACTION",
             "columns": [
               "activityId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "pickup_points",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "pickupPointId"
             ],
             "referencedColumns": [
               "id"
@@ -972,7 +1022,7 @@
       },
       {
         "tableName": "watch_sources",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `merchantId` TEXT NOT NULL, `sourceName` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `ignoredKeywords` TEXT NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `merchantId` TEXT NOT NULL, `sourceName` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `ignoredKeywords` TEXT NOT NULL, `lastPickupPointId` TEXT, `createdAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -1009,6 +1059,11 @@
             "columnName": "ignoredKeywords",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "lastPickupPointId",
+            "columnName": "lastPickupPointId",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "createdAtEpochMillis",
@@ -1433,7 +1488,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a74cf172304bb7f5aaf6027a84023749')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c2aa3663f22c04b16f59dd59c5c72c75')"
     ]
   }
 }

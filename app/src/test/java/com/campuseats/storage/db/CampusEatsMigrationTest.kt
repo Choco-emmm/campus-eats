@@ -564,6 +564,22 @@ class CampusEatsMigrationTest {
                     "createdAtEpochMillis) " +
                     "VALUES ('ws-1', 'm-1', '旧团群', 'GROUP_CHAT', 1, '[]', 1)"
             )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                    "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                    "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                    "createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1000, 0, 1200, '旧团摘要', 0, " +
+                    "'PENDING', 1, NULL, NULL, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_orders (id, activityId, items, totalPaidCents, totalManuallyOverridden, " +
+                    "shipDateEpochDay, courier, origin, destinationProvince, distanceTierOverride, etaStartEpochDay, " +
+                    "etaEndEpochDay, etaManuallyOverridden, calendarEventId, calendarSyncEnabled, notes, " +
+                    "orderImagePaths, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('o-1', 'a-1', '[]', 1800, 1, 20000, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, 1, " +
+                    "'旧备注', '[]', 1, 1)"
+            )
             close()
         }
 
@@ -583,10 +599,23 @@ class CampusEatsMigrationTest {
             assertThat(cursor.moveToFirst()).isTrue()
             assertThat(cursor.getString(0)).isEqualTo("老妈寄的")
         }
-        // 既有发团来源行原样保留。
-        db.query("SELECT sourceName FROM watch_sources WHERE id = 'ws-1'").use { cursor ->
+        // 既有发团来源行原样保留，上次记忆列默认空。
+        db.query("SELECT sourceName, lastPickupPointId FROM watch_sources WHERE id = 'ws-1'").use { cursor ->
             assertThat(cursor.moveToFirst()).isTrue()
             assertThat(cursor.getString(0)).isEqualTo("旧团群")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        // 既有活动行原样保留，取餐点列默认空。
+        db.query("SELECT summary, pickupPointId FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧团摘要")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        // 既有订单行原样保留，取餐点列默认空。
+        db.query("SELECT notes, pickupPointId FROM group_buy_orders WHERE id = 'o-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧备注")
+            assertThat(cursor.isNull(1)).isTrue()
         }
 
         // 新表为空，迁移后可写入取餐点（名称、别名、排序序号、时间戳齐全）。
