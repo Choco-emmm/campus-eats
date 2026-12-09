@@ -141,9 +141,9 @@ class GroupSourceUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
         openMerchantDetail("团餐店")
 
-        // 空区块：发团来源（0）
-        composeRule.onNodeWithTag("detail_source_section").assertIsDisplayed()
-        composeRule.onNodeWithText("发团来源（0）").assertIsDisplayed()
+        // 空区块：发团来源（0）。预订窗口卡片在来源区块之上，需先滚到该区块。
+        composeRule.onNodeWithTag("detail_source_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("发团来源（0）").performScrollTo().assertIsDisplayed()
 
         // 新增一条发团来源
         composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
@@ -152,7 +152,7 @@ class GroupSourceUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("午团群").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("发团来源（1）").assertIsDisplayed()
+        composeRule.onNodeWithText("发团来源（1）").performScrollTo().assertIsDisplayed()
 
         // 卡片开关即时启停：轮询仓储直到启停态落库，避免异步写库未落地时读到旧快照。
         composeRule.onNodeWithTag("detail_source_switch_0").performScrollTo().performClick()
