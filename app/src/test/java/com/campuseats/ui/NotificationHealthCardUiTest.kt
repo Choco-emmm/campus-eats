@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -51,6 +52,7 @@ class NotificationHealthCardUiTest {
     fun emptyState_showsPlaceholderWithoutWarningOrClearButton() {
         mount(NotificationHealthStatus.EMPTY)
 
+        assertThat(composeRule.onAllNodesWithText("通知健康卡").fetchSemanticsNodes()).hasSize(1)
         composeRule.onNodeWithText("通知健康卡").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("尚未收到通知；消息到达后这里会显示最近一条通知的元数据。")
             .performScrollTo()
@@ -70,6 +72,7 @@ class NotificationHealthCardUiTest {
         )
         mount(health)
 
+        assertThat(composeRule.onAllNodesWithText("通知健康卡").fetchSemanticsNodes()).hasSize(1)
         composeRule.onNodeWithText("通知健康卡").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("来源：微信", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("正文长度：24 字 · 有正文", substring = true).performScrollTo().assertIsDisplayed()
