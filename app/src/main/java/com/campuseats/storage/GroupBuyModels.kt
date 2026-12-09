@@ -250,6 +250,10 @@ data class GroupBuyActivityDraft(
     val mealDateEpochDay: Long? = null,
     /** 用餐段；null 时由锚点时刻推演，无法归类则保留 null。 */
     val mealSlot: CampusMealSlot? = null,
+    /** 用餐日是否已核实；false 时不按时刻推演，保留 null 待人工补充。 */
+    val mealDateResolved: Boolean = true,
+    /** 用餐段是否已核实；false 时不按锚点时段推演，保留 null 待人工补充。 */
+    val mealSlotResolved: Boolean = true,
     /** 同一接龙跨午夜的稳定标识；两条独立接龙各持不同标识分别成场。 */
     val bookingKey: String? = null,
     /** 接受预订状态；UNKNOWN 时仓储沿用既有活动状态，新建默认正在接单。 */
@@ -323,14 +327,21 @@ data class CaptureLead(
 data class LeadSlotSelection(
     val slot: LeadSlot,
     val createActivity: Boolean = true,
+    /** 人工核实的用餐日；null 表示归属含糊（不清楚），转化后保留 null 待补充。 */
+    val mealDateEpochDay: Long? = slot.dateEpochDay,
 ) {
     companion object {
         fun defaultsOf(slots: List<LeadSlot>): List<LeadSlotSelection> =
             slots.mapIndexed { index, slot ->
-                LeadSlotSelection(slot = slot, createActivity = index == 0 || slots.size == 1)
+                LeadSlotSelection(
+                    slot = slot,
+                    createActivity = index == 0 || slots.size == 1,
+                    mealDateEpochDay = slot.dateEpochDay,
+                )
             }
 
-        fun single(slot: LeadSlot): List<LeadSlotSelection> = listOf(LeadSlotSelection(slot))
+        fun single(slot: LeadSlot): List<LeadSlotSelection> =
+            listOf(LeadSlotSelection(slot, mealDateEpochDay = slot.dateEpochDay))
     }
 }
 

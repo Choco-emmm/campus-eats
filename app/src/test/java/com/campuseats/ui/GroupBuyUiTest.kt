@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
@@ -246,9 +247,9 @@ class GroupBuyUiTest {
         // 默认只勾第一场，避免一次误触把整周的场次都建出来
         composeRule.onNodeWithText("生成 1 场").assertExists()
 
-        composeRule.onNodeWithTag("lead_slot_checkbox_1").performClick()
+        composeRule.onNodeWithTag("lead_slot_checkbox_1").performScrollTo().performClick()
         composeRule.onNodeWithText("生成 2 场").assertExists()
-        composeRule.onNodeWithTag("lead_slot_checkbox_1").performClick()
+        composeRule.onNodeWithTag("lead_slot_checkbox_1").performScrollTo().performClick()
         composeRule.onNodeWithText("生成 1 场").assertExists()
         composeRule.onNodeWithTag("lead_slot_open_0").performTextInput("08:30")
         composeRule.onNodeWithTag("lead_batch_confirm").performClick()
@@ -257,6 +258,91 @@ class GroupBuyUiTest {
         assertThat(selections.count { it.createActivity }).isEqualTo(1)
         assertThat(selections.first { it.createActivity }.slot.openMinuteOfDay).isEqualTo(8 * 60 + 30)
         assertThat(captured?.first).isEqualTo("m-a")
+    }
+
+    @Test
+    fun batchDialogCarriesPickedMealDateAndSlotIntoConversion() {
+        val merchant = profile("m-a", "甜品商家A")
+        val target = lead(
+            id = "l-date",
+            merchantId = merchant.merchant.id,
+            candidateName = "甜品商家A",
+            slots = listOf(
+                LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                LeadSlot(today.plusDays(1).toEpochDay(), pickupMinuteOfDay = 12 * 60),
+            ),
+        )
+        var captured: List<LeadSlotSelection>? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(target),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, selections, _, _ -> captured = selections },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lead_slot_date_0_1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_slot_meal_0_LUNCH").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_batch_confirm").performClick()
+
+        val selection = captured?.first { it.createActivity }
+        assertThat(selection?.mealDateEpochDay).isEqualTo(today.plusDays(1).toEpochDay())
+        assertThat(selection?.slot?.mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+    }
+
+    @Test
+    fun batchDialogLeavesMealDateNullWhenUnclear() {
+        val merchant = profile("m-a", "甜品商家A")
+        val target = lead(
+            id = "l-unclear",
+            merchantId = merchant.merchant.id,
+            candidateName = "甜品商家A",
+            slots = listOf(
+                LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                LeadSlot(today.plusDays(1).toEpochDay(), pickupMinuteOfDay = 12 * 60),
+            ),
+        )
+        var captured: List<LeadSlotSelection>? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(target),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, selections, _, _ -> captured = selections },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lead_slot_date_0_unknown").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_batch_confirm").performClick()
+
+        val selection = captured?.first { it.createActivity }
+        assertThat(selection?.mealDateEpochDay).isNull()
+        assertThat(selection?.slot?.mealSlot).isNull()
     }
 
     @Test

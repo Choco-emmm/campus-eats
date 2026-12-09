@@ -29,6 +29,7 @@ class MealSessionRepositoryTest {
     private lateinit var clock: FakeClock
     private lateinit var merchants: MerchantRepository
     private lateinit var repository: GroupBuyRepository
+    private lateinit var leads: CaptureLeadRepository
 
     private val zone: ZoneId = ZoneId.of("Asia/Shanghai")
     private val today: LocalDate = LocalDate.of(2025, 10, 9)
@@ -42,6 +43,7 @@ class MealSessionRepositoryTest {
         clock = FakeClock(1_760_000_000_000L) // 2025-10-09 14:13 CST
         merchants = MerchantRepository(database, clock)
         repository = GroupBuyRepository(database, clock)
+        leads = CaptureLeadRepository(database, clock, repository)
     }
 
     @After
@@ -258,6 +260,48 @@ class MealSessionRepositoryTest {
 
         val reopened = repository.reopen(activity.id)
         assertThat(reopened.bookingState).isEqualTo(BookingState.ACCEPTING)
+    }
+
+    @Test
+    fun convertLead_carriesPickedMealDateAndSlot() = runTest {
+        val merchant = createMerchant()
+        val lead = leads.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "明天午餐团",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60)),
+        )
+        val mealDay = today.plusDays(1)
+        val pickedSlot = lead.slots.first().copy(mealSlot = CampusMealSlot.LUNCH)
+        val selection = LeadSlotSelection(
+            slot = pickedSlot,
+            mealDateEpochDay = mealDay.toEpochDay(),
+        )
+
+        val activity = leads.convert(lead.id, merchant.merchant.id, listOf(selection)).single()
+
+        assertThat(activity.mealDateEpochDay).isEqualTo(mealDay.toEpochDay())
+        assertThat(activity.mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+    }
+
+    @Test
+    fun convertLead_unclearMealDateKeepsAmbiguousNull() = runTest {
+        val merchant = createMerchant()
+        val lead = leads.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "群里开团",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60)),
+        )
+        val selection = LeadSlotSelection(
+            slot = lead.slots.first(),
+            mealDateEpochDay = null,
+        )
+
+        val activity = leads.convert(lead.id, merchant.merchant.id, listOf(selection)).single()
+
+        assertThat(activity.mealDateEpochDay).isNull()
+        assertThat(activity.mealSlot).isNull()
     }
 
     private suspend fun createMerchant(): MerchantProfile = merchants.createMerchant(

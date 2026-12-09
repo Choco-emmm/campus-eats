@@ -114,14 +114,18 @@ class GroupBuyRepository(
         val zone = clock.zoneId()
         val mealDate = draft.mealDateEpochDay
             ?: existing?.mealDateEpochDay
-            ?: MealIdentity.mealDateEpochDay(
-                draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
-            )
+            ?: draft.takeIf { it.mealDateResolved }?.let {
+                MealIdentity.mealDateEpochDay(
+                    draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+                )
+            }
         val mealSlot = draft.mealSlot
             ?: existing?.mealSlot
-            ?: MealIdentity.mealSlot(
-                draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
-            )
+            ?: draft.takeIf { it.mealSlotResolved }?.let {
+                MealIdentity.mealSlot(
+                    draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+                )
+            }
         val bookingState = draft.bookingState.takeIf { it != BookingState.UNKNOWN }
             ?: existing?.bookingState
             ?: BookingState.ACCEPTING
@@ -640,8 +644,10 @@ class CaptureLeadRepository(
                     cutoffIsEstimated = explicitCutoff == null && cutoff != null,
                     pickupAtEpochMillis = pickup,
                     summary = summary,
-                    mealDateEpochDay = slot.dateEpochDay,
+                    mealDateEpochDay = selection.mealDateEpochDay,
                     mealSlot = slot.mealSlot,
+                    mealDateResolved = selection.mealDateEpochDay != null,
+                    mealSlotResolved = slot.mealSlot != null,
                     bookingState = BookingState.ACCEPTING,
                 )
             )
