@@ -53,13 +53,14 @@ class PantryRepositoryTest {
     }
 
     private fun draft(
-        merchantId: String,
+        merchantId: String?,
         itemName: String,
         quantity: Int = 3,
         expiresOn: Int? = null,
         producedOn: Int? = null,
         reminderDays: Int = 7,
         id: String? = null,
+        sourceLabel: String? = null,
     ): PantryItemDraft = PantryItemDraft(
         id = id,
         merchantId = merchantId,
@@ -70,6 +71,7 @@ class PantryRepositoryTest {
         producedOnEpochDay = producedOn,
         expiresOnEpochDay = expiresOn,
         reminderDaysBefore = reminderDays,
+        sourceLabel = sourceLabel,
     )
 
     @Test
@@ -212,5 +214,70 @@ class PantryRepositoryTest {
         assertThrows(IllegalArgumentException::class.java) {
             kotlinx.coroutines.runBlocking { pantry.upsert(draft(mid, "贝果", quantity = -1)) }
         }
+    }
+
+    @Test
+    fun upsert_privateItem_persistsNullMerchantAndSourceLabel_andConsumeUndoWork() = runTest {
+        val saved = pantry.upsert(
+            draft(
+                merchantId = null,
+                itemName = "老妈寄的核桃",
+                quantity = 1,
+                sourceLabel = "老妈寄的",
+            ),
+        )
+        assertThat(saved.merchantId).isNull()
+        assertThat(saved.sourceLabel).isEqualTo("老妈寄的")
+
+        // 私人条目与普通条目同等进入现货列表与临期排序。
+        val stock = pantry.observeStock().first()
+        assertThat(stock.map { it.itemName }).containsExactly("老妈寄的核桃")
+
+        // 扣减归零进入已耗尽历史，撤销后恢复现货。
+        val snapshot = pantry.consumeOne(saved.id)
+        requireNotNull(snapshot)
+        assertThat(pantry.observeStock().first()).isEmpty()
+        assertThat(pantry.observeDepleted().first().map { it.id }).containsExactly(saved.id)
+        pantry.undoConsumption(snapshot)
+        assertThat(pantry.observeStock().first().map { it.id }).containsExactly(saved.id)
+    }
+
+    @Test
+    fun upsert_boundItem_ignoresSourceLabel() = runTest {
+        val mid = merchant()
+        val saved = pantry.upsert(draft(mid, "超市买的牛奶", sourceLabel = "应被忽略"))
+        assertThat(saved.merchantId).isEqualTo(mid)
+        assertThat(saved.sourceLabel).isNull()
+    }
+
+    @Test
+    fun upsert_toggleBetweenPrivateAndBound_clearsOrPersistsLabel() = runTest {
+        val mid = merchant()
+        val privateItem = pantry.upsert(draft(null, "私寄木耳", sourceLabel = "朋友送的"))
+
+        // 改绑商家：来源说明被置空，不随草稿保留。
+        val rebound = pantry.upsert(
+            draft(mid, "私寄木耳", id = privateItem.id, sourceLabel = "朋友送的"),
+        )
+        assertThat(rebound.merchantId).isEqualTo(mid)
+        assertThat(rebound.sourceLabel).isNull()
+
+        // 再改回私人来源：重新填写的说明得以持久化。
+        val againPrivate = pantry.upsert(
+            draft(null, "私寄木耳", id = privateItem.id, sourceLabel = "家人寄的"),
+        )
+        assertThat(againPrivate.merchantId).isNull()
+        assertThat(againPrivate.sourceLabel).isEqualTo("家人寄的")
+    }
+
+    @Test
+    fun privateItem_doesNotCreateMerchantRecord() = runTest {
+        val before = merchants.observeMerchants().first().size
+
+        pantry.upsert(draft(null, "私人干货", sourceLabel = null))
+
+        val after = merchants.observeMerchants().first()
+        assertThat(after.size).isEqualTo(before)
+        assertThat(after.map { it.merchant.name }).doesNotContain("私人干货")
     }
 }

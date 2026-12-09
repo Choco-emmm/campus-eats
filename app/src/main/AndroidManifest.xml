@@ -107,6 +107,10 @@
             android:name=".reminder.ExpiryAlarmReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".purchase.AdviceAlarmReceiver"
+            android:exported="false" />
+
         <service
             android:name=".notify.CampusEatsNotificationListenerService"
             android:exported="true"

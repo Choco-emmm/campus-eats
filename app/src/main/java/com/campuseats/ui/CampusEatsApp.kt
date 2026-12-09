@@ -88,6 +88,10 @@ import com.campuseats.ui.pantry.TrackedItemsEditorController
 import com.campuseats.ui.pantry.TrackedItemsEditorDialogHost
 import com.campuseats.ui.pantry.TrackedItemsSectionHost
 import com.campuseats.ui.pantry.rememberPantryTrackedHost
+import com.campuseats.ui.purchase.PurchaseAdviceEntryCard
+import com.campuseats.ui.purchase.PurchaseAdviceGuideBar
+import com.campuseats.ui.purchase.PurchaseAdviceSheet
+import com.campuseats.ui.purchase.rememberPurchaseAdviceHost
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
@@ -170,6 +174,7 @@ fun CampusEatsApp(
     sharedText: String? = null,
     sharedImageUris: List<String> = emptyList(),
     openGroupActivityId: String? = null,
+    openPurchaseAdvice: Boolean = false,
 ) {
     CampusEatsTheme {
         val navController = rememberNavController()
@@ -265,6 +270,16 @@ fun CampusEatsApp(
             scope = scope,
             onMessage = { showMessage(it) },
         )
+
+        val purchaseHost = rememberPurchaseAdviceHost(
+            container = container,
+            onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+            onNavigateToMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
+            onLaunchPreferred = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
+        )
+        LaunchedEffect(openPurchaseAdvice) {
+            if (openPurchaseAdvice) purchaseHost.open()
+        }
 
         val watchSourceBinding = rememberWatchSourceBindingCoordinator(
             repository = container.watchSourceRepository,
@@ -835,7 +850,19 @@ fun CampusEatsApp(
                     onLogMeal = pantryTracked::logPantryMeal,
                     onLaunchReplenishment = pantryTracked::launchReplenishment,
                     onStapleFromPantry = pantryTracked::staplePantryAsStaple,
+                    spaceSnapshot = pantryTracked.spaceSnapshot,
+                    onSetSpaceStatus = pantryTracked::setSpaceStatus,
+                    onSetSpaceCap = pantryTracked::setSpaceCap,
+                    onSetSpaceNote = pantryTracked::setSpaceNote,
                 )
+            },
+            pantryPurchaseEntry = {
+                PurchaseAdviceEntryCard(onClick = { purchaseHost.open() })
+            },
+            groupPurchaseGuide = {
+                if (purchaseHost.pendingOnlineActivities.isNotEmpty()) {
+                    PurchaseAdviceGuideBar(onClick = { purchaseHost.open() })
+                }
             },
             todayCampusMeals = {
                 TodayCampusMealsSection(
@@ -929,6 +956,13 @@ fun CampusEatsApp(
         }
 
         guide.Dialog()
+
+        if (purchaseHost.dialogOpen) {
+            PurchaseAdviceSheet(
+                host = purchaseHost,
+                onDismiss = { purchaseHost.dismiss() },
+            )
+        }
 
         Scaffold(
             contentWindowInsets = WindowInsets(0.dp),
@@ -1662,6 +1696,21 @@ fun CampusEatsApp(
                                 scope.launch {
                                     container.preferencesRepository.setExpirySummaryTime(hour, minute)
                                     container.expiryReminderScheduler.onTimeChanged()
+                                }
+                            },
+                            adviceAutoGenerateEnabled = preferences.adviceAutoGenerateEnabled,
+                            adviceDailyHour = preferences.adviceDailyHour,
+                            adviceDailyMinute = preferences.adviceDailyMinute,
+                            adviceNotifyEnabled = preferences.adviceNotifyEnabled,
+                            onToggleAdviceAutoGenerate = { enabled ->
+                                purchaseHost.toggleAutoGenerate(enabled)
+                            },
+                            onSetAdviceTime = { hour, minute ->
+                                purchaseHost.setDailyTime(hour, minute)
+                            },
+                            onToggleAdviceNotify = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setAdviceNotifyEnabled(enabled)
                                 }
                             },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->

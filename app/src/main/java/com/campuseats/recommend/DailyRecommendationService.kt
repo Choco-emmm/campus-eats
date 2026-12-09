@@ -11,6 +11,7 @@ import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.PRIVATE_SOURCE_FALLBACK
 import com.campuseats.storage.PantryContextSource
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.SupplyMode
@@ -191,7 +192,7 @@ class DailyRecommendationService(
         val today = clock.today().toEpochDay().toInt()
         return items.map { item ->
             RecommendationPromptBuilder.PantryContextRow(
-                merchantName = nameById[item.merchantId] ?: "未知商家",
+                merchantName = item.merchantId?.let { nameById[it] } ?: PRIVATE_SOURCE_FALLBACK,
                 itemName = item.itemName,
                 quantity = item.quantity,
                 unit = item.unit,

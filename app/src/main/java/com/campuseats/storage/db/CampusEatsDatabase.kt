@@ -31,7 +31,8 @@ import com.campuseats.storage.ChannelPlatform
     // #93 口味画像单行表 + 用餐记录排除标记升到 16。
     // 批次级囤货条目表升到 17。
     // 跨全形态轻量关注单品表升到 18。
-    version = 18,
+    // 囤货条目允许无商家私人来源并新增可选来源说明列，升到 19。
+    version = 19,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -329,6 +330,63 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 18 → 19：囤货条目放宽归属约束，merchantId 改为可空以支持无商家私人来源，
+         * 并新增可空来源说明列。旧的已绑定商家行原样保留，来源说明默认空；
+         * 受 SQLite 列约束不可在线改写，整表重建后回迁数据并重建索引。
+         */
+        internal val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pantry_items_new` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT,
+                        `itemName` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `unit` TEXT NOT NULL,
+                        `storageType` TEXT NOT NULL,
+                        `producedOnEpochDay` INTEGER,
+                        `expiresOnEpochDay` INTEGER,
+                        `reminderDaysBefore` INTEGER NOT NULL,
+                        `referencePriceCents` INTEGER,
+                        `sourceOrderId` TEXT,
+                        `note` TEXT,
+                        `sourceLabel` TEXT,
+                        `depletedAtEpochMillis` INTEGER,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `pantry_items_new`
+                        (id, merchantId, itemName, quantity, unit, storageType, producedOnEpochDay,
+                         expiresOnEpochDay, reminderDaysBefore, referencePriceCents, sourceOrderId,
+                         note, sourceLabel, depletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis)
+                    SELECT id, merchantId, itemName, quantity, unit, storageType, producedOnEpochDay,
+                         expiresOnEpochDay, reminderDaysBefore, referencePriceCents, sourceOrderId,
+                         note, NULL, depletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis
+                    FROM `pantry_items`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `pantry_items`")
+                db.execSQL("ALTER TABLE `pantry_items_new` RENAME TO `pantry_items`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pantry_items_merchantId` " +
+                        "ON `pantry_items` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pantry_items_expiresOnEpochDay` " +
+                        "ON `pantry_items` (`expiresOnEpochDay`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -347,6 +405,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_15_16,
                     MIGRATION_16_17,
                     MIGRATION_17_18,
+                    MIGRATION_18_19,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

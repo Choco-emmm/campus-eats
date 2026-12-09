@@ -97,6 +97,8 @@ data class HomeScreenSlots(
     val groupQuickCapture: @Composable () -> Unit = {},
     val groupActivityContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
     val pantryBody: @Composable (Modifier, PaddingValues) -> Unit = { _, _ -> },
+    val pantryPurchaseEntry: @Composable () -> Unit = {},
+    val groupPurchaseGuide: @Composable () -> Unit = {},
     val todayCampusMeals: @Composable () -> Unit = {},
     val merchantManagementBody: @Composable () -> Unit = {},
     val tasteProfileEntry: @Composable () -> Unit = {},
@@ -252,21 +254,33 @@ fun HomeScreen(
                     }
                 }
                 when (groupSubtab) {
-                    GroupSubtab.GROUP -> GroupBuysAndLeadsTabBody(
-                        merchants = groupBuyMerchants,
-                        slots = slots,
-                        contentPadding = PaddingValues(0.dp),
-                        onCreateMerchant = { onCreateMerchant(SupplyMode.ONLINE_BAKERY) },
-                        onOpenMerchants = onOpenMerchants,
-                        onOpenMerchantDetail = onOpenMerchantDetail,
-                        onLaunchPreferred = onLaunchPreferred,
-                        onEditMerchant = onEditMerchant,
+                    GroupSubtab.GROUP -> Column(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
-                    GroupSubtab.PANTRY -> slots.pantryBody(
-                        Modifier.weight(1f).fillMaxWidth(),
-                        PaddingValues(0.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        slots.groupPurchaseGuide()
+                        GroupBuysAndLeadsTabBody(
+                            merchants = groupBuyMerchants,
+                            slots = slots,
+                            contentPadding = PaddingValues(0.dp),
+                            onCreateMerchant = { onCreateMerchant(SupplyMode.ONLINE_BAKERY) },
+                            onOpenMerchants = onOpenMerchants,
+                            onOpenMerchantDetail = onOpenMerchantDetail,
+                            onLaunchPreferred = onLaunchPreferred,
+                            onEditMerchant = onEditMerchant,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    }
+                    GroupSubtab.PANTRY -> Column(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        slots.pantryPurchaseEntry()
+                        slots.pantryBody(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            PaddingValues(0.dp),
+                        )
+                    }
                 }
             }
             HomeTab.MERCHANTS -> slots.merchantManagementBody()
