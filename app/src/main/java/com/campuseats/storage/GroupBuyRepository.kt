@@ -245,8 +245,9 @@ class GroupBuyRepository(
     }
 
     private suspend fun mergeCaptured(existing: GroupBuyActivity, draft: GroupBuyActivityDraft): GroupBuyActivity {
+        // 锁定以用户显式编辑（manuallyEdited）或已结束处置为准；缺省 / 旧数据默认 MANUAL
+        // 不代表人工手改，不能据此拦截后续精确时刻的合并升级。
         val protectedByUser = existing.manuallyEdited ||
-            existing.timeSource.isManuallyLocked() ||
             existing.disposition == GroupBuyDisposition.JOINED ||
             existing.disposition == GroupBuyDisposition.SKIPPED
         if (protectedByUser) return existing
