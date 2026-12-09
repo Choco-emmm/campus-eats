@@ -10,7 +10,7 @@ import com.campuseats.storage.expiryRelativeLabel
 
 /**
  * 低 Token 推荐 Prompt 装配：候选池用内存短码 `M1..M16` 映射并压成单行管道表；
- * 用户区、生效中临时状态、AI 提炼区、近期滑窗与可选单次当下需求分段内联。
+ * 我的固定偏好、生效中临时状态、AI 推测、近期滑窗与可选单次当下需求分段内联。
  */
 class RecommendationPromptBuilder {
 
@@ -107,7 +107,7 @@ class RecommendationPromptBuilder {
         val locked = profile.userLocked
         val lines = mutableListOf<String>()
         locked.hardTaboos.takeIf { it.isNotEmpty() }?.let { lines += "硬性忌口：${it.joinToString("、")}" }
-        locked.lockedLikes.takeIf { it.isNotEmpty() }?.let { lines += "锁定偏好：${it.joinToString("、")}" }
+        locked.lockedLikes.takeIf { it.isNotEmpty() }?.let { lines += "手动偏好：${it.joinToString("、")}" }
         val budget = locked.budget
         budget.globalMaxCents?.let { lines += "参考预算：${Money.formatYuan(it)} 以内" }
         slotOverrideBudget(budget.slotOverrides)?.let { lines += it }
@@ -129,7 +129,7 @@ class RecommendationPromptBuilder {
         ai.summary.takeIf { it.isNotBlank() }?.let { lines += "一句话摘要：$it" }
 
         if (lines.isEmpty()) return null
-        return "【我的口味画像】\n" + lines.joinToString("\n")
+        return "【我的饮食偏好】\n" + lines.joinToString("\n")
     }
 
     private fun slotOverrideBudget(overrides: Map<MealSlot, Long>): String? {

@@ -111,7 +111,7 @@ fun DailyRecommendationSection(
             TextButton(
                 onClick = onOpenProfile,
                 modifier = Modifier.testTag("eat_profile_shortcut"),
-            ) { Text("口味画像") }
+            ) { Text("饮食偏好") }
         }
 
         if (activeStatuses.isNotEmpty()) {

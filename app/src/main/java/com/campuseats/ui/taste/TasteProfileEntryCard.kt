@@ -67,7 +67,7 @@ fun TasteProfileEntryCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "我的口味画像",
+                        "我的饮食偏好",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -90,7 +90,7 @@ fun TasteProfileEntryCard(
             }
             if (updateEligible) {
                 Text(
-                    "已有新的用餐记录，可进入更新 AI 画像。",
+                    "已有新的用餐记录，可进入更新 AI 推测。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.testTag("taste_entry_update_hint"),

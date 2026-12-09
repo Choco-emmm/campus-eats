@@ -70,7 +70,7 @@ class BackupService(
     private val database: CampusEatsDatabase,
     private val clock: Clock,
     private val merchants: MerchantRepository,
-    /** 口味画像读写；为 null 时备份文件不携带也不写入画像。 */
+    /** 饮食偏好读写；为 null 时备份文件不携带也不写入偏好。 */
     private val profiles: TasteProfileRepository? = null,
     /** 「本地识别词表」定制读写；为 null 时备份文件不携带也不写入词表。 */
     private val keywords: LocalKeywordStore? = null,
