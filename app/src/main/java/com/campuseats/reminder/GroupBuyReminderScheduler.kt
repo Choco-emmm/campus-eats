@@ -25,6 +25,8 @@ class GroupBuyReminderScheduler(
     /** 重启 / 应用更新后全量重注册闹钟，并按当前日历开关对账事件。 */
     suspend fun rescheduleAll() = mutex.withLock {
         reminderPort.cancelAll()
+        // 到点预告先按原排期转为可订（保留身份 / 关注 / 渠道），再据此重排提醒。
+        activities.promoteDuePreviews(clock.nowEpochMillis())
         val prefs = preferences.observePreferences().first()
         val all = activities.getAllActivities()
         all.forEach { scheduleAlarmsLocked(it, prefs.defaultReminderLeadMinutes) }
@@ -140,6 +142,8 @@ class GroupBuyReminderTrigger(
         val parsed = parseAlarmId(alarmId) ?: return Result.ActivityMissing
         val activity = activities.getActivity(parsed.activityId) ?: return Result.ActivityMissing
         if (!activity.acceptsReminders) return Result.Dismissed
+        // 仍是待开团预告时不提前打扰；到点转正后再由调度重排并正常提醒。
+        if (activity.isUpcomingPreview(clock.nowEpochMillis())) return Result.Dismissed
 
         val prefs = preferences.observePreferences().first()
         val all = activities.getAllActivities()

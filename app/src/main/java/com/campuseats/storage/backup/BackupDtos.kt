@@ -193,6 +193,10 @@ data class GroupBuyActivityDto(
     val bookingKey: String? = null,
     /** 可订状态枚举名；旧备份缺字段 / 非法枚举名按 UNKNOWN（含糊保留）恢复。 */
     val bookingState: String = BookingState.UNKNOWN.name,
+    /** 用户关注标记；旧备份缺字段按未关注恢复。 */
+    val followed: Boolean = false,
+    /** 绝对提醒时刻；null 表示跟随相对提前分钟数，旧备份缺字段按 null 恢复。 */
+    val reminderAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 )

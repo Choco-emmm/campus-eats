@@ -36,7 +36,8 @@ import com.campuseats.storage.ChannelPlatform
     // 囤货条目允许无商家私人来源并新增可选来源说明列，升到 19。
     // 常用取餐点表 + 来源↔取餐点多对多关联、活动/订单取餐点外键与时间来源，以及活动标签列，升到 20。
     // 活动补用餐日 / 用餐段 / 独立接龙标识与可订状态列，旧活动归为含糊保留，升到 21。
-    version = 21,
+    // 活动补关注标记与绝对提醒时刻列，预告待开团与关注提醒沿用，升到 24。
+    version = 24,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -603,6 +604,23 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 23 → 24：活动补关注标记与绝对提醒时刻列。
+         * - 关注标记默认未关注（0），旧活动不回填关注态；
+         * - 绝对提醒时刻可空，旧活动无绝对提醒，沿用相对提前分钟数 / 全局默认；
+         * - 仅对 `group_buy_activities` 追加列，不重建表。
+         */
+        internal val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `followed` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `reminderAtEpochMillis` INTEGER"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -624,6 +642,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_18_19,
                     MIGRATION_19_20,
                     MIGRATION_20_21,
+                    MIGRATION_23_24,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

@@ -135,6 +135,20 @@ object ActivitySummary {
 }
 
 /**
+ * 开团卡片主状态：待开团预告 / 正在接单 / 已跟团。每态只呈现一个主操作。
+ */
+enum class ActivityCardState {
+    /** 已确认预告：开订时刻在未来，尚未接单。 */
+    UPCOMING_PREVIEW,
+
+    /** 正在接单，可下单跟团。 */
+    BOOKABLE,
+
+    /** 已跟团，主操作进入订单 / 取餐信息。 */
+    JOINED,
+}
+
+/**
  * 活动标签：多选、可复用；保存前归一（去首尾空白、合并内部空白、转小写）并按归一结果去重。
  */
 object ActivityTags {
@@ -195,6 +209,10 @@ data class GroupBuyActivity(
     val bookingKey: String? = null,
     /** 接受预订状态；与 [disposition] 正交，供通知、首页与开团囤货页共用读取。 */
     val bookingState: BookingState = BookingState.UNKNOWN,
+    /** 用户关注标记；关注状态随活动身份保留，按原排期开订时不被自动捕获覆盖。 */
+    val followed: Boolean = false,
+    /** 绝对提醒时刻；null 表示跟随相对提前分钟数（[openLeadMinutesOverride] / 全局默认）。 */
+    val reminderAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -204,6 +222,18 @@ data class GroupBuyActivity(
 
     /** 明确正在接单；状态待核实的旧活动不算确定可订，供首页 / 通知筛选复用。 */
     val isAccepting: Boolean get() = bookingState == BookingState.ACCEPTING
+
+    /** 待开团预告：未停接、尚未接单，且开订时刻仍在未来。 */
+    fun isUpcomingPreview(nowMillis: Long): Boolean =
+        !isClosed && bookingState != BookingState.ACCEPTING &&
+            openAtEpochMillis != null && openAtEpochMillis > nowMillis
+
+    /** 卡片主状态：已跟团 > 正在接单 > 待开团预告。 */
+    fun cardState(nowMillis: Long): ActivityCardState = when {
+        disposition == GroupBuyDisposition.JOINED -> ActivityCardState.JOINED
+        bookingState == BookingState.ACCEPTING -> ActivityCardState.BOOKABLE
+        else -> ActivityCardState.UPCOMING_PREVIEW
+    }
 
     /**
      * 履约文案：校园团餐固定「到点自提」；线上团购按物流 / 取餐证据判定
@@ -258,6 +288,10 @@ data class GroupBuyActivityDraft(
     val bookingKey: String? = null,
     /** 接受预订状态；UNKNOWN 时仓储沿用既有活动状态，新建默认正在接单。 */
     val bookingState: BookingState = BookingState.UNKNOWN,
+    /** 关注标记；新建预告默认未关注，复用既有活动时沿用既有关注状态。 */
+    val followed: Boolean = false,
+    /** 绝对提醒时刻；null 表示跟随相对提前分钟数。 */
+    val reminderAtEpochMillis: Long? = null,
 )
 
 /**

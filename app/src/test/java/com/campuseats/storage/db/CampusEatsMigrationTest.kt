@@ -766,6 +766,41 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration23To24_addsFollowAndReminderColumnsWithSafeDefaults() {
+        val db = helper.createDatabase(DB_NAME_23_24, 21)
+        db.execSQL(
+            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('m-1', '旧吐司店', '[]', 'ONLINE_BAKERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                "manuallyEdited, tags, timeSource, bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('a-1', 'm-1', 'ONLINE_GROUP_BUY', NULL, NULL, NULL, 0, NULL, '旧预告', 0, " +
+                "'PENDING', 0, '[]', 'MANUAL', 'UNKNOWN', 1, 1)"
+        )
+
+        CampusEatsDatabase.MIGRATION_23_24.migrate(db)
+
+        db.query("SELECT followed, reminderAtEpochMillis FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        // 迁移后可写入新关注标记与绝对提醒时刻。
+        db.execSQL(
+            "UPDATE group_buy_activities SET followed = 1, reminderAtEpochMillis = 1760000000000 WHERE id = 'a-1'"
+        )
+        db.query("SELECT followed, reminderAtEpochMillis FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(1)
+            assertThat(cursor.getLong(1)).isEqualTo(1760000000000L)
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -782,5 +817,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_18_19 = "migration-18-19-test"
         const val DB_NAME_19_20 = "migration-19-20-test"
         const val DB_NAME_20_21 = "migration-20-21-test"
+        const val DB_NAME_23_24 = "migration-23-24-test"
     }
 }

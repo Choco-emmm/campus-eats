@@ -1,6 +1,7 @@
 package com.campuseats.ui.groupbuy
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,17 +22,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -58,6 +62,7 @@ import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ActivitySummary
 import com.campuseats.storage.ActivityTags
+import com.campuseats.storage.ActivityCardState
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
@@ -99,6 +104,9 @@ fun GroupBuysAndLeadsSection(
     onCreateActivity: () -> Unit,
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
     onDeleteActivity: (GroupBuyActivity) -> Unit,
+    onFollow: (GroupBuyActivity, Boolean) -> Unit = { _, _ -> },
+    onSetReminder: (GroupBuyActivity, Int?, Long?) -> Unit = { _, _, _ -> },
+    onLaunchChannel: (GroupBuyActivity) -> Unit = {},
     /** 线索绑定商家时的面板内快建；null 表示仅可选择已有商家。 */
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
     recentMerchantIds: List<String> = emptyList(),
@@ -266,6 +274,9 @@ fun GroupBuysAndLeadsSection(
                 onOpenActivity = onOpenActivity,
                 onSetDisposition = onSetDisposition,
                 onDeleteActivity = onDeleteActivity,
+                onFollow = onFollow,
+                onSetReminder = onSetReminder,
+                onLaunchChannel = onLaunchChannel,
                 ordersByActivity = ordersByActivity,
                 defaultDestinationProvince = defaultDestinationProvince,
                 orderPhotoPort = orderPhotoPort,
@@ -741,6 +752,9 @@ private fun ActivityTimeline(
     onOpenActivity: (GroupBuyActivity) -> Unit,
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
     onDeleteActivity: (GroupBuyActivity) -> Unit,
+    onFollow: (GroupBuyActivity, Boolean) -> Unit,
+    onSetReminder: (GroupBuyActivity, Int?, Long?) -> Unit,
+    onLaunchChannel: (GroupBuyActivity) -> Unit,
     ordersByActivity: Map<String, List<GroupBuyOrder>>,
     defaultDestinationProvince: String?,
     orderPhotoPort: com.campuseats.capture.MealPhotoPort?,
@@ -760,6 +774,9 @@ private fun ActivityTimeline(
     pickupPointName: (String?) -> String?,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
+    val channelLabelsByMerchant = merchants.associate { profile ->
+        profile.merchant.id to profile.channels.associate { it.id to it.label }
+    }
     val grouped = activities
         .sortedBy { it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: it.pickupAtEpochMillis ?: it.createdAtEpochMillis }
         .groupBy { activity ->
@@ -790,6 +807,10 @@ private fun ActivityTimeline(
                     onClick = { onOpenActivity(activity) },
                     onSetDisposition = { onSetDisposition(activity, it) },
                     onDelete = { onDeleteActivity(activity) },
+                    onFollow = { followed -> onFollow(activity, followed) },
+                    onSetReminder = { lead, absolute -> onSetReminder(activity, lead, absolute) },
+                    onLaunchChannel = { onLaunchChannel(activity) },
+                    channelLabel = { channelId -> channelLabelsByMerchant[activity.merchantId]?.get(channelId) },
                     orders = ordersByActivity[activity.id].orEmpty(),
                     defaultDestinationProvince = defaultDestinationProvince,
                     orderPhotoPort = orderPhotoPort,
@@ -825,6 +846,10 @@ private fun ActivityCard(
     onClick: () -> Unit,
     onSetDisposition: (GroupBuyDisposition) -> Unit,
     onDelete: () -> Unit,
+    onFollow: (Boolean) -> Unit,
+    onSetReminder: (Int?, Long?) -> Unit,
+    onLaunchChannel: () -> Unit,
+    channelLabel: (String?) -> String?,
     orders: List<GroupBuyOrder>,
     defaultDestinationProvince: String?,
     orderPhotoPort: com.campuseats.capture.MealPhotoPort?,
@@ -847,6 +872,9 @@ private fun ActivityCard(
     var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
     var checkInTarget by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
     var importTarget by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
+    var reminderDialogOpen by remember(activity.id) { mutableStateOf(false) }
+    var overflowOpen by remember(activity.id) { mutableStateOf(false) }
+    val cardState = activity.cardState(nowEpochMillis)
     val cutoff = activity.cutoffAtEpochMillis
     val minutesLeft = cutoff?.let { (it - nowEpochMillis) / 60_000L }
     Card(
@@ -943,6 +971,27 @@ private fun ActivityCard(
                 )
             }
 
+            channelLabel(activity.channelEntryId)?.takeIf { it.isNotBlank() }?.let { label ->
+                Row(
+                    modifier = Modifier
+                        .clickable { onLaunchChannel() }
+                        .testTag("activity_channel_${activity.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "原渠道：$label",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
             if (activity.tags.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     activity.tags.forEach { tag ->
@@ -970,18 +1019,47 @@ private fun ActivityCard(
                 )
             }
 
-            // 非「已跟团」活动也可直接记跟团：保存后由服务流转为已跟团并挂载订单。
-            if (activity.disposition != GroupBuyDisposition.JOINED) {
-                FilledTonalButton(
-                    onClick = {
-                        editingOrder = null
-                        orderDialogOpen = true
-                    },
-                    modifier = Modifier.testTag("record_order_${activity.id}"),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("记跟团")
+            // 主操作随主状态唯一：待开团关注 / 设提醒，可订记跟团，已跟团查看订单与取餐。
+            when (cardState) {
+                ActivityCardState.UPCOMING_PREVIEW -> {
+                    if (!activity.followed) {
+                        FilledTonalButton(
+                            onClick = { onFollow(true) },
+                            modifier = Modifier.testTag("card_main_preview_follow_${activity.id}"),
+                        ) {
+                            Text("关注")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = { reminderDialogOpen = true },
+                            modifier = Modifier.testTag("card_main_preview_reminder_${activity.id}"),
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("设提醒")
+                        }
+                    }
+                }
+                ActivityCardState.BOOKABLE -> {
+                    Button(
+                        onClick = {
+                            editingOrder = null
+                            orderDialogOpen = true
+                        },
+                        modifier = Modifier.testTag("record_order_${activity.id}"),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("记跟团")
+                    }
+                }
+                ActivityCardState.JOINED -> {
+                    FilledTonalButton(
+                        onClick = onClick,
+                        modifier = Modifier.testTag("card_main_joined_${activity.id}"),
+                    ) {
+                        Text("查看订单 / 取餐")
+                    }
                 }
             }
 
@@ -1061,38 +1139,42 @@ private fun ActivityCard(
                 }
             }
 
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GroupBuyDisposition.entries.forEach { disposition ->
-                    val isCurrent = activity.disposition == disposition
-                    // 当前处置用高亮填充 + 加粗；其余保持常驻浅色，避免四个按钮抢视线。
-                    if (isCurrent) {
-                        Button(
-                            onClick = { onSetDisposition(disposition) },
-                            modifier = Modifier.testTag("disposition_${activity.id}_${disposition.name}"),
-                        ) {
-                            Text(
-                                text = disposition.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = { onSetDisposition(disposition) },
-                            modifier = Modifier.testTag("disposition_${activity.id}_${disposition.name}"),
-                        ) {
-                            Text(
-                                text = disposition.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
+            // 次要操作：跳过留在卡片内；删除收进「更多」菜单，不与主操作争视线。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (activity.disposition != GroupBuyDisposition.JOINED) {
+                    TextButton(
+                        onClick = { onSetDisposition(GroupBuyDisposition.SKIPPED) },
+                        modifier = Modifier.testTag("skip_activity_${activity.id}"),
+                    ) {
+                        Text("跳过")
                     }
+                } else {
+                    Spacer(Modifier)
                 }
-                TextButton(
-                    onClick = onDelete,
-                    modifier = Modifier.testTag("delete_activity_$index"),
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = "删除活动", modifier = Modifier.size(16.dp))
+                Box {
+                    IconButton(
+                        onClick = { overflowOpen = true },
+                        modifier = Modifier.testTag("activity_overflow_${activity.id}"),
+                    ) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
+                    }
+                    DropdownMenu(
+                        expanded = overflowOpen,
+                        onDismissRequest = { overflowOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("删除活动") },
+                            onClick = {
+                                overflowOpen = false
+                                onDelete()
+                            },
+                            modifier = Modifier.testTag("delete_activity_${activity.id}"),
+                        )
+                    }
                 }
             }
         }
@@ -1127,6 +1209,48 @@ private fun ActivityCard(
                 editingOrder = null
                 onDeleteOrder(order)
             },
+        )
+    }
+
+    if (reminderDialogOpen) {
+        val presets = com.campuseats.reminder.GroupBuyReminderPlanner.PRESET_LEAD_MINUTES
+        AlertDialog(
+            onDismissRequest = { reminderDialogOpen = false },
+            title = { Text("开团提醒") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "相对开订时刻提前提醒，或到开订时刻提醒；二者二选一。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        presets.forEach { minutes ->
+                            FilterChip(
+                                selected = activity.openLeadMinutesOverride == minutes,
+                                onClick = {
+                                    onSetReminder(minutes, null)
+                                    reminderDialogOpen = false
+                                },
+                                label = { Text("提前 $minutes 分") },
+                                modifier = Modifier.testTag("reminder_lead_${activity.id}_$minutes"),
+                            )
+                        }
+                    }
+                    activity.openAtEpochMillis?.let { openAt ->
+                        TextButton(
+                            onClick = {
+                                onSetReminder(null, openAt)
+                                reminderDialogOpen = false
+                            },
+                            modifier = Modifier.testTag("reminder_absolute_${activity.id}"),
+                        ) {
+                            Text("到开订时刻提醒")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { reminderDialogOpen = false }) { Text("关闭") } },
         )
     }
 

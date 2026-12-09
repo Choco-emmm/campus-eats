@@ -30,6 +30,7 @@ import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.TimeSource
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.LeadSlot
@@ -229,7 +230,10 @@ class GroupBuyCaptureService(
         )
         val intent = OpenIntentClassifier.classify(evidence)
 
-        if (requireActionSignal && watchType == null && result.action == CaptureAction.NEUTRAL) {
+        // 正式预告携带明确场次时，允许穿过「无开团动作」的早退门，后续按预告门控判定。
+        val previewSignalPassesGate = evidence.previewWord && evidence.explicitDate
+        if (requireActionSignal && watchType == null &&
+            result.action == CaptureAction.NEUTRAL && !previewSignalPassesGate) {
             return GroupBuyCaptureOutcome.Ignored
         }
         // 群友提问语气（即使夹带开团词）只作弱信号：不建活动、不提醒、不落线索。
@@ -289,6 +293,32 @@ class GroupBuyCaptureService(
         }
 
         val sessionResolvable = sessionResolvable(result.slots, result.explicitDate)
+        val previewSlot = futurePreviewSlot(result.slots)
+        val previewPromotable = effectiveMatch != null &&
+            effectiveMatch.autoPromotable &&
+            evidence.previewWord &&
+            previewSlot != null &&
+            (isOnlineSupply(effectiveMatch) || evidence.priceOrMenu)
+
+        if (previewPromotable) {
+            val target = effectiveMatch!!
+            val activity = groupBuyRepository.upsertPreviewCaptured(
+                buildPreviewDraft(target, previewSlot!!, text)
+            )
+            if (activity != null) {
+                notifyAlert(
+                    sourceKey = sourceKey,
+                    title = "预告捕获 · ${target.profile.merchant.name}",
+                    body = activity.summary.ifBlank { "已登记正式预告，到点可订" },
+                    activityId = activity.id,
+                )
+                return GroupBuyCaptureOutcome.AutoPromoted(
+                    activities = listOf(activity),
+                    reason = previewReason(target, evidence),
+                )
+            }
+        }
+
         val standardPromotable = effectiveMatch != null &&
             effectiveMatch.autoPromotable &&
             result.action == CaptureAction.OPEN &&
@@ -511,6 +541,49 @@ class GroupBuyCaptureService(
             summary = rawText.lineSequence().firstOrNull().orEmpty(),
             timeSource = if (cutoffEstimated) TimeSource.ESTIMATE else TimeSource.LOCAL_RULE,
         )
+    }
+
+    /** 待开团预告场次：日期在未来，或同日但开订时刻仍在当前之后。 */
+    private fun futurePreviewSlot(slots: List<ParsedSlot>): ParsedSlot? {
+        val todayEpochDay = clock.today().toEpochDay()
+        return slots.firstOrNull { slot ->
+            slot.dateEpochDay > todayEpochDay || run {
+                val openMillis = slot.openMinuteOfDay?.let { slot.millis(clock.zoneId(), it) }
+                openMillis != null && openMillis > clock.nowEpochMillis()
+            }
+        }
+    }
+
+    private fun buildPreviewDraft(
+        match: MerchantMatch,
+        slot: ParsedSlot,
+        rawText: String,
+    ): GroupBuyActivityDraft {
+        // 预告正文不一定带「开团 / 下单」动作词：时刻槽位可能被误归到取餐，回退取任一已解析分钟。
+        val openMinute = slot.openMinuteOfDay ?: slot.pickupMinuteOfDay ?: slot.cutoffMinuteOfDay
+        val openAt = openMinute?.let { slot.millis(clock.zoneId(), it) }
+        return GroupBuyActivityDraft(
+            merchantId = match.profile.merchant.id,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            channelEntryId = match.profile.preferredChannel?.id,
+            openAtEpochMillis = openAt,
+            summary = rawText.lineSequence().firstOrNull().orEmpty(),
+            timeSource = TimeSource.LOCAL_RULE,
+            mealDateEpochDay = slot.dateEpochDay,
+            mealSlot = slot.bucket?.toMealSlot(),
+            bookingState = BookingState.UNKNOWN,
+        )
+    }
+
+    private fun previewReason(match: MerchantMatch, evidence: OpenEvidence): String {
+        val clues = buildList {
+            add("正式预告")
+            if (evidence.explicitDate) add("明确场次日期")
+            if (evidence.specificTime) add("明确开订时刻")
+            if (evidence.priceOrMenu) add("选品 / 价格片段")
+            if (evidence.mealBucket) add("餐段")
+        }
+        return "（${clues.joinToString("、")}）归属商家「${match.profile.merchant.name}」"
     }
 
     private fun ParsedSlot.millis(zone: java.time.ZoneId, minuteOfDay: Int): Long {
