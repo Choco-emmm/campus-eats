@@ -1,6 +1,7 @@
 package com.campuseats.notify
 
 import android.app.Notification
+import android.content.ComponentName
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -65,6 +66,9 @@ class CampusEatsNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         val container = (application as? CampusEatsApplication)?.container ?: return
-        scope.launch { container.notificationListenerConnectionController.onDisconnected() }
+        val component = ComponentName(packageName, javaClass.name)
+        scope.launch {
+            container.notificationListenerConnectionController.onDisconnected(component)
+        }
     }
 }

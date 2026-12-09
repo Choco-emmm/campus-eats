@@ -558,7 +558,7 @@ open class AppContainer(
                 secretStoreOverride = AndroidSecretStore(appContext),
                 notificationGateway = AndroidNotificationGateway(appContext),
                 wakeLockPort = AndroidWakeLockPort(appContext),
-                reconnectPort = AndroidNotificationReconnectPort(appContext),
+                reconnectPort = AndroidNotificationReconnectPort(),
                 keepAlivePort = AndroidKeepAlivePort(appContext),
                 apkInstallerPort = com.campuseats.update.AndroidApkInstallerPort(appContext),
                 updatesDir = java.io.File(appContext.cacheDir, "updates"),
