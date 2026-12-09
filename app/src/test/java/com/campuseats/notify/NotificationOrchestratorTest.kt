@@ -19,6 +19,8 @@ import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeOcrEngine
@@ -57,6 +59,7 @@ class NotificationOrchestratorTest {
     private lateinit var merchants: MerchantRepository
     private lateinit var groupBuys: GroupBuyRepository
     private lateinit var leads: CaptureLeadRepository
+    private lateinit var watchSources: WatchSourceRepository
     private lateinit var auditRepository: CaptureAuditLogRepository
     private lateinit var prefsScope: CoroutineScope
     private lateinit var preferences: UserPreferencesRepository
@@ -75,6 +78,7 @@ class NotificationOrchestratorTest {
         merchants = MerchantRepository(database, clock)
         groupBuys = GroupBuyRepository(database, clock)
         leads = CaptureLeadRepository(database, clock, groupBuys)
+        watchSources = WatchSourceRepository(database, clock)
         auditRepository = CaptureAuditLogRepository(database, clock)
 
         prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -96,6 +100,7 @@ class NotificationOrchestratorTest {
             groupBuyRepository = groupBuys,
             clock = clock,
             rulesProvider = { preferences.observePreferences().first().toLocalCaptureRules() },
+            watchSources = watchSources,
         )
         orchestrator = NotificationCaptureOrchestrator(
             sink = sink,
@@ -439,6 +444,59 @@ class NotificationOrchestratorTest {
         )
 
         assertThat(result.decision).isInstanceOf(ChannelDecision.Accepted::class.java)
+    }
+
+    @Test
+    fun boundGroupMissingSpeaker_viaOrchestrator_promotesWithEvidenceReason() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(merchant.merchant.id, "甜品福利群", WatchSourceType.GROUP_CHAT)
+
+        val result = orchestrator.handle(
+            snap(title = "甜品福利群", text = "@所有人 明天 11:30 开团，栗子泥奶酪球", id = 50),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val promoted = result.outcome as GroupBuyCaptureOutcome.AutoPromoted
+        assertThat(promoted.reason).isNotNull()
+        assertThat(promoted.reason).isNotEmpty()
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+    }
+
+    @Test
+    fun groupMemberQuestion_viaOrchestrator_isDropped() = runTest {
+        val result = orchestrator.handle(
+            snap(title = "闲聊群", text = "请问明天还有团吗？", id = 51),
+        )
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+    }
+
+    @Test
+    fun genericCard_viaOrchestrator_isDropped() = runTest {
+        val result = orchestrator.handle(
+            snap(title = "某群", text = "[小程序] 本店精选55件口碑好物，快来进店选购吧！", id = 52),
+        )
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun unboundGroupClearOpen_viaOrchestrator_leavesSilentLeadWithReason() = runTest {
+        val result = orchestrator.handle(
+            snap(title = "未收录群", text = "栗子泥面包团：明天 12:00 开团", id = 53),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        val lead = result.outcome as GroupBuyCaptureOutcome.LeadCreated
+        assertThat(lead.silent).isTrue()
+        assertThat(lead.reason).isNotNull()
+        assertThat(lead.reason).isNotEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
     }
 }
 

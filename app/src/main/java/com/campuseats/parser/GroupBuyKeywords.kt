@@ -46,7 +46,14 @@ object GroupBuyKeywords {
     )
 
     fun hasOpenAction(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
-        effectiveKeywords(LocalKeywordCategory.OPEN, rules).any { it.isNotEmpty() && text.contains(it) }
+        firstOpenActionHit(text, rules) != null
+
+    /** 返回正文命中的第一个生效开团词；未命中返回 null。供证据文案与意图分类复用。 */
+    fun firstOpenActionHit(
+        text: String,
+        rules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
+    ): String? = effectiveKeywords(LocalKeywordCategory.OPEN, rules)
+        .firstOrNull { it.isNotEmpty() && text.contains(it) }
 
     fun hasStopAction(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
         effectiveKeywords(LocalKeywordCategory.STOP, rules).any { it.isNotEmpty() && text.contains(it) }
