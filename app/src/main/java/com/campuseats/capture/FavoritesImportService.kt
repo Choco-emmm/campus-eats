@@ -10,7 +10,6 @@ import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
-import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferencesRepository
 import kotlinx.coroutines.flow.first
@@ -20,7 +19,8 @@ import java.util.UUID
  * 美团 / 淘宝闪购收藏页截图的批量导入编排（ADR-0007）。
  *
  * 职责边界：OCR 只经 [OcrEngine]，AI 兜底只经 [L2ParserClient] 且必须先脱敏；
- * 默认批量入库为「常驻外卖 + 收藏」并挂载对应平台渠道入口，命中同名商家时补充入口而不是新建。
+ * 默认按「待探」批量入库并挂载对应平台渠道入口，命中同名商家时补充入口而不是新建，
+ * 且保留库内商家原印象，不被导入决定覆盖。
  */
 class FavoritesImportService(
     private val ocrEngine: OcrEngine,
@@ -67,6 +67,7 @@ class FavoritesImportService(
                 platform = candidate.platform,
                 existingMerchantId = match?.merchant?.id,
                 existingMerchantName = match?.merchant?.name,
+                existingStance = match?.merchant?.stance,
             )
         }
     }
@@ -127,7 +128,7 @@ class FavoritesImportService(
             MerchantDraft(
                 name = name,
                 supplyMode = SupplyMode.DELIVERY,
-                stance = MerchantStance.FAVORITE,
+                stance = decision.stance,
                 channels = listOf(
                     ChannelEntryDraft(
                         platform = decision.item.platform.channelPlatform,

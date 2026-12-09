@@ -7,7 +7,7 @@ import com.campuseats.storage.MealSlot
 import com.campuseats.storage.TasteProfile
 
 /**
- * 三区确定性合并：在客户端对模型候选做抗噪后处理，绝不回写用户锁定区。
+ * 三区确定性合并：在客户端对模型候选做抗噪后处理，绝不回写我的固定偏好。
  *
  * 防线：① 已忽略标签硬拦截防复活；② 剔除与硬性忌口冲突的标签；
  * ③ 跨记录佐证不足的新标签不晋升；④ 超 90 天无新佐证的旧弱标签衰减淘汰；

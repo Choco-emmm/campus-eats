@@ -1,6 +1,7 @@
 package com.campuseats.capture
 
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.MerchantStance
 
 /**
  * 收藏清单截图可识别的平台（ADR-0007）：只支持美团与淘宝闪购的离线批量导入。
@@ -33,18 +34,21 @@ data class FavoritesImportPreviewItem(
     val platform: FavoritesPlatform,
     val existingMerchantId: String? = null,
     val existingMerchantName: String? = null,
+    val existingStance: MerchantStance? = null,
 ) {
     val mergeSuggestion: Boolean get() = existingMerchantId != null
 }
 
 /**
  * 用户在预览页确认后的单条决定：勾选、改名、合并对象或新建。
+ * [stance] 只作用于新建商家；命中库内同名商家合并时，原印象保持不变。
  */
 data class FavoritesImportDecision(
     val item: FavoritesImportPreviewItem,
     val selected: Boolean,
     val name: String,
     val mergeIntoMerchantId: String?,
+    val stance: MerchantStance = MerchantStance.TO_EXPLORE,
 )
 
 data class FavoritesImportSummary(

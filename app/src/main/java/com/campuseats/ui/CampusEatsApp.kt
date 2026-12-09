@@ -120,6 +120,7 @@ import com.campuseats.ui.taste.TasteProfileScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
 import com.campuseats.notify.toLocalCaptureRules
+import com.campuseats.notify.toNotificationHealthStatus
 import com.campuseats.ui.share.ShareImageChooserSheet
 import com.campuseats.ui.share.ShareImageIntent
 import com.campuseats.ui.share.ShareImportScreen
@@ -1777,6 +1778,21 @@ fun CampusEatsApp(
                                     container.preferencesRepository.setExpirySummaryTime(hour, minute)
                                     container.expiryReminderScheduler.onTimeChanged()
                                 }
+                            },
+                            notifyGuideSeen = preferences.notifyGuideSeen,
+                            onGuideDismissed = {
+                                scope.launch { container.preferencesRepository.markNotifyGuideSeen() }
+                            },
+                            keepAliveNotificationEnabled = preferences.keepAliveNotificationEnabled,
+                            onToggleKeepAlive = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setKeepAliveNotificationEnabled(enabled)
+                                    container.keepAlivePort.setKeepAliveNotification(enabled)
+                                }
+                            },
+                            notificationHealth = preferences.toNotificationHealthStatus(),
+                            onClearNotificationHealth = {
+                                scope.launch { container.preferencesRepository.clearNotificationHealth() }
                             },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
                                 watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords)

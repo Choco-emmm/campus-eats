@@ -9,6 +9,7 @@ import com.campuseats.parser.LocalCaptureRules
 import com.campuseats.parser.MerchantMatch
 import com.campuseats.parser.MerchantMatcher
 import com.campuseats.parser.MessageAggregator
+import com.campuseats.parser.OrderStatusTemplate
 import com.campuseats.parser.ParsedSlot
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureLead
@@ -108,6 +109,11 @@ class GroupBuyCaptureService(
                 epochMillis = epochMillis,
             )
         )
+        // 团购小程序订单状态回执（下单 / 提交 / 支付 / 付款 / 发货）：平台来源与订单模板
+        // 同时命中才静默丢弃；普通群聊 / 私聊同类字样不走此闸门，也不进全局屏蔽词表。
+        if (OrderStatusTemplate.isOrderStatusNotification(groupKey, payload.text)) {
+            return GroupBuyCaptureOutcome.Ignored
+        }
         val watch = watchSources?.match(groupKey)
         // 发团来源可配置屏蔽词：命中即静默丢弃，不再进入关键词与模型识别。
         if (watch != null && watch.ignoredKeywords.any { keyword ->

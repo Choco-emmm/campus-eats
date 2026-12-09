@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.core.Money
 import com.campuseats.storage.ExplorationLevel
 import com.campuseats.storage.MealSlot
+import com.campuseats.storage.NoteKind
 import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TasteProfileRepository
@@ -56,11 +57,13 @@ import com.campuseats.storage.TemporaryStatus
 import com.campuseats.storage.UserLockedProfile
 import com.campuseats.taste.DistillOutcome
 import com.campuseats.taste.TasteProfileService
+import com.campuseats.ui.components.NoteVisibilityTag
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 口味画像页：「用户锁定区」手改偏好、忌口、阶段性临时状态、探索欲、预算与备注；
- * 「AI 提炼区」展示本地统计之上的增量提炼结果，支持忽略、升格锁定、撤销与安全重置。
+ * 饮食偏好页：「我的固定偏好」手改偏好、忌口、阶段性临时状态、探索欲、预算与备注；
+ * 「AI 推测」展示本地统计之上的增量提炼结果，支持忽略、升格锁定、撤销与安全重置。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -84,6 +87,7 @@ fun TasteProfileScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var showSuppressed by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var clearUndoSnapshot by remember { mutableStateOf<UserLockedProfile?>(null) }
 
     LaunchedEffect(source) {
         if (draft == null && source != null) {
@@ -127,6 +131,28 @@ fun TasteProfileScreen(
         }
     }
 
+    fun undoClearUserArea() {
+        val snapshot = clearUndoSnapshot ?: return
+        clearUndoSnapshot = null
+        draft = snapshot
+        noteText = snapshot.note
+        globalBudgetText = Money.formatYuanPlain(snapshot.budget.globalMaxCents)
+        slotBudgetTexts = snapshot.budget.slotOverrides.mapValues { (_, cents) ->
+            Money.formatYuanPlain(cents)
+        }
+        scope.launch {
+            repository.updateUserLocked(snapshot)
+            onDirty()
+        }
+    }
+
+    LaunchedEffect(clearUndoSnapshot) {
+        if (clearUndoSnapshot != null) {
+            delay(CLEAR_UNDO_WINDOW_MILLIS)
+            clearUndoSnapshot = null
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -141,7 +167,7 @@ fun TasteProfileScreen(
                 },
                 title = {
                     Text(
-                        "口味画像",
+                        "饮食偏好",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -159,7 +185,7 @@ fun TasteProfileScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "用户锁定区",
+                "我的固定偏好",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -176,7 +202,7 @@ fun TasteProfileScreen(
                 },
             )
             TagEditorCard(
-                title = "锁定偏好",
+                title = "手动偏好",
                 hint = "你明确喜欢的口味，长期保留、不随衰减失效。",
                 tags = working.lockedLikes,
                 inputTag = "taste_like_input",
@@ -232,8 +258,13 @@ fun TasteProfileScreen(
                 },
             )
 
+            if (clearUndoSnapshot != null) {
+                ClearUndoBar(onUndo = ::undoClearUserArea)
+            }
+
             ClearUserArea(
                 onConfirm = {
+                    clearUndoSnapshot = profile?.userLocked ?: working
                     draft = UserLockedProfile()
                     noteText = ""
                     globalBudgetText = ""
@@ -264,8 +295,8 @@ fun TasteProfileScreen(
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
-            title = { Text("重置 AI 提炼区？") },
-            text = { Text("仅清空 AI 推测的偏好、软避雷、餐段习惯与摘要，并清除提炼水位线；你的忌口、锁定偏好与临时状态会保留。") },
+            title = { Text("重置 AI 推测？") },
+            text = { Text("仅清空 AI 推测的偏好、软避雷、餐段习惯与摘要，并清除提炼水位线；你的忌口、手动偏好与临时状态会保留。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -368,7 +399,7 @@ private fun AiZoneSection(
             )
         } else {
             Text(
-                "AI 提炼区",
+                "AI 推测",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
@@ -463,7 +494,7 @@ private fun AiZoneSection(
     OutlinedButton(
         onClick = onReset,
         modifier = Modifier.testTag("taste_ai_reset"),
-    ) { Text("重置 AI 提炼区") }
+    ) { Text("重置 AI 推测") }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -750,17 +781,22 @@ private fun BudgetCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("参考预算", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text("单餐参考预算", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
                 value = globalText,
                 onValueChange = { text ->
                     onGlobalChange(text, Money.parseYuanToCents(text))
                 },
-                label = { Text("全局预算上限（元，可留空）") },
+                label = { Text("默认单餐参考预算（元，可留空）") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("taste_budget_global"),
+            )
+            Text(
+                "默认价可由六个餐段分别覆盖；只作每日推荐参考，不作为采购预算。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TextButton(onClick = { expanded = !expanded }) {
                 Text(if (expanded) "收起分餐段预算" else "按餐段设置预算")
@@ -773,7 +809,7 @@ private fun BudgetCard(
                             onValueChange = { text ->
                                 onSlotChange(slot, text, Money.parseYuanToCents(text))
                             },
-                            label = { Text("${slot.displayName}上限（元）") },
+                            label = { Text("${slot.displayName}参考预算（元）") },
                             singleLine = true,
                             modifier = Modifier.testTag("taste_budget_slot_${slot.name}"),
                         )
@@ -798,7 +834,13 @@ private fun NoteCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("补充说明", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("补充说明", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                NoteVisibilityTag(NoteKind.TASTE_SUPPLEMENT)
+            }
             OutlinedTextField(
                 value = note,
                 onValueChange = onNoteChange,
@@ -810,6 +852,8 @@ private fun NoteCard(
         }
     }
 }
+
+private const val CLEAR_UNDO_WINDOW_MILLIS = 5_000L
 
 /** 标签的稳定测试标识：可 Slug 文本直接规范化；纯中文等文本用 FNV-1a 散列，避免依赖运行时 hashCode。 */
 private fun stableTagId(tag: String): String {
@@ -823,17 +867,44 @@ private fun stableTagId(tag: String): String {
 }
 
 @Composable
+private fun ClearUndoBar(onUndo: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("taste_clear_undo_bar"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "已清空我的固定偏好，可在 5 秒内撤销。",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onUndo,
+                modifier = Modifier.testTag("taste_clear_undo"),
+            ) { Text("撤销") }
+        }
+    }
+}
+
+@Composable
 private fun ClearUserArea(onConfirm: () -> Unit) {
     var showConfirm by androidx.compose.runtime.remember { mutableStateOf(false) }
     OutlinedButton(
         onClick = { showConfirm = true },
         modifier = Modifier.testTag("taste_clear_user"),
-    ) { Text("清空用户锁定区") }
+    ) { Text("清空我的固定偏好") }
     if (showConfirm) {
         AlertDialog(
             onDismissRequest = { showConfirm = false },
-            title = { Text("清空用户锁定区？") },
-            text = { Text("将删除你维护的硬性忌口、锁定偏好、临时状态、预算与备注，此操作需要二次确认。") },
+            title = { Text("清空我的固定偏好？") },
+            text = { Text("将删除你维护的硬性忌口、手动偏好、临时状态、预算与备注，清空后可短时撤销。") },
             confirmButton = {
                 TextButton(
                     onClick = {

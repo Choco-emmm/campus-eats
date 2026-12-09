@@ -70,6 +70,22 @@ data class UserPreferences(
     val lastExpirySummaryEpochDay: Int? = null,
     /** 三温区空间配置：默认全部未设置、无上限、无备注，不打扰用户。 */
     val pantrySpace: Map<PantryStorageType, PantrySpaceConfig> = emptyMap(),
+    /** 通知设置三步引导是否已看过（只展示一次）。 */
+    val notifyGuideSeen: Boolean = false,
+    /** 是否显示后台常驻保活通知（默认关闭）。 */
+    val keepAliveNotificationEnabled: Boolean = false,
+    /** 最近一次监听断连重绑的时间戳（毫秒），未重绑过为 null。 */
+    val lastNotifyRebindEpochMillis: Long? = null,
+    /** 最近一次通知到达时间（毫秒），健康卡空态为 null；只存元数据，不存标题 / 正文 / 群名。 */
+    val lastNotifyHealthEpochMillis: Long? = null,
+    /** 最近一次通知的来源 App 包名标识；不记录群名 / 客服名 / 小程序名。 */
+    val lastNotifyHealthSourceApp: String? = null,
+    /** 最近一次通知的正文长度（去首尾空白后字符数），无正文为 0。 */
+    val lastNotifyHealthBodyLength: Int = 0,
+    /** 最近一次通知标题是否存在（非空白）；只存标志，不存标题文本。 */
+    val lastNotifyHealthTitlePresent: Boolean = false,
+    /** 最近一次通知正文是否存在（非空白）；只存标志，不存正文文本。 */
+    val lastNotifyHealthBodyPresent: Boolean = false,
 )
 
 class UserPreferencesRepository(
@@ -111,6 +127,14 @@ class UserPreferencesRepository(
                     capacityNote = prefs[spaceNoteKey(type)]?.takeIf { it.isNotBlank() },
                 )
             },
+            notifyGuideSeen = prefs[KEY_NOTIFY_GUIDE_SEEN] ?: false,
+            keepAliveNotificationEnabled = prefs[KEY_KEEP_ALIVE_NOTIFICATION_ENABLED] ?: false,
+            lastNotifyRebindEpochMillis = prefs[KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS],
+            lastNotifyHealthEpochMillis = prefs[KEY_LAST_NOTIFY_HEALTH_EPOCH_MILLIS],
+            lastNotifyHealthSourceApp = prefs[KEY_LAST_NOTIFY_HEALTH_SOURCE_APP],
+            lastNotifyHealthBodyLength = prefs[KEY_LAST_NOTIFY_HEALTH_BODY_LENGTH] ?: 0,
+            lastNotifyHealthTitlePresent = prefs[KEY_LAST_NOTIFY_HEALTH_TITLE_PRESENT] ?: false,
+            lastNotifyHealthBodyPresent = prefs[KEY_LAST_NOTIFY_HEALTH_BODY_PRESENT] ?: false,
         )
     }
 
@@ -315,6 +339,49 @@ class UserPreferencesRepository(
         }
     }
 
+    /** 标记通知设置三步引导已看过；之后不再展示。 */
+    suspend fun markNotifyGuideSeen() {
+        dataStore.edit { it[KEY_NOTIFY_GUIDE_SEEN] = true }
+    }
+
+    /** 后台常驻保活通知开关。 */
+    suspend fun setKeepAliveNotificationEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_KEEP_ALIVE_NOTIFICATION_ENABLED] = enabled }
+    }
+
+    /** 记录最近一次监听断连重绑时间。 */
+    suspend fun setLastNotifyRebindEpochMillis(epochMillis: Long) {
+        dataStore.edit { it[KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS] = epochMillis }
+    }
+
+    /** 记录最近一条通知的健康元数据；不写入标题、正文或群名等消息内容。 */
+    suspend fun recordNotificationHealth(
+        epochMillis: Long,
+        sourceAppPackage: String,
+        bodyLength: Int,
+        titlePresent: Boolean,
+        bodyPresent: Boolean,
+    ) {
+        dataStore.edit {
+            it[KEY_LAST_NOTIFY_HEALTH_EPOCH_MILLIS] = epochMillis
+            it[KEY_LAST_NOTIFY_HEALTH_SOURCE_APP] = sourceAppPackage
+            it[KEY_LAST_NOTIFY_HEALTH_BODY_LENGTH] = bodyLength
+            it[KEY_LAST_NOTIFY_HEALTH_TITLE_PRESENT] = titlePresent
+            it[KEY_LAST_NOTIFY_HEALTH_BODY_PRESENT] = bodyPresent
+        }
+    }
+
+    /** 清空通知健康卡：移除最近一条通知的元数据，回到空态。 */
+    suspend fun clearNotificationHealth() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_LAST_NOTIFY_HEALTH_EPOCH_MILLIS)
+            prefs.remove(KEY_LAST_NOTIFY_HEALTH_SOURCE_APP)
+            prefs.remove(KEY_LAST_NOTIFY_HEALTH_BODY_LENGTH)
+            prefs.remove(KEY_LAST_NOTIFY_HEALTH_TITLE_PRESENT)
+            prefs.remove(KEY_LAST_NOTIFY_HEALTH_BODY_PRESENT)
+        }
+    }
+
     private fun spaceStatusKey(storage: PantryStorageType): Preferences.Key<String> =
         stringPreferencesKey("space_status_${storage.name}")
 
@@ -364,6 +431,14 @@ class UserPreferencesRepository(
         private val KEY_EXPIRY_SUMMARY_HOUR = intPreferencesKey("expiry_summary_hour")
         private val KEY_EXPIRY_SUMMARY_MINUTE = intPreferencesKey("expiry_summary_minute")
         private val KEY_LAST_EXPIRY_SUMMARY_EPOCH_DAY = intPreferencesKey("last_expiry_summary_epoch_day")
+        private val KEY_NOTIFY_GUIDE_SEEN = booleanPreferencesKey("notify_guide_seen")
+        private val KEY_KEEP_ALIVE_NOTIFICATION_ENABLED = booleanPreferencesKey("keep_alive_notification_enabled")
+        private val KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS = longPreferencesKey("last_notify_rebind_epoch_millis")
+        private val KEY_LAST_NOTIFY_HEALTH_EPOCH_MILLIS = longPreferencesKey("last_notify_health_epoch_millis")
+        private val KEY_LAST_NOTIFY_HEALTH_SOURCE_APP = stringPreferencesKey("last_notify_health_source_app")
+        private val KEY_LAST_NOTIFY_HEALTH_BODY_LENGTH = intPreferencesKey("last_notify_health_body_length")
+        private val KEY_LAST_NOTIFY_HEALTH_TITLE_PRESENT = booleanPreferencesKey("last_notify_health_title_present")
+        private val KEY_LAST_NOTIFY_HEALTH_BODY_PRESENT = booleanPreferencesKey("last_notify_health_body_present")
 
         const val DEFAULT_EXPIRY_SUMMARY_HOUR = 10
         const val DEFAULT_EXPIRY_SUMMARY_MINUTE = 0

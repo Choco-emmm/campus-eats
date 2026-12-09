@@ -265,4 +265,27 @@ class TasteProfileRepositoryTest {
         repository.restoreSuppressedTag("香菜")
         assertThat(repository.profile().suppressedTags).isEmpty()
     }
+
+    @Test
+    fun legacyLockedJson_unknownSlotKeyIsDroppedWithoutCrashing() {
+        val legacyJson = """
+            {
+                "hardTaboos": ["香菜"],
+                "lockedLikes": [],
+                "temporaryStatuses": [],
+                "explorationLevel": "BALANCED",
+                "budget": {
+                    "globalMaxCents": 3000,
+                    "slotOverrides": {"LUNCH": 2500, "LEGACY_SLOT": 9999}
+                },
+                "note": ""
+            }
+        """.trimIndent()
+
+        val locked = repository.decodeUserLocked(legacyJson)
+
+        assertThat(locked.hardTaboos).containsExactly("香菜")
+        assertThat(locked.budget.globalMaxCents).isEqualTo(3000L)
+        assertThat(locked.budget.slotOverrides).isEqualTo(mapOf(MealSlot.LUNCH to 2500L))
+    }
 }

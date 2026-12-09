@@ -37,6 +37,9 @@ data class RecalledCandidate(
     val likedItems: List<String>,
     val dislikedItems: List<String>,
     val oneShotMatched: Boolean,
+    val historyRecordCount: Int = 0,
+    val historyGoodCount: Int = 0,
+    val budgetVerdict: BudgetVerdict = BudgetVerdict.NO_BUDGET,
 )
 
 /** 最终落地到首页的一条推荐：槽位徽标、命中理由与本地画像一并透出。 */
@@ -46,6 +49,7 @@ data class RecommendedMerchant(
     val badge: String,
     val reason: String,
     val bucket: CandidateBucket,
+    val budgetVerdict: BudgetVerdict = BudgetVerdict.NO_BUDGET,
 )
 
 /** 推荐结果来源：大模型在线重排，或未配置 / 离线 / 异常时的本地离线翻牌兜底。 */

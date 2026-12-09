@@ -1,5 +1,6 @@
 package com.campuseats.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,15 +45,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.notify.NotificationHealthStatus
+import com.campuseats.notify.sourceAppDisplayName
 import com.campuseats.parser.LocalCaptureRules
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.parseWatchKeywords
+import com.campuseats.ui.theme.LocalSemanticColors
 import java.time.Instant
 import java.time.ZoneId
 
@@ -82,6 +87,12 @@ fun NotifyCaptureSettingsScreen(
     expirySummaryMinute: Int = 0,
     onToggleExpirySummary: (Boolean) -> Unit = {},
     onSetExpirySummaryTime: (hour: Int, minute: Int) -> Unit = { _, _ -> },
+    notifyGuideSeen: Boolean = false,
+    onGuideDismissed: () -> Unit = {},
+    keepAliveNotificationEnabled: Boolean = false,
+    onToggleKeepAlive: (Boolean) -> Unit = {},
+    notificationHealth: NotificationHealthStatus = NotificationHealthStatus.EMPTY,
+    onClearNotificationHealth: () -> Unit = {},
     onBack: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onRequestBatteryOptimization: () -> Unit = {},
@@ -126,6 +137,10 @@ fun NotifyCaptureSettingsScreen(
                 onOpenSettings = onOpenPermissionSettings,
             )
 
+            if (!notifyGuideSeen) {
+                NotifyGuideCard(onDismiss = onGuideDismissed)
+            }
+
             BatteryKeepAliveCard(
                 ignoredBatteryOptimizations = batteryOptimizationIgnored,
                 onRequestBatteryOptimization = onRequestBatteryOptimization,
@@ -139,6 +154,17 @@ fun NotifyCaptureSettingsScreen(
                 minute = expirySummaryMinute,
                 onToggle = onToggleExpirySummary,
                 onSetTime = onSetExpirySummaryTime,
+            )
+
+            KeepAliveNotificationCard(
+                enabled = keepAliveNotificationEnabled,
+                onToggle = onToggleKeepAlive,
+            )
+
+            NotificationHealthCard(
+                health = notificationHealth,
+                zoneId = zoneId,
+                onClear = onClearNotificationHealth,
             )
 
             WatchSourceCard(
@@ -220,6 +246,139 @@ private fun PermissionCard(
             modifier = Modifier.testTag("notify_permission_button"),
         ) {
             Text(if (granted) "重新检查通知使用权" else "打开系统通知使用权设置")
+        }
+    }
+}
+
+@Composable
+private fun NotifyGuideCard(onDismiss: () -> Unit) {
+    SettingsCard(title = "通知监听三步引导") {
+        Text(
+            "通知监听三步引导",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            "按下面三步设置，锁屏和后台才能正常收到微信群消息：",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "① 微信通知显示消息详情：在微信「我 → 设置 → 新消息通知」打开「通知显示消息详情」，锁屏也能看到群消息正文。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "② 系统锁屏显示通知内容：在系统通知设置里允许在锁屏上显示通知内容。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "③ 电池与后台：允许后台运行、不受电池优化限制，消息才不会被系统清掉。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        FilledTonalButton(
+            onClick = onDismiss,
+            modifier = Modifier.testTag("notify_guide_dismiss"),
+        ) {
+            Text("我知道了")
+        }
+    }
+}
+
+@Composable
+private fun KeepAliveNotificationCard(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    SettingsCard(title = "后台常驻保活通知") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "后台常驻保活通知",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "开启后显示一条常驻通知，保持后台监听微信群消息；不想被通知打扰时可以随时关闭。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag("keep_alive_switch"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotificationHealthCard(
+    health: NotificationHealthStatus,
+    zoneId: ZoneId,
+    onClear: () -> Unit,
+) {
+    val semanticColors = LocalSemanticColors.current
+    SettingsCard(title = "通知健康卡") {
+        Text(
+            "通知健康卡",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            "只记录最近一条通知的元数据：时间、来源 App、正文长度、是否有正文；不保存标题、正文和群名。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (health.isEmpty) {
+            Text(
+                "尚未收到通知；消息到达后这里会显示最近一条通知的元数据。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                "${formatTime(health.lastNotifiedEpochMillis!!, zoneId)} · 来源：${sourceAppDisplayName(health.sourceAppPackage)}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "正文长度：${health.bodyLength} 字 · ${if (health.bodyPresent) "有正文" else "无正文"}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (health.needsVisibilityHint) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(semanticColors.amberContainer)
+                        .padding(12.dp)
+                        .testTag("notify_health_warning"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        "标题或正文为空：通知详情可能被隐藏。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = semanticColors.amber,
+                    )
+                    Text(
+                        "请到微信「我 → 设置 → 新消息通知」打开「通知显示消息详情」，并在系统通知设置里允许锁屏显示通知内容。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                FilledTonalButton(
+                    onClick = onClear,
+                    modifier = Modifier.testTag("notify_health_clear_button"),
+                ) {
+                    Text("清空健康卡")
+                }
+            }
         }
     }
 }
