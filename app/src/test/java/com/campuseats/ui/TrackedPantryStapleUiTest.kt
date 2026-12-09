@@ -24,6 +24,7 @@ import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TrackedItem
 import com.campuseats.storage.TrackedItemDraft
 import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.UserPreferencesRepository
@@ -151,10 +152,16 @@ class TrackedPantryStapleUiTest {
         composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
         composeRule.onNodeWithTag("pantry_toggle_depleted").performClick()
         composeRule.onNodeWithTag("pantry_staple_$PANTRY_ID").performClick()
-        val stapled = runBlocking {
-            container.trackedItemRepository.observeForMerchant(merchantId).first()
+
+        // 等待转常回购写库落地：轮询仓储直到该囤货单品进入常回购标记。
+        var pantryEntry: TrackedItem? = null
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            pantryEntry = runBlocking {
+                container.trackedItemRepository.observeForMerchant(merchantId).first()
+                    .firstOrNull { it.itemName == PANTRY_NAME }
+            }
+            pantryEntry?.tag == TrackedItemTag.STAPLE
         }
-        val pantryEntry = stapled.firstOrNull { it.itemName == PANTRY_NAME }
         assertThat(pantryEntry?.tag).isEqualTo(TrackedItemTag.STAPLE)
     }
 }

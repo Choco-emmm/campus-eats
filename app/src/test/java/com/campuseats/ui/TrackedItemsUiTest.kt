@@ -24,6 +24,7 @@ import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TrackedItem
 import com.campuseats.storage.TrackedItemDraft
 import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.UserPreferencesRepository
@@ -170,10 +171,14 @@ class TrackedItemsUiTest {
         composeRule.onNodeWithTag("tracked_note_input").performTextInput("8 元以内")
         composeRule.onNodeWithTag("tracked_save_button").performClick()
 
-        // 回读仓储：新增单品落库为常回购，品名与备注齐全。
-        val saved = runBlocking {
-            container.trackedItemRepository.observeForMerchant(merchantId).first()
-                .firstOrNull { it.itemName == "常回购年糕" }
+        // 等待新增单品落库：轮询仓储直到出现常回购且备注齐全的记录。
+        var saved: TrackedItem? = null
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            saved = runBlocking {
+                container.trackedItemRepository.observeForMerchant(merchantId).first()
+                    .firstOrNull { it.itemName == "常回购年糕" }
+            }
+            saved?.tag == TrackedItemTag.STAPLE && saved?.targetPriceNote == "8 元以内"
         }
         assertThat(saved?.tag).isEqualTo(TrackedItemTag.STAPLE)
         assertThat(saved?.targetPriceNote).isEqualTo("8 元以内")
