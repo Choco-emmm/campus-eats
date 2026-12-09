@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,6 +44,7 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryFreshness
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.ReplenishmentEntry
 import com.campuseats.ui.theme.LocalSemanticColors
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -59,6 +61,7 @@ fun PantryTabContent(
     stock: List<PantryItem>,
     depleted: List<PantryItem>,
     merchants: List<MerchantProfile>,
+    replenishment: List<ReplenishmentEntry>,
     todayEpochDay: Int,
     contentPadding: PaddingValues,
     onConsume: (PantryItem) -> Unit,
@@ -66,6 +69,8 @@ fun PantryTabContent(
     onSaveDraft: (PantryItemDraft) -> Unit,
     onOpenMerchant: (String) -> Unit,
     onLogMeal: (PantryItem) -> Unit,
+    onLaunchReplenishment: (ReplenishmentEntry) -> Unit,
+    onStapleFromPantry: (PantryItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showDepleted by rememberSaveable { mutableStateOf(false) }
@@ -95,6 +100,13 @@ fun PantryTabContent(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                ReplenishmentSection(
+                    entries = replenishment,
+                    onLaunch = onLaunchReplenishment,
+                )
+            }
+
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -171,6 +183,7 @@ fun PantryTabContent(
                     },
                     onOpenMerchant = { onOpenMerchant(item.merchantId) },
                     onLogMeal = { onLogMeal(item) },
+                    onStapleFromPantry = { onStapleFromPantry(item) },
                 )
             }
         }
@@ -215,6 +228,7 @@ private fun PantryItemCard(
     onRestock: () -> Unit,
     onOpenMerchant: () -> Unit,
     onLogMeal: () -> Unit,
+    onStapleFromPantry: () -> Unit,
 ) {
     val freshness = item.freshness(todayEpochDay)
     val semantic = LocalSemanticColors.current
@@ -288,6 +302,14 @@ private fun PantryItemCard(
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("再次入库")
+                    }
+                    TextButton(
+                        onClick = onStapleFromPantry,
+                        modifier = Modifier.testTag("pantry_staple_${item.id}"),
+                    ) {
+                        Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("加入常回购")
                     }
                 } else {
                     IconButton(
@@ -364,3 +386,4 @@ private fun PantryConsumeNotice(
         }
     }
 }
+

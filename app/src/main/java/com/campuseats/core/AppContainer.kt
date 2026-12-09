@@ -55,6 +55,8 @@ import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PriceCheckPlanRepository
 import com.campuseats.storage.TasteProfileRepository
+import com.campuseats.storage.TrackedItemRepository
+import com.campuseats.storage.ReplenishmentListProvider
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import kotlinx.coroutines.flow.first
@@ -139,6 +141,18 @@ open class AppContainer(
 
     val pantryRepository: PantryRepository by lazy {
         PantryRepository(database, clock)
+    }
+
+    val trackedItemRepository: TrackedItemRepository by lazy {
+        TrackedItemRepository(database, clock)
+    }
+
+    val replenishmentListProvider: ReplenishmentListProvider by lazy {
+        ReplenishmentListProvider(
+            tracked = trackedItemRepository,
+            pantry = pantryRepository,
+            merchants = merchantRepository,
+        )
     }
 
     val tasteProfileRepository: TasteProfileRepository by lazy {
