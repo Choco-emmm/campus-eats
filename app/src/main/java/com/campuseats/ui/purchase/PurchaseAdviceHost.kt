@@ -61,7 +61,7 @@ class PurchaseAdviceCoordinator(
     fun regenerate() = load(forceRefresh = true)
 
     /** 空间配置变更后标脏建议缓存，避免下次生成命中旧结果。 */
-    fun markCacheDirty() = service.markCacheDirty()
+    suspend fun markCacheDirty() = service.markCacheDirty()
 
     fun setDisposition(activityId: String, disposition: GroupBuyDisposition) {
         scope.launch {
