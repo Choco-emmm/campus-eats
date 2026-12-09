@@ -15,6 +15,7 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteProfile
+import com.campuseats.storage.TimeSource
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -61,6 +62,10 @@ data class ImportSummary(
 /** 规范化去重键：去空白、转小写。 */
 internal fun normalizeName(raw: String): String =
     raw.trim().lowercase().replace(Regex("\\s+"), "")
+
+/** 取餐点原文归一：空串 / 纯空白回退 null。 */
+internal fun normalizePickupRaw(raw: String?): String? =
+    raw?.trim()?.takeIf { it.isNotEmpty() }
 
 /**
  * 双模式 JSON 导入导出核心（ADR-0002）。
@@ -191,12 +196,23 @@ class BackupService(
     fun decode(text: String): BackupFile =
         backupJson.decodeFromString(BackupFile.serializer(), text)
 
+    /**
+     * 备份契约版本门禁：接受 v1（缺新字段按默认值回退）与当前版本；
+     * 高于当前支持版本的文件明确拒绝并给可读原因，不静默降级丢字段。
+     */
+    private fun requireSupportedSchema(file: BackupFile) {
+        require(file.schemaVersion in BACKUP_SCHEMA_MIN_SUPPORTED..BACKUP_SCHEMA_VERSION) {
+            "备份文件版本 ${file.schemaVersion} 高于当前应用支持的版本 ${BACKUP_SCHEMA_VERSION}，请升级应用后再导入"
+        }
+    }
+
     // ---------------------------------------------------------------------
     // 导入
     // ---------------------------------------------------------------------
 
     /** 模板导入：非破坏性增量合并，本地立场 / 备注 / 分组编辑不被覆盖。 */
     suspend fun importTemplate(file: BackupFile): ImportSummary {
+        requireSupportedSchema(file)
         val summary = ImportSummary()
         val groupIdMap = mergeGroups(file.groups, summary)
 
@@ -249,6 +265,7 @@ class BackupService(
         mode: FullImportMode,
         store: BackupFileStore,
     ): ImportSummary {
+        requireSupportedSchema(file)
         val snapshotName = writeRollbackSnapshot(store)
         val summary = when (mode) {
             FullImportMode.MERGE -> mergeFull(file).copy(snapshotName = snapshotName)
@@ -524,6 +541,8 @@ class BackupService(
                 cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
                 calendarEventId = null,
                 pickupPointId = dto.pickupPointId?.takeIf { it in existingPointIds },
+                pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
+                timeSource = TimeSource.fromName(dto.timeSource),
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
             )
@@ -555,6 +574,7 @@ class BackupService(
                     origin = dto.origin,
                     notes = dto.notes,
                     pickupPointId = dto.pickupPointId?.takeIf { it in existingPointIds },
+                    pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -607,7 +627,10 @@ class BackupService(
         val existingSourceIds = watchSourceDao.getAll().map { it.id }.toSet()
         for (dto in file.watchSources) {
             if (dto.id in existingSourceIds || dto.merchantId !in existingMerchantIds) continue
-            watchSourceDao.upsert(dto.toEntity())
+            val entity = dto.toEntity().copy(
+                lastPickupPointId = dto.lastPickupPointId?.takeIf { it in existingPointIds },
+            )
+            watchSourceDao.upsert(entity)
             val links = dto.supportedPickupPointIds.distinct().filter { it in existingPointIds }
             if (links.isNotEmpty()) {
                 sourceLinkDao.insertAll(links.map { SourcePickupPointEntity(dto.id, it) })
@@ -722,6 +745,8 @@ class BackupService(
                     cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
                     calendarEventId = null,
                     pickupPointId = dto.pickupPointId?.takeIf { it in restoredPointIds },
+                    pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
+                    timeSource = TimeSource.fromName(dto.timeSource),
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -740,6 +765,7 @@ class BackupService(
                     origin = dto.origin,
                     notes = dto.notes,
                     pickupPointId = dto.pickupPointId?.takeIf { it in restoredPointIds },
+                    pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -748,7 +774,13 @@ class BackupService(
         file.pantryItems.forEach { dto -> pantryDao.insert(dto.toEntity()) }
         file.trackedItems.forEach { dto -> trackedDao.insert(dto.toEntity(dto.merchantId)) }
         file.pickupPoints.forEach { dto -> pickupPointDao.insert(dto.toEntity()) }
-        file.watchSources.forEach { dto -> watchSourceDao.upsert(dto.toEntity()) }
+        file.watchSources.forEach { dto ->
+            watchSourceDao.upsert(
+                dto.toEntity().copy(
+                    lastPickupPointId = dto.lastPickupPointId?.takeIf { it in restoredPointIds },
+                ),
+            )
+        }
         file.watchSources.forEach { dto ->
             val links = dto.supportedPickupPointIds.distinct().filter { it in restoredPointIds }
             if (links.isNotEmpty()) {
@@ -853,6 +885,8 @@ class BackupService(
         // 日历事件 id 属于本机系统资源，换机恢复后不复用，交给提醒调度按需重建。
         calendarEventId = null,
         pickupPointId = pickupPointId,
+        pickupPointRaw = normalizePickupRaw(pickupPointRaw),
+        timeSource = timeSource.name,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
@@ -868,6 +902,7 @@ class BackupService(
         origin = origin,
         notes = notes,
         pickupPointId = pickupPointId,
+        pickupPointRaw = normalizePickupRaw(pickupPointRaw),
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
