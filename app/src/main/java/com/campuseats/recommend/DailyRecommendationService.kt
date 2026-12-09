@@ -11,8 +11,12 @@ import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.PantryContextSource
+import com.campuseats.storage.PantryItem
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteProfileRepository
+import com.campuseats.storage.TrackedItem
+import com.campuseats.storage.TrackedItemContextSource
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.parser.SecretStore
 import kotlinx.coroutines.flow.first
@@ -36,6 +40,8 @@ class DailyRecommendationService(
     private val promptBuilder: RecommendationPromptBuilder = RecommendationPromptBuilder(),
     private val parser: AiRecommendationParser = AiRecommendationParser(),
     private val cache: RecommendationCache = RecommendationCache(clock),
+    private val pantryContext: PantryContextSource? = null,
+    private val trackedContext: TrackedItemContextSource? = null,
 ) {
     private val configResolver = ByokConfigResolver(preferencesRepository, secretStore)
 
@@ -60,6 +66,8 @@ class DailyRecommendationService(
         val records = mealRecordRepository.observeAllRecords().first()
         val urgent = urgentProvider.observeUrgentCutoffs().first()
         val profile = tasteProfileRepository.profile()
+        val pantryRows = pantryContext?.let { buildPantryRows(it.stockPantryItems(), profiles) }.orEmpty()
+        val trackedRows = trackedContext?.let { buildTrackedRows(it.trackedItems(), profiles) }.orEmpty()
 
         val excluded = excludedFor(slot).toSet()
         val candidates = recall.recall(
@@ -88,6 +96,8 @@ class DailyRecommendationService(
                 oneShotDemand = demand,
                 slot = slot,
                 ratio = ratio,
+                pantryItems = pantryRows,
+                trackedItems = trackedRows,
             )
             val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
             val request = L2ChatRequest(
@@ -171,6 +181,40 @@ class DailyRecommendationService(
             if (items.size >= FINAL_PICK_COUNT) break
         }
         return items
+    }
+
+    private fun buildPantryRows(
+        items: List<PantryItem>,
+        profiles: List<MerchantProfile>,
+    ): List<RecommendationPromptBuilder.PantryContextRow> {
+        val nameById = profiles.associate { it.merchant.id to it.merchant.name }
+        val today = clock.today().toEpochDay().toInt()
+        return items.map { item ->
+            RecommendationPromptBuilder.PantryContextRow(
+                merchantName = nameById[item.merchantId] ?: "未知商家",
+                itemName = item.itemName,
+                quantity = item.quantity,
+                unit = item.unit,
+                storageLabel = item.storageType.displayName,
+                freshnessLabel = item.freshness(today).displayName,
+                daysUntilExpiry = item.daysUntilExpiry(today),
+            )
+        }
+    }
+
+    private fun buildTrackedRows(
+        items: List<TrackedItem>,
+        profiles: List<MerchantProfile>,
+    ): List<RecommendationPromptBuilder.TrackedContextRow> {
+        val nameById = profiles.associate { it.merchant.id to it.merchant.name }
+        return items.map { item ->
+            RecommendationPromptBuilder.TrackedContextRow(
+                merchantName = nameById[item.merchantId] ?: "未知商家",
+                itemName = item.itemName,
+                tagLabel = item.tag.displayName,
+                note = item.targetPriceNote,
+            )
+        }
     }
 
     private fun localReason(candidate: RecalledCandidate): String {

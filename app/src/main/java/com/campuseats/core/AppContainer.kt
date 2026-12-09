@@ -197,6 +197,8 @@ open class AppContainer(
             transport = l2Transport,
             tasteProfileRepository = tasteProfileRepository,
             clock = clock,
+            pantryContext = pantryRepository,
+            trackedContext = trackedItemRepository,
         )
     }
 

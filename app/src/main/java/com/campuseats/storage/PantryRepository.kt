@@ -15,7 +15,7 @@ import java.util.UUID
 class PantryRepository(
     database: CampusEatsDatabase,
     private val clock: Clock,
-) : PantryStockSource {
+) : PantryStockSource, PantryContextSource {
     private val dao = database.pantryItemDao()
     private val merchantDao = database.merchantDao()
 
@@ -57,6 +57,8 @@ class PantryRepository(
         }
 
     override suspend fun urgentStock(): List<PantryItem> = observeUrgentStock().first()
+
+    override suspend fun stockPantryItems(): List<PantryItem> = observeStock().first()
 
     /** 已被囤货条目引用过的来源跟团订单 ID 集合；订单「已入库」标记只据此判定。 */
     fun observeImportedOrderIds(): Flow<Set<String>> =
