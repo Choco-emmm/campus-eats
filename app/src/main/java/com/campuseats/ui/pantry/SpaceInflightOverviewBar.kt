@@ -1,7 +1,9 @@
 package com.campuseats.ui.pantry
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -47,6 +49,7 @@ fun SpaceInflightOverviewBar(
     onSetCap: (PantryStorageType, Int?) -> Unit,
     onSetNote: (PantryStorageType, String?) -> Unit,
     modifier: Modifier = Modifier,
+    testTag: String = "space_overview_bar",
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val totalStock = snapshot.zones.sumOf { it.currentItemCount }
@@ -57,14 +60,16 @@ fun SpaceInflightOverviewBar(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
             .fillMaxWidth()
-            .testTag("space_overview_bar"),
+            .testTag(testTag),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -154,7 +159,10 @@ private fun ZoneSpaceRow(
             )
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             PantrySpaceStatus.entries.forEach { status ->
                 FilterChip(
                     selected = zone.manualStatus == status,

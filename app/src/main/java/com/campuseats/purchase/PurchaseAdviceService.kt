@@ -45,7 +45,7 @@ class PurchaseAdviceService(
     private val clock: Clock,
     private val builder: PurchaseContextBuilder = PurchaseContextBuilder(),
     private val parser: PurchaseAdviceParser = PurchaseAdviceParser(),
-    private val cache: PurchaseAdviceCache = PurchaseAdviceCache(clock),
+    private val cache: PurchaseAdviceCache = PurchaseAdviceCache(clock, preferencesRepository),
 ) {
     private val configResolver = ByokConfigResolver(preferencesRepository, secretStore)
 
@@ -56,7 +56,7 @@ class PurchaseAdviceService(
         val demand = oneShotDemand?.takeIf { it.isNotBlank() }?.trim()
 
         if (!forceRefresh) {
-            cache.get(demand)?.let { return it }
+            cache.get(demand)?.let { return attachProfiles(it) }
         }
 
         val context = gatherContext(demand)
@@ -101,8 +101,22 @@ class PurchaseAdviceService(
         }
     }
 
+    /** 只读探查当日缓存：命中则直接复用，不进入加载态、不调用模型。 */
+    suspend fun peek(oneShotDemand: String?): PurchaseAdviceResult? =
+        cache.get(oneShotDemand)?.let { attachProfiles(it) }
+
     /** 画像 / 避雷 / 现货变更：仅把本地缓存标脏，不立即触发后台请求。 */
-    fun markCacheDirty() = cache.markDirty()
+    suspend fun markCacheDirty() = cache.markDirty()
+
+    /** 从本地仓库按商家 ID 回填画像引用；持久化记录不跨进程保存 Room 实体。 */
+    private suspend fun attachProfiles(result: PurchaseAdviceResult): PurchaseAdviceResult {
+        val profiles = merchantRepository.observeMerchants().first()
+            .associateBy { it.merchant.id }
+        return result.copy(
+            decisions = result.decisions.map { it.copy(profile = profiles[it.merchantId]) },
+            suggestions = result.suggestions.map { it.copy(profile = profiles[it.merchantId]) },
+        )
+    }
 
     private suspend fun gatherContext(demand: String?): AdviceContext {
         val profiles = merchantRepository.observeMerchants().first()
@@ -215,7 +229,8 @@ class PurchaseAdviceService(
             demandSnapshot = demand,
             localPanel = panel,
         )
-        // 兜底结果同样写当日缓存，避免未配置时反复空跑；需求快照保持一致。
+        // 兜底结果先留会话内存，避免未配置时反复空跑；不落持久缓存，
+        // 配置模型后不会被过期兜底结果占用当日持久记录。
         cache.store(demand, result)
         return result
     }
