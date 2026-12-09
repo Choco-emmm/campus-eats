@@ -68,6 +68,7 @@ class RecommendationEngineTest {
             urgentCutoffs = emptyMap(),
             filters = RecommendationFilters(),
             nowEpochMillis = now,
+            antiRepeatMode = AntiRepeatMode.DOWNGRAGE,
         )
 
         val byId = result.associateBy { it.profile.merchant.id }
