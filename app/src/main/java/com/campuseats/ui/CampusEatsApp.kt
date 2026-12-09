@@ -84,6 +84,7 @@ import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
 import com.campuseats.ui.home.TodayCampusMealsSection
 import com.campuseats.ui.meal.MealRecordEditorScreen
+import com.campuseats.ui.meal.MealSuggestions
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.pantry.PantryMerchantSectionHost
 import com.campuseats.ui.pantry.PantryTabContent
@@ -1394,13 +1395,10 @@ fun CampusEatsApp(
                         }.collectAsState(initial = null)
                         val mealSuggestions by remember(merchantId) {
                             combine(
-                                container.trackedItemRepository.observeAll(),
-                                container.mealRecordRepository.observeAllRecords(),
+                                container.trackedItemRepository.observeForMerchant(merchantId),
+                                container.mealRecordRepository.observeRecords(merchantId),
                             ) { tracked, records ->
-                                (tracked.map { it.itemName } + records.flatMap { it.itemNames })
-                                    .map { it.trim() }
-                                    .filter { it.isNotEmpty() }
-                                    .distinct()
+                                MealSuggestions.from(tracked, records, container.clock.nowEpochMillis())
                             }
                         }.collectAsState(initial = emptyList())
 
@@ -1449,13 +1447,10 @@ fun CampusEatsApp(
                         }.collectAsState(initial = null)
                         val mealSuggestions by remember(merchantId) {
                             combine(
-                                container.trackedItemRepository.observeAll(),
-                                container.mealRecordRepository.observeAllRecords(),
+                                container.trackedItemRepository.observeForMerchant(merchantId),
+                                container.mealRecordRepository.observeRecords(merchantId),
                             ) { tracked, records ->
-                                (tracked.map { it.itemName } + records.flatMap { it.itemNames })
-                                    .map { it.trim() }
-                                    .filter { it.isNotEmpty() }
-                                    .distinct()
+                                MealSuggestions.from(tracked, records, container.clock.nowEpochMillis())
                             }
                         }.collectAsState(initial = emptyList())
 

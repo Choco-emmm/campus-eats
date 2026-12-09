@@ -48,6 +48,17 @@ class MealLocalDateTimeTest {
     }
 
     @Test
+    fun roundTrip_yearEndRollover_keepsSelectedLocalDay() {
+        val lastDay = MealLocalDateTime.combine(LocalDate.of(2025, 12, 31), 23, 30, shanghai)
+        assertThat(MealLocalDateTime.localDateTime(lastDay, shanghai))
+            .isEqualTo(LocalDateTime.of(2025, 12, 31, 23, 30))
+
+        val firstDay = MealLocalDateTime.combine(LocalDate.of(2026, 1, 1), 0, 5, shanghai)
+        assertThat(MealLocalDateTime.localDateTime(firstDay, shanghai))
+            .isEqualTo(LocalDateTime.of(2026, 1, 1, 0, 5))
+    }
+
+    @Test
     fun dateFromPicker_utcMidnight_doesNotRollBackInNegativeOffset() {
         val picked = LocalDate.of(2025, 10, 9)
         val pickerMillis = picked.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -59,6 +70,18 @@ class MealLocalDateTimeTest {
         val epoch = MealLocalDateTime.combine(date, 8, 30, minusFive)
         assertThat(MealLocalDateTime.localDateTime(epoch, minusFive))
             .isEqualTo(LocalDateTime.of(2025, 10, 9, 8, 30))
+    }
+
+    @Test
+    fun combineNearUtcBoundary_negativeOffset_pickedDateStaysAtLocalEvening() {
+        // 本地 23:30 的负偏移时区：选择器回传 UTC 零点毫秒，组合后本地日期仍是所选日期。
+        val picked = LocalDate.of(2025, 10, 9)
+        val pickerMillis = picked.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val date = MealLocalDateTime.dateFromPicker(pickerMillis)
+
+        val epoch = MealLocalDateTime.combine(date, 23, 30, minusFive)
+        assertThat(MealLocalDateTime.localDateTime(epoch, minusFive))
+            .isEqualTo(LocalDateTime.of(2025, 10, 9, 23, 30))
     }
 
 }

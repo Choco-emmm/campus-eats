@@ -21,7 +21,7 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w320dp-h480dp")
+@Config(sdk = [35], qualifiers = "w320dp-h320dp")
 class MealRecordEditorDatePickerUiTest {
 
     @get:Rule
@@ -67,9 +67,12 @@ class MealRecordEditorDatePickerUiTest {
 
         composeRule.onNodeWithTag("meal_time_pick").performScrollTo().performClick()
 
-        // 第一步：选日期，下一步进入时间（弹窗按钮不在页面滚动列内，直接点击）
+        // 第一步：日期控件在小高度窗口内可见、未被裁切。
+        composeRule.onNodeWithTag("meal_date_picker").assertIsDisplayed()
+        // 下一步进入时间步（弹窗按钮不在页面滚动列内，直接点击）。
         composeRule.onNodeWithTag("meal_date_next").performClick()
-        // 第二步：选时间，小屏下弹窗内容可滚动，确定按钮仍可达
+        // 第二步：时间控件在弹窗滚动列内可见，确定按钮仍可达。
+        composeRule.onNodeWithTag("meal_time_picker").assertIsDisplayed()
         composeRule.onNodeWithTag("meal_time_confirm").performClick()
 
         composeRule.onNodeWithTag("save_meal_button").performScrollTo().performClick()

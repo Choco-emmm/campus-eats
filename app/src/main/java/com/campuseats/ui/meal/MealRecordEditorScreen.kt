@@ -601,9 +601,15 @@ fun MealRecordEditorScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (step == MealPickerStep.DATE) {
-                        DatePicker(state = dateState)
+                        DatePicker(
+                            state = dateState,
+                            modifier = Modifier.testTag("meal_date_picker"),
+                        )
                     } else {
-                        TimePicker(state = timeState)
+                        TimePicker(
+                            state = timeState,
+                            modifier = Modifier.testTag("meal_time_picker"),
+                        )
                     }
                 }
             },
