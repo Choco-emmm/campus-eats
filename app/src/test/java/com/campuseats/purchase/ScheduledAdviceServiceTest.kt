@@ -5,12 +5,17 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PantrySpaceInflightService
+import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.ReplenishmentListProvider
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteProfileRepository
@@ -159,6 +164,21 @@ class ScheduledAdviceServiceTest {
         )
     }
 
+    private suspend fun seedOnlineActivity(
+        summary: String,
+        openAtEpochMillis: Long? = null,
+    ) = activities.upsert(
+        GroupBuyActivityDraft(
+            merchantId = retailMerchant().merchant.id,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            openAtEpochMillis = openAtEpochMillis,
+            summary = summary,
+            disposition = GroupBuyDisposition.PENDING,
+        ),
+    )
+
+    private fun nextDayMillis(): Long = clock.nowEpochMillis() + 24 * 60 * 60_000L
+
     private fun openAiBody(inner: String): Result<String> {
         val content = JsonPrimitive(inner).toString()
         return Result.success("""{"choices":[{"message":{"content":$content}}]}""")
@@ -246,5 +266,103 @@ class ScheduledAdviceServiceTest {
         assertThat(result).isEqualTo(ScheduledAdviceService.Result.SkippedNotConfigured)
         assertThat(transport.callCount).isEqualTo(0)
         assertThat(gateway.posted).isEmpty()
+    }
+
+    @Test
+    fun previewPromotionAlone_doesNotCallAiAndKeepsCachedAdvice() = runTest {
+        preferences.setAdviceAutoGenerateEnabled(true)
+        configureByok()
+        val openAt = clock.nowEpochMillis() + 30 * 60_000L
+        seedOnlineActivity("明天贝果预告 12 元", openAt)
+        transport.response = openAiBody(innerWithInspiration)
+
+        val first = scheduled.onDailyAlarm()
+        assertThat(first).isEqualTo(ScheduledAdviceService.Result.GeneratedNotified)
+        assertThat(transport.callCount).isEqualTo(1)
+        val baselineCache = preferences.readAdviceCacheJson()
+
+        // 到点转正：预告按原排期转为可订，活动身份与选品摘要不变。
+        clock.setMillis(openAt + 1_000L)
+        activities.promoteDuePreviews(clock.nowEpochMillis())
+        // 跨自然日再次到点：仅状态转正不属于实质变化，指纹与基线一致，不调用 AI。
+        clock.setMillis(nextDayMillis())
+        val second = scheduled.onDailyAlarm()
+
+        assertThat(second).isEqualTo(ScheduledAdviceService.Result.NoChange)
+        assertThat(transport.callCount).isEqualTo(1)
+        // 上次建议缓存原样保留，未被转正流程覆盖。
+        assertThat(preferences.readAdviceCacheJson()).isEqualTo(baselineCache)
+    }
+
+    @Test
+    fun newFormalOnlineActivity_triggersAiCall() = runTest {
+        preferences.setAdviceAutoGenerateEnabled(true)
+        configureByok()
+
+        // 空快照：无实质变化，不调用大模型。
+        assertThat(scheduled.onDailyAlarm()).isEqualTo(ScheduledAdviceService.Result.NoChange)
+        assertThat(transport.callCount).isEqualTo(0)
+
+        seedOnlineActivity("本周坚果团购")
+        clock.setMillis(nextDayMillis())
+        transport.response = openAiBody(innerWithInspiration)
+
+        val result = scheduled.onDailyAlarm()
+        assertThat(result).isEqualTo(ScheduledAdviceService.Result.GeneratedNotified)
+        assertThat(transport.callCount).isEqualTo(1)
+    }
+
+    @Test
+    fun depletedStaple_triggersAiCall() = runTest {
+        preferences.setAdviceAutoGenerateEnabled(true)
+        configureByok()
+        val merchant = retailMerchant()
+        tracked.upsert(
+            TrackedItemDraft(
+                merchantId = merchant.merchant.id,
+                itemName = "每日坚果",
+                tag = TrackedItemTag.STAPLE,
+            ),
+        )
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = merchant.merchant.id,
+                itemName = "每日坚果",
+                quantity = 0,
+                unit = "份",
+                storageType = PantryStorageType.ROOM_TEMP,
+            ),
+        )
+        transport.response = openAiBody(innerWithInspiration)
+
+        val result = scheduled.onDailyAlarm()
+        assertThat(result).isEqualTo(ScheduledAdviceService.Result.GeneratedNotified)
+        assertThat(transport.callCount).isEqualTo(1)
+    }
+
+    @Test
+    fun confirmedSelectionPriceChange_triggersAiCall() = runTest {
+        preferences.setAdviceAutoGenerateEnabled(true)
+        configureByok()
+        val activity = seedOnlineActivity("贝果 12 元")
+        transport.response = openAiBody(innerWithInspiration)
+        assertThat(scheduled.onDailyAlarm()).isEqualTo(ScheduledAdviceService.Result.GeneratedNotified)
+
+        // 确认后的选品 / 价格变更：活动摘要文本变化，指纹随之改变。
+        clock.setMillis(nextDayMillis())
+        activities.upsert(
+            GroupBuyActivityDraft(
+                id = activity.id,
+                merchantId = activity.merchantId,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                summary = "贝果 15 元",
+                disposition = GroupBuyDisposition.PENDING,
+            ),
+        )
+        transport.response = openAiBody(innerWithInspiration)
+
+        val result = scheduled.onDailyAlarm()
+        assertThat(result).isEqualTo(ScheduledAdviceService.Result.GeneratedNotified)
+        assertThat(transport.callCount).isEqualTo(2)
     }
 }

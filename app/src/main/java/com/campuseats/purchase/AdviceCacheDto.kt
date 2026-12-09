@@ -1,6 +1,7 @@
 package com.campuseats.purchase
 
 import com.campuseats.parser.ModelResponseCleaner
+import com.campuseats.storage.ActivityCardState
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -14,6 +15,8 @@ data class DecisionCacheDto(
     val merchantId: String,
     val merchantName: String? = null,
     val activitySummary: String,
+    /** 建议生成时刻的活动卡片状态快照；旧记录缺字段时回退为可订。 */
+    val cardState: String = ActivityCardState.BOOKABLE.name,
 )
 
 /** 持久化缓存的建议采购条目；字段均带默认值，容忍旧版本缺字段。 */
@@ -81,6 +84,7 @@ internal object AdviceCacheCodec {
                 merchantId = decision.merchantId,
                 merchantName = decision.merchantName,
                 activitySummary = decision.activitySummary,
+                cardState = decision.cardState.name,
             )
         },
         suggestions = result.suggestions.map { suggestion ->
@@ -105,6 +109,8 @@ internal object AdviceCacheCodec {
             .getOrDefault(AdviceSource.AI)
         val decisions = dto.decisions.mapNotNull { entry ->
             val verdict = PurchaseVerdict.fromRaw(entry.verdict) ?: return@mapNotNull null
+            val cardState = runCatching { ActivityCardState.valueOf(entry.cardState) }
+                .getOrDefault(ActivityCardState.BOOKABLE)
             GroupBuyDecision(
                 activityId = entry.activityId,
                 verdict = verdict,
@@ -114,6 +120,7 @@ internal object AdviceCacheCodec {
                 merchantName = entry.merchantName,
                 activitySummary = entry.activitySummary,
                 profile = null,
+                cardState = cardState,
             )
         }
         val suggestions = dto.suggestions.map { entry ->

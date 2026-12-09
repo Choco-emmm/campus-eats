@@ -33,6 +33,7 @@ import com.campuseats.purchase.AdviceSource
 import com.campuseats.purchase.GroupBuyDecision
 import com.campuseats.purchase.PurchaseAdviceResult
 import com.campuseats.purchase.PurchaseSuggestion
+import com.campuseats.storage.ActivityCardState
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.ui.pantry.InflightOrderLine
@@ -161,10 +162,13 @@ private fun AiAdviceContent(result: PurchaseAdviceResult, host: PurchaseAdviceHo
 
 @Composable
 private fun DecisionCard(decision: GroupBuyDecision, host: PurchaseAdviceHostState) {
+    val liveActivity = host.pendingOnlineActivities.firstOrNull { it.id == decision.activityId }
+    val liveState = liveActivity?.cardState(0L) ?: decision.cardState
     Card(Modifier.testTag("purchase_decision_${decision.activityId}")) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 VerdictPill(decision.verdict.displayName)
+                StateChip(liveState.label(), "decision_state_${decision.activityId}")
                 Text(
                     decision.merchantName ?: decision.activitySummary,
                     fontWeight = FontWeight.SemiBold,
@@ -299,6 +303,27 @@ private fun VerdictPill(text: String) {
             color = MaterialTheme.colorScheme.onPrimaryContainer,
         )
     }
+}
+
+@Composable
+private fun StateChip(text: String, testTag: String) {
+    Card(
+        modifier = Modifier.testTag(testTag),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private fun ActivityCardState.label(): String = when (this) {
+    ActivityCardState.UPCOMING_PREVIEW -> "待开团预告"
+    ActivityCardState.BOOKABLE -> "正在接单"
+    ActivityCardState.JOINED -> "已跟团"
 }
 
 @Composable

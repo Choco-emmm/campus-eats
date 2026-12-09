@@ -1,5 +1,6 @@
 package com.campuseats.purchase
 
+import com.campuseats.storage.ActivityCardState
 import com.campuseats.storage.InflightOrderEntry
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.ReplenishmentEntry
@@ -32,6 +33,8 @@ enum class AdviceSource {
 
 /**
  * 一条线上团购开团决策：引用本地活动 ID，落地时联动对应开团活动的处置。
+ * [cardState] 是建议生成那一刻的活动卡片状态快照；活动后续转正只刷新界面上的实时状态，
+ * 不回写这条历史建议的快照。
  */
 data class GroupBuyDecision(
     val activityId: String,
@@ -42,6 +45,7 @@ data class GroupBuyDecision(
     val merchantName: String?,
     val activitySummary: String,
     val profile: MerchantProfile?,
+    val cardState: ActivityCardState,
 )
 
 /**
