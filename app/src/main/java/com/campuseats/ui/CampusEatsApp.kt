@@ -48,6 +48,7 @@ import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
@@ -88,6 +89,10 @@ import com.campuseats.ui.pantry.TrackedItemsEditorController
 import com.campuseats.ui.pantry.TrackedItemsEditorDialogHost
 import com.campuseats.ui.pantry.TrackedItemsSectionHost
 import com.campuseats.ui.pantry.rememberPantryTrackedHost
+import com.campuseats.ui.purchase.PurchaseAdviceEntryCard
+import com.campuseats.ui.purchase.PurchaseAdviceGuideBar
+import com.campuseats.ui.purchase.PurchaseAdviceSheet
+import com.campuseats.ui.purchase.rememberPurchaseAdviceHost
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
@@ -170,6 +175,7 @@ fun CampusEatsApp(
     sharedText: String? = null,
     sharedImageUris: List<String> = emptyList(),
     openGroupActivityId: String? = null,
+    openPurchaseAdvice: Boolean = false,
 ) {
     CampusEatsTheme {
         val navController = rememberNavController()
@@ -265,6 +271,28 @@ fun CampusEatsApp(
             scope = scope,
             onMessage = { showMessage(it) },
         )
+
+        val purchaseHost = rememberPurchaseAdviceHost(
+            container = container,
+            onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+            onNavigateToMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
+            onLaunchPreferred = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
+        )
+        var showPurchaseAdvice by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(openPurchaseAdvice) {
+            if (openPurchaseAdvice) {
+                showPurchaseAdvice = true
+                purchaseHost.coordinator.load()
+            }
+        }
+        val pendingOnlineGroupActivities = remember(groupBuyActivities) {
+            groupBuyActivities.filter {
+                it.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY &&
+                    !it.isClosed &&
+                    (it.disposition == GroupBuyDisposition.PENDING ||
+                        it.disposition == GroupBuyDisposition.WATCHING)
+            }
+        }
 
         val watchSourceBinding = rememberWatchSourceBindingCoordinator(
             repository = container.watchSourceRepository,
@@ -841,6 +869,20 @@ fun CampusEatsApp(
                     onSetSpaceNote = pantryTracked::setSpaceNote,
                 )
             },
+            pantryPurchaseEntry = {
+                PurchaseAdviceEntryCard(onClick = {
+                    showPurchaseAdvice = true
+                    purchaseHost.coordinator.load()
+                })
+            },
+            groupPurchaseGuide = {
+                if (pendingOnlineGroupActivities.isNotEmpty()) {
+                    PurchaseAdviceGuideBar(onClick = {
+                        showPurchaseAdvice = true
+                        purchaseHost.coordinator.load()
+                    })
+                }
+            },
             todayCampusMeals = {
                 TodayCampusMealsSection(
                     activities = todayCampusMeals,
@@ -933,6 +975,13 @@ fun CampusEatsApp(
         }
 
         guide.Dialog()
+
+        if (showPurchaseAdvice) {
+            PurchaseAdviceSheet(
+                host = purchaseHost,
+                onDismiss = { showPurchaseAdvice = false },
+            )
+        }
 
         Scaffold(
             contentWindowInsets = WindowInsets(0.dp),
@@ -1666,6 +1715,27 @@ fun CampusEatsApp(
                                 scope.launch {
                                     container.preferencesRepository.setExpirySummaryTime(hour, minute)
                                     container.expiryReminderScheduler.onTimeChanged()
+                                }
+                            },
+                            adviceAutoGenerateEnabled = preferences.adviceAutoGenerateEnabled,
+                            adviceDailyHour = preferences.adviceDailyHour,
+                            adviceDailyMinute = preferences.adviceDailyMinute,
+                            adviceNotifyEnabled = preferences.adviceNotifyEnabled,
+                            onToggleAdviceAutoGenerate = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setAdviceAutoGenerateEnabled(enabled)
+                                    container.adviceReminderScheduler.onEnabledToggled(enabled)
+                                }
+                            },
+                            onSetAdviceTime = { hour, minute ->
+                                scope.launch {
+                                    container.preferencesRepository.setAdviceDailyTime(hour, minute)
+                                    container.adviceReminderScheduler.onTimeChanged()
+                                }
+                            },
+                            onToggleAdviceNotify = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setAdviceNotifyEnabled(enabled)
                                 }
                             },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->

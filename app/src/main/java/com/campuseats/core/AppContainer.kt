@@ -43,6 +43,13 @@ import com.campuseats.reminder.PriceCheckPlanScheduler
 import com.campuseats.reminder.PriceCheckTrigger
 import com.campuseats.reminder.NoOpReminderPort
 import com.campuseats.reminder.ReminderPort
+import com.campuseats.purchase.AdviceAlarmPort
+import com.campuseats.purchase.AdviceChangeDetector
+import com.campuseats.purchase.AdviceReminderScheduler
+import com.campuseats.purchase.AndroidAdviceAlarmPort
+import com.campuseats.purchase.NoOpAdviceAlarmPort
+import com.campuseats.purchase.PurchaseAdviceService
+import com.campuseats.purchase.ScheduledAdviceService
 import com.campuseats.recommend.DailyRecommendationService
 import com.campuseats.recommend.RecommendationEngine
 import com.campuseats.recommend.RecommendationService
@@ -80,6 +87,7 @@ open class AppContainer(
     val groupBuyReminderPort: GroupBuyReminderPort = NoOpGroupBuyReminderPort,
     val calendarPort: CalendarPort = NoOpCalendarPort,
     val expiryAlarmPort: ExpiryAlarmPort = NoOpExpiryAlarmPort,
+    val adviceAlarmPort: AdviceAlarmPort = NoOpAdviceAlarmPort,
     val batteryOptimizationPort: BatteryOptimizationPort = NoOpBatteryOptimizationPort,
     val provinceLocatorPort: ProvinceLocatorPort = NoOpProvinceLocatorPort,
     val captureAlertPort: com.campuseats.capture.CaptureAlertPort =
@@ -210,6 +218,24 @@ open class AppContainer(
             clock = clock,
             pantryContext = pantryRepository,
             trackedContext = trackedItemRepository,
+        )
+    }
+
+    /** AI 采购建议编排：零售品牌补货与线上团购跟团决策，与 AI 每日推荐职责互补。 */
+    val purchaseAdviceService: PurchaseAdviceService by lazy {
+        PurchaseAdviceService(
+            merchantRepository = merchantRepository,
+            trackedItemRepository = trackedItemRepository,
+            groupBuyRepository = groupBuyRepository,
+            pantryRepository = pantryRepository,
+            mealRecordRepository = mealRecordRepository,
+            tasteProfileRepository = tasteProfileRepository,
+            preferencesRepository = preferencesRepository,
+            secretStore = l2SecretStore,
+            transport = l2Transport,
+            snapshotProvider = pantrySpaceInflightService,
+            replenishmentProvider = replenishmentListProvider,
+            clock = clock,
         )
     }
 
@@ -403,6 +429,34 @@ open class AppContainer(
         )
     }
 
+    /** 采购建议本地变更指纹比对：纯本地读取，不发任何网络请求。 */
+    val adviceChangeDetector: AdviceChangeDetector by lazy {
+        AdviceChangeDetector(
+            groupBuyRepository = groupBuyRepository,
+            pantryRepository = pantryRepository,
+            trackedItemRepository = trackedItemRepository,
+        )
+    }
+
+    val scheduledAdviceService: ScheduledAdviceService by lazy {
+        ScheduledAdviceService(
+            adviceService = purchaseAdviceService,
+            preferences = preferencesRepository,
+            detector = adviceChangeDetector,
+            notificationGateway = notificationGateway,
+            secretStore = l2SecretStore,
+            clock = clock,
+        )
+    }
+
+    val adviceReminderScheduler: AdviceReminderScheduler by lazy {
+        AdviceReminderScheduler(
+            preferences = preferencesRepository,
+            alarmPort = adviceAlarmPort,
+            clock = clock,
+        )
+    }
+
     /** 端内版本追踪：默认读构建注入的更新源，测试注入内存传输实现即可完全离线。 */
     val appUpdateService: com.campuseats.update.AppUpdateService by lazy {
         com.campuseats.update.AppUpdateService(
@@ -434,6 +488,7 @@ open class AppContainer(
                 groupBuyReminderPort = AndroidGroupBuyReminderPort(appContext),
                 calendarPort = AndroidCalendarPort(appContext, clock),
                 expiryAlarmPort = AndroidExpiryAlarmPort(appContext),
+                adviceAlarmPort = AndroidAdviceAlarmPort(appContext),
                 batteryOptimizationPort = AndroidBatteryOptimizationPort(appContext),
                 provinceLocatorPort = AndroidProvinceLocatorPort(appContext),
                 captureAlertPort = com.campuseats.capture.AndroidCaptureAlertPort(appContext),

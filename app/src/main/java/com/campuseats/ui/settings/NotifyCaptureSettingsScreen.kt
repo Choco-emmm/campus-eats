@@ -82,6 +82,13 @@ fun NotifyCaptureSettingsScreen(
     expirySummaryMinute: Int = 0,
     onToggleExpirySummary: (Boolean) -> Unit = {},
     onSetExpirySummaryTime: (hour: Int, minute: Int) -> Unit = { _, _ -> },
+    adviceAutoGenerateEnabled: Boolean = false,
+    adviceDailyHour: Int = 20,
+    adviceDailyMinute: Int = 0,
+    adviceNotifyEnabled: Boolean = true,
+    onToggleAdviceAutoGenerate: (Boolean) -> Unit = {},
+    onSetAdviceTime: (hour: Int, minute: Int) -> Unit = { _, _ -> },
+    onToggleAdviceNotify: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onRequestBatteryOptimization: () -> Unit = {},
@@ -139,6 +146,16 @@ fun NotifyCaptureSettingsScreen(
                 minute = expirySummaryMinute,
                 onToggle = onToggleExpirySummary,
                 onSetTime = onSetExpirySummaryTime,
+            )
+
+            AdviceAutoGenerateCard(
+                enabled = adviceAutoGenerateEnabled,
+                hour = adviceDailyHour,
+                minute = adviceDailyMinute,
+                notifyEnabled = adviceNotifyEnabled,
+                onToggle = onToggleAdviceAutoGenerate,
+                onSetTime = onSetAdviceTime,
+                onToggleNotify = onToggleAdviceNotify,
             )
 
             WatchSourceCard(
@@ -340,6 +357,94 @@ private fun ExpirySummaryCard(
                         showTimePicker = false
                     },
                     modifier = Modifier.testTag("expiry_summary_time_confirm"),
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AdviceAutoGenerateCard(
+    enabled: Boolean,
+    hour: Int,
+    minute: Int,
+    notifyEnabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onSetTime: (hour: Int, minute: Int) -> Unit,
+    onToggleNotify: (Boolean) -> Unit,
+) {
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    SettingsCard(title = "每日定时自动生成 AI 采购建议") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "每日定时自动生成 AI 采购建议",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "每天固定时刻比对本地囤货、关注单品与团购活动，确有新变化才生成一次采购建议；没有实质变化不会打扰你。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag("advice_auto_switch"),
+            )
+        }
+        if (enabled) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "触发时刻",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = { showTimePicker = true },
+                    modifier = Modifier.testTag("advice_time_button"),
+                ) {
+                    Text("%02d:%02d".format(hour, minute))
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "生成后发送通知",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = notifyEnabled,
+                    onCheckedChange = onToggleNotify,
+                    modifier = Modifier.testTag("advice_notify_switch"),
+                )
+            }
+        }
+    }
+
+    if (showTimePicker) {
+        val pickerState = rememberTimePickerState(
+            initialHour = hour,
+            initialMinute = minute,
+            is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("选择每日生成时刻") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSetTime(pickerState.hour, pickerState.minute)
+                        showTimePicker = false
+                    },
+                    modifier = Modifier.testTag("advice_time_confirm"),
                 ) { Text("确定") }
             },
             dismissButton = {

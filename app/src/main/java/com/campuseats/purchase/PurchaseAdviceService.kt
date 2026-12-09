@@ -1,0 +1,193 @@
+package com.campuseats.purchase
+
+import com.campuseats.core.ByokConfigResolver
+import com.campuseats.core.Clock
+import com.campuseats.parser.L2ChatRequest
+import com.campuseats.parser.L2Transport
+import com.campuseats.parser.ModelResponseCleaner
+import com.campuseats.parser.SecretStore
+import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.MealRecordRepository
+import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PantryRepository
+import com.campuseats.storage.PantrySpaceSnapshot
+import com.campuseats.storage.PantrySpaceSnapshotProvider
+import com.campuseats.storage.ReplenishmentListProvider
+import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TasteProfileRepository
+import com.campuseats.storage.TrackedItemRepository
+import com.campuseats.storage.UserPreferencesRepository
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.Serializable
+
+/**
+ * AI 采购建议编排：本地采集上下文 → 拼装候选与现状 → 大模型重排 → 确定性校验落地；
+ * 未配置大模型、离线、网络 / 鉴权异常或解析无有效结果时，无感回退本地确定性面板。
+ *
+ * 与 AI 每日推荐职责互补：只覆盖零售品牌补货与线上团购跟团决策，严格排除常驻外卖与校园团餐；
+ * 采购预算只来自本次输入的一次性需求文本，不读画像预算、不落持久字段。
+ */
+class PurchaseAdviceService(
+    private val merchantRepository: MerchantRepository,
+    private val trackedItemRepository: TrackedItemRepository,
+    private val groupBuyRepository: com.campuseats.storage.GroupBuyRepository,
+    private val pantryRepository: PantryRepository,
+    private val mealRecordRepository: MealRecordRepository,
+    private val tasteProfileRepository: TasteProfileRepository,
+    private val preferencesRepository: UserPreferencesRepository,
+    private val secretStore: SecretStore,
+    private val transport: L2Transport,
+    private val snapshotProvider: PantrySpaceSnapshotProvider,
+    private val replenishmentProvider: ReplenishmentListProvider,
+    private val clock: Clock,
+    private val builder: PurchaseContextBuilder = PurchaseContextBuilder(),
+    private val parser: PurchaseAdviceParser = PurchaseAdviceParser(),
+    private val cache: PurchaseAdviceCache = PurchaseAdviceCache(clock),
+) {
+    private val configResolver = ByokConfigResolver(preferencesRepository, secretStore)
+
+    suspend fun advise(
+        oneShotDemand: String?,
+        forceRefresh: Boolean = false,
+    ): PurchaseAdviceResult {
+        val demand = oneShotDemand?.takeIf { it.isNotBlank() }?.trim()
+
+        if (!forceRefresh) {
+            cache.get(demand)?.let { return it }
+        }
+
+        val context = gatherContext(demand)
+        val config = configResolver.resolve()
+        if (!config.isConfigured) {
+            return localFallback(context, demand)
+        }
+
+        return runCatching {
+            val assembly = builder.build(context)
+            val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
+            val request = L2ChatRequest(
+                endpoint = endpoint,
+                apiKey = config.apiKey ?: "",
+                model = config.modelName.trim(),
+                systemPrompt = assembly.systemPrompt,
+                userText = assembly.userText,
+            )
+            val body = transport.postChatCompletion(request).getOrThrow()
+            val content = extractContent(body)
+            val parsed = parser.parse(content, context) ?: error("大模型响应无法解析")
+
+            if (parsed.decisions.isEmpty() && parsed.suggestions.isEmpty() && parsed.inspirations.isEmpty()) {
+                error("大模型未返回有效建议")
+            }
+
+            val result = PurchaseAdviceResult(
+                summary = parsed.summary,
+                decisions = parsed.decisions,
+                suggestions = parsed.suggestions,
+                inspirations = parsed.inspirations,
+                source = AdviceSource.AI,
+                fallbackNotice = null,
+                generatedAtEpochMillis = clock.nowEpochMillis(),
+                demandSnapshot = demand,
+                localPanel = null,
+            )
+            cache.store(demand, result)
+            result
+        }.getOrElse {
+            localFallback(context, demand)
+        }
+    }
+
+    /** 画像 / 避雷 / 现货变更：仅把本地缓存标脏，不立即触发后台请求。 */
+    fun markCacheDirty() = cache.markDirty()
+
+    private suspend fun gatherContext(demand: String?): AdviceContext {
+        val profiles = merchantRepository.observeMerchants().first()
+        val eligibleMerchants = profiles.filter { profile ->
+            profile.merchant.supplyMode == SupplyMode.RETAIL_BRAND ||
+                profile.merchant.supplyMode == SupplyMode.ONLINE_BAKERY
+        }.filter { profile ->
+            profile.merchant.stance != MerchantStance.AVOID &&
+                !profile.merchant.isArchived &&
+                profile.merchant.deletedAtEpochMillis == null
+        }
+        val trackedItems = trackedItemRepository.trackedItems()
+        val activities = groupBuyRepository.getAllActivities().filter { activity ->
+            activity.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY &&
+                !activity.isClosed &&
+                activity.disposition != GroupBuyDisposition.JOINED &&
+                activity.disposition != GroupBuyDisposition.SKIPPED
+        }
+        val pantryItems = pantryRepository.stockPantryItems()
+        val snapshot = snapshotProvider.observeSnapshot().first()
+        val profile = tasteProfileRepository.profile()
+        val activeStatuses = tasteProfileRepository.activeStatuses(profile)
+        val records = mealRecordRepository.observeAllRecords().first()
+
+        return AdviceContext(
+            eligibleMerchants = eligibleMerchants,
+            trackedItems = trackedItems,
+            activities = activities,
+            pantryItems = pantryItems,
+            snapshot = snapshot,
+            profile = profile,
+            activeStatuses = activeStatuses,
+            records = records,
+            oneShotDemand = demand,
+        )
+    }
+
+    private suspend fun localFallback(
+        context: AdviceContext,
+        demand: String?,
+    ): PurchaseAdviceResult {
+        val replenishment = replenishmentProvider.observeReplenishmentList().first()
+        val panel = LocalAdvicePanel(
+            zones = context.snapshot.zones,
+            inflightOrders = context.snapshot.inflightOrders,
+            replenishment = replenishment,
+        )
+        val result = PurchaseAdviceResult(
+            summary = null,
+            decisions = emptyList(),
+            suggestions = emptyList(),
+            inspirations = emptyList(),
+            source = AdviceSource.LOCAL_FALLBACK,
+            fallbackNotice = "当前为本地离线建议，配置 AI 助手后可获得个性化采购建议",
+            generatedAtEpochMillis = clock.nowEpochMillis(),
+            demandSnapshot = demand,
+            localPanel = panel,
+        )
+        // 兜底结果同样写当日缓存，避免未配置时反复空跑；需求快照保持一致。
+        cache.store(demand, result)
+        return result
+    }
+
+    private fun extractContent(body: String): String {
+        runCatching {
+            val response = json.decodeFromString(OpenAiResponse.serializer(), body)
+            response.choices.firstOrNull()?.message?.content?.let { return it }
+        }
+        val match = contentRegex.find(body) ?: return body
+        return unescape(match.groupValues[1])
+    }
+
+    private fun unescape(raw: String): String = raw
+        .replace("\\n", "\n")
+        .replace("\\\"", "\"")
+        .replace("\\\\", "\\")
+
+    @Serializable
+    private data class OpenAiResponse(val choices: List<Choice> = emptyList())
+    @Serializable
+    private data class Choice(val message: Message? = null)
+    @Serializable
+    private data class Message(val content: String? = null)
+
+    private companion object {
+        val json = ModelResponseCleaner.LenientJson
+        val contentRegex = Regex("""\"content\"\s*:\s*\"((?:[^\"\\]|\\.)*)\"""")
+    }
+}

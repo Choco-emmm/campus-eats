@@ -1,0 +1,228 @@
+package com.campuseats.ui.purchase
+
+import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.okio.OkioStorage
+import androidx.datastore.preferences.core.PreferencesSerializer
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.core.AppContainer
+import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TrackedItemDraft
+import com.campuseats.storage.TrackedItemTag
+import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.FakeExternalLaunchPort
+import com.campuseats.testutil.FakeL2Transport
+import com.campuseats.testutil.FakeSecretStore
+import com.campuseats.testutil.UiResourceLifecycleRule
+import com.campuseats.testutil.uiTestRuleChain
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h1900dp")
+class PurchaseAdviceUiTest {
+
+    private val composeRule = createComposeRule()
+    private val resourceRule = UiResourceLifecycleRule()
+    private val tempFolder = TemporaryFolder()
+
+    @get:Rule
+    val ruleChain = uiTestRuleChain(resourceRule, composeRule, tempFolder)
+
+    private lateinit var database: CampusEatsDatabase
+    private lateinit var clock: FakeClock
+    private lateinit var prefsScope: CoroutineScope
+    private lateinit var fakeLaunch: FakeExternalLaunchPort
+    private lateinit var secretStore: FakeSecretStore
+    private lateinit var transport: FakeL2Transport
+    private lateinit var container: AppContainer
+    private lateinit var merchantId: String
+    private lateinit var activityId: String
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, CampusEatsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        clock = FakeClock(1_760_000_000_000L)
+        prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        fakeLaunch = FakeExternalLaunchPort()
+        secretStore = FakeSecretStore()
+        transport = FakeL2Transport()
+        val prefsDir = tempFolder.newFolder("purchase_prefs")
+        val dataStore = DataStoreFactory.create(
+            storage = OkioStorage(
+                fileSystem = FileSystem.SYSTEM,
+                serializer = PreferencesSerializer,
+                producePath = { File(prefsDir, "purchase.preferences_pb").toOkioPath() },
+            ),
+            scope = prefsScope,
+        )
+        container = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = UserPreferencesRepository(dataStore),
+            externalLaunchPort = fakeLaunch,
+            secretStoreOverride = secretStore,
+            l2TransportOverride = transport,
+        )
+        resourceRule.database = database
+        resourceRule.prefsScope = prefsScope
+
+        runBlocking {
+            val profile = container.merchantRepository.createMerchant(
+                MerchantDraft(
+                    name = "面包房",
+                    supplyMode = SupplyMode.ONLINE_BAKERY,
+                    channels = listOf(
+                        ChannelEntryDraft(
+                            platform = ChannelPlatform.WEIDIAN,
+                            label = "面包房",
+                            rawTarget = "https://weidian.com/?userid=20002",
+                            isPreferred = true,
+                        ),
+                    ),
+                ),
+            )
+            merchantId = profile.merchant.id
+            val activity = container.groupBuyRepository.upsert(
+                GroupBuyActivityDraft(
+                    merchantId = merchantId,
+                    activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                    summary = "本周面包团购",
+                    disposition = GroupBuyDisposition.PENDING,
+                ),
+            )
+            activityId = activity.id
+            container.trackedItemRepository.upsert(
+                TrackedItemDraft(
+                    merchantId = merchantId,
+                    itemName = "全麦面包",
+                    tag = TrackedItemTag.WANT_TO_TRY,
+                ),
+            )
+        }
+    }
+
+    private fun openAiBody(inner: String): Result<String> {
+        val content = JsonPrimitive(inner).toString()
+        return Result.success("""{"choices":[{"message":{"content":$content}}]}""")
+    }
+
+    @Test
+    fun notConfigured_opensSheetAndShowsLocalFallbackPanel() {
+        composeRule.setContent { com.campuseats.ui.CampusEatsApp(container = container) }
+
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
+
+        composeRule.onNodeWithTag("purchase_advice_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("purchase_local_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("purchase_config_guide").assertIsDisplayed()
+    }
+
+    @Test
+    fun configured_decisionWatchDispositionAndChannelJump() {
+        runBlocking {
+            container.preferencesRepository.updateL2Config("https://api.example.com/v1", "demo-model")
+            secretStore.write("sk-test-key")
+        }
+        val inner = """
+            {"summary":"优先补常回购的面包。",
+            "groupBuyDecisions":[{"activityId":"$activityId","verdict":"RECOMMEND","reason":"本周团购划算","suggestedItems":["全麦面包"]}],
+            "purchaseSuggestions":[{"merchantId":"$merchantId","reason":"面包快吃完了","targetPriceNote":"15 元以内"}],
+            "openInspirations":[]}
+        """.trimIndent()
+        transport.response = openAiBody(inner)
+
+        composeRule.setContent { com.campuseats.ui.CampusEatsApp(container = container) }
+
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
+
+        composeRule.waitUntil {
+            composeRule.onNodeWithTag("purchase_decision_$activityId").performScrollTo().assertIsDisplayed()
+            true
+        }
+
+        composeRule.onNodeWithTag("decision_watch_$activityId").performScrollTo().performClick()
+        composeRule.waitUntil {
+            runBlocking {
+                container.groupBuyRepository.getAllActivities().first().disposition == GroupBuyDisposition.WATCHING
+            }
+        }
+
+        composeRule.onNodeWithTag("decision_channel_$activityId").performScrollTo().performClick()
+        composeRule.waitUntil { fakeLaunch.openedUris.isNotEmpty() }
+        assertThat(fakeLaunch.openedUris.first().uri).contains("weidian.com")
+    }
+
+    @Test
+    fun pendingOnlineGroup_showsGuideBarOnGroupSubtab() {
+        composeRule.setContent { com.campuseats.ui.CampusEatsApp(container = container) }
+
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("group_subtab_GROUP").performClick()
+
+        composeRule.onNodeWithTag("purchase_entry_group").assertIsDisplayed()
+        composeRule.onNodeWithTag("purchase_entry_group").performClick()
+        composeRule.onNodeWithTag("purchase_advice_sheet").assertIsDisplayed()
+    }
+
+    @Test
+    fun demandInput_carriesOneShotDemandIntoRequest() {
+        runBlocking {
+            container.preferencesRepository.updateL2Config("https://api.example.com/v1", "demo-model")
+            secretStore.write("sk-test-key")
+        }
+        transport.response = openAiBody(
+            """{"summary":"总览","groupBuyDecisions":[],"purchaseSuggestions":[],"openInspirations":[]}""",
+        )
+
+        composeRule.setContent { com.campuseats.ui.CampusEatsApp(container = container) }
+
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { transport.requests.isNotEmpty() }
+
+        composeRule.onNodeWithTag("purchase_demand_input").performTextInput("想补点燕麦")
+        composeRule.onNodeWithTag("purchase_regenerate").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            transport.requests.any { it.userText.contains("想补点燕麦") }
+        }
+        assertThat(transport.requests.any { it.userText.contains("想补点燕麦") }).isTrue()
+    }
+}
