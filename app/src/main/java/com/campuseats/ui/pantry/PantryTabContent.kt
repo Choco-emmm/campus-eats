@@ -45,12 +45,10 @@ import com.campuseats.storage.PantryFreshness
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.ReplenishmentEntry
+import com.campuseats.storage.expiryRelativeLabel
 import com.campuseats.ui.theme.LocalSemanticColors
 import kotlinx.coroutines.delay
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-
-private val DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
 
 /**
  * 「囤货」页签主体：当前现货 / 已耗尽切换，批次卡片支持 -1 消耗、再次入库，
@@ -335,15 +333,11 @@ private fun pantryDateLine(item: PantryItem, todayEpochDay: Int): String {
     val parts = mutableListOf<String>()
     item.producedOnEpochDay?.let { produced ->
         val stored = todayEpochDay - produced
-        parts += "生产 ${LocalDate.ofEpochDay(produced.toLong()).format(DAY_FORMATTER)}（已存 ${stored} 天）"
+        parts += "生产 ${LocalDate.ofEpochDay(produced.toLong()).format(PANTRY_DAY_FORMATTER)}（已存 ${stored} 天）"
     }
     item.expiresOnEpochDay?.let { expiry ->
-        val remain = expiry - todayEpochDay
-        val label = when {
-            remain < 0 -> "已过期 ${-remain} 天"
-            else -> "剩 $remain 天到期"
-        }
-        parts += "到期 ${LocalDate.ofEpochDay(expiry.toLong()).format(DAY_FORMATTER)} · $label"
+        val label = expiryRelativeLabel(item.daysUntilExpiry(todayEpochDay))
+        parts += "到期 ${LocalDate.ofEpochDay(expiry.toLong()).format(PANTRY_DAY_FORMATTER)} · $label"
     }
     if (parts.isEmpty()) parts += "无到期日"
     return parts.joinToString("，")

@@ -123,6 +123,7 @@ class PantryEndToEndUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("home_pantry_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_pantry_card").assert(hasText("现货 1"))
 
         composeRule.onNodeWithTag("home_pantry_card").performClick()
 
@@ -175,12 +176,14 @@ class PantryEndToEndUiTest {
         composeRule.onNodeWithTag("pantry_consume_notice").assertIsDisplayed()
 
         // 持久化状态：归零并写入耗尽时间，移出现货。
+        composeRule.waitForIdle()
         composeRule.waitUntil { currentEntity().quantity == 0 }
         assertThat(currentEntity().quantity).isEqualTo(0)
         assertThat(currentEntity().depletedAtEpochMillis).isNotNull()
 
         composeRule.onNodeWithTag("pantry_notice_undo").performClick()
 
+        composeRule.waitForIdle()
         composeRule.waitUntil { currentEntity().quantity == 1 }
         val restored = currentEntity()
         assertThat(restored.quantity).isEqualTo(1)

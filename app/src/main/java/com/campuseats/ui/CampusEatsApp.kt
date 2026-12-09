@@ -52,17 +52,12 @@ import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MerchantProfile
-import com.campuseats.storage.PantryItem
-import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.FullImportMode
 import com.campuseats.storage.backup.ImportSummary
 import com.campuseats.storage.PriceCheckPlan
-import com.campuseats.storage.ReplenishmentEntry
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
-import com.campuseats.storage.TrackedItemDraft
-import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.UserPreferences
 import java.time.Instant
 import com.campuseats.ui.capture.EatQuickCaptureBar
@@ -89,9 +84,10 @@ import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.pantry.PantryMerchantSectionHost
 import com.campuseats.ui.pantry.PantryTabContent
-import com.campuseats.ui.pantry.TrackedItemEditorDialog
 import com.campuseats.ui.pantry.TrackedItemsEditorController
+import com.campuseats.ui.pantry.TrackedItemsEditorDialogHost
 import com.campuseats.ui.pantry.TrackedItemsSectionHost
+import com.campuseats.ui.pantry.rememberPantryTrackedHost
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
@@ -190,6 +186,8 @@ fun CampusEatsApp(
             }
         }
 
+        var mealPrefill by remember { mutableStateOf<MealRecordDraft?>(null) }
+
         val activeMerchants by container.merchantRepository.observeMerchants()
             .collectAsState(initial = emptyList())
         val groups by container.merchantRepository.observeGroups()
@@ -200,21 +198,6 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyList())
         val mealRecords by remember {
             container.mealRecordRepository.observeAllRecords()
-        }.collectAsState(initial = emptyList())
-        val pantryStock by remember {
-            container.pantryRepository.observeStock()
-        }.collectAsState(initial = emptyList())
-        val pantryDepleted by remember {
-            container.pantryRepository.observeDepleted()
-        }.collectAsState(initial = emptyList())
-        val pantryUrgent by remember {
-            container.pantryRepository.observeUrgentStock()
-        }.collectAsState(initial = emptyList())
-        val pantryImportedOrderIds by remember {
-            container.pantryRepository.observeImportedOrderIds()
-        }.collectAsState(initial = emptySet())
-        val replenishmentList by remember {
-            container.replenishmentListProvider.observeReplenishmentList()
         }.collectAsState(initial = emptyList())
         val todayEpochDay = container.clock.today().toEpochDay().toInt()
         val groupBuyOrders by remember {
@@ -294,6 +277,17 @@ fun CampusEatsApp(
             preferences = container.preferencesRepository,
             scope = scope,
             onMessage = { showMessage(it) },
+        )
+
+        val pantryTracked = rememberPantryTrackedHost(
+            container = container,
+            merchants = activeMerchants,
+            guide = guide,
+            copyGuideDirectJump = preferences.copyGuideDirectJump,
+            onMessage = { showMessage(it) },
+            onPrefillMeal = { mealPrefill = it },
+            onNavigateToMealRecord = { navController.navigate(AppRoutes.newMealRecord(it)) },
+            onNavigateToMerchantDetail = { navController.navigate(AppRoutes.merchantDetail(it)) },
         )
 
         val provincePermissionLauncher = rememberLauncherForActivityResult(
@@ -399,7 +393,6 @@ fun CampusEatsApp(
             }
         }
 
-        var mealPrefill by remember { mutableStateOf<MealRecordDraft?>(null) }
 
         // L2 手动辅助解析状态：未触发时零外网请求；草稿只回填确认表单，不静默写库。
         var mealL2State by remember { mutableStateOf<MealL2AssistUi>(MealL2AssistUi.Idle) }
@@ -514,70 +507,6 @@ fun CampusEatsApp(
             mealPrefill = container.mealCaptureService.toDraft(order, merchantId)
             navController.navigate(AppRoutes.newMealRecord(merchantId)) {
                 popUpTo(AppRoutes.MEAL_CAPTURE) { inclusive = true }
-            }
-        }
-
-        fun savePantryDraft(draft: PantryItemDraft) {
-            scope.launch {
-                runCatching { container.pantryRepository.upsert(draft) }
-                    .onSuccess { showMessage("已入库「${it.itemName}」") }
-                    .onFailure { showMessage(it.message ?: "入库失败") }
-            }
-        }
-
-        fun consumePantry(item: PantryItem) {
-            scope.launch { container.pantryRepository.consumeOne(item.id) }
-        }
-
-        fun undoPantry(itemId: String) {
-            scope.launch { container.pantryRepository.undoLastConsumption(itemId) }
-        }
-
-        fun logPantryMeal(item: PantryItem) {
-            mealPrefill = MealRecordDraft(
-                merchantId = item.merchantId,
-                itemNames = listOf(item.itemName),
-                paidPriceCents = item.referencePriceCents,
-            )
-            navController.navigate(AppRoutes.newMealRecord(item.merchantId))
-        }
-
-        fun saveTrackedDraft(draft: TrackedItemDraft) {
-            scope.launch {
-                runCatching { container.trackedItemRepository.upsert(draft) }
-                    .onSuccess { showMessage("已记录关注单品「${it.itemName}」") }
-                    .onFailure { showMessage(it.message ?: "记录关注单品失败") }
-            }
-        }
-
-        fun setTrackedTag(id: String, tag: TrackedItemTag) {
-            scope.launch {
-                runCatching { container.trackedItemRepository.setTag(id, tag) }
-            }
-        }
-
-        fun deleteTracked(id: String) {
-            scope.launch {
-                runCatching { container.trackedItemRepository.delete(id) }
-            }
-        }
-
-        fun staplePantryAsStaple(item: PantryItem) {
-            scope.launch {
-                runCatching {
-                    container.trackedItemRepository.stapleFromPantry(item.merchantId, item.itemName)
-                }
-                    .onSuccess { showMessage("已加入常回购「${it.itemName}」") }
-                    .onFailure { showMessage(it.message ?: "加入常回购失败") }
-            }
-        }
-
-        fun launchReplenishment(entry: ReplenishmentEntry) {
-            val profile = activeMerchants.firstOrNull { it.merchant.id == entry.tracked.merchantId }
-            if (profile != null && profile.preferredChannel != null) {
-                guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump)
-            } else {
-                navController.navigate(AppRoutes.merchantDetail(entry.tracked.merchantId))
             }
         }
 
@@ -880,7 +809,7 @@ fun CampusEatsApp(
                         navController.navigate(AppRoutes.newMealRecord(activity.merchantId))
                     },
                     todayEpochDay = todayEpochDay,
-                    importedOrderIds = pantryImportedOrderIds,
+                    importedOrderIds = pantryTracked.importedOrderIds,
                     onImportOrder = { _, order, drafts ->
                         scope.launch {
                             runCatching { container.pantryRepository.importOrderItems(order.id, drafts) }
@@ -892,20 +821,20 @@ fun CampusEatsApp(
             },
             pantryBody = { bodyModifier, contentPadding ->
                 PantryTabContent(
-                    stock = pantryStock,
-                    depleted = pantryDepleted,
+                    stock = pantryTracked.stock,
+                    depleted = pantryTracked.depleted,
                     merchants = activeMerchants,
-                    replenishment = replenishmentList,
+                    replenishment = pantryTracked.replenishment,
                     todayEpochDay = todayEpochDay,
                     contentPadding = contentPadding,
                     modifier = bodyModifier,
-                    onConsume = ::consumePantry,
-                    onUndo = ::undoPantry,
-                    onSaveDraft = ::savePantryDraft,
+                    onConsume = pantryTracked::consumePantry,
+                    onUndo = pantryTracked::undoPantry,
+                    onSaveDraft = pantryTracked::savePantryDraft,
                     onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
-                    onLogMeal = ::logPantryMeal,
-                    onLaunchReplenishment = ::launchReplenishment,
-                    onStapleFromPantry = ::staplePantryAsStaple,
+                    onLogMeal = pantryTracked::logPantryMeal,
+                    onLaunchReplenishment = pantryTracked::launchReplenishment,
+                    onStapleFromPantry = pantryTracked::staplePantryAsStaple,
                 )
             },
             todayCampusMeals = {
@@ -1048,7 +977,8 @@ fun CampusEatsApp(
                                 navController.navigate(AppRoutes.editMealRecord(record.id, record.merchantId))
                             },
                             onCreateMealRecord = { mealMerchantPickerVisible = true },
-                            pantryUrgent = pantryUrgent,
+                            pantryUrgent = pantryTracked.urgent,
+                            pantryStock = pantryTracked.stock,
                             pantryMerchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name },
                             todayEpochDay = todayEpochDay,
                             zoneId = container.clock.zoneId(),
@@ -1299,9 +1229,9 @@ fun CampusEatsApp(
                                     merchants = activeMerchants,
                                     items = pantryForMerchant,
                                     todayEpochDay = todayEpochDay,
-                                    onConsume = ::consumePantry,
-                                    onLogMeal = ::logPantryMeal,
-                                    onSaveDraft = ::savePantryDraft,
+                                    onConsume = pantryTracked::consumePantry,
+                                    onLogMeal = pantryTracked::logPantryMeal,
+                                    onSaveDraft = pantryTracked::savePantryDraft,
                                 )
                             },
                             trackedSlot = { mid ->
@@ -1309,24 +1239,19 @@ fun CampusEatsApp(
                                     merchantId = mid,
                                     items = trackedForMerchant,
                                     controller = trackedEditor,
-                                    onSaveDraft = ::saveTrackedDraft,
-                                    onSetTag = ::setTrackedTag,
-                                    onDelete = ::deleteTracked,
+                                    onSaveDraft = pantryTracked::saveTrackedDraft,
+                                    onSetTag = pantryTracked::setTrackedTag,
+                                    onDelete = pantryTracked::deleteTracked,
                                 )
                             },
                         )
 
                         // 编辑器弹窗在路由级、滚动容器之外发射，避免弹窗挂载在 verticalScroll 子树内触发重组循环。
-                        if (trackedEditor.isOpen) {
-                            TrackedItemEditorDialog(
-                                existing = trackedEditor.editing,
-                                onDismiss = trackedEditor::close,
-                                onSave = { draft ->
-                                    saveTrackedDraft(draft.copy(merchantId = merchantId))
-                                    trackedEditor.close()
-                                },
-                            )
-                        }
+                        TrackedItemsEditorDialogHost(
+                            merchantId = merchantId,
+                            controller = trackedEditor,
+                            onSaveDraft = pantryTracked::saveTrackedDraft,
+                        )
                     }
 
                     composable(

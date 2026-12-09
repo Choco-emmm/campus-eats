@@ -29,13 +29,13 @@ class ReplenishmentListProvider(
     ): List<ReplenishmentEntry> {
         val stockKeys = stock
             .filterNot { it.isDepleted }
-            .mapTo(HashSet()) { it.merchantId to it.itemName.trim() }
+            .mapTo(HashSet()) { ItemKey(it.merchantId, it.itemName.trim()) }
         val profilesByMerchant = profiles.associateBy { it.merchant.id }
-        val seen = mutableSetOf<Pair<String, String>>()
+        val seen = mutableSetOf<ItemKey>()
         val entries = mutableListOf<ReplenishmentEntry>()
 
         items.forEach { item ->
-            val key = item.merchantId to item.itemName.trim()
+            val key = ItemKey(item.merchantId, item.itemName.trim())
             if (!seen.add(key)) return@forEach
             val reason = when (item.tag) {
                 TrackedItemTag.AVOID -> return@forEach
@@ -59,4 +59,7 @@ class ReplenishmentListProvider(
             )
         )
     }
+
+    /** 同商家同品名的去重键：避免在现货集合、已见集合等处反复拼接字符串。 */
+    private data class ItemKey(val merchantId: String, val itemName: String)
 }

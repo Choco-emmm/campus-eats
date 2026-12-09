@@ -260,8 +260,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
         }
 
         /**
-         * 16 → 17：新增批次级囤货条目表；来源订单 ID、临期提醒天数等列先建好，
-         * 分别供后续跟团一键入库与临期汇总通知复用。
+         * 16 → 17：新增批次级囤货条目表；来源订单 ID 用于跟团订单一键入库溯源，
+         * 临期提醒天数用于临期汇总提醒。
          */
         internal val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import com.campuseats.core.Money
+import java.time.LocalDate
 
 /** 囤货条目存放方式：常温 / 冷藏 / 冷冻。 */
 enum class PantryStorageType(val displayName: String) {
@@ -46,7 +47,7 @@ data class PantryItem(
     val expiresOnEpochDay: Int?,
     val reminderDaysBefore: Int = DEFAULT_REMINDER_DAYS_BEFORE,
     val referencePriceCents: Long?,
-    /** 来源跟团订单 ID（本期仅建列，供后续跟团订单一键入库使用）。 */
+    /** 来源跟团订单 ID：跟团订单一键入库时回填，用于标记该囤货条目所对应的原订单。 */
     val sourceOrderId: String?,
     val note: String?,
     val depletedAtEpochMillis: Long?,
@@ -104,7 +105,32 @@ data class PantryConsumeSnapshot(
 )
 
 /**
- * 由生产日期 + 保质期推算到期日；保质期天数必须为正。
+ * 由生产日期 + 保质期推算到期日：天数直接叠加；月数按真实日历月推进
+ * （月末日期自动收敛到目标月最后一天），不用「每月 30 天」近似。
  */
-fun expiryFromProducedOn(producedOnEpochDay: Int, shelfLifeDays: Int): Int =
-    producedOnEpochDay + shelfLifeDays
+fun expiryFromProducedOn(
+    producedOnEpochDay: Int,
+    shelfLifeAmount: Int,
+    shelfLifeInMonths: Boolean,
+): Int {
+    val produced = LocalDate.ofEpochDay(producedOnEpochDay.toLong())
+    val expiry = if (shelfLifeInMonths) {
+        produced.plusMonths(shelfLifeAmount.toLong())
+    } else {
+        produced.plusDays(shelfLifeAmount.toLong())
+    }
+    return expiry.toEpochDay().toInt()
+}
+
+/**
+ * 统一的到期日相对文案：daysUntilExpiry 为 null 表示无到期日；
+ * 其余按「已过期 N 天 / 今天到期 / N 天后到期」同一口径输出。
+ */
+fun expiryRelativeLabel(daysUntilExpiry: Int?): String {
+    val days = daysUntilExpiry ?: return "无到期日"
+    return when {
+        days < 0 -> "已过期 ${-days} 天"
+        days == 0 -> "今天到期"
+        else -> "${days} 天后到期"
+    }
+}
