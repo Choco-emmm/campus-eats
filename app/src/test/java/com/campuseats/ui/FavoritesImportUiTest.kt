@@ -217,6 +217,24 @@ class FavoritesImportUiTest {
     }
 
     @Test
+    fun disabledEntry_showsHintAndOpensSettings() {
+        var opened = false
+        composeRule.setThemedContent {
+            FavoritesImportScreen(
+                state = FavoritesImportUiState.Disabled("尚未配置 AI 模型：当前档位不能直传，可去配置或切回离线识别。"),
+                onBack = {},
+                onRetry = {},
+                onOpenAiSettings = { opened = true },
+                onSave = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("favorites_disabled_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("favorites_open_ai_settings").performClick()
+        assertThat(opened).isTrue()
+    }
+
+    @Test
     fun mergedCardShowsPreservedStanceWithoutPicker() {
         composeRule.setThemedContent {
             FavoritesImportScreen(

@@ -545,12 +545,40 @@ class CampusEatsMigrationTest {
     }
 
     @Test
-    fun migration19To20_addsTagsColumnWithEmptyDefault() {
+    fun migration19To20_addsTagsAndPickupPointsWithoutLosingLegacyRows() {
         helper.createDatabase(DB_NAME_19_20, 19).apply {
             execSQL(
-                "INSERT INTO group_buy_activities (id, merchantId, activityMode, summary, disposition, " +
-                    "cutoffIsEstimated, isClosed, manuallyEdited, createdAtEpochMillis, updatedAtEpochMillis) " +
-                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', '旧团', 'PENDING', 0, 0, 0, 1, 1)"
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'DELIVERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO pantry_items (id, merchantId, itemName, quantity, unit, storageType, " +
+                    "producedOnEpochDay, expiresOnEpochDay, reminderDaysBefore, referencePriceCents, " +
+                    "sourceOrderId, note, sourceLabel, depletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('p-1', 'm-1', '冷冻贝果', 3, '袋', 'FREEZER', 20000, 20010, 7, 1200, " +
+                    "NULL, '冰箱冷冻层', '老妈寄的', NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO watch_sources (id, merchantId, sourceName, sourceType, enabled, ignoredKeywords, " +
+                    "createdAtEpochMillis) " +
+                    "VALUES ('ws-1', 'm-1', '旧团群', 'GROUP_CHAT', 1, '[]', 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                    "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                    "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                    "createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1000, 0, 1200, '旧团摘要', 0, " +
+                    "'PENDING', 1, NULL, NULL, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_orders (id, activityId, items, totalPaidCents, totalManuallyOverridden, " +
+                    "shipDateEpochDay, courier, origin, destinationProvince, distanceTierOverride, etaStartEpochDay, " +
+                    "etaEndEpochDay, etaManuallyOverridden, calendarEventId, calendarSyncEnabled, notes, " +
+                    "orderImagePaths, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('o-1', 'a-1', '[]', 1800, 1, 20000, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, 1, " +
+                    "'旧备注', '[]', 1, 1)"
             )
             close()
         }
@@ -576,6 +604,105 @@ class CampusEatsMigrationTest {
             assertThat(cursor.moveToFirst()).isTrue()
             assertThat(cursor.getString(0)).isEqualTo("[\"面包\"]")
         }
+
+        // 既有商家与囤货行原样保留。
+        db.query("SELECT name FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+        }
+        db.query("SELECT sourceLabel FROM pantry_items WHERE id = 'p-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("老妈寄的")
+        }
+        // 既有发团来源行原样保留，上次记忆列默认空。
+        db.query("SELECT sourceName, lastPickupPointId FROM watch_sources WHERE id = 'ws-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧团群")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        // 既有活动行原样保留，取餐点列默认空；时间来源回退人工，取餐点原文为 null。
+        db.query("SELECT summary, pickupPointId, pickupPointRaw, timeSource FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧团摘要")
+            assertThat(cursor.isNull(1)).isTrue()
+            assertThat(cursor.isNull(2)).isTrue()
+            assertThat(cursor.getString(3)).isEqualTo("MANUAL")
+        }
+        // 既有订单行原样保留，取餐点列与原文列默认空。
+        db.query("SELECT notes, pickupPointId, pickupPointRaw FROM group_buy_orders WHERE id = 'o-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧备注")
+            assertThat(cursor.isNull(1)).isTrue()
+            assertThat(cursor.isNull(2)).isTrue()
+        }
+
+        // 迁移后可写入新列：时间来源非空默认人工，取餐点原文可空保留。
+        db.execSQL(
+            "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                "tags, pickupPointId, pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('a-2', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1500, 0, 1700, '新团', 0, " +
+                "'PENDING', 0, NULL, NULL, NULL, '[\"饭团\"]', NULL, '七饭天台', 'AI', 2, 2)"
+        )
+        db.query("SELECT pickupPointRaw, timeSource, tags FROM group_buy_activities WHERE id = 'a-2'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("七饭天台")
+            assertThat(cursor.getString(1)).isEqualTo("AI")
+            assertThat(cursor.getString(2)).isEqualTo("[\"饭团\"]")
+        }
+
+        // 新表为空，迁移后可写入取餐点（名称、别名、排序序号、时间戳齐全）。
+        db.query("SELECT COUNT(*) FROM pickup_points").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        db.execSQL(
+            "INSERT INTO pickup_points (id, name, aliases, sortOrder, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('pp-1', '三饭', '[\"三饭自提点\"]', 0, 1, 1)"
+        )
+        db.query("SELECT name, aliases, sortOrder FROM pickup_points WHERE id = 'pp-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("三饭")
+            assertThat(cursor.getString(1)).isEqualTo("[\"三饭自提点\"]")
+            assertThat(cursor.getInt(2)).isEqualTo(0)
+        }
+
+        // 来源 ↔ 取餐点多对多关联表存在、初始为空，迁移后可读写。
+        db.query("SELECT COUNT(*) FROM source_pickup_points").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        db.execSQL(
+            "INSERT INTO source_pickup_points (watchSourceId, pickupPointId) VALUES ('ws-1', 'pp-1')"
+        )
+        db.query("SELECT pickupPointId FROM source_pickup_points WHERE watchSourceId = 'ws-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("pp-1")
+        }
+        val linkColumns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`source_pickup_points`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                linkColumns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(linkColumns.keys).containsExactly("watchSourceId", "pickupPointId")
+        linkColumns.values.forEach { assertThat(it).isTrue() }
+
+        val columns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`pickup_points`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                columns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(columns.keys).containsExactly(
+            "id", "name", "aliases", "sortOrder", "createdAtEpochMillis", "updatedAtEpochMillis",
+        )
+        columns.values.forEach { assertThat(it).isTrue() }
         db.close()
     }
 

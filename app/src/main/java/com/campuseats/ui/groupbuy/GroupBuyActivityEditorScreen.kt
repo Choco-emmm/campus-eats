@@ -67,6 +67,7 @@ import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantSelectorField
 import com.campuseats.ui.theme.tabularNumerals
@@ -100,6 +101,12 @@ fun GroupBuyActivityEditorScreen(
     onEditMerchant: (String) -> Unit = {},
     /** 商家编辑表单插槽：宿主注入真实 MerchantEditorScreen，默认直接返回。 */
     merchantEditorSlot: @Composable (MerchantProfile, onBack: () -> Unit) -> Unit = { _, onBack -> onBack() },
+    /** 按当前归属商家解析其发团来源支持的常用取餐点。 */
+    pickupPointsForMerchant: (String?) -> List<PickupPoint> = { emptyList() },
+    /** 按当前归属商家读取该来源上次选择的取餐点 id。 */
+    rememberedPickupPointIdForMerchant: (String?) -> String? = { null },
+    /** 把未匹配的原文加入常用取餐点；返回新建的点，选择器自动选中。 */
+    onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
 ) {
     val nowZoned = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
     val today = nowZoned.toLocalDate()
@@ -132,10 +139,18 @@ fun GroupBuyActivityEditorScreen(
     }
     var tags by remember(existing?.id) { mutableStateOf(existing?.tags ?: emptyList()) }
     var tagInput by remember { mutableStateOf("") }
+    var pickupPointId by remember(existing?.id) { mutableStateOf(existing?.pickupPointId) }
+    var pickupPointRaw by remember(existing?.id) { mutableStateOf(existing?.pickupPointRaw) }
+    var timeSource by remember(existing?.id) {
+        mutableStateOf(existing?.timeSource ?: com.campuseats.storage.TimeSource.MANUAL)
+    }
     var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
     var showMerchantEditor by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var timePickerTarget by remember { mutableStateOf<TimeTarget?>(null) }
+
+    val pickupCandidates = pickupPointsForMerchant(merchantId)
+    val rememberedPickupPointId = rememberedPickupPointIdForMerchant(merchantId)
 
     val selectedProfile = merchants.firstOrNull { it.merchant.id == merchantId }
     // 快建或首屏无商家时，商家列表流入后自动选中第一家，避免保存按钮永久禁用。
@@ -216,6 +231,9 @@ fun GroupBuyActivityEditorScreen(
                                 openLeadMinutesOverride = openOverride,
                                 cutoffLeadMinutesOverride = cutoffOverride,
                                 tags = ActivityTags.normalize(tags),
+                                pickupPointId = pickupPointId,
+                                pickupPointRaw = pickupPointRaw,
+                                timeSource = timeSource,
                             )
                         )
                     },
@@ -292,6 +310,16 @@ fun GroupBuyActivityEditorScreen(
                 recentMerchantIds = recentMerchantIds,
                 quickCreate = onQuickCreateMerchant,
                 tagPrefix = "activity_merchant_picker",
+            )
+
+            PickupPointSelector(
+                supportedPoints = pickupCandidates,
+                selectedPointId = pickupPointId,
+                rememberedPointId = rememberedPickupPointId,
+                recognizedText = pickupPointRaw,
+                onSelect = { pickupPointId = it },
+                onAddFavorite = onAddPickupFavorite,
+                tagPrefix = "activity_pickup_point",
             )
 
             Text("开团类型", style = MaterialTheme.typography.labelMedium)
@@ -393,6 +421,7 @@ fun GroupBuyActivityEditorScreen(
                 TimeCard(
                     label = "开团时刻",
                     value = openMinute,
+                    badge = timeSource.displayName,
                     onClick = { timePickerTarget = TimeTarget.OPEN },
                     onClear = { openMinute = null },
                     tag = "activity_open_time",
@@ -401,7 +430,11 @@ fun GroupBuyActivityEditorScreen(
                 TimeCard(
                     label = "截单时刻",
                     value = effectiveCutoffMinute,
-                    badge = if (cutoffMinute == null && effectiveCutoffMinute != null) "推算" else null,
+                    badge = if (cutoffMinute == null && effectiveCutoffMinute != null) {
+                        "推算"
+                    } else {
+                        timeSource.displayName
+                    },
                     placeholder = GroupBuyTimes.CUTOFF_UNKNOWN_LABEL,
                     onClick = { timePickerTarget = TimeTarget.CUTOFF },
                     onClear = {
@@ -415,6 +448,7 @@ fun GroupBuyActivityEditorScreen(
                     TimeCard(
                         label = "取餐时刻",
                         value = pickupMinute,
+                        badge = timeSource.displayName,
                         onClick = { timePickerTarget = TimeTarget.PICKUP },
                         onClear = {
                             pickupMinute = null
@@ -624,6 +658,8 @@ fun GroupBuyActivityEditorScreen(
                         pickupMinute = minuteOfDay
                     }
                 }
+                // 人工点选任一时刻后，该活动时刻记为人工锁定，后续 AI / 规则不再覆盖。
+                timeSource = com.campuseats.storage.TimeSource.MANUAL
                 timePickerTarget = null
             }
             AlertDialog(

@@ -55,6 +55,10 @@ data class GroupBuyOrder(
     val notes: String? = null,
     /** 最多 6 张本地私有回看附图（下单截图 / 排单表），仅存应用私有目录引用。 */
     val orderImagePaths: List<String> = emptyList(),
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -79,6 +83,10 @@ data class GroupBuyOrderDraft(
     val calendarSyncEnabled: Boolean = true,
     val notes: String? = null,
     val orderImagePaths: List<String> = emptyList(),
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
 )
 
 /** 每笔跟团订单最多保留的本地回看附图数。 */
@@ -173,6 +181,12 @@ data class GroupBuyActivity(
     val calendarEventId: String? = null,
     /** 用户维护的活动标签（面包 / 甜品 / 饭团等），可多选、可复用。 */
     val tags: List<String> = emptyList(),
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
+    /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
+    val timeSource: TimeSource = TimeSource.MANUAL,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -215,6 +229,12 @@ data class GroupBuyActivityDraft(
     val tags: List<String> = emptyList(),
     /** 自动捕获写入标记：人工编辑 / 既有处置不被自动捕获覆盖。 */
     val autoCaptured: Boolean = false,
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
+    /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
+    val timeSource: TimeSource = TimeSource.MANUAL,
 )
 
 /**

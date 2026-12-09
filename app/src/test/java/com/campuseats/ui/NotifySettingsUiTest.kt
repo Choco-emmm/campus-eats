@@ -3,6 +3,7 @@ package com.campuseats.ui
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -226,6 +227,59 @@ class NotifySettingsUiTest {
     }
 
     @Test
+    fun adviceCard_showsTimeAndNotifyRow_whenEnabled_andTogglesCallback() {
+        var toggled: Boolean? = null
+        var notifyToggled: Boolean? = null
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = false,
+                ignoredSources = emptyList(),
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                adviceAutoGenerateEnabled = true,
+                adviceDailyHour = 20,
+                adviceDailyMinute = 0,
+                adviceNotifyEnabled = true,
+                onToggleAdviceAutoGenerate = { toggled = it },
+                onToggleAdviceNotify = { notifyToggled = it },
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("advice_auto_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("advice_time_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("advice_notify_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("advice_auto_switch").performClick()
+        assertThat(toggled).isFalse()
+        composeRule.onNodeWithTag("advice_notify_switch").performClick()
+        assertThat(notifyToggled).isFalse()
+    }
+
+    @Test
+    fun adviceCard_hidesTimeAndNotifyRow_whenDisabled() {
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = false,
+                ignoredSources = emptyList(),
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                adviceAutoGenerateEnabled = false,
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("advice_auto_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("advice_time_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("advice_notify_switch").assertDoesNotExist()
+    }
+
+    @Test
     fun permissionButton_opensSystemSettingsThroughGateway() {
         composeRule.setContent { CampusEatsApp(container = container) }
 
@@ -255,6 +309,7 @@ class NotifySettingsUiTest {
             )
         }
 
+        assertThat(composeRule.onAllNodesWithText("通知监听三步引导").fetchSemanticsNodes()).hasSize(1)
         composeRule.onNodeWithText("通知显示消息详情", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
@@ -312,4 +367,3 @@ class NotifySettingsUiTest {
         assertThat(toggled).isTrue()
     }
 }
-

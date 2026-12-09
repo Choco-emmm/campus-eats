@@ -1,15 +1,17 @@
 package com.campuseats.storage
 
-import com.campuseats.core.Clock
+import androidx.room.withTransaction
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
-import com.campuseats.storage.db.WatchSourceDao
+import com.campuseats.storage.db.SourcePickupPointEntity
 import com.campuseats.storage.db.WatchSourceEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import java.util.UUID
 
-/** 发团来源的领域模型：归属于某个商家的微信群 / 商家私聊·客服通知绑定配置。 */
+/**
+ * 发团来源：把某个微信群 / 商家私聊名称绑定到商家，命中后放宽动作信号要求。
+ * [pickupPointIds] 为该来源支持的常用取餐点集合；空集合表示来源未指定取餐点。
+ */
 data class WatchSource(
     val id: String,
     val merchantId: String,
@@ -17,91 +19,60 @@ data class WatchSource(
     val sourceType: WatchSourceType,
     val enabled: Boolean,
     val ignoredKeywords: List<String> = emptyList(),
+    val pickupPointIds: List<String> = emptyList(),
+    /** 该来源上次选择的取餐点 id；预选时需仍在支持集合内才采用。 */
+    val lastPickupPointId: String? = null,
     val createdAtEpochMillis: Long,
-) {
-    fun toEntity(): WatchSourceEntity = WatchSourceEntity(
-        id = id,
-        merchantId = merchantId,
-        sourceName = sourceName,
-        sourceType = sourceType,
-        enabled = enabled,
-        ignoredKeywords = ignoredKeywords,
-        createdAtEpochMillis = createdAtEpochMillis,
-    )
-}
-
-private fun WatchSourceEntity.toDomain(): WatchSource = WatchSource(
-    id = id,
-    merchantId = merchantId,
-    sourceName = sourceName,
-    sourceType = sourceType,
-    enabled = enabled,
-    ignoredKeywords = ignoredKeywords,
-    createdAtEpochMillis = createdAtEpochMillis,
 )
 
-/**
- * 发团来源仓库：来源名规范化后精确匹配通知里的群名 / 好友名。
- */
 class WatchSourceRepository(
-    database: CampusEatsDatabase,
-    private val clock: Clock,
+    private val database: CampusEatsDatabase,
+    private val clock: com.campuseats.core.Clock,
 ) {
-    private val dao: WatchSourceDao = database.watchSourceDao()
+    private val dao = database.watchSourceDao()
+    private val linkDao = database.sourcePickupPointDao()
+    private val pickupDao = database.pickupPointDao()
 
-    fun observeAll(): Flow<List<WatchSource>> = dao.observeAll().map { list -> list.map { it.toDomain() } }
+    fun observeAll(): Flow<List<WatchSource>> = dao.observeAll().map { entities ->
+        entities.map { it.toDomain(linkDao.listPointIdsForSource(it.id)) }
+    }
 
-    suspend fun listEnabled(): List<WatchSource> = dao.listEnabled().map { it.toDomain() }
+    suspend fun listEnabled(): List<WatchSource> = dao.listEnabled()
+        .map { it.toDomain(linkDao.listPointIdsForSource(it.id)) }
 
     suspend fun save(
         merchantId: String,
         sourceName: String,
         sourceType: WatchSourceType,
-        id: String? = null,
-        enabled: Boolean = true,
         ignoredKeywords: List<String> = emptyList(),
+        pickupPointIds: List<String> = emptyList(),
     ): WatchSource {
-        val cleaned = sourceName.trim()
-        require(cleaned.isNotEmpty()) { "发团来源名不能为空" }
-        val keywords = normalizeWatchKeywords(ignoredKeywords)
-        // 同一商家 + 规范化同名来源视为重复绑定：更新既有行，避免重复保存产生多条。
-        val existing = dao.listEnabled().firstOrNull {
-            it.merchantId == merchantId && normalize(it.sourceName) == normalize(cleaned)
-        } ?: dao.getAll().firstOrNull {
-            it.merchantId == merchantId && normalize(it.sourceName) == normalize(cleaned)
+        val normalized = sourceName.trim()
+        val existing = dao.getAll().firstOrNull {
+            it.merchantId == merchantId && normalizeName(it.sourceName) == normalizeName(normalized)
         }
-        // 命中既有行时只同步名称 / 类型，保留既有启停态与专属屏蔽词，不被默认值覆盖。
-        val entity = existing?.copy(
-            sourceName = cleaned,
-            sourceType = sourceType,
-        ) ?: WatchSourceEntity(
-            id = id ?: UUID.randomUUID().toString(),
+        val entity = WatchSourceEntity(
+            id = existing?.id ?: "ws-${clock.nowEpochMillis()}-${normalized.hashCode()}",
             merchantId = merchantId,
-            sourceName = cleaned,
+            sourceName = normalized,
             sourceType = sourceType,
-            enabled = enabled,
-            ignoredKeywords = keywords,
-            createdAtEpochMillis = clock.nowEpochMillis(),
+            enabled = existing?.enabled ?: true,
+            ignoredKeywords = existing?.ignoredKeywords ?: ignoredKeywords.distinct(),
+            lastPickupPointId = existing?.lastPickupPointId,
+            createdAtEpochMillis = existing?.createdAtEpochMillis ?: clock.nowEpochMillis(),
         )
         dao.upsert(entity)
-        return entity.toDomain()
+        replaceSupportedPointIds(entity.id, pickupPointIds)
+        return entity.toDomain(linkDao.listPointIdsForSource(entity.id))
     }
 
-    suspend fun updateIgnoredKeywords(id: String, keywords: List<String>) {
+    suspend fun updateSource(id: String, sourceName: String, ignoredKeywords: List<String>) {
         val existing = dao.get(id) ?: return
-        dao.upsert(existing.copy(ignoredKeywords = normalizeWatchKeywords(keywords)))
-    }
-
-    /** 编辑弹窗内改名并更新专属屏蔽词。 */
-    suspend fun updateSource(id: String, name: String, ignoredKeywords: List<String>) {
-        val existing = dao.get(id) ?: return
-        val cleaned = name.trim()
-        require(cleaned.isNotEmpty()) { "发团来源名不能为空" }
         dao.upsert(
             existing.copy(
-                sourceName = cleaned,
-                ignoredKeywords = normalizeWatchKeywords(ignoredKeywords),
-            )
+                sourceName = sourceName.trim(),
+                ignoredKeywords = ignoredKeywords.distinct(),
+            ),
         )
     }
 
@@ -110,19 +81,71 @@ class WatchSourceRepository(
         dao.upsert(existing.copy(enabled = enabled))
     }
 
-    suspend fun delete(id: String) = dao.delete(id)
+    /** 读取该来源上次选择的取餐点 id（未选择或已清除时为 null）。 */
+    suspend fun getLastPickupPointId(sourceId: String): String? =
+        dao.get(sourceId)?.lastPickupPointId
 
-    /** 命中当前通知来源的发团来源（忽略未启用项）。 */
-    suspend fun match(sourceKey: String): WatchSource? {
-        val normalized = normalize(sourceKey)
-        if (normalized.isEmpty()) return null
-        return dao.listEnabled()
-            .map { it.toDomain() }
-            .firstOrNull { normalize(it.sourceName) == normalized }
+    /** 记录该来源上次选择的取餐点；传 null 清除记忆。 */
+    suspend fun setLastPickupPointId(sourceId: String, pointId: String?) {
+        val existing = dao.get(sourceId) ?: return
+        dao.upsert(existing.copy(lastPickupPointId = pointId?.takeIf { it.isNotBlank() }))
     }
 
-    companion object {
-        fun normalize(raw: String?): String =
-            raw?.trim()?.lowercase()?.replace(Regex("\\s+"), "").orEmpty()
+    suspend fun updateIgnoredKeywords(id: String, keywords: List<String>) {
+        val existing = dao.get(id) ?: return
+        dao.upsert(existing.copy(ignoredKeywords = keywords.distinct()))
+    }
+
+    suspend fun delete(id: String) = dao.delete(id)
+
+    /** 该来源当前支持的取餐点 id 集合（顺序无关）。 */
+    suspend fun listSupportedPointIds(sourceId: String): List<String> =
+        linkDao.listPointIdsForSource(sourceId)
+
+    /** 该来源当前支持的取餐点（领域对象，按常用点排序顺序返回）。 */
+    suspend fun listSupportedPoints(sourceId: String): List<PickupPoint> {
+        val ids = linkDao.listPointIdsForSource(sourceId).toSet()
+        return pickupDao.getAll().filter { it.id in ids }.map { it.toDomain() }
+    }
+
+    /**
+     * 用 [pointIds] 整体替换来源支持的取餐点集合（集合语义、幂等）；
+     * 删除旧关联与写入新关联在同一事务内完成，避免半更新。空集合即清空。
+     */
+    suspend fun replaceSupportedPointIds(sourceId: String, pointIds: List<String>) {
+        val cleaned = pointIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        database.withTransaction {
+            linkDao.deleteForSource(sourceId)
+            if (cleaned.isNotEmpty()) {
+                linkDao.insertAll(cleaned.map { SourcePickupPointEntity(sourceId, it) })
+            }
+        }
+    }
+
+    suspend fun match(groupKey: String): WatchSource? {
+        val normalizedKey = normalizeName(groupKey)
+        return listEnabled().firstOrNull { source ->
+            normalizeName(source.sourceName) == normalizedKey ||
+                normalizedKey.contains(normalizeName(source.sourceName))
+        }
+    }
+
+    private fun normalizeName(raw: String): String =
+        raw.trim().lowercase().replace(WHITESPACE_REGEX, "")
+
+    private fun WatchSourceEntity.toDomain(pickupPointIds: List<String>): WatchSource = WatchSource(
+        id = id,
+        merchantId = merchantId,
+        sourceName = sourceName,
+        sourceType = sourceType,
+        enabled = enabled,
+        ignoredKeywords = ignoredKeywords,
+        pickupPointIds = pickupPointIds,
+        lastPickupPointId = lastPickupPointId,
+        createdAtEpochMillis = createdAtEpochMillis,
+    )
+
+    private companion object {
+        val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

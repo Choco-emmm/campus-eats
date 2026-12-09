@@ -53,7 +53,13 @@ import com.campuseats.reminder.PriceCheckPlanScheduler
 import com.campuseats.reminder.PriceCheckTrigger
 import com.campuseats.reminder.NoOpReminderPort
 import com.campuseats.reminder.ReminderPort
+import com.campuseats.purchase.AdviceAlarmPort
+import com.campuseats.purchase.AdviceChangeDetector
+import com.campuseats.purchase.AdviceReminderScheduler
+import com.campuseats.purchase.AndroidAdviceAlarmPort
+import com.campuseats.purchase.NoOpAdviceAlarmPort
 import com.campuseats.purchase.PurchaseAdviceService
+import com.campuseats.purchase.ScheduledAdviceService
 import com.campuseats.recommend.DailyRecommendationService
 import com.campuseats.recommend.RecommendationEngine
 import com.campuseats.recommend.RecommendationService
@@ -70,8 +76,11 @@ import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PriceCheckPlanRepository
+import com.campuseats.storage.PickupPointRepository
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItemRepository
+import com.campuseats.storage.PreferencesVisionOverrideStore
+import com.campuseats.storage.PreferencesVisionProbeCache
 import com.campuseats.storage.ReplenishmentListProvider
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -92,10 +101,12 @@ open class AppContainer(
     val groupBuyReminderPort: GroupBuyReminderPort = NoOpGroupBuyReminderPort,
     val calendarPort: CalendarPort = NoOpCalendarPort,
     val expiryAlarmPort: ExpiryAlarmPort = NoOpExpiryAlarmPort,
+    val adviceAlarmPort: AdviceAlarmPort = NoOpAdviceAlarmPort,
     val batteryOptimizationPort: BatteryOptimizationPort = NoOpBatteryOptimizationPort,
     val provinceLocatorPort: ProvinceLocatorPort = NoOpProvinceLocatorPort,
     val captureAlertPort: com.campuseats.capture.CaptureAlertPort =
         com.campuseats.capture.NoOpCaptureAlertPort,
+    val networkAvailabilityPort: NetworkAvailabilityPort = NoOpNetworkAvailabilityPort,
     /** 本地图片 → 多模态 data URL；默认离线返回 null。 */
     val imageDataUrlProvider: suspend (String) -> String? = { null },
     val ocrEngine: OcrEngine = NoOpOcrEngine,
@@ -169,6 +180,10 @@ open class AppContainer(
 
     val trackedItemRepository: TrackedItemRepository by lazy {
         TrackedItemRepository(database, clock)
+    }
+
+    val pickupPointRepository: PickupPointRepository by lazy {
+        PickupPointRepository(database, clock)
     }
 
     val replenishmentListProvider: ReplenishmentListProvider by lazy {
@@ -265,6 +280,8 @@ open class AppContainer(
             preferences = preferencesRepository,
             secretStore = l2SecretStore,
             l2Client = l2Client,
+            resolveVision = { visionEnvironmentResolver.current() },
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
         )
     }
 
@@ -273,6 +290,9 @@ open class AppContainer(
             ocrEngine = ocrEngine,
             merchants = merchantRepository,
             clock = clock,
+            resolveVision = { visionEnvironmentResolver.current() },
+            l2Client = l2Client,
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
         )
     }
 
@@ -296,6 +316,9 @@ open class AppContainer(
             alertsEnabled = {
                 preferencesRepository.observePreferences().first().captureAlertsEnabled
             },
+            resolveVision = { visionEnvironmentResolver.current() },
+            l2Client = l2Client,
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
         )
     }
 
@@ -330,17 +353,7 @@ open class AppContainer(
             ocrEngine = ocrEngine,
             l2Client = l2Client,
             clock = clock,
-            aiConfigured = {
-                val prefs = preferencesRepository.observePreferences().first()
-                com.campuseats.parser.ByokConfig(
-                    baseUrl = prefs.l2BaseUrl,
-                    modelName = prefs.l2ModelName,
-                    apiKey = l2SecretStore.read(),
-                ).isConfigured
-            },
-            visionDirectEnabled = {
-                preferencesRepository.observePreferences().first().orderVisionDirectEnabled
-            },
+            resolveVision = { visionEnvironmentResolver.current() },
             imageDataUrlProvider = { path -> imageDataUrlProvider(path) },
         )
     }
@@ -380,6 +393,7 @@ open class AppContainer(
             merchants = merchantRepository,
             profiles = tasteProfileRepository,
             keywords = preferencesRepository,
+            preferences = preferencesRepository,
         )
     }
 
@@ -403,6 +417,25 @@ open class AppContainer(
                 )
             },
             transport = l2Transport,
+        )
+    }
+
+    /** 设置页「测试连接 / 测试识图」探测编排；实测缓存与手改标记落 DataStore，不碰 Room 与 Key 存储。 */
+    val modelSettingsProbeService: ModelSettingsProbeService by lazy {
+        ModelSettingsProbeService(
+            transport = l2Transport,
+            cache = PreferencesVisionProbeCache(preferencesRepository),
+            overrideStore = PreferencesVisionOverrideStore(preferencesRepository),
+        )
+    }
+
+    /** 三档识图策略所需的环境快照：偏好档位 + BYOK 配置 + 能力判定 + 联网状态，四条链路共用。 */
+    val visionEnvironmentResolver: VisionEnvironmentResolver by lazy {
+        VisionEnvironmentResolver(
+            preferences = preferencesRepository,
+            secretStore = l2SecretStore,
+            probe = modelSettingsProbeService,
+            online = networkAvailabilityPort,
         )
     }
 
@@ -451,6 +484,34 @@ open class AppContainer(
         )
     }
 
+    /** 采购建议本地变更指纹比对：纯本地读取，不发任何网络请求。 */
+    val adviceChangeDetector: AdviceChangeDetector by lazy {
+        AdviceChangeDetector(
+            groupBuyRepository = groupBuyRepository,
+            pantryRepository = pantryRepository,
+            trackedItemRepository = trackedItemRepository,
+        )
+    }
+
+    val scheduledAdviceService: ScheduledAdviceService by lazy {
+        ScheduledAdviceService(
+            adviceService = purchaseAdviceService,
+            preferences = preferencesRepository,
+            detector = adviceChangeDetector,
+            notificationGateway = notificationGateway,
+            secretStore = l2SecretStore,
+            clock = clock,
+        )
+    }
+
+    val adviceReminderScheduler: AdviceReminderScheduler by lazy {
+        AdviceReminderScheduler(
+            preferences = preferencesRepository,
+            alarmPort = adviceAlarmPort,
+            clock = clock,
+        )
+    }
+
     /** 端内版本追踪：默认读构建注入的更新源，测试注入内存传输实现即可完全离线。 */
     val appUpdateService: com.campuseats.update.AppUpdateService by lazy {
         com.campuseats.update.AppUpdateService(
@@ -485,9 +546,11 @@ open class AppContainer(
                 groupBuyReminderPort = AndroidGroupBuyReminderPort(appContext),
                 calendarPort = AndroidCalendarPort(appContext, clock),
                 expiryAlarmPort = AndroidExpiryAlarmPort(appContext),
+                adviceAlarmPort = AndroidAdviceAlarmPort(appContext),
                 batteryOptimizationPort = AndroidBatteryOptimizationPort(appContext),
                 provinceLocatorPort = AndroidProvinceLocatorPort(appContext),
                 captureAlertPort = com.campuseats.capture.AndroidCaptureAlertPort(appContext),
+                networkAvailabilityPort = AndroidNetworkAvailabilityPort(appContext),
                 imageDataUrlProvider = com.campuseats.order.AndroidImageDataUrlProvider(appContext)::toDataUrl,
                 ocrEngine = MlKitChineseOcrEngine(appContext),
                 backupFileStore = DirectoryBackupFileStore(java.io.File(appContext.filesDir, "backups")),
@@ -495,7 +558,7 @@ open class AppContainer(
                 secretStoreOverride = AndroidSecretStore(appContext),
                 notificationGateway = AndroidNotificationGateway(appContext),
                 wakeLockPort = AndroidWakeLockPort(appContext),
-                reconnectPort = AndroidNotificationReconnectPort(appContext),
+                reconnectPort = AndroidNotificationReconnectPort(),
                 keepAlivePort = AndroidKeepAlivePort(appContext),
                 apkInstallerPort = com.campuseats.update.AndroidApkInstallerPort(appContext),
                 updatesDir = java.io.File(appContext.cacheDir, "updates"),

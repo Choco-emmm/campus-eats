@@ -5,8 +5,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.DEFAULT_ADVICE_DAILY_HOUR
+import com.campuseats.storage.DEFAULT_ADVICE_DAILY_MINUTE
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.GroupBuyOrderRepository
@@ -18,12 +21,18 @@ import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryRepository
+import com.campuseats.storage.PickupPointDraft
+import com.campuseats.storage.PickupPointRepository
+import com.campuseats.storage.PantrySpaceStatus
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.PriceCheckPlanDraft
 import com.campuseats.storage.PriceCheckPlanRepository
 import com.campuseats.storage.TrackedItemDraft
 import com.campuseats.storage.TrackedItemRepository
 import com.campuseats.storage.TrackedItemTag
+import com.campuseats.storage.TimeSource
+import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.AiInferredProfile
 import com.campuseats.storage.AiInferredTag
 import com.campuseats.storage.SupplyMode
@@ -63,9 +72,12 @@ class BackupServiceTest {
     private lateinit var profiles: TasteProfileRepository
     private lateinit var pantry: PantryRepository
     private lateinit var tracked: TrackedItemRepository
+    private lateinit var pickup: PickupPointRepository
+    private lateinit var watchSources: WatchSourceRepository
     private lateinit var service: BackupService
     private lateinit var store: DirectoryBackupFileStore
     private val keywordStore = InMemoryLocalKeywordStore()
+    private val prefsStore = InMemoryPersonalPreferencesBackupStore()
 
     @Before
     fun setUp() {
@@ -78,12 +90,15 @@ class BackupServiceTest {
         profiles = TasteProfileRepository(database, clock)
         pantry = PantryRepository(database, clock)
         tracked = TrackedItemRepository(database, clock)
+        pickup = PickupPointRepository(database, clock)
+        watchSources = WatchSourceRepository(database, clock)
         service = BackupService(
             database,
             clock,
             merchants = merchants,
             profiles = profiles,
             keywords = keywordStore,
+            preferences = prefsStore,
         )
         store = DirectoryBackupFileStore(File(tempFolder.root, "snapshots"))
     }
@@ -184,7 +199,7 @@ class BackupServiceTest {
         // 顶层契约
         assertThat(file.schemaVersion).isEqualTo(BACKUP_SCHEMA_VERSION)
         assertThat(file.mode).isEqualTo(BackupMode.TEMPLATE)
-        assertThat(text).contains("\"schemaVersion\": 1")
+        assertThat(text).contains("\"schemaVersion\": $BACKUP_SCHEMA_VERSION")
 
         // 白名单内的基础字段仍在
         assertThat(text).contains("同校甜品店")
@@ -806,6 +821,60 @@ class BackupServiceTest {
     }
 
     @Test
+    fun fullBackupRoundTripsActivityOrderPickupPointAndSourceLastMemory() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(name = "吐司店", supplyMode = SupplyMode.ONLINE_BAKERY, channels = emptyList()),
+        )
+        pickup.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        val source = watchSources.save(
+            merchantId = merchant.merchant.id,
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("pp-1"),
+        )
+        watchSources.setLastPickupPointId(source.id, "pp-1")
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "周五团",
+                pickupPointId = "pp-1",
+            ),
+        )
+        val orders = GroupBuyOrderRepository(database, clock)
+        orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointId = "pp-1",
+            ),
+        )
+
+        val file = service.exportFull()
+        assertThat(file.groupBuyActivities.single().pickupPointId).isEqualTo("pp-1")
+        assertThat(file.groupBuyOrders.single().pickupPointId).isEqualTo("pp-1")
+        assertThat(file.watchSources.single().lastPickupPointId).isEqualTo("pp-1")
+
+        val text = service.encode(file)
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snap-pickup-rt")),
+        )
+
+        val restoredActivity = GroupBuyRepository(targetDb, clock).observeActivities().first().single()
+        val restoredOrder = GroupBuyOrderRepository(targetDb, clock).observeOrders().first().single()
+        val restoredSource = WatchSourceRepository(targetDb, clock).observeAll().first().single()
+        assertThat(restoredActivity.pickupPointId).isEqualTo("pp-1")
+        assertThat(restoredOrder.pickupPointId).isEqualTo("pp-1")
+        assertThat(restoredSource.lastPickupPointId).isEqualTo("pp-1")
+        assertThat(targetDb.sourcePickupPointDao().listPointIdsForSource(source.id))
+            .containsExactly("pp-1")
+        targetDb.close()
+    }
+
+    @Test
     fun fullBackupRoundTripsRetailBrandAndNewPlatforms() = runTest {
         val merchant = merchants.createMerchant(
             MerchantDraft(
@@ -1171,5 +1240,892 @@ class BackupServiceTest {
         val records = meals.observeRecords("m-legacy-profile").first()
         assertThat(records).hasSize(1)
         assertThat(records.single().excludeFromTasteProfile).isFalse()
+    }
+
+    @Test
+    fun fullBackupRoundTripsPickupPoints() = runTest {
+        pickup.upsert(PickupPointDraft(name = "三饭", aliases = listOf("三饭自提点")))
+        pickup.upsert(PickupPointDraft(name = "南门", aliases = listOf("南区南门")))
+
+        val file = service.exportFull()
+        assertThat(file.pickupPoints).hasSize(2)
+        val text = service.encode(file)
+        assertThat(text).contains("三饭自提点")
+        assertThat(text).contains("南区南门")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-pickup")),
+        )
+
+        val restored = targetDb.pickupPointDao().getAll().map { it.toDomain() }
+        assertThat(restored).hasSize(2)
+        val byName = restored.associateBy { it.name }
+        assertThat(byName["三饭"]!!.aliases).containsExactly("三饭自提点")
+        assertThat(byName["南门"]!!.aliases).containsExactly("南区南门")
+        targetDb.close()
+    }
+
+    @Test
+    fun exportTemplate_stripsPersonalPickupPoints() = runTest {
+        pickup.upsert(PickupPointDraft(name = "宿舍", aliases = listOf("宿舍楼下")))
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+
+        assertThat(file.pickupPoints).isEmpty()
+        assertThat(text).doesNotContain("宿舍楼下")
+    }
+
+    @Test
+    fun decodeLegacyBackupWithoutPickupPoints_defaultsEmptyAndImportsSafely() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {"id": "m-legacy-pickup", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY"}
+              ]
+            }
+        """.trimIndent()
+
+        val file = service.decode(legacy)
+        assertThat(file.pickupPoints).isEmpty()
+
+        service.importFull(file, FullImportMode.MERGE, store)
+        assertThat(pickup.observeAll().first()).isEmpty()
+        assertThat(requireNotNull(merchants.observeMerchant("m-legacy-pickup").first())).isNotNull()
+    }
+
+
+    // ---------------------------------------------------------------------
+    // 验收：三温区空间配置与 AI 采购建议自动生成偏好随全量备份往返，旧版安全回退
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun fullBackupRoundTripsPantrySpaceConfigsAndAdviceAutoGenerate() = runTest {
+        prefsStore.writeSpaceConfigs(
+            listOf(
+                PantrySpaceConfigDto(
+                    storageType = PantryStorageType.FRIDGE.name,
+                    status = PantrySpaceStatus.PLENTY.name,
+                    softItemCap = 6,
+                    capacityNote = "两层搁架",
+                ),
+                PantrySpaceConfigDto(
+                    storageType = PantryStorageType.FREEZER.name,
+                    status = PantrySpaceStatus.FULL.name,
+                    softItemCap = null,
+                    capacityNote = null,
+                ),
+            )
+        )
+        prefsStore.writeAdviceAutoGenerate(
+            AdviceAutoGenerateDto(
+                autoGenerateEnabled = true,
+                dailyHour = 21,
+                dailyMinute = 30,
+                notifyEnabled = false,
+            )
+        )
+
+        val file = service.exportFull()
+        val text = service.encode(file)
+
+        assertThat(file.pantrySpaceConfigs).hasSize(2)
+        val fridge = file.pantrySpaceConfigs.first { it.storageType == PantryStorageType.FRIDGE.name }
+        assertThat(fridge.status).isEqualTo(PantrySpaceStatus.PLENTY.name)
+        assertThat(fridge.softItemCap).isEqualTo(6)
+        assertThat(fridge.capacityNote).isEqualTo("两层搁架")
+        val advice = requireNotNull(file.adviceAutoGenerate)
+        assertThat(advice.autoGenerateEnabled).isTrue()
+        assertThat(advice.dailyHour).isEqualTo(21)
+        assertThat(advice.dailyMinute).isEqualTo(30)
+        assertThat(advice.notifyEnabled).isFalse()
+        // 非默认时刻 21:30 必须真正落进备份 JSON，而不是被默认值顶替。
+        assertThat(text).contains("\"dailyHour\": 21")
+        assertThat(text).contains("\"dailyMinute\": 30")
+
+        val targetDb = newInMemoryDb()
+        val targetPrefs = InMemoryPersonalPreferencesBackupStore()
+        val targetService = BackupService(
+            targetDb,
+            clock,
+            MerchantRepository(targetDb, clock),
+            preferences = targetPrefs,
+        )
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-prefs")),
+        )
+
+        val restoredSpace = targetPrefs.readSpaceConfigs().associateBy { it.storageType }
+        val restoredFridge = requireNotNull(restoredSpace[PantryStorageType.FRIDGE.name])
+        assertThat(restoredFridge.status).isEqualTo(PantrySpaceStatus.PLENTY.name)
+        assertThat(restoredFridge.softItemCap).isEqualTo(6)
+        assertThat(restoredFridge.capacityNote).isEqualTo("两层搁架")
+        val restoredFreezer = requireNotNull(restoredSpace[PantryStorageType.FREEZER.name])
+        assertThat(restoredFreezer.status).isEqualTo(PantrySpaceStatus.FULL.name)
+        assertThat(restoredFreezer.softItemCap).isNull()
+        assertThat(restoredFreezer.capacityNote).isNull()
+        assertThat(targetPrefs.readAdviceAutoGenerate()).isEqualTo(
+            AdviceAutoGenerateDto(autoGenerateEnabled = true, dailyHour = 21, dailyMinute = 30, notifyEnabled = false)
+        )
+        targetDb.close()
+    }
+
+    @Test
+    fun importFull_legacyBackupWithoutSpaceAndAdviceFallsBackToDefaults() = runTest {
+        // 一份真实的旧版全量备份 JSON：不含空间配置与自动生成偏好字段。
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {"id": "m-legacy-prefs", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY"}
+              ]
+            }
+        """.trimIndent()
+
+        val file = service.decode(legacy)
+        assertThat(file.pantrySpaceConfigs).isEmpty()
+        assertThat(file.adviceAutoGenerate).isNull()
+
+        service.importFull(file, FullImportMode.MERGE, store)
+
+        val afterSpace = prefsStore.readSpaceConfigs()
+        assertThat(afterSpace).isEmpty()
+        val afterAdvice = prefsStore.readAdviceAutoGenerate()
+        assertThat(afterAdvice.autoGenerateEnabled).isFalse()
+        assertThat(afterAdvice.dailyHour).isEqualTo(20)
+        assertThat(afterAdvice.dailyMinute).isEqualTo(0)
+        assertThat(afterAdvice.notifyEnabled).isTrue()
+    }
+
+    @Test
+    fun importFull_legacyBackupResetsNonDefaultLocalPrefsToDefaults() = runTest {
+        // 本机已有非默认空间配置与自动生成偏好；旧备份缺字段时必须回退出厂默认，而非保留本机值。
+        prefsStore.writeSpaceConfigs(
+            listOf(
+                PantrySpaceConfigDto(
+                    storageType = PantryStorageType.FRIDGE.name,
+                    status = PantrySpaceStatus.UNAVAILABLE.name,
+                    softItemCap = 2,
+                    capacityNote = "不囤冷食",
+                ),
+            ),
+        )
+        prefsStore.writeAdviceAutoGenerate(
+            AdviceAutoGenerateDto(
+                autoGenerateEnabled = true,
+                dailyHour = 18,
+                dailyMinute = 30,
+                notifyEnabled = false,
+            ),
+        )
+
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {"id": "m-legacy-prefs", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY"}
+              ]
+            }
+        """.trimIndent()
+        val file = service.decode(legacy)
+
+        service.importFull(file, FullImportMode.RESTORE, store)
+
+        val afterSpace = prefsStore.readSpaceConfigs()
+        assertThat(afterSpace).isEmpty()
+        val afterAdvice = prefsStore.readAdviceAutoGenerate()
+        assertThat(afterAdvice.autoGenerateEnabled).isFalse()
+        assertThat(afterAdvice.dailyHour).isEqualTo(20)
+        assertThat(afterAdvice.dailyMinute).isEqualTo(0)
+        assertThat(afterAdvice.notifyEnabled).isTrue()
+    }
+
+    @Test
+    fun importFull_legacyBackupWithOnlyAutoGenerateEnabled_fallsBackToDefaultTime() = runTest {
+        // 本机已是自定义 21:30；旧备份只写了总开关、缺时刻字段。
+        // 解析不得崩溃，时刻按出厂默认 20:00 回落，而不是保留本机 21:30。
+        prefsStore.writeAdviceAutoGenerate(
+            AdviceAutoGenerateDto(
+                autoGenerateEnabled = true,
+                dailyHour = 21,
+                dailyMinute = 30,
+                notifyEnabled = false,
+            )
+        )
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "adviceAutoGenerate": {
+                "autoGenerateEnabled": true
+              }
+            }
+        """.trimIndent()
+
+        val file = service.decode(legacy)
+        service.importFull(file, FullImportMode.MERGE, store)
+
+        val after = prefsStore.readAdviceAutoGenerate()
+        assertThat(after.autoGenerateEnabled).isTrue()
+        assertThat(after.dailyHour).isEqualTo(DEFAULT_ADVICE_DAILY_HOUR)
+        assertThat(after.dailyMinute).isEqualTo(DEFAULT_ADVICE_DAILY_MINUTE)
+        assertThat(after.notifyEnabled).isTrue()
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收：无商家私人来源囤货条目随全量备份往返，模板整段剥离（含私人来源条目）
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun fullBackupRoundTripsPrivateSourcePantryWithSourceLabel() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "超市货架",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                channels = emptyList(),
+            ),
+        )
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = merchant.merchant.id,
+                itemName = "辛拉面",
+                quantity = 3,
+                unit = "包",
+                storageType = PantryStorageType.FRIDGE,
+                referencePriceCents = 1500,
+                note = "临期优先吃",
+            ),
+        )
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = null,
+                itemName = "家人寄的腊肠",
+                quantity = 2,
+                unit = "根",
+                storageType = PantryStorageType.FREEZER,
+                sourceLabel = "家人寄来",
+            ),
+        )
+
+        val file = service.exportFull()
+        assertThat(file.pantryItems).hasSize(2)
+        val privateItem = file.pantryItems.first { it.merchantId == null }
+        assertThat(privateItem.sourceLabel).isEqualTo("家人寄来")
+
+        val text = service.encode(file)
+        assertThat(text).contains("家人寄的腊肠")
+        assertThat(text).contains("家人寄来")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-private-pantry")),
+        )
+
+        val rows = targetDb.pantryItemDao().getAll()
+        assertThat(rows).hasSize(2)
+        val restoredPrivate = rows.first { it.merchantId == null }
+        assertThat(restoredPrivate.itemName).isEqualTo("家人寄的腊肠")
+        assertThat(restoredPrivate.sourceLabel).isEqualTo("家人寄来")
+        val restoredBound = rows.first { it.merchantId != null }
+        assertThat(restoredBound.itemName).isEqualTo("辛拉面")
+        targetDb.close()
+    }
+
+    @Test
+    fun exportTemplate_stripsSpaceConfigsAdviceAndAllPantryIncludingPrivateSource() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "同校商超",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                channels = emptyList(),
+            ),
+        )
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = merchant.merchant.id,
+                itemName = "辛拉面",
+                quantity = 3,
+                unit = "包",
+                storageType = PantryStorageType.FRIDGE,
+                note = "临期优先吃",
+            ),
+        )
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = null,
+                itemName = "家人寄的腊肠",
+                quantity = 2,
+                unit = "根",
+                storageType = PantryStorageType.FREEZER,
+                sourceLabel = "家人寄来",
+            ),
+        )
+        prefsStore.writeSpaceConfigs(
+            listOf(
+                PantrySpaceConfigDto(
+                    storageType = PantryStorageType.FRIDGE.name,
+                    status = PantrySpaceStatus.GETTING_FULL.name,
+                    softItemCap = 5,
+                    capacityNote = "两层",
+                ),
+            )
+        )
+        prefsStore.writeAdviceAutoGenerate(AdviceAutoGenerateDto(true, 21, 30, true))
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+
+        // 白名单式证明：模板导出不含任何囤货条目节点（含无商家私人来源条目）
+        assertThat(file.pantryItems).isEmpty()
+        assertThat(text).doesNotContain("pantryItems")
+        assertThat(text).doesNotContain("辛拉面")
+        assertThat(text).doesNotContain("家人寄的腊肠")
+        assertThat(text).doesNotContain("家人寄来")
+        assertThat(text).doesNotContain("sourceLabel")
+        // 不含三温区空间配置
+        assertThat(file.pantrySpaceConfigs).isEmpty()
+        assertThat(text).doesNotContain("pantrySpaceConfigs")
+        assertThat(text).doesNotContain("softItemCap")
+        assertThat(text).doesNotContain("capacityNote")
+        assertThat(text).doesNotContain("两层")
+        // 不含 AI 采购建议自动生成偏好
+        assertThat(file.adviceAutoGenerate).isNull()
+        assertThat(text).doesNotContain("adviceAutoGenerate")
+        assertThat(text).doesNotContain("autoGenerateEnabled")
+        assertThat(text).doesNotContain("advice_daily_hour")
+        assertThat(text).doesNotContain("advice_daily_minute")
+    }
+
+
+    @Test
+    fun fullBackupRoundTripsWatchSourcesWithSupportedPoints() = runTest {
+        merchants.createMerchant(
+            MerchantDraft(
+                id = "m-ws",
+                name = "团餐小馆",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            ),
+        )
+        val pointA = pickup.upsert(PickupPointDraft(id = "pp-a", name = "三饭"))
+        val pointB = pickup.upsert(PickupPointDraft(id = "pp-b", name = "南门"))
+
+        val bound = watchSources.save(
+            merchantId = "m-ws",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            ignoredKeywords = listOf("广告"),
+            pickupPointIds = listOf(pointA.id, pointB.id),
+        )
+        watchSources.save(
+            merchantId = "m-ws",
+            sourceName = "晚团群",
+            sourceType = WatchSourceType.MERCHANT_DM,
+            ignoredKeywords = emptyList(),
+            pickupPointIds = emptyList(),
+        )
+
+        val file = service.exportFull()
+        assertThat(file.watchSources).hasSize(2)
+        val boundDto = file.watchSources.first { it.id == bound.id }
+        assertThat(boundDto.supportedPickupPointIds).containsExactly(pointA.id, pointB.id)
+        val emptyDto = file.watchSources.first { it.sourceName == "晚团群" }
+        assertThat(emptyDto.supportedPickupPointIds).isEmpty()
+
+        val text = service.encode(file)
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-watch")),
+        )
+
+        assertThat(targetDb.watchSourceDao().get(bound.id)?.sourceName).isEqualTo("午团群")
+        assertThat(targetDb.sourcePickupPointDao().listPointIdsForSource(bound.id))
+            .containsExactly(pointA.id, pointB.id)
+        val restoredEmpty = targetDb.watchSourceDao().getAll().first { it.sourceName == "晚团群" }
+        assertThat(targetDb.sourcePickupPointDao().listPointIdsForSource(restoredEmpty.id)).isEmpty()
+        targetDb.close()
+    }
+
+    @Test
+    fun exportTemplate_stripsWatchSources() = runTest {
+        merchants.createMerchant(
+            MerchantDraft(
+                id = "m-ws",
+                name = "团餐小馆",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            ),
+        )
+        watchSources.save(
+            merchantId = "m-ws",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            ignoredKeywords = emptyList(),
+            pickupPointIds = emptyList(),
+        )
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+        assertThat(file.watchSources).isEmpty()
+        assertThat(text).doesNotContain("午团群")
+    }
+
+    @Test
+    fun decodeLegacyBackupWithoutWatchSources_defaultsEmptyAndImportsSafely() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {"id": "m-legacy-watch", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY"}
+              ]
+            }
+        """.trimIndent()
+
+        val file = service.decode(legacy)
+        assertThat(file.watchSources).isEmpty()
+
+        service.importFull(file, FullImportMode.MERGE, store)
+        assertThat(watchSources.observeAll().first()).isEmpty()
+        assertThat(requireNotNull(merchants.observeMerchant("m-legacy-watch").first())).isNotNull()
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收：活动时间来源 / 取餐点原文、订单取餐点原文随全量备份往返
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun fullBackupRoundTripsActivityTimeSourceRawAndOrderRaw_restorePath() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(name = "吐司店", supplyMode = SupplyMode.ONLINE_BAKERY, channels = emptyList()),
+        )
+        val manualActivity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "人工团",
+                timeSource = TimeSource.MANUAL,
+                pickupPointRaw = null,
+            ),
+        )
+        GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = manualActivity.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointRaw = null,
+            ),
+        )
+        val aiActivity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "AI 识别团",
+                timeSource = TimeSource.AI,
+                pickupPointRaw = "七饭天台",
+            ),
+        )
+        GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = aiActivity.id,
+                items = listOf(GroupBuyOrderItem("贝果", 2, 1200)),
+                pickupPointRaw = "三饭侧门",
+            ),
+        )
+
+        val file = service.exportFull()
+        val bySummary = file.groupBuyActivities.associateBy { it.summary }
+        assertThat(bySummary["人工团"]!!.timeSource).isEqualTo("MANUAL")
+        assertThat(bySummary["人工团"]!!.pickupPointRaw).isNull()
+        assertThat(bySummary["AI 识别团"]!!.timeSource).isEqualTo("AI")
+        assertThat(bySummary["AI 识别团"]!!.pickupPointRaw).isEqualTo("七饭天台")
+        val rawOrderDtos = file.groupBuyOrders.map { it.pickupPointRaw }
+        assertThat(rawOrderDtos).containsExactly(null, "三饭侧门")
+
+        val text = service.encode(file)
+        assertThat(text).contains("\"timeSource\": \"AI\"")
+        assertThat(text).contains("七饭天台")
+        assertThat(text).contains("三饭侧门")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snap-raw-restore")),
+        )
+
+        val restoredActivities = GroupBuyRepository(targetDb, clock).observeActivities().first()
+        val restoredManual = restoredActivities.first { it.summary == "人工团" }
+        val restoredAi = restoredActivities.first { it.summary == "AI 识别团" }
+        assertThat(restoredManual.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(restoredManual.pickupPointRaw).isNull()
+        assertThat(restoredAi.timeSource).isEqualTo(TimeSource.AI)
+        assertThat(restoredAi.pickupPointRaw).isEqualTo("七饭天台")
+        val restoredOrders = GroupBuyOrderRepository(targetDb, clock).observeOrders().first()
+        assertThat(restoredOrders.map { it.pickupPointRaw }).containsExactly(null, "三饭侧门")
+        targetDb.close()
+    }
+
+    @Test
+    fun fullBackupRoundTripsTimeSourceAndRaw_mergePath() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(name = "吐司店", supplyMode = SupplyMode.ONLINE_BAKERY, channels = emptyList()),
+        )
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "规则命中团",
+                timeSource = TimeSource.LOCAL_RULE,
+                pickupPointRaw = "南门驿站",
+            ),
+        )
+        GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointRaw = "南门驿站",
+            ),
+        )
+
+        val backup = service.encode(service.exportFull())
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(backup),
+            FullImportMode.MERGE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snap-raw-merge")),
+        )
+
+        val restoredActivity = GroupBuyRepository(targetDb, clock).observeActivities().first().single()
+        assertThat(restoredActivity.timeSource).isEqualTo(TimeSource.LOCAL_RULE)
+        assertThat(restoredActivity.pickupPointRaw).isEqualTo("南门驿站")
+        val restoredOrder = GroupBuyOrderRepository(targetDb, clock).observeOrders().first().single()
+        assertThat(restoredOrder.pickupPointRaw).isEqualTo("南门驿站")
+        targetDb.close()
+    }
+
+    @Test
+    fun legacyBackupWithoutTimeSourceAndRaw_fallsBackToManualAndNull() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {"id": "m-legacy-ts", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY"}
+              ],
+              "groupBuyActivities": [
+                {
+                  "id": "a-legacy",
+                  "merchantId": "m-legacy-ts",
+                  "summary": "旧团",
+                  "isClosed": false,
+                  "disposition": "PENDING",
+                  "createdAtEpochMillis": 1,
+                  "updatedAtEpochMillis": 1
+                }
+              ],
+              "groupBuyOrders": [
+                {
+                  "id": "o-legacy",
+                  "activityId": "a-legacy",
+                  "createdAtEpochMillis": 1,
+                  "updatedAtEpochMillis": 1
+                }
+              ]
+            }
+        """.trimIndent()
+
+        service.importFull(service.decode(legacy), FullImportMode.MERGE, store)
+
+        val restoredActivity = GroupBuyRepository(database, clock).observeActivities().first().single()
+        assertThat(restoredActivity.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(restoredActivity.pickupPointRaw).isNull()
+        val restoredOrder = GroupBuyOrderRepository(database, clock).observeOrders().first().single()
+        assertThat(restoredOrder.pickupPointRaw).isNull()
+    }
+
+    @Test
+    fun legacyBackupWithIllegalTimeSourceName_fallsBackToManual() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = 1,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-bad-ts",
+                    name = "旧版小店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.DELIVERY.name,
+                ),
+            ),
+            groupBuyActivities = listOf(
+                GroupBuyActivityDto(
+                    id = "a-bad-ts",
+                    merchantId = "m-bad-ts",
+                    summary = "非法来源团",
+                    isClosed = false,
+                    disposition = GroupBuyDisposition.PENDING.name,
+                    timeSource = "NOT_A_VALID_SOURCE",
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val restored = GroupBuyRepository(database, clock).observeActivities().first().single()
+        assertThat(restored.timeSource).isEqualTo(TimeSource.MANUAL)
+    }
+
+    @Test
+    fun pickupPointRawEmptyOrBlank_normalizesToNullOnImport() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-raw-blank",
+                    name = "空原文店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.DELIVERY.name,
+                ),
+            ),
+            groupBuyActivities = listOf(
+                GroupBuyActivityDto(
+                    id = "a-raw-empty",
+                    merchantId = "m-raw-blank",
+                    summary = "空原文活动",
+                    isClosed = false,
+                    disposition = GroupBuyDisposition.PENDING.name,
+                    pickupPointRaw = "",
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+                GroupBuyActivityDto(
+                    id = "a-raw-blank",
+                    merchantId = "m-raw-blank",
+                    summary = "空白原文活动",
+                    isClosed = false,
+                    disposition = GroupBuyDisposition.PENDING.name,
+                    pickupPointRaw = "   ",
+                    createdAtEpochMillis = 2,
+                    updatedAtEpochMillis = 2,
+                ),
+            ),
+            groupBuyOrders = listOf(
+                GroupBuyOrderDto(
+                    id = "o-raw-empty",
+                    activityId = "a-raw-empty",
+                    pickupPointRaw = "",
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+                GroupBuyOrderDto(
+                    id = "o-raw-blank",
+                    activityId = "a-raw-blank",
+                    pickupPointRaw = "  ",
+                    createdAtEpochMillis = 2,
+                    updatedAtEpochMillis = 2,
+                ),
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val restoredActivities = GroupBuyRepository(database, clock).observeActivities().first()
+        assertThat(restoredActivities.all { it.pickupPointRaw == null }).isTrue()
+        val restoredOrders = GroupBuyOrderRepository(database, clock).observeOrders().first()
+        assertThat(restoredOrders.all { it.pickupPointRaw == null }).isTrue()
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收：备份版本门禁（接受 1 / 2，超版本明确拒绝并给可读原因）
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun importFull_rejectsFutureSchemaVersionWithReadableReason() = runTest {
+        val future = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION + 1,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+        )
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { service.importFull(future, FullImportMode.MERGE, store) }
+        }
+        // 错误信息必须带当前支持版本，便于用户判断是否需要升级应用。
+        assertThat(error.message).contains(BACKUP_SCHEMA_VERSION.toString())
+        assertThat(error.message).contains("备份")
+
+        // 拒绝发生在写回滚快照与改库之前：本机快照目录保持为空。
+        assertThat(store.listSnapshots()).isEmpty()
+    }
+
+    @Test
+    fun importLegacySchemaVersion1_acceptedAndRestoresSafely() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = 1,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-v1",
+                    name = "v1 旧版店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.DELIVERY.name,
+                ),
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val profile = requireNotNull(merchants.observeMerchant("m-v1").first())
+        assertThat(profile.merchant.name).isEqualTo("v1 旧版店")
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收：同校模板剥离私人取餐点、来源关联与时间来源 / 取餐点原文
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun exportTemplate_stripsTimeSourceRawAndSourcePickupLinks() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                id = "m-tpl",
+                name = "同校团餐",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            ),
+        )
+        pickup.upsert(PickupPointDraft(id = "pp-tpl", name = "宿舍", aliases = listOf("宿舍楼下")))
+        val source = watchSources.save(
+            merchantId = "m-tpl",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("pp-tpl"),
+        )
+        watchSources.setLastPickupPointId(source.id, "pp-tpl")
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = "m-tpl",
+                summary = "模板团",
+                timeSource = TimeSource.AI,
+                pickupPointId = "pp-tpl",
+                pickupPointRaw = "宿舍楼下",
+            ),
+        )
+        GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointRaw = "宿舍楼下",
+            ),
+        )
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+
+        assertThat(file.pickupPoints).isEmpty()
+        assertThat(file.watchSources).isEmpty()
+        assertThat(file.groupBuyActivities).isEmpty()
+        assertThat(file.groupBuyOrders).isEmpty()
+        assertThat(text).doesNotContain("宿舍")
+        assertThat(text).doesNotContain("timeSource")
+        assertThat(text).doesNotContain("pickupPointRaw")
+        assertThat(text).doesNotContain("supportedPickupPointIds")
+        assertThat(text).doesNotContain("lastPickupPointId")
+
+        // 个人全量备份必须保留这些私人痕迹与字段名。
+        val fullText = service.encode(service.exportFull())
+        assertThat(fullText).contains("timeSource")
+        assertThat(fullText).contains("pickupPointRaw")
+        assertThat(fullText).contains("宿舍楼下")
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收：导入时悬空取餐点引用（活动 / 订单 / 来源记忆）按有效点集合过滤为 null
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun importFull_danglingPickupPointIdsAndLastMemory_areFilteredToNull() = runTest {
+        val file = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-dangle",
+                    name = "悬空店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.DELIVERY.name,
+                ),
+            ),
+            watchSources = listOf(
+                WatchSourceDto(
+                    id = "ws-dangle",
+                    merchantId = "m-dangle",
+                    sourceName = "悬空群",
+                    sourceType = WatchSourceType.GROUP_CHAT.name,
+                    enabled = true,
+                    supportedPickupPointIds = listOf("pp-missing"),
+                    lastPickupPointId = "pp-missing",
+                    createdAtEpochMillis = 1,
+                ),
+            ),
+            groupBuyActivities = listOf(
+                GroupBuyActivityDto(
+                    id = "a-dangle",
+                    merchantId = "m-dangle",
+                    summary = "悬空团",
+                    isClosed = false,
+                    disposition = GroupBuyDisposition.PENDING.name,
+                    pickupPointId = "pp-missing",
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+            ),
+            groupBuyOrders = listOf(
+                GroupBuyOrderDto(
+                    id = "o-dangle",
+                    activityId = "a-dangle",
+                    pickupPointId = "pp-missing",
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+            ),
+        )
+
+        service.importFull(file, FullImportMode.RESTORE, store)
+
+        val restoredActivity = GroupBuyRepository(database, clock).observeActivities().first().single()
+        assertThat(restoredActivity.pickupPointId).isNull()
+        val restoredOrder = GroupBuyOrderRepository(database, clock).observeOrders().first().single()
+        assertThat(restoredOrder.pickupPointId).isNull()
+        val restoredSource = WatchSourceRepository(database, clock).observeAll().first().single()
+        assertThat(restoredSource.lastPickupPointId).isNull()
+        assertThat(database.sourcePickupPointDao().listPointIdsForSource("ws-dangle")).isEmpty()
     }
 }

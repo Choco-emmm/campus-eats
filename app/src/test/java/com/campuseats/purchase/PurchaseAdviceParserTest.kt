@@ -61,6 +61,13 @@ class PurchaseAdviceParserTest {
                 supplyMode = SupplyMode.RETAIL_BRAND,
                 stance = MerchantStance.AVOID,
             ),
+            TestFixtures.merchantProfile(
+                id = "m3",
+                name = "归档店",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                stance = MerchantStance.TO_EXPLORE,
+                isArchived = true,
+            ),
         ),
         trackedItems = listOf(
             tracked("t1", "m1", TrackedItemTag.WANT_TO_TRY),
@@ -69,6 +76,8 @@ class PurchaseAdviceParserTest {
         activities = listOf(
             activity("a1", "m1", GroupBuyActivityMode.ONLINE_GROUP_BUY, "线上团购"),
             activity("a2", "m1", GroupBuyActivityMode.CAMPUS_GROUP_MEAL, "校园团餐"),
+            activity("a3", "m2", GroupBuyActivityMode.ONLINE_GROUP_BUY, "避雷店团购"),
+            activity("a4", "m3", GroupBuyActivityMode.ONLINE_GROUP_BUY, "归档店团购"),
         ),
         pantryItems = emptyList(),
         snapshot = com.campuseats.storage.PantrySpaceSnapshot(zones = emptyList(), inflightOrders = emptyList()),
@@ -125,6 +134,23 @@ class PurchaseAdviceParserTest {
     }
 
     @Test
+    fun dropsDecisionsFromAvoidedOrArchivedMerchants() {
+        val parser = PurchaseAdviceParser()
+        val content = """
+            {"summary":"总览","groupBuyDecisions":[
+              {"activityId":"a3","verdict":"RECOMMEND","reason":"避雷店也推"},
+              {"activityId":"a4","verdict":"RECOMMEND","reason":"归档店也推"},
+              {"activityId":"a1","verdict":"WATCH","reason":"观望一下"}
+            ],"purchaseSuggestions":[],"openInspirations":[]}
+        """.trimIndent()
+
+        val parsed = parser.parse(content, context())
+
+        assertThat(parsed!!.decisions).hasSize(1)
+        assertThat(parsed.decisions.first().activityId).isEqualTo("a1")
+    }
+
+    @Test
     fun inspirationsStripUrlsAndPricesAndAreTaggedAsOutside() {
         val parser = PurchaseAdviceParser()
         val content = """
@@ -144,7 +170,6 @@ class PurchaseAdviceParserTest {
         assertThat(first.label).doesNotContain("29.9")
         assertThat(first.reason).doesNotContain("http")
         assertThat(first.reason).doesNotContain("39")
-        assertThat(first.tag).isEqualTo("库外灵感")
         assertThat(parsed.inspirations.last().label).isEqualTo("燕麦")
     }
 

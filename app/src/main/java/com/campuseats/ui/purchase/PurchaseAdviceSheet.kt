@@ -35,6 +35,12 @@ import com.campuseats.purchase.PurchaseAdviceResult
 import com.campuseats.purchase.PurchaseSuggestion
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.ui.pantry.InflightOrderLine
+import com.campuseats.ui.pantry.SpaceInflightOverviewBar
+import com.campuseats.ui.pantry.ZoneSummaryLine
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * 采购建议视图：顶部空间与在途概览 + 当下需求输入；下方按开团决策 / 建议采购 / 库外灵感分区。
@@ -63,7 +69,13 @@ fun PurchaseAdviceSheet(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
-            SpaceInflightOverview(host.snapshot)
+            SpaceInflightOverviewBar(
+                snapshot = host.snapshot,
+                onSetStatus = host::setSpaceStatus,
+                onSetCap = host::setSpaceCap,
+                onSetNote = host::setSpaceNote,
+                testTag = "purchase_space_overview_bar",
+            )
 
             OutlinedTextField(
                 value = host.coordinator.oneShotDemand,
@@ -103,50 +115,13 @@ fun PurchaseAdviceSheet(
 }
 
 @Composable
-private fun SpaceInflightOverview(snapshot: com.campuseats.storage.PantrySpaceSnapshot) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = "空间与在途排单",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            snapshot.zones.forEach { zone ->
-                Text(
-                    text = "${zone.storageType.displayName}：现货 ${zone.currentItemCount} 份，${zone.effectiveStatus.displayName}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (snapshot.inflightOrders.isEmpty()) {
-                Text(
-                    text = "在途：无尚未入库的线上团购订单",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                snapshot.inflightOrders.forEach { order ->
-                    Text(
-                        text = "在途 ${order.merchantName ?: order.merchantId}：${order.itemNames.joinToString("、")}（${order.totalItemCount} 份）",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun AiAdviceContent(result: PurchaseAdviceResult, host: PurchaseAdviceHostState) {
     result.summary?.let { summary ->
         Card {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("总览", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(summary, style = MaterialTheme.typography.bodyMedium)
+                AdviceMetadata(result)
             }
         }
     }
@@ -267,21 +242,11 @@ private fun LocalFallbackPanel(result: PurchaseAdviceResult, onOpenByokSettings:
     Card(Modifier.testTag("purchase_local_panel")) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("本地离线建议", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            panel.zones.forEach { zone ->
-                Text(
-                    "${zone.storageType.displayName}：现货 ${zone.currentItemCount} 份，${zone.effectiveStatus.displayName}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+            panel.zones.forEach { zone -> ZoneSummaryLine(zone) }
             if (panel.inflightOrders.isEmpty()) {
                 Text("在途：无尚未入库的线上团购订单", style = MaterialTheme.typography.bodySmall)
             } else {
-                panel.inflightOrders.forEach { order ->
-                    Text(
-                        "在途 ${order.merchantName ?: order.merchantId}：${order.itemNames.joinToString("、")}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
+                panel.inflightOrders.forEach { order -> InflightOrderLine(order) }
             }
             if (panel.replenishment.isEmpty()) {
                 Text("待补货 / 想买：暂无", style = MaterialTheme.typography.bodySmall)
@@ -346,6 +311,33 @@ private fun InspirationTag() {
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+    }
+}
+
+private val generatedAtFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("M月d日 HH:mm")
+
+private fun formatGeneratedAt(epochMillis: Long): String =
+    Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).format(generatedAtFormatter)
+
+/** 结果元信息：本次一次性需求快照与生成时间，便于用户核对建议口径。 */
+@Composable
+private fun AdviceMetadata(result: PurchaseAdviceResult) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        result.demandSnapshot?.takeIf { it.isNotBlank() }?.let { demand ->
+            Text(
+                text = "本次需求：$demand",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("purchase_advice_demand"),
+            )
+        }
+        Text(
+            text = "生成时间：${formatGeneratedAt(result.generatedAtEpochMillis)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("purchase_advice_generated_at"),
         )
     }
 }

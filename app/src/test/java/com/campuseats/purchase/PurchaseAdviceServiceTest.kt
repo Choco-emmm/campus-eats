@@ -21,6 +21,7 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PantrySpaceInflightService
+import com.campuseats.storage.PantrySpaceStatus
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.ReplenishmentListProvider
 import com.campuseats.storage.SupplyMode
@@ -175,6 +176,14 @@ class PurchaseAdviceServiceTest {
         {"summary":"总览","groupBuyDecisions":[],"purchaseSuggestions":[],"openInspirations":[]}
     """.trimIndent()
 
+    /** 含一条建议采购与一条库外灵感的非空 AI 响应，用于断言持久化结果可完整还原。 */
+    private fun aiInner(merchantId: String) = """
+        {"summary":"优先补常回购的干货。",
+        "groupBuyDecisions":[],
+        "purchaseSuggestions":[{"merchantId":"$merchantId","reason":"坚果快吃完了","targetPriceNote":"30 元以内"}],
+        "openInspirations":[{"label":"干货","reason":"补点常备"}]}
+    """.trimIndent()
+
     @Test
     fun configuredContextCarriesEligibleMerchantsTrackedActivitiesSpaceAndPrivatePantry() = runTest {
         configureByok()
@@ -300,6 +309,51 @@ class PurchaseAdviceServiceTest {
     }
 
     @Test
+    fun unavailableZoneExcludesAffiliatedCandidatesAndRecordsReason() = runTest {
+        configureByok()
+        val fridgeMerchant = retailMerchant("冷藏面包店")
+        val roomMerchant = retailMerchant("干货铺")
+
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = fridgeMerchant.merchant.id,
+                itemName = "冷藏鲜奶",
+                quantity = 1,
+                unit = "份",
+                storageType = PantryStorageType.FRIDGE,
+            ),
+        )
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = roomMerchant.merchant.id,
+                itemName = "干木耳",
+                quantity = 1,
+                unit = "份",
+                storageType = PantryStorageType.ROOM_TEMP,
+            ),
+        )
+        preferences.setPantrySpaceStatus(PantryStorageType.FRIDGE, PantrySpaceStatus.UNAVAILABLE)
+        transport.response = openAiBody(
+            """{"summary":"干货优先补常备。","groupBuyDecisions":[],
+            "purchaseSuggestions":[{"merchantId":"${roomMerchant.merchant.id}","reason":"干货快吃完了","targetPriceNote":null}],
+            "openInspirations":[]}""".trimIndent(),
+        )
+
+        val result = svc.advise(oneShotDemand = null)
+
+        assertThat(result.source).isEqualTo(AdviceSource.AI)
+        val request = transport.requests.single()
+        val body = request.systemPrompt + "\n" + request.userText
+
+        // 冷藏温区已标记无此空间：有冷藏囤货证据的商家被确定性剔除并记录理由，常温商家保留。
+        assertThat(body).contains("干货铺")
+        assertThat(body).contains("已因无对应空间剔除的候选")
+        assertThat(body).contains("冷藏面包店：现有囤货归属已标记无此空间的温区")
+        // 系统提示明确要求避开需要冷藏 / 冷冻保存的商品。
+        assertThat(request.systemPrompt).contains("无此空间")
+    }
+
+    @Test
     fun notConfiguredNeverCallsTransportAndReturnsLocalPanel() = runTest {
         val result = svc.advise(oneShotDemand = null)
 
@@ -382,5 +436,132 @@ class PurchaseAdviceServiceTest {
         svc.markCacheDirty()
         svc.advise(oneShotDemand = null)
         assertThat(transport.callCount).isEqualTo(2)
+    }
+
+    @Test
+    fun persistedCacheHitsOnColdStartWithZeroTransportCalls() = runTest {
+        configureByok()
+        val retail = retailMerchant("坚果铺")
+        transport.response = openAiBody(aiInner(retail.merchant.id))
+
+        val first = svc.advise(oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(1)
+
+        // 模拟进程重启：复用同一 DataStore 仓库构造全新服务实例。
+        val restarted = service()
+        val second = restarted.advise(oneShotDemand = null)
+
+        // 冷启动命中持久化结果：不新增模型调用，生成时间与四段建议保持不变。
+        assertThat(transport.callCount).isEqualTo(1)
+        assertThat(second.generatedAtEpochMillis).isEqualTo(first.generatedAtEpochMillis)
+        assertThat(second.summary).isEqualTo(first.summary)
+        assertThat(second.decisions).isEqualTo(first.decisions)
+        assertThat(second.suggestions).isEqualTo(first.suggestions)
+        assertThat(second.inspirations).isEqualTo(first.inspirations)
+    }
+
+    @Test
+    fun persistedSameDaySecondOpenReusesResultWithoutCalls() = runTest {
+        configureByok()
+        val retail = retailMerchant("坚果铺")
+        transport.response = openAiBody(aiInner(retail.merchant.id))
+
+        svc.advise(oneShotDemand = "想买坚果")
+        assertThat(transport.callCount).isEqualTo(1)
+
+        val restarted = service()
+        restarted.advise(oneShotDemand = "想买坚果")
+        assertThat(transport.callCount).isEqualTo(1)
+    }
+
+    @Test
+    fun persistedCacheMissesOnDemandChangeAndDirtyMark() = runTest {
+        configureByok()
+        val retail = retailMerchant("坚果铺")
+        transport.response = openAiBody(aiInner(retail.merchant.id))
+
+        svc.advise(oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(1)
+
+        // 空需求 → 有需求：需求快照变化，重新请求。
+        service().advise(oneShotDemand = "想买燕麦")
+        assertThat(transport.callCount).isEqualTo(2)
+
+        // 需求文本变化：快照不匹配，重新请求。
+        service().advise(oneShotDemand = "想买坚果")
+        assertThat(transport.callCount).isEqualTo(3)
+
+        // dirty 标记随持久化留存：新进程实例仍视为失效。
+        svc.markCacheDirty()
+        service().advise(oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(4)
+    }
+
+    @Test
+    fun forceRefreshOverwritesPersistedContent() = runTest {
+        configureByok()
+        val retail = retailMerchant("坚果铺")
+        transport.response = openAiBody(
+            """{"summary":"旧总览","groupBuyDecisions":[],
+            "purchaseSuggestions":[{"merchantId":"${retail.merchant.id}","reason":"坚果快吃完了","targetPriceNote":null}],
+            "openInspirations":[]}""".trimIndent(),
+        )
+        val first = svc.advise(oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(1)
+
+        clock.advanceByMillis(60_000L)
+        transport.response = openAiBody(
+            """{"summary":"新总览","groupBuyDecisions":[],
+            "purchaseSuggestions":[{"merchantId":"${retail.merchant.id}","reason":"坚果快吃完了","targetPriceNote":null}],
+            "openInspirations":[]}""".trimIndent(),
+        )
+        svc.advise(oneShotDemand = null, forceRefresh = true)
+        assertThat(transport.callCount).isEqualTo(2)
+
+        // 新进程实例读到的是被覆盖后的最新持久化内容。
+        val cached = service().advise(oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(2)
+        assertThat(cached.summary).isEqualTo("新总览")
+        assertThat(cached.generatedAtEpochMillis).isNotEqualTo(first.generatedAtEpochMillis)
+    }
+
+    @Test
+    fun persistedCacheExpiresAcrossNaturalDay() = runTest {
+        configureByok()
+        val retail = retailMerchant("坚果铺")
+        transport.response = openAiBody(aiInner(retail.merchant.id))
+
+        svc.advise(oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(1)
+
+        // 时钟推进到次日：持久化缓存不命中，当天首开重新请求一次。
+        clock.advanceByMillis(25 * 60 * 60 * 1000L)
+        service().advise(oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(2)
+    }
+
+    @Test
+    fun corruptPersistedCacheFallsBackToMissWithoutCrash() = runTest {
+        configureByok()
+        val retail = retailMerchant("坚果铺")
+        // 直接写入损坏 JSON，模拟旧版本残留或写入损坏；解析失败按无缓存处理。
+        preferences.writeAdviceCacheJson("{not-json", dirty = false)
+        transport.response = openAiBody(aiInner(retail.merchant.id))
+
+        val result = svc.advise(oneShotDemand = null)
+        assertThat(result.source).isEqualTo(AdviceSource.AI)
+        assertThat(transport.callCount).isEqualTo(1)
+    }
+
+    @Test
+    fun persistedCacheWithMissingFieldsIsTreatedAsMiss() = runTest {
+        configureByok()
+        retailMerchant("坚果铺")
+        // 缺关键字段的快照记录：容错回退到无缓存，不抛异常。
+        preferences.writeAdviceCacheJson("""{"epochDay":0}""", dirty = false)
+        transport.response = openAiBody(emptyInner)
+
+        svc.advise(oneShotDemand = null)
+        assertThat(transport.callCount).isEqualTo(1)
     }
 }

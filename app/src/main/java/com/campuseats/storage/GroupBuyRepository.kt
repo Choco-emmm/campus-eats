@@ -81,6 +81,20 @@ class GroupBuyRepository(
         return cutoff > now && cutoff <= now + URGENT_WINDOW_MILLIS
     }
 
+    /**
+     * 待处理线上团购：线上团购形态、未停接，且处置仍为「未处理 / 关注中」，
+     * 供采购建议引导条与决策现场复用同一口径。
+     */
+    fun observePendingOnlineActivities(): Flow<List<GroupBuyActivity>> =
+        activityDao.observeAll().map { rows ->
+            rows.map { it.toDomain() }.filter {
+                it.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY &&
+                    !it.isClosed &&
+                    (it.disposition == GroupBuyDisposition.PENDING ||
+                        it.disposition == GroupBuyDisposition.WATCHING)
+            }
+        }
+
     suspend fun upsert(draft: GroupBuyActivityDraft): GroupBuyActivity {
         val merchantId = draft.merchantId.trim()
         require(merchantId.isNotEmpty()) { "开团活动必须归属一个商家" }
@@ -114,6 +128,9 @@ class GroupBuyRepository(
             cutoffLeadMinutesOverride = draft.cutoffLeadMinutesOverride?.coerceIn(0, 120),
             calendarEventId = existing?.calendarEventId,
             tags = ActivityTags.normalize(draft.tags),
+            pickupPointId = draft.pickupPointId?.takeIf { it.isNotBlank() },
+            pickupPointRaw = draft.pickupPointRaw?.trim()?.takeIf { it.isNotEmpty() },
+            timeSource = draft.timeSource,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
@@ -240,6 +257,8 @@ class GroupBuyRepository(
     }
 
     private suspend fun mergeCaptured(existing: GroupBuyActivity, draft: GroupBuyActivityDraft): GroupBuyActivity {
+        // 锁定以用户显式编辑（manuallyEdited）或已结束处置为准；缺省 / 旧数据默认 MANUAL
+        // 不代表人工手改，不能据此拦截后续精确时刻的合并升级。
         val protectedByUser = existing.manuallyEdited ||
             existing.disposition == GroupBuyDisposition.JOINED ||
             existing.disposition == GroupBuyDisposition.SKIPPED
@@ -261,6 +280,8 @@ class GroupBuyRepository(
             },
             pickupAtEpochMillis = existing.pickupAtEpochMillis ?: draft.pickupAtEpochMillis,
             summary = existing.summary.ifBlank { draft.summary },
+            pickupPointRaw = existing.pickupPointRaw ?: draft.pickupPointRaw,
+            timeSource = mergeTimeSource(existing.timeSource, draft.timeSource),
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         upsertActivity(entityOf(merged))
@@ -343,6 +364,9 @@ class GroupBuyRepository(
         cutoffLeadMinutesOverride = activity.cutoffLeadMinutesOverride,
         calendarEventId = activity.calendarEventId,
         tags = ActivityTags.normalize(activity.tags),
+        pickupPointId = activity.pickupPointId,
+        pickupPointRaw = activity.pickupPointRaw,
+        timeSource = activity.timeSource,
         createdAtEpochMillis = activity.createdAtEpochMillis,
         updatedAtEpochMillis = activity.updatedAtEpochMillis,
     )

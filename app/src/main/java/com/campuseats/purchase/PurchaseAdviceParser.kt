@@ -45,6 +45,13 @@ class PurchaseAdviceParser {
             val reason = entry.reason?.trim().orEmpty()
             if (reason.isEmpty()) return@mapNotNull null
             val profile = merchantById[activity.merchantId]
+            if (profile == null ||
+                profile.merchant.stance == MerchantStance.AVOID ||
+                profile.merchant.isArchived ||
+                profile.merchant.deletedAtEpochMillis != null
+            ) {
+                return@mapNotNull null
+            }
             val suggestedItems = entry.suggestedItems.orEmpty()
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }

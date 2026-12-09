@@ -54,6 +54,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.core.Money
+import com.campuseats.core.VisionDecision
+import com.campuseats.core.VisionEntryDisabledException
+import com.campuseats.core.VisionEntryDisabledReason
 import com.campuseats.delivery.DeliveryEtaEstimator
 import com.campuseats.delivery.DistanceTier
 import com.campuseats.order.OrderPrefill
@@ -64,6 +67,7 @@ import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.MAX_ORDER_IMAGES
+import com.campuseats.storage.PickupPoint
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -97,11 +101,17 @@ fun GroupBuyOrderEditorDialog(
     photoPort: MealPhotoPort? = null,
     recognition: OrderRecognitionService? = null,
     aiConfigured: Boolean = false,
-    visionDirectEnabled: Boolean = false,
+    visionDecision: VisionDecision? = null,
     onOpenAiSettings: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (GroupBuyOrderDraft) -> Unit,
     onDelete: ((GroupBuyOrder) -> Unit)? = null,
+    /** 该活动所属发团来源支持的常用取餐点。 */
+    pickupSupportedPoints: List<PickupPoint> = emptyList(),
+    /** 该来源上次选择的取餐点 id。 */
+    rememberedPickupPointId: String? = null,
+    /** 把未匹配的原文加入常用取餐点；返回新建的点，选择器自动选中。 */
+    onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
 ) {
     val today = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
 
@@ -128,6 +138,8 @@ fun GroupBuyOrderEditorDialog(
     var calendarSyncEnabled by remember(existing?.id) { mutableStateOf(existing?.calendarSyncEnabled ?: true) }
     var showEtaPicker by remember { mutableStateOf(false) }
     var notes by remember(existing?.id) { mutableStateOf(existing?.notes.orEmpty()) }
+    var pickupPointId by remember(existing?.id) { mutableStateOf(existing?.pickupPointId) }
+    var pickupPointRaw by remember(existing?.id) { mutableStateOf(existing?.pickupPointRaw) }
     var showDatePicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -168,23 +180,17 @@ fun GroupBuyOrderEditorDialog(
             if (imagePaths.size < MAX_ORDER_IMAGES) imagePaths.add(saved)
             val result = recognition.recognize(saved)
                 .getOrElse {
-                    imageHint = it.message ?: "本地 OCR 识别失败"
+                    imageHint = when (it) {
+                        is VisionEntryDisabledException ->
+                            "当前档位下 AI 识图不可用，可去配置或切换离线识别"
+                        else -> it.message ?: "识别失败"
+                    }
                     return@launch
                 }
             rawOcrText = result.rawText
-            if (visionDirectEnabled && aiConfigured) {
-                scanBusy = true
-                recognition.parseWithImage(saved)
-                    .onSuccess { applyPrefill(it) }
-                    .onFailure { imageHint = it.message ?: "AI 识图失败，可改用脱敏文本" }
-                scanBusy = false
-            } else if (!aiConfigured) {
-                applyPrefill(result.offline)
-                showRawOcr = true
-            } else {
-                confirmText = result.redactedText
-                pendingRecognition = result
-            }
+            result.fallbackHint?.let { imageHint = it }
+            applyPrefill(result.aiPrefill ?: result.offline)
+            if (result.aiPrefill == null && result.rawText.isNotBlank()) showRawOcr = true
         }
     }
 
@@ -234,25 +240,40 @@ fun GroupBuyOrderEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (recognition != null && photoPort != null) {
+                    val entryDisabled = visionDecision is VisionDecision.EntryDisabled
                     OutlinedButton(
                         onClick = { pickScreenshot.launch("image/*") },
-                        enabled = !scanBusy,
+                        enabled = !scanBusy && !entryDisabled,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("order_scan_screenshot"),
                     ) {
                         Text(if (scanBusy) "识别中…" else "从截图识别订单")
                     }
-                    if (!aiConfigured) {
+                    when (visionDecision) {
+                        is VisionDecision.EntryDisabled -> {
+                            Text(
+                                if (visionDecision.reason == VisionEntryDisabledReason.NOT_CONFIGURED) {
+                                    "尚未配置 AI 模型：当前档位不能直传，可去配置或切回离线识别。"
+                                } else {
+                                    "当前模型不支持图片输入：可去配置或切回离线识别。"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = onOpenAiSettings,
+                                modifier = Modifier.testTag("order_open_ai_settings"),
+                            ) { Text("去「AI 模型设置」配置") }
+                        }
+                        null, VisionDecision.OfflineOcr, is VisionDecision.DirectUpload -> Unit
+                    }
+                    if (!aiConfigured && visionDecision !is VisionDecision.EntryDisabled) {
                         Text(
-                            "未配置 AI 辅助解析：先用本机 OCR 预填，可在下方展开识别原文。",
+                            "未配置 AI 模型：先用本机 OCR 预填，可在下方展开识别原文。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        TextButton(
-                            onClick = onOpenAiSettings,
-                            modifier = Modifier.testTag("order_open_ai_settings"),
-                        ) { Text("去「AI 辅助解析设置」配置") }
                     }
                 }
 
@@ -512,6 +533,16 @@ fun GroupBuyOrderEditorDialog(
                         .testTag("order_notes"),
                 )
 
+                PickupPointSelector(
+                    supportedPoints = pickupSupportedPoints,
+                    selectedPointId = pickupPointId,
+                    rememberedPointId = rememberedPickupPointId,
+                    recognizedText = pickupPointRaw,
+                    onSelect = { pickupPointId = it },
+                    onAddFavorite = onAddPickupFavorite,
+                    tagPrefix = "order_pickup_point",
+                )
+
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
@@ -542,6 +573,8 @@ fun GroupBuyOrderEditorDialog(
                             calendarSyncEnabled = calendarSyncEnabled,
                             notes = notes,
                             orderImagePaths = imagePaths.toList(),
+                            pickupPointId = pickupPointId,
+                            pickupPointRaw = pickupPointRaw,
                         )
                     )
                 },

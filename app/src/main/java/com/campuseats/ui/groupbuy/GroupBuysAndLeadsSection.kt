@@ -68,6 +68,8 @@ import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.PickupPoint
+import com.campuseats.storage.TimeSource
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantPickerSheet
@@ -115,7 +117,7 @@ fun GroupBuysAndLeadsSection(
     orderPhotoPort: com.campuseats.capture.MealPhotoPort? = null,
     orderRecognition: com.campuseats.order.OrderRecognitionService? = null,
     orderAiConfigured: Boolean = false,
-    orderVisionDirectEnabled: Boolean = false,
+    visionDecision: com.campuseats.core.VisionDecision? = null,
     onOpenAiSettings: () -> Unit = {},
     onSaveOrder: (GroupBuyOrderDraft) -> Unit = {},
     /** 顶栏直录：未绑定既有活动，按所选商家保存并由后台补建已跟团活动。 */
@@ -125,6 +127,10 @@ fun GroupBuysAndLeadsSection(
     todayEpochDay: Int = 0,
     importedOrderIds: Set<String> = emptySet(),
     onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit = { _, _, _ -> },
+    pickupPointsForMerchant: (String?) -> List<PickupPoint> = { emptyList() },
+    rememberedPickupPointIdForMerchant: (String?) -> String? = { null },
+    onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
+    pickupPointName: (String?) -> String? = { null },
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -262,7 +268,7 @@ fun GroupBuysAndLeadsSection(
                 orderPhotoPort = orderPhotoPort,
                 orderRecognition = orderRecognition,
                 orderAiConfigured = orderAiConfigured,
-                orderVisionDirectEnabled = orderVisionDirectEnabled,
+                visionDecision = visionDecision,
                 onOpenAiSettings = onOpenAiSettings,
                 onSaveOrder = onSaveOrder,
                 onDeleteOrder = onDeleteOrder,
@@ -270,6 +276,10 @@ fun GroupBuysAndLeadsSection(
                 todayEpochDay = todayEpochDay,
                 importedOrderIds = importedOrderIds,
                 onImportOrder = onImportOrder,
+                pickupPointsForMerchant = pickupPointsForMerchant,
+                rememberedPickupPointIdForMerchant = rememberedPickupPointIdForMerchant,
+                onAddPickupFavorite = onAddPickupFavorite,
+                pickupPointName = pickupPointName,
             )
         }
     }
@@ -369,7 +379,7 @@ fun GroupBuysAndLeadsSection(
             photoPort = orderPhotoPort,
             recognition = orderRecognition,
             aiConfigured = orderAiConfigured,
-            visionDirectEnabled = orderVisionDirectEnabled,
+            visionDecision = visionDecision,
             onOpenAiSettings = onOpenAiSettings,
             onDismiss = { quickEditor = null },
             onSave = { draft ->
@@ -582,7 +592,7 @@ private fun LeadCard(
                     onClick = onOpenSettings,
                     modifier = Modifier.testTag("lead_l2_settings_$index"),
                 ) {
-                    Text("前往配置 AI 辅助解析")
+                    Text("前往配置 AI 模型")
                 }
             }
 
@@ -722,7 +732,7 @@ private fun ActivityTimeline(
     orderPhotoPort: com.campuseats.capture.MealPhotoPort?,
     orderRecognition: com.campuseats.order.OrderRecognitionService?,
     orderAiConfigured: Boolean,
-    orderVisionDirectEnabled: Boolean,
+    visionDecision: com.campuseats.core.VisionDecision?,
     onOpenAiSettings: () -> Unit,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
@@ -730,6 +740,10 @@ private fun ActivityTimeline(
     todayEpochDay: Int,
     importedOrderIds: Set<String>,
     onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit,
+    pickupPointsForMerchant: (String?) -> List<PickupPoint>,
+    rememberedPickupPointIdForMerchant: (String?) -> String?,
+    onAddPickupFavorite: suspend (String) -> PickupPoint?,
+    pickupPointName: (String?) -> String?,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
     val grouped = activities
@@ -767,7 +781,7 @@ private fun ActivityTimeline(
                     orderPhotoPort = orderPhotoPort,
                     orderRecognition = orderRecognition,
                     orderAiConfigured = orderAiConfigured,
-                    orderVisionDirectEnabled = orderVisionDirectEnabled,
+                    visionDecision = visionDecision,
                     onOpenAiSettings = onOpenAiSettings,
                     onSaveOrder = onSaveOrder,
                     onDeleteOrder = onDeleteOrder,
@@ -775,6 +789,10 @@ private fun ActivityTimeline(
                     todayEpochDay = todayEpochDay,
                     importedOrderIds = importedOrderIds,
                     onImportOrder = { targetOrder, drafts -> onImportOrder(activity, targetOrder, drafts) },
+                    pickupPointsForMerchant = pickupPointsForMerchant,
+                    rememberedPickupPointIdForMerchant = rememberedPickupPointIdForMerchant,
+                    onAddPickupFavorite = onAddPickupFavorite,
+                    pickupPointName = pickupPointName,
                 )
                 flatIndex += 1
             }
@@ -798,7 +816,7 @@ private fun ActivityCard(
     orderPhotoPort: com.campuseats.capture.MealPhotoPort?,
     orderRecognition: com.campuseats.order.OrderRecognitionService?,
     orderAiConfigured: Boolean,
-    orderVisionDirectEnabled: Boolean,
+    visionDecision: com.campuseats.core.VisionDecision?,
     onOpenAiSettings: () -> Unit,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
@@ -806,6 +824,10 @@ private fun ActivityCard(
     todayEpochDay: Int,
     importedOrderIds: Set<String>,
     onImportOrder: (GroupBuyOrder, List<PantryItemDraft>) -> Unit,
+    pickupPointsForMerchant: (String?) -> List<PickupPoint>,
+    rememberedPickupPointIdForMerchant: (String?) -> String?,
+    onAddPickupFavorite: suspend (String) -> PickupPoint?,
+    pickupPointName: (String?) -> String?,
 ) {
     var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
     var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
@@ -883,6 +905,13 @@ private fun ActivityCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            StatusPill(
+                text = activity.timeSource.displayName,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                textModifier = Modifier.testTag("activity_time_source_${activity.id}"),
+            )
+
             if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders &&
                 activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
             ) {
@@ -910,6 +939,21 @@ private fun ActivityCard(
                         )
                     }
                 }
+            }
+            pickupPointName(activity.pickupPointId)?.let { name ->
+                Text(
+                    text = "取餐点：$name",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("activity_pickup_label_${activity.id}"),
+                )
+            } ?: activity.pickupPointRaw?.takeIf { it.isNotBlank() }?.let { raw ->
+                Text(
+                    text = "未匹配：$raw",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("activity_pickup_unmatched_${activity.id}"),
+                )
             }
 
             // 非「已跟团」活动也可直接记跟团：保存后由服务流转为已跟团并挂载订单。
@@ -973,6 +1017,14 @@ private fun ActivityCard(
                             ) {
                                 Text(if (order.id in importedOrderIds) "补录入库" else "一键入库")
                             }
+                        }
+                        pickupPointName(order.pickupPointId)?.let { name ->
+                            Text(
+                                text = "取餐点：$name",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("order_pickup_label_${order.id}"),
+                            )
                         }
                         if (order.id in importedOrderIds) {
                             StatusPill(
@@ -1042,12 +1094,15 @@ private fun ActivityCard(
             photoPort = orderPhotoPort,
             recognition = orderRecognition,
             aiConfigured = orderAiConfigured,
-            visionDirectEnabled = orderVisionDirectEnabled,
+            visionDecision = visionDecision,
             onOpenAiSettings = onOpenAiSettings,
             onDismiss = {
                 orderDialogOpen = false
                 editingOrder = null
             },
+            pickupSupportedPoints = pickupPointsForMerchant(activity.merchantId),
+            rememberedPickupPointId = rememberedPickupPointIdForMerchant(activity.merchantId),
+            onAddPickupFavorite = onAddPickupFavorite,
             onSave = { draft ->
                 orderDialogOpen = false
                 editingOrder = null

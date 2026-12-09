@@ -8,6 +8,7 @@ import com.campuseats.parser.ModelResponseCleaner
 import com.campuseats.parser.SecretStore
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
@@ -32,7 +33,7 @@ import kotlinx.serialization.Serializable
 class PurchaseAdviceService(
     private val merchantRepository: MerchantRepository,
     private val trackedItemRepository: TrackedItemRepository,
-    private val groupBuyRepository: com.campuseats.storage.GroupBuyRepository,
+    private val groupBuyRepository: GroupBuyRepository,
     private val pantryRepository: PantryRepository,
     private val mealRecordRepository: MealRecordRepository,
     private val tasteProfileRepository: TasteProfileRepository,
@@ -44,7 +45,7 @@ class PurchaseAdviceService(
     private val clock: Clock,
     private val builder: PurchaseContextBuilder = PurchaseContextBuilder(),
     private val parser: PurchaseAdviceParser = PurchaseAdviceParser(),
-    private val cache: PurchaseAdviceCache = PurchaseAdviceCache(clock),
+    private val cache: PurchaseAdviceCache = PurchaseAdviceCache(clock, preferencesRepository),
 ) {
     private val configResolver = ByokConfigResolver(preferencesRepository, secretStore)
 
@@ -55,7 +56,7 @@ class PurchaseAdviceService(
         val demand = oneShotDemand?.takeIf { it.isNotBlank() }?.trim()
 
         if (!forceRefresh) {
-            cache.get(demand)?.let { return it }
+            cache.get(demand)?.let { return attachProfiles(it) }
         }
 
         val context = gatherContext(demand)
@@ -100,12 +101,26 @@ class PurchaseAdviceService(
         }
     }
 
+    /** 只读探查当日缓存：命中则直接复用，不进入加载态、不调用模型。 */
+    suspend fun peek(oneShotDemand: String?): PurchaseAdviceResult? =
+        cache.get(oneShotDemand)?.let { attachProfiles(it) }
+
     /** 画像 / 避雷 / 现货变更：仅把本地缓存标脏，不立即触发后台请求。 */
-    fun markCacheDirty() = cache.markDirty()
+    suspend fun markCacheDirty() = cache.markDirty()
+
+    /** 从本地仓库按商家 ID 回填画像引用；持久化记录不跨进程保存 Room 实体。 */
+    private suspend fun attachProfiles(result: PurchaseAdviceResult): PurchaseAdviceResult {
+        val profiles = merchantRepository.observeMerchants().first()
+            .associateBy { it.merchant.id }
+        return result.copy(
+            decisions = result.decisions.map { it.copy(profile = profiles[it.merchantId]) },
+            suggestions = result.suggestions.map { it.copy(profile = profiles[it.merchantId]) },
+        )
+    }
 
     private suspend fun gatherContext(demand: String?): AdviceContext {
         val profiles = merchantRepository.observeMerchants().first()
-        val eligibleMerchants = profiles.filter { profile ->
+        val candidates = profiles.filter { profile ->
             profile.merchant.supplyMode == SupplyMode.RETAIL_BRAND ||
                 profile.merchant.supplyMode == SupplyMode.ONLINE_BAKERY
         }.filter { profile ->
@@ -113,8 +128,8 @@ class PurchaseAdviceService(
                 !profile.merchant.isArchived &&
                 profile.merchant.deletedAtEpochMillis == null
         }
-        val trackedItems = trackedItemRepository.trackedItems()
-        val activities = groupBuyRepository.getAllActivities().filter { activity ->
+        val trackedCandidates = trackedItemRepository.trackedItems()
+        val activityCandidates = groupBuyRepository.getAllActivities().filter { activity ->
             activity.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY &&
                 !activity.isClosed &&
                 activity.disposition != GroupBuyDisposition.JOINED &&
@@ -122,6 +137,59 @@ class PurchaseAdviceService(
         }
         val pantryItems = pantryRepository.stockPantryItems()
         val snapshot = snapshotProvider.observeSnapshot().first()
+
+        val unavailable = SpaceAvailabilityFilter.unavailableZones(snapshot)
+        val merchantZones = SpaceAvailabilityFilter.merchantZones(pantryItems)
+        val itemZones = SpaceAvailabilityFilter.itemZones(pantryItems)
+        val excluded = mutableListOf<FilteredCandidate>()
+
+        val eligibleMerchants = candidates.filter { profile ->
+            val blocked = SpaceAvailabilityFilter.merchantBlocked(
+                profile.merchant.id,
+                merchantZones,
+                unavailable,
+            )
+            if (blocked) {
+                excluded += FilteredCandidate(
+                    FilteredCandidate.Kind.MERCHANT,
+                    profile.merchant.name,
+                    "现有囤货归属已标记无此空间的温区",
+                )
+            }
+            !blocked
+        }
+        val trackedItems = trackedCandidates.filter { item ->
+            val blocked = SpaceAvailabilityFilter.itemBlocked(
+                item.merchantId,
+                item.itemName,
+                itemZones,
+                unavailable,
+            )
+            if (blocked) {
+                excluded += FilteredCandidate(
+                    FilteredCandidate.Kind.TRACKED_ITEM,
+                    item.itemName,
+                    "现有囤货归属已标记无此空间的温区",
+                )
+            }
+            !blocked
+        }
+        val activities = activityCandidates.filter { activity ->
+            val blocked = SpaceAvailabilityFilter.merchantBlocked(
+                activity.merchantId,
+                merchantZones,
+                unavailable,
+            )
+            if (blocked) {
+                excluded += FilteredCandidate(
+                    FilteredCandidate.Kind.ACTIVITY,
+                    activity.summary,
+                    "现有囤货归属已标记无此空间的温区",
+                )
+            }
+            !blocked
+        }
+
         val profile = tasteProfileRepository.profile()
         val activeStatuses = tasteProfileRepository.activeStatuses(profile)
         val records = mealRecordRepository.observeAllRecords().first()
@@ -136,6 +204,7 @@ class PurchaseAdviceService(
             activeStatuses = activeStatuses,
             records = records,
             oneShotDemand = demand,
+            excludedCandidates = excluded,
         )
     }
 
@@ -160,7 +229,8 @@ class PurchaseAdviceService(
             demandSnapshot = demand,
             localPanel = panel,
         )
-        // 兜底结果同样写当日缓存，避免未配置时反复空跑；需求快照保持一致。
+        // 兜底结果先留会话内存，避免未配置时反复空跑；不落持久缓存，
+        // 配置模型后不会被过期兜底结果占用当日持久记录。
         cache.store(demand, result)
         return result
     }

@@ -2,67 +2,105 @@ package com.campuseats.order
 
 import com.campuseats.capture.OcrEngine
 import com.campuseats.core.Clock
+import com.campuseats.core.VisionDecision
+import com.campuseats.core.VisionEntryDisabledException
+import com.campuseats.core.VisionEnvironment
+import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.ParseInput
 import com.campuseats.parser.Redactor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** 订单截图识别失败：保留原文件，不写库；UI 只提示识别失败，不回显 Key。 */
+class OrderScreenshotParseFailure(message: String) : Exception(message)
 
 /**
- * 订单截图识别编排：OCR（本地）→ 脱敏 → 用户确认后的文本或压缩图片才可外发。
- *
- * 全程不后台自动触发；未配置 AI 时 [recognize] 仍返回离线预填，界面据此降级。
+ * 跟团订单截图识别：路径决策统一走 [VisionRecognitionPolicy]。
+ * 自动档联网且能力支持时直传 AI、跳过 OCR；AI 失败 / 离线 / 不支持回落离线 OCR。
  */
 class OrderRecognitionService(
     private val ocrEngine: OcrEngine,
     private val l2Client: L2ParserClient,
     private val clock: Clock,
-    private val aiConfigured: suspend () -> Boolean,
-    private val visionDirectEnabled: suspend () -> Boolean,
+    private val resolveVision: suspend () -> VisionEnvironment,
     /** 把本地图片转成 data URL；Android 实现读私有文件并压缩。 */
     private val imageDataUrlProvider: suspend (String) -> String? = { null },
 ) {
 
     suspend fun recognize(imagePath: String): Result<OrderRecognition> {
-        val recognized = ocrEngine.recognizeText(imagePath)
-        val text = recognized.getOrElse { return Result.failure(it) }
-        val redaction = Redactor.redact(text)
-        return Result.success(
+        val env = resolveVision()
+        val decision = VisionRecognitionPolicy.decide(env.mode, env.configured, env.support, env.isOnline)
+        return when (decision) {
+            is VisionDecision.EntryDisabled ->
+                Result.failure(VisionEntryDisabledException(decision.reason))
+
+            VisionDecision.OfflineOcr -> runOcr(imagePath)
+
+            is VisionDecision.DirectUpload -> {
+                val ai = parseImage(imagePath)
+                if (ai.isSuccess) return ai
+                if (!decision.fallbackToOffline) return ai
+                runOcr(imagePath).map { it.copy(fallbackHint = AI_FALLBACK_HINT) }
+            }
+        }
+    }
+
+    /** 手动对脱敏文本走 AI 辅助解析；不读取、不回显 API Key。 */
+    suspend fun parseRedactedText(redactedText: String): Result<OrderPrefill> {
+        val env = resolveVision()
+        if (!env.configured) return Result.failure(IllegalStateException("尚未配置 AI 辅助解析"))
+        return runCatching {
+            val result = l2Client.parse(ParseInput(systemPrompt = ORDER_SYSTEM_PROMPT, text = redactedText))
+            OrderAiResultParser.parse(result.getOrThrow(), clock.today())
+                ?: throw IllegalStateException("AI 没有返回可识别的订单字段")
+        }
+    }
+
+    private suspend fun runOcr(imagePath: String): Result<OrderRecognition> = withContext(Dispatchers.IO) {
+        val raw = ocrEngine.recognizeText(imagePath).getOrElse {
+            return@withContext Result.failure(OrderScreenshotParseFailure(it.message ?: "OCR 识别失败"))
+        }
+        val redacted = Redactor.redact(raw)
+        val prefill = OrderOfflineParser.parse(redacted.redactedText, clock.today())
+        Result.success(
             OrderRecognition(
                 imagePath = imagePath,
-                rawText = text,
-                redactedText = redaction.redactedText,
-                redactedFieldCount = redaction.replacedCount,
-                offline = OrderOfflineParser.parse(text, clock.today()),
-            )
+                rawText = raw,
+                redactedText = redacted.redactedText,
+                redactedFieldCount = redacted.replacedCount,
+                offline = prefill,
+            ),
         )
     }
 
-    /** 用户确认脱敏文案后，按纯文本请求 AI 解析。 */
-    suspend fun parseRedactedText(redactedText: String): Result<OrderPrefill> {
-        if (!aiConfigured()) return Result.failure(IllegalStateException("尚未配置 AI 辅助解析"))
-        val raw = l2Client.parse(
-            ParseInput(text = redactedText, imageUri = null, systemPrompt = ORDER_SYSTEM_PROMPT)
-        )
-            .getOrElse { return Result.failure(it) }
-        val parsed = OrderAiResultParser.parse(raw, clock.today())
-            ?: return Result.failure(IllegalStateException("AI 没有返回可识别的订单字段"))
-        return Result.success(parsed)
-    }
-
-    /** 多模态直传：仅在用户已确认开启且手动点「从截图识别订单」时调用。 */
-    suspend fun parseWithImage(imagePath: String): Result<OrderPrefill> {
-        if (!aiConfigured()) return Result.failure(IllegalStateException("尚未配置 AI 辅助解析"))
-        if (!visionDirectEnabled()) return Result.failure(IllegalStateException("未开启多模态直传识图"))
+    private suspend fun parseImage(imagePath: String): Result<OrderRecognition> = withContext(Dispatchers.IO) {
         val dataUrl = imageDataUrlProvider(imagePath)
-            ?: return Result.failure(IllegalStateException("图片读取失败"))
-        val raw = l2Client.parse(
-            ParseInput(text = VISION_PROMPT, imageUri = dataUrl, systemPrompt = ORDER_SYSTEM_PROMPT)
-        ).getOrElse { return Result.failure(it) }
-        val parsed = OrderAiResultParser.parse(raw, clock.today())
-            ?: return Result.failure(IllegalStateException("AI 没有返回可识别的订单字段"))
-        return Result.success(parsed)
+            ?: return@withContext Result.failure(OrderScreenshotParseFailure("图片读取失败"))
+        val aiResult = runCatching {
+            val result = l2Client.parse(
+                ParseInput(systemPrompt = ORDER_SYSTEM_PROMPT, imageUri = dataUrl, text = VISION_PROMPT),
+            )
+            OrderAiResultParser.parse(result.getOrThrow(), clock.today())
+        }
+        val prefill = aiResult.getOrElse {
+            return@withContext Result.failure(OrderScreenshotParseFailure(it.message ?: "AI 识别失败"))
+        } ?: return@withContext Result.failure(OrderScreenshotParseFailure("AI 没有返回可识别的订单字段"))
+        Result.success(
+            OrderRecognition(
+                imagePath = imagePath,
+                rawText = "",
+                redactedText = "",
+                redactedFieldCount = 0,
+                offline = OrderPrefill(),
+                aiPrefill = prefill,
+            ),
+        )
     }
 
     companion object {
+        const val AI_FALLBACK_HINT = "AI 不可用，已回退离线识别"
+
         /** 订单识别专用系统提示：必须压过客户端的通用标签行提示，避免输出非 JSON。 */
         const val ORDER_SYSTEM_PROMPT =
             "你是团购订单截图解析器。只输出一个 JSON 对象，不要 Markdown、不要解释。" +

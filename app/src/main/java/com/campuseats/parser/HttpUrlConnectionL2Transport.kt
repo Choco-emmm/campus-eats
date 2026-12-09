@@ -80,9 +80,10 @@ class HttpUrlConnectionL2Transport : L2Transport {
                         .replace(Regex("""\s+"""), " ")
                         .trim()
                         .take(300)
-                    error(
-                        if (detail.isEmpty()) "L2 端点返回 HTTP $status"
-                        else "L2 端点返回 HTTP $status：$detail"
+                    throw L2HttpException(
+                        httpStatus = status,
+                        message = if (detail.isEmpty()) "L2 端点返回 HTTP $status"
+                        else "L2 端点返回 HTTP $status：$detail",
                     )
                 }
                 responseBody
