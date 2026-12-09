@@ -77,12 +77,17 @@ class MealCaptureService(
         )
     }
 
-    fun toDraft(order: ParsedBillOrder, merchantId: String): MealRecordDraft = MealRecordDraft(
+    fun toDraft(
+        order: ParsedBillOrder,
+        merchantId: String,
+        sourcePhotoUri: String? = null,
+    ): MealRecordDraft = MealRecordDraft(
         merchantId = merchantId,
         itemNames = order.itemNames,
         paidPriceCents = order.paidPriceCents,
         couponNote = order.couponNote,
         eatenAtEpochMillis = clock.nowEpochMillis(),
+        sourcePhotoUri = sourcePhotoUri?.takeIf { it.isNotBlank() },
     )
 
     fun matchMerchant(name: String, all: List<MerchantProfile>): MerchantProfile? {
