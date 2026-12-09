@@ -706,6 +706,66 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration20To21_retainsLegacyActivityAsAmbiguousAndAllowsSessionFields() {
+        helper.createDatabase(DB_NAME_20_21, 20).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'DELIVERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                    "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                    "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                    "tags, pickupPointId, pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1000, 0, 1200, '旧团摘要', 0, " +
+                    "'PENDING', 1, NULL, NULL, NULL, '[]', NULL, NULL, 'MANUAL', 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_20_21,
+            21,
+            true,
+            CampusEatsDatabase.MIGRATION_20_21,
+        )
+
+        // 旧活动归属含糊保留：用餐日 / 用餐段 / 接龙标识为空，可订状态回退 UNKNOWN，不被默认成接单中。
+        db.query(
+            "SELECT mealDateEpochDay, mealSlot, bookingKey, bookingState FROM group_buy_activities WHERE id = 'a-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.isNull(0)).isTrue()
+            assertThat(cursor.isNull(1)).isTrue()
+            assertThat(cursor.isNull(2)).isTrue()
+            assertThat(cursor.getString(3)).isEqualTo("UNKNOWN")
+        }
+
+        // 迁移后可写入场次归属与可订状态字段。
+        db.execSQL(
+            "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                "tags, pickupPointId, pickupPointRaw, timeSource, mealDateEpochDay, mealSlot, bookingKey, " +
+                "bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('a-2', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1500, 0, 1700, '新团', 0, " +
+                "'PENDING', 0, NULL, NULL, NULL, '[]', NULL, NULL, 'MANUAL', 20000, 'LUNCH', 'link-x', " +
+                "'ACCEPTING', 2, 2)"
+        )
+        db.query(
+            "SELECT mealDateEpochDay, mealSlot, bookingKey, bookingState FROM group_buy_activities WHERE id = 'a-2'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getLong(0)).isEqualTo(20000)
+            assertThat(cursor.getString(1)).isEqualTo("LUNCH")
+            assertThat(cursor.getString(2)).isEqualTo("link-x")
+            assertThat(cursor.getString(3)).isEqualTo("ACCEPTING")
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -721,5 +781,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_17_18 = "migration-17-18-test"
         const val DB_NAME_18_19 = "migration-18-19-test"
         const val DB_NAME_19_20 = "migration-19-20-test"
+        const val DB_NAME_20_21 = "migration-20-21-test"
     }
 }

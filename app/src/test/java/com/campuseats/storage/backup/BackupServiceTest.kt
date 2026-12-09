@@ -3,12 +3,15 @@ package com.campuseats.storage.backup
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.storage.BookingState
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_HOUR
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_MINUTE
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyOrderItem
@@ -280,6 +283,69 @@ class BackupServiceTest {
         val restored = GroupBuyRepository(targetDb, clock).getActivity(activity.id)!!
         assertThat(restored.tags).containsExactly("面包", "饭团")
         targetDb.close()
+    }
+
+    @Test
+    fun fullBackupRoundTripsSessionIdentityAndBookingState() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                id = "m-session",
+                name = "场次店",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                channels = emptyList(),
+            )
+        )
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+                summary = "备份场次",
+                mealDateEpochDay = 20000,
+                mealSlot = CampusMealSlot.LUNCH,
+                bookingKey = "link-1",
+                bookingState = BookingState.ACCEPTING,
+            )
+        )
+
+        val file = service.exportFull()
+        val dto = file.groupBuyActivities.single()
+        assertThat(dto.mealDateEpochDay).isEqualTo(20000)
+        assertThat(dto.mealSlot).isEqualTo("LUNCH")
+        assertThat(dto.bookingKey).isEqualTo("link-1")
+        assertThat(dto.bookingState).isEqualTo("ACCEPTING")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        val targetStore = DirectoryBackupFileStore(File(tempFolder.root, "session-target"))
+        targetService.importFull(targetService.decode(service.encode(file)), FullImportMode.RESTORE, targetStore)
+
+        val restored = GroupBuyRepository(targetDb, clock).getActivity(activity.id)!!
+        assertThat(restored.mealDateEpochDay).isEqualTo(20000)
+        assertThat(restored.mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+        assertThat(restored.bookingKey).isEqualTo("link-1")
+        assertThat(restored.bookingState).isEqualTo(BookingState.ACCEPTING)
+        targetDb.close()
+    }
+
+    @Test
+    fun importFull_legacyActivityWithoutSessionFields_restoresAmbiguousDefaults() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [{"id": "m-legacy", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY", "channels": []}],
+              "groupBuyActivities": [{"id": "a-legacy", "merchantId": "m-legacy", "summary": "旧团", "activityMode": "CAMPUS_GROUP_MEAL", "isClosed": false, "disposition": "PENDING", "createdAtEpochMillis": 1, "updatedAtEpochMillis": 1}]
+            }
+        """.trimIndent()
+
+        service.importFull(service.decode(legacy), FullImportMode.MERGE, store)
+
+        val restored = requireNotNull(groupBuys.getActivity("a-legacy"))
+        assertThat(restored.mealDateEpochDay).isNull()
+        assertThat(restored.mealSlot).isNull()
+        assertThat(restored.bookingKey).isNull()
+        assertThat(restored.bookingState).isEqualTo(BookingState.UNKNOWN)
     }
 
     @Test

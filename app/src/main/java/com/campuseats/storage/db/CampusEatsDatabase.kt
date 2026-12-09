@@ -35,7 +35,8 @@ import com.campuseats.storage.ChannelPlatform
     // 跨全形态轻量关注单品表升到 18。
     // 囤货条目允许无商家私人来源并新增可选来源说明列，升到 19。
     // 常用取餐点表 + 来源↔取餐点多对多关联、活动/订单取餐点外键与时间来源，以及活动标签列，升到 20。
-    version = 20,
+    // 活动补用餐日 / 用餐段 / 独立接龙标识与可订状态列，旧活动归为含糊保留，升到 21。
+    version = 21,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -574,6 +575,34 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 20 → 21：活动补场次归属与可订状态列。
+         * - 用餐日、用餐段、独立接龙标识均可空：旧活动归属含糊，原样保留，可人工补充，不回填猜测；
+         * - 可订状态非空默认 UNKNOWN（状态待核实），不把旧活动默认成正在接单；
+         * - 新增「商家 + 用餐日 + 用餐段」归属索引，供同场合并与首页按场次读取复用。
+         * 既有商家、活动、订单、取餐点与来源数据原样保留。
+         */
+        internal val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `mealDateEpochDay` INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `mealSlot` TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `bookingKey` TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `bookingState` TEXT NOT NULL DEFAULT 'UNKNOWN'"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_merchantId_mealDateEpochDay_mealSlot` " +
+                        "ON `group_buy_activities` (`merchantId`, `mealDateEpochDay`, `mealSlot`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -594,6 +623,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_17_18,
                     MIGRATION_18_19,
                     MIGRATION_19_20,
+                    MIGRATION_20_21,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

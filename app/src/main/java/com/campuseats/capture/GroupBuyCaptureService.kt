@@ -29,6 +29,7 @@ import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.TimeSource
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.LeadSlot
+import com.campuseats.storage.toMealSlot
 import com.campuseats.storage.MealSession
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantProfile
@@ -373,6 +374,8 @@ class GroupBuyCaptureService(
             pickupAtEpochMillis = pickupAt,
             summary = summary,
             timeSource = source,
+            mealDateEpochDay = slot?.dateEpochDay,
+            mealSlot = slot?.bucket?.toMealSlot(),
         )
     }
 

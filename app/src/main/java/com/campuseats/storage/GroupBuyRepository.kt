@@ -111,6 +111,20 @@ class GroupBuyRepository(
             ?: GroupBuyActivityMode.fromSupplyMode(merchantProfile.merchant.supplyMode)
 
         val now = clock.nowEpochMillis()
+        val zone = clock.zoneId()
+        val mealDate = draft.mealDateEpochDay
+            ?: existing?.mealDateEpochDay
+            ?: MealIdentity.mealDateEpochDay(
+                draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+            )
+        val mealSlot = draft.mealSlot
+            ?: existing?.mealSlot
+            ?: MealIdentity.mealSlot(
+                draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+            )
+        val bookingState = draft.bookingState.takeIf { it != BookingState.UNKNOWN }
+            ?: existing?.bookingState
+            ?: BookingState.ACCEPTING
         val entity = GroupBuyActivityEntity(
             id = existing?.id ?: draft.id ?: UUID.randomUUID().toString(),
             merchantId = merchantId,
@@ -131,6 +145,10 @@ class GroupBuyRepository(
             pickupPointId = draft.pickupPointId?.takeIf { it.isNotBlank() },
             pickupPointRaw = draft.pickupPointRaw?.trim()?.takeIf { it.isNotEmpty() },
             timeSource = draft.timeSource,
+            mealDateEpochDay = mealDate,
+            mealSlot = mealSlot,
+            bookingKey = draft.bookingKey?.takeIf { it.isNotBlank() } ?: existing?.bookingKey,
+            bookingState = bookingState,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
@@ -158,6 +176,7 @@ class GroupBuyRepository(
         val existing = requireNotNull(activityDao.getById(activityId)) { "开团活动不存在" }
         val updated = existing.copy(
             isClosed = closed,
+            bookingState = if (closed) BookingState.CLOSED else BookingState.ACCEPTING,
             manuallyEdited = true,
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
@@ -214,6 +233,7 @@ class GroupBuyRepository(
         return targets.map { activity ->
             val updated = activity.copy(
                 isClosed = true,
+                bookingState = BookingState.CLOSED,
                 updatedAtEpochMillis = clock.nowEpochMillis(),
             )
             upsertActivity(updated.let { entityOf(it) })
@@ -317,8 +337,10 @@ class GroupBuyRepository(
     }
 
     /**
-     * 去重 / 人工保护作用域：校园团餐按「同一商家 + 同一日期 + 同一场次」；
-     * 线上团购及常驻外卖按「同一商家 + 同一日期」，跨过 13:00 仍合并为同一张当日卡。
+     * 去重 / 人工保护作用域：校园团餐按「同一商家 + 同一用餐日 + 同一用餐段 + 同一接龙」；
+     * 两条独立接龙各持不同 [GroupBuyActivityDraft.bookingKey] 时分别成场，不合并。
+     * 线上团购及常驻外卖按「同一商家 + 同一日期」合并。归属含糊（用餐日 / 用餐段为 null）
+     * 的旧记录不参与精确归场拦截，保留待人工核实。
      */
     private fun matchesScope(
         draft: GroupBuyActivityDraft,
@@ -326,17 +348,26 @@ class GroupBuyRepository(
         activity: GroupBuyActivity,
         zone: java.time.ZoneId,
     ): Boolean {
-        val draftAnchor = MealSession.anchorOf(
-            draft.openAtEpochMillis,
-            draft.cutoffAtEpochMillis,
-            draft.pickupAtEpochMillis,
-        ) ?: return false
-        val activityAnchor = MealSession.anchorOf(activity) ?: return false
-        val draftDate = Instant.ofEpochMilli(draftAnchor).atZone(zone).toLocalDate().toEpochDay()
-        val activityDate = Instant.ofEpochMilli(activityAnchor).atZone(zone).toLocalDate().toEpochDay()
-        if (draftDate != activityDate) return false
+        val draftKey = draft.bookingKey?.takeIf { it.isNotBlank() }
+        val activityKey = activity.bookingKey?.takeIf { it.isNotBlank() }
+        if (draftKey != null && activityKey != null && draftKey != activityKey) return false
+
+        val draftDate = draft.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
+            draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+        )
+        val activityDate = activity.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
+            activity.openAtEpochMillis, activity.cutoffAtEpochMillis, activity.pickupAtEpochMillis, zone,
+        )
+        if (draftDate != null && activityDate != null && draftDate != activityDate) return false
+
         if (mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
-            return MealSession.sessionOf(draftAnchor, zone) == MealSession.sessionOf(activityAnchor, zone)
+            val draftSlot = draft.mealSlot ?: MealIdentity.mealSlot(
+                draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+            )
+            val activitySlot = activity.mealSlot ?: MealIdentity.mealSlot(
+                activity.openAtEpochMillis, activity.cutoffAtEpochMillis, activity.pickupAtEpochMillis, zone,
+            )
+            if (draftSlot != null && activitySlot != null && draftSlot != activitySlot) return false
         }
         return true
     }
@@ -367,6 +398,10 @@ class GroupBuyRepository(
         pickupPointId = activity.pickupPointId,
         pickupPointRaw = activity.pickupPointRaw,
         timeSource = activity.timeSource,
+        mealDateEpochDay = activity.mealDateEpochDay,
+        mealSlot = activity.mealSlot,
+        bookingKey = activity.bookingKey,
+        bookingState = activity.bookingState,
         createdAtEpochMillis = activity.createdAtEpochMillis,
         updatedAtEpochMillis = activity.updatedAtEpochMillis,
     )
@@ -385,6 +420,7 @@ class GroupBuyRepository(
             } else {
                 existing.disposition
             },
+            bookingState = BookingState.ACCEPTING,
             manuallyEdited = true,
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
@@ -604,6 +640,9 @@ class CaptureLeadRepository(
                     cutoffIsEstimated = explicitCutoff == null && cutoff != null,
                     pickupAtEpochMillis = pickup,
                     summary = summary,
+                    mealDateEpochDay = slot.dateEpochDay,
+                    mealSlot = slot.mealSlot,
+                    bookingState = BookingState.ACCEPTING,
                 )
             )
         }

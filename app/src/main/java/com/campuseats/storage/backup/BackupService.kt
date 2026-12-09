@@ -3,6 +3,8 @@ package com.campuseats.storage.backup
 import androidx.room.withTransaction
 import com.campuseats.core.Clock
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.BookingState
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.ActivityTags
@@ -546,6 +548,10 @@ class BackupService(
                 pickupPointId = dto.pickupPointId?.takeIf { it in existingPointIds },
                 pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
                 timeSource = TimeSource.fromName(dto.timeSource),
+                mealDateEpochDay = dto.mealDateEpochDay,
+                mealSlot = CampusMealSlot.fromName(dto.mealSlot),
+                bookingKey = dto.bookingKey,
+                bookingState = BookingState.fromName(dto.bookingState),
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
             )
@@ -766,6 +772,10 @@ class BackupService(
                     pickupPointId = dto.pickupPointId?.takeIf { it in restoredPointIds },
                     pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
                     timeSource = TimeSource.fromName(dto.timeSource),
+                    mealDateEpochDay = dto.mealDateEpochDay,
+                    mealSlot = CampusMealSlot.fromName(dto.mealSlot),
+                    bookingKey = dto.bookingKey,
+                    bookingState = BookingState.fromName(dto.bookingState),
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -893,6 +903,10 @@ class BackupService(
         pickupPointId = pickupPointId,
         pickupPointRaw = normalizePickupRaw(pickupPointRaw),
         timeSource = timeSource.name,
+        mealDateEpochDay = mealDateEpochDay,
+        mealSlot = mealSlot?.name,
+        bookingKey = bookingKey,
+        bookingState = bookingState.name,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

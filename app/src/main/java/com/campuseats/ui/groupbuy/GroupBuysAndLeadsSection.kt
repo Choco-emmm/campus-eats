@@ -55,6 +55,7 @@ import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ActivitySummary
 import com.campuseats.storage.ActivityTags
 import com.campuseats.storage.GroupBuyActivity
@@ -712,6 +713,7 @@ private fun slotLabel(slot: LeadSlot, zoneId: ZoneId): String {
     val pickup = slot.pickupMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     return buildString {
         append(date.format(DateTimeFormatter.ofPattern("M/d")))
+        slot.mealSlot?.let { append(" ${it.displayName}") }
         open?.let { append(" 开团 $it") }
         cutoff?.let { append(" 截单 $it") }
         pickup?.let { append(" 取餐 $it") }
@@ -889,7 +891,7 @@ private fun ActivityCard(
                         if (activity.cutoffIsEstimated) append("（推算）")
                     } else {
                         if (isNotEmpty()) append(" · ")
-                        append(GroupBuyTimes.CUTOFF_UNKNOWN_LABEL)
+                        append(GroupBuyTimes.cutoffMissingLabel(activity.bookingState))
                     }
                     activity.pickupAtEpochMillis?.let {
                         if (isNotEmpty()) append(" · ")
@@ -1248,6 +1250,24 @@ private fun LeadBatchConvertDialog(
                                 ) { minute ->
                                     selections[index] = selections[index].copy(
                                         slot = selections[index].slot.copy(pickupMinuteOfDay = minute)
+                                    )
+                                }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CampusMealSlot.entries.forEach { candidate ->
+                                    FilterChip(
+                                        selected = slot.mealSlot == candidate,
+                                        onClick = {
+                                            selections[index] = selections[index].copy(
+                                                slot = slot.copy(
+                                                    mealSlot = if (slot.mealSlot == candidate) null else candidate
+                                                )
+                                            )
+                                        },
+                                        label = { Text(candidate.displayName) },
+                                        modifier = Modifier.testTag(
+                                            "lead_slot_meal_${index}_${candidate.name}"
+                                        ),
                                     )
                                 }
                             }
