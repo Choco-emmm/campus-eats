@@ -544,6 +544,41 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration19To20_addsTagsColumnWithEmptyDefault() {
+        helper.createDatabase(DB_NAME_19_20, 19).apply {
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, activityMode, summary, disposition, " +
+                    "cutoffIsEstimated, isClosed, manuallyEdited, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', '旧团', 'PENDING', 0, 0, 0, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_19_20,
+            20,
+            true,
+            CampusEatsDatabase.MIGRATION_19_20,
+        )
+
+        // 旧活动标签默认空数组，不回填历史内容。
+        db.query("SELECT tags FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("[]")
+        }
+        // 迁移后新标签列可正常写入。
+        db.execSQL(
+            "UPDATE group_buy_activities SET tags = ? WHERE id = 'a-1'",
+            arrayOf("[\"面包\"]"),
+        )
+        db.query("SELECT tags FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("[\"面包\"]")
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -558,5 +593,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_16_17 = "migration-16-17-test"
         const val DB_NAME_17_18 = "migration-17-18-test"
         const val DB_NAME_18_19 = "migration-18-19-test"
+        const val DB_NAME_19_20 = "migration-19-20-test"
     }
 }

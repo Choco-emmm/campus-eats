@@ -104,6 +104,7 @@ class GroupBuyUiTest {
         disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
         isClosed: Boolean = false,
         activityMode: GroupBuyActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+        tags: List<String> = emptyList(),
     ) = GroupBuyActivity(
         activityMode = activityMode,
         id = id,
@@ -117,6 +118,7 @@ class GroupBuyUiTest {
         isClosed = isClosed,
         disposition = disposition,
         manuallyEdited = true,
+        tags = tags,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
     )
@@ -281,7 +283,7 @@ class GroupBuyUiTest {
             }
         }
 
-        composeRule.onNodeWithTag("activity_card_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_card_0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("甜品商家A").assertIsDisplayed()
         composeRule.onNodeWithText("校园团餐·到点自提").assertIsDisplayed()
         composeRule.onNodeWithText("12 分钟后截单").assertIsDisplayed()
@@ -551,7 +553,7 @@ class GroupBuyUiTest {
             }
         }
 
-        composeRule.onNodeWithText("跟团订单（1）").assertIsDisplayed()
+        composeRule.onNodeWithText("跟团订单（1）").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("生吐司×2 · 实付 ¥36.00").assertIsDisplayed()
 
         composeRule.onNodeWithTag("add_order_${joined.id}").performScrollTo().performClick()
@@ -679,7 +681,7 @@ class GroupBuyUiTest {
             }
         }
 
-        composeRule.onNodeWithText("已入库").assertIsDisplayed()
+        composeRule.onNodeWithText("已入库").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("import_order_${joined.id}_0").assert(hasText("补录入库"))
     }
 
@@ -1085,5 +1087,104 @@ class GroupBuyUiTest {
         composeRule.onNodeWithTag("activity_date_picker_confirm").assertExists()
         composeRule.onNodeWithText("取消").performClick()
         composeRule.onNodeWithTag("activity_date_picker_confirm").assertDoesNotExist()
+    }
+
+    @Test
+    fun sectionFiltersByModeAndTagCombinedIncludingUntaggedLegacy() {
+        val campus = profile("m-a", "校园馆")
+        val online = profile("m-b", "线上店", SupplyMode.ONLINE_BAKERY)
+        val campusBread = activity(
+            "a-1",
+            campus.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "面包团",
+            tags = listOf("面包"),
+        )
+        val campusUntagged = activity(
+            "a-2",
+            campus.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "无标签团",
+        )
+        val onlineRice = activity(
+            "a-3",
+            online.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "饭团团",
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            tags = listOf("饭团"),
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(campusBread, campusUntagged, onlineRice),
+                    leads = emptyList(),
+                    merchants = listOf(campus, online),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        // 默认「全部」：带标签、无标签旧活动都可见。
+        composeRule.onNodeWithText("面包团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("无标签团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("饭团团").performScrollTo().assertIsDisplayed()
+
+        // 按形态筛选：线上团购不出现，校园团餐两张都在。
+        composeRule.onNodeWithTag("filter_mode_CAMPUS_GROUP_MEAL").performScrollTo().performClick()
+        composeRule.onNodeWithText("面包团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("无标签团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("饭团团").assertDoesNotExist()
+
+        // 叠加标签筛选：无标签旧活动被滤掉，只剩面包团。
+        composeRule.onNodeWithTag("filter_tag_0").performScrollTo().performClick()
+        composeRule.onNodeWithText("面包团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("无标签团").assertDoesNotExist()
+
+        // 形态切到线上团购且标签仍是面包：组合条件下无匹配。
+        composeRule.onNodeWithTag("filter_mode_ONLINE_GROUP_BUY").performScrollTo().performClick()
+        composeRule.onNodeWithText("当前筛选条件下没有开团活动。").performScrollTo().assertIsDisplayed()
+
+        // 取消标签、保留线上团购：饭团团回到列表。
+        composeRule.onNodeWithTag("filter_tag_0").performScrollTo().performClick()
+        composeRule.onNodeWithText("饭团团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("面包团").assertDoesNotExist()
+    }
+
+    @Test
+    fun editorReusesExistingTagsAndAddsNewTagIntoDraft() {
+        val merchant = profile("m-a", "甜品商家A")
+        var saved: GroupBuyActivityDraft? = null
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = null,
+                zoneId = zone,
+                nowEpochMillis = now,
+                existingTags = listOf("面包", "饭团"),
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        // 复用已有标签：点建议 chips 加入已选集合。
+        composeRule.onNodeWithTag("activity_tag_suggestion_0").performScrollTo().performClick()
+        // 新增标签：输入后添加。
+        composeRule.onNodeWithTag("activity_tag_input").performScrollTo().performTextInput(" 甜品 ")
+        composeRule.onNodeWithTag("activity_tag_add").performClick()
+
+        composeRule.onNodeWithTag("save_activity_button").performClick()
+
+        val draft = requireNotNull(saved)
+        assertThat(draft.tags).containsExactly("面包", "甜品")
     }
 }

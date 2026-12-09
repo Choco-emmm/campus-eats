@@ -55,6 +55,7 @@ data class GroupBuyActivityEntity(
     val openLeadMinutesOverride: Int?,
     val cutoffLeadMinutesOverride: Int?,
     val calendarEventId: String?,
+    val tags: List<String> = emptyList(),
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -74,6 +75,7 @@ data class GroupBuyActivityEntity(
         openLeadMinutesOverride = openLeadMinutesOverride,
         cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
         calendarEventId = calendarEventId,
+        tags = tags,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

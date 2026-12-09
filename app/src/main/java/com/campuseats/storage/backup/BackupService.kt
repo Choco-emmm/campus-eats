@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.campuseats.core.Clock
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
+import com.campuseats.storage.ActivityTags
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderItem
@@ -497,6 +498,7 @@ class BackupService(
                 openLeadMinutesOverride = dto.openLeadMinutesOverride,
                 cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
                 calendarEventId = null,
+                tags = ActivityTags.normalize(dto.tags),
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
             )
@@ -662,6 +664,7 @@ class BackupService(
                     openLeadMinutesOverride = dto.openLeadMinutesOverride,
                     cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
                     calendarEventId = null,
+                    tags = ActivityTags.normalize(dto.tags),
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -783,6 +786,7 @@ class BackupService(
         cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
         // 日历事件 id 属于本机系统资源，换机恢复后不复用，交给提醒调度按需重建。
         calendarEventId = null,
+        tags = tags,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

@@ -39,8 +39,19 @@ class GroupBuyRepository(
         const val URGENT_WINDOW_MILLIS = 30 * 60 * 1000L
     }
 
-    fun observeActivities(): Flow<List<GroupBuyActivity>> =
-        activityDao.observeAll().map { rows -> rows.map { it.toDomain() } }
+    fun observeActivities(
+        filter: GroupBuyActivityFilter = GroupBuyActivityFilter(),
+    ): Flow<List<GroupBuyActivity>> =
+        activityDao.observeAll().map { rows ->
+            rows.map { it.toDomain() }.filter { matchesFilter(it, filter) }
+        }
+
+    private fun matchesFilter(activity: GroupBuyActivity, filter: GroupBuyActivityFilter): Boolean {
+        if (filter.mode != null && activity.activityMode != filter.mode) return false
+        val tag = filter.tag?.takeIf { it.isNotBlank() } ?: return true
+        val key = ActivityTags.normalizeKey(tag)
+        return activity.tags.any { ActivityTags.normalizeKey(it) == key }
+    }
 
     fun observeActivity(activityId: String): Flow<GroupBuyActivity?> =
         activityDao.observeById(activityId).map { it?.toDomain() }
@@ -102,6 +113,7 @@ class GroupBuyRepository(
             openLeadMinutesOverride = draft.openLeadMinutesOverride?.coerceIn(0, 120),
             cutoffLeadMinutesOverride = draft.cutoffLeadMinutesOverride?.coerceIn(0, 120),
             calendarEventId = existing?.calendarEventId,
+            tags = ActivityTags.normalize(draft.tags),
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
@@ -330,6 +342,7 @@ class GroupBuyRepository(
         openLeadMinutesOverride = activity.openLeadMinutesOverride,
         cutoffLeadMinutesOverride = activity.cutoffLeadMinutesOverride,
         calendarEventId = activity.calendarEventId,
+        tags = ActivityTags.normalize(activity.tags),
         createdAtEpochMillis = activity.createdAtEpochMillis,
         updatedAtEpochMillis = activity.updatedAtEpochMillis,
     )

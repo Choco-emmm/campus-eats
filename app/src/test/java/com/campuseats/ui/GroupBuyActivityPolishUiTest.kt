@@ -175,7 +175,7 @@ class GroupBuyActivityPolishUiTest {
             }
         }
 
-        composeRule.onNodeWithText("截单以群通知为准").assertIsDisplayed()
+        composeRule.onNodeWithText("截单以群通知为准").performScrollTo().assertIsDisplayed()
     }
 
     @Test

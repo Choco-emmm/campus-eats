@@ -234,6 +234,57 @@ class BackupServiceTest {
         assertThat(text).doesNotContain("sk-")
     }
 
+    @Test
+    fun fullBackupRoundTripsActivityTags() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                id = "m-tags",
+                name = "标签店",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                channels = emptyList(),
+            )
+        )
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "面包饭团团",
+                tags = listOf("面包", "饭团"),
+            )
+        )
+
+        val file = service.exportFull()
+        assertThat(file.groupBuyActivities.single().tags).containsExactly("面包", "饭团")
+        val text = service.encode(file)
+        assertThat(text).contains("面包")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        val targetStore = DirectoryBackupFileStore(File(tempFolder.root, "tags-target"))
+        targetService.importFull(targetService.decode(text), FullImportMode.RESTORE, targetStore)
+
+        val restored = GroupBuyRepository(targetDb, clock).getActivity(activity.id)!!
+        assertThat(restored.tags).containsExactly("面包", "饭团")
+        targetDb.close()
+    }
+
+    @Test
+    fun importFull_legacyActivityWithoutTags_restoresEmptyTagsAndDoesNotFail() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [{"id": "m-legacy", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY", "channels": []}],
+              "groupBuyActivities": [{"id": "a-legacy", "merchantId": "m-legacy", "summary": "旧团", "activityMode": "CAMPUS_GROUP_MEAL", "isClosed": false, "disposition": "PENDING", "createdAtEpochMillis": 1, "updatedAtEpochMillis": 1}]
+            }
+        """.trimIndent()
+
+        service.importFull(service.decode(legacy), FullImportMode.MERGE, store)
+
+        val restored = requireNotNull(groupBuys.getActivity("a-legacy"))
+        assertThat(restored.tags).isEmpty()
+    }
+
     // ---------------------------------------------------------------------
     // 验收：本地识别词表随个人全量备份往返，模板不导出
     // ---------------------------------------------------------------------
