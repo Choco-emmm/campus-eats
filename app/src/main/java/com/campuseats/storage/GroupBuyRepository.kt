@@ -116,6 +116,7 @@ class GroupBuyRepository(
             openLeadMinutesOverride = draft.openLeadMinutesOverride?.coerceIn(0, 120),
             cutoffLeadMinutesOverride = draft.cutoffLeadMinutesOverride?.coerceIn(0, 120),
             calendarEventId = existing?.calendarEventId,
+            pickupPointId = draft.pickupPointId?.takeIf { it.isNotBlank() },
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
@@ -344,6 +345,7 @@ class GroupBuyRepository(
         openLeadMinutesOverride = activity.openLeadMinutesOverride,
         cutoffLeadMinutesOverride = activity.cutoffLeadMinutesOverride,
         calendarEventId = activity.calendarEventId,
+        pickupPointId = activity.pickupPointId,
         createdAtEpochMillis = activity.createdAtEpochMillis,
         updatedAtEpochMillis = activity.updatedAtEpochMillis,
     )

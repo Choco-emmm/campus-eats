@@ -20,6 +20,8 @@ data class WatchSource(
     val enabled: Boolean,
     val ignoredKeywords: List<String> = emptyList(),
     val pickupPointIds: List<String> = emptyList(),
+    /** 该来源上次选择的取餐点 id；预选时需仍在支持集合内才采用。 */
+    val lastPickupPointId: String? = null,
     val createdAtEpochMillis: Long,
 )
 
@@ -56,6 +58,7 @@ class WatchSourceRepository(
             sourceType = sourceType,
             enabled = existing?.enabled ?: true,
             ignoredKeywords = existing?.ignoredKeywords ?: ignoredKeywords.distinct(),
+            lastPickupPointId = existing?.lastPickupPointId,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: clock.nowEpochMillis(),
         )
         dao.upsert(entity)
@@ -76,6 +79,16 @@ class WatchSourceRepository(
     suspend fun setEnabled(id: String, enabled: Boolean) {
         val existing = dao.get(id) ?: return
         dao.upsert(existing.copy(enabled = enabled))
+    }
+
+    /** 读取该来源上次选择的取餐点 id（未选择或已清除时为 null）。 */
+    suspend fun getLastPickupPointId(sourceId: String): String? =
+        dao.get(sourceId)?.lastPickupPointId
+
+    /** 记录该来源上次选择的取餐点；传 null 清除记忆。 */
+    suspend fun setLastPickupPointId(sourceId: String, pointId: String?) {
+        val existing = dao.get(sourceId) ?: return
+        dao.upsert(existing.copy(lastPickupPointId = pointId?.takeIf { it.isNotBlank() }))
     }
 
     suspend fun updateIgnoredKeywords(id: String, keywords: List<String>) {
@@ -128,6 +141,7 @@ class WatchSourceRepository(
         enabled = enabled,
         ignoredKeywords = ignoredKeywords,
         pickupPointIds = pickupPointIds,
+        lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
     )
 

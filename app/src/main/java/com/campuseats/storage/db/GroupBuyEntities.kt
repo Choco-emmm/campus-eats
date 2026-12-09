@@ -31,12 +31,19 @@ import kotlinx.coroutines.flow.Flow
             parentColumns = ["id"],
             childColumns = ["merchantId"],
             onDelete = ForeignKey.CASCADE,
-        )
+        ),
+        ForeignKey(
+            entity = PickupPointEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pickupPointId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
     ],
     indices = [
         Index(value = ["merchantId"]),
         Index(value = ["cutoffAtEpochMillis"]),
         Index(value = ["openAtEpochMillis"]),
+        Index(value = ["pickupPointId"]),
     ],
 )
 data class GroupBuyActivityEntity(
@@ -55,6 +62,7 @@ data class GroupBuyActivityEntity(
     val openLeadMinutesOverride: Int?,
     val cutoffLeadMinutesOverride: Int?,
     val calendarEventId: String?,
+    val pickupPointId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -74,6 +82,7 @@ data class GroupBuyActivityEntity(
         openLeadMinutesOverride = openLeadMinutesOverride,
         cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
         calendarEventId = calendarEventId,
+        pickupPointId = pickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
@@ -121,11 +130,18 @@ data class CaptureLeadEntity(
             parentColumns = ["id"],
             childColumns = ["activityId"],
             onDelete = ForeignKey.CASCADE,
-        )
+        ),
+        ForeignKey(
+            entity = PickupPointEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pickupPointId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
     ],
     indices = [
         Index(value = ["activityId"]),
         Index(value = ["shipDateEpochDay"]),
+        Index(value = ["pickupPointId"]),
     ],
 )
 data class GroupBuyOrderEntity(
@@ -146,6 +162,7 @@ data class GroupBuyOrderEntity(
     val calendarSyncEnabled: Boolean = true,
     val notes: String?,
     val orderImagePaths: List<String> = emptyList(),
+    val pickupPointId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -167,6 +184,7 @@ data class GroupBuyOrderEntity(
         calendarSyncEnabled = calendarSyncEnabled,
         notes = notes,
         orderImagePaths = orderImagePaths,
+        pickupPointId = pickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

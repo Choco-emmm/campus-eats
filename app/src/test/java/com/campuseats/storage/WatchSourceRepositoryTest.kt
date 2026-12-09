@@ -195,4 +195,44 @@ class WatchSourceRepositoryTest {
     fun listSupportedPointIds_unknownSourceReturnsEmpty() = runTest {
         assertThat(repository.listSupportedPointIds("missing")).isEmpty()
     }
+
+    @Test
+    fun remembersLastPickedPickupPoint_andCanSwitchAndClear() = runTest {
+        seedMerchant("m-1")
+        seedPoint("p-1", "三饭")
+        seedPoint("p-2", "南门")
+        val saved = repository.save(
+            merchantId = "m-1",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("p-1", "p-2"),
+        )
+
+        assertThat(repository.getLastPickupPointId(saved.id)).isNull()
+
+        repository.setLastPickupPointId(saved.id, "p-1")
+        assertThat(repository.getLastPickupPointId(saved.id)).isEqualTo("p-1")
+        assertThat(repository.observeAll().first().single().lastPickupPointId).isEqualTo("p-1")
+
+        // 一键切换到另一个点。
+        repository.setLastPickupPointId(saved.id, "p-2")
+        assertThat(repository.getLastPickupPointId(saved.id)).isEqualTo("p-2")
+
+        // 清除记忆。
+        repository.setLastPickupPointId(saved.id, null)
+        assertThat(repository.getLastPickupPointId(saved.id)).isNull()
+    }
+
+    @Test
+    fun reSavingSource_preservesLastPickedPickupPoint() = runTest {
+        seedMerchant("m-1")
+        seedPoint("p-1", "三饭")
+        val saved = repository.save("m-1", "午团群", WatchSourceType.GROUP_CHAT)
+        repository.setLastPickupPointId(saved.id, "p-1")
+
+        // 再次按同名保存（不带记忆）：不得把上次选择覆盖回空。
+        repository.save("m-1", "午团群", WatchSourceType.GROUP_CHAT)
+
+        assertThat(repository.getLastPickupPointId(saved.id)).isEqualTo("p-1")
+    }
 }

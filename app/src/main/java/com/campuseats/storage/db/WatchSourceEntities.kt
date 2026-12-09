@@ -36,6 +36,8 @@ data class WatchSourceEntity(
     val enabled: Boolean,
     /** 该来源的本地屏蔽词：命中即静默丢弃，不再进入关键词识别。 */
     val ignoredKeywords: List<String> = emptyList(),
+    /** 该来源上次选择的取餐点 id；仅作记忆，预选时需仍在支持集合内才采用。 */
+    val lastPickupPointId: String? = null,
     val createdAtEpochMillis: Long,
 )
 

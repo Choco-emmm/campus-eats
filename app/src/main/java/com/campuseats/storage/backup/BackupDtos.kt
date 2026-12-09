@@ -172,6 +172,8 @@ data class GroupBuyActivityDto(
     val cutoffLeadMinutesOverride: Int? = null,
     /** 已同步的系统日历事件 id（仅本机有效，恢复后按需重建）。 */
     val calendarEventId: String? = null,
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 )
@@ -195,6 +197,8 @@ data class GroupBuyOrderDto(
     val origin: String? = null,
     /** 订单备注随全量备份保留；本机附图二进制不入 JSON。 */
     val notes: String? = null,
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 )
@@ -265,6 +269,8 @@ data class WatchSourceDto(
     val enabled: Boolean,
     val ignoredKeywords: List<String> = emptyList(),
     val supportedPickupPointIds: List<String> = emptyList(),
+    /** 该来源上次选择的取餐点 id；旧备份缺字段时按 null 处理。 */
+    val lastPickupPointId: String? = null,
     val createdAtEpochMillis: Long,
 )
 
