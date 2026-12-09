@@ -63,7 +63,7 @@ class MealRecordExcludeTasteUiTest {
         }
 
         composeRule.onNodeWithTag("meal_more_options_toggle").performScrollTo().performClick()
-        composeRule.onNodeWithText("不计入口味画像").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("不计入饮食偏好").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("meal_exclude_taste_switch").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("meal_exclude_taste_switch").performClick()
         composeRule.onNodeWithTag("save_meal_button").performScrollTo().performClick()

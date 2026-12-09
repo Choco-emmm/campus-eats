@@ -120,7 +120,7 @@ class CandidateRecall(
         slot: MealSlot?,
         now: Long,
     ): Stats {
-        // 不计入口味画像的记录不进入偏好统计，但仍参与最近吃过时间判断（见上）。
+        // 不计入饮食偏好的记录不进入偏好统计，但仍参与最近吃过时间判断（见上）。
         val mine = records.filter { !it.excludeFromTasteProfile }
         val timed = mine.filter { it.eatenAtEpochMillis != null }
         val lastEatenAt = timed.mapNotNull { it.eatenAtEpochMillis }.maxOrNull()

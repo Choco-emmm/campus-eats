@@ -3,7 +3,7 @@ package com.campuseats.storage
 import kotlinx.serialization.Serializable
 
 /**
- * 探索欲档位（GLOSSARY.md「口味画像」）：仅用户手动切换，默认均衡。
+ * 探索欲档位（GLOSSARY.md「饮食偏好」）：仅用户手动切换，默认均衡。
  */
 enum class ExplorationLevel(val displayName: String) {
     CAUTIOUS("偏稳妥"),
@@ -12,7 +12,7 @@ enum class ExplorationLevel(val displayName: String) {
 }
 
 /**
- * 预算参考：可选全局上限 + 稀疏可选分餐段覆盖；午晚餐吃法接近时不强制拆分。
+ * 预算参考：可选默认单餐上限 + 稀疏可选分餐段覆盖；午晚餐吃法接近时不强制拆分。
  */
 @Serializable
 data class TasteBudget(
@@ -42,7 +42,7 @@ data class AiInferredTag(
 )
 
 /**
- * 用户锁定区（`userLocked`）：最高权威，AI 提炼只读不可写（ADR-0009）。
+ * 我的固定偏好（`userLocked`）：最高权威，AI 推测只读不可写（ADR-0009）。
  */
 @Serializable
 data class UserLockedProfile(
@@ -55,7 +55,7 @@ data class UserLockedProfile(
 )
 
 /**
- * AI 提炼区（`aiInferred`）：推测偏好、软避雷、稀疏餐段习惯、摘要与提炼水位线。
+ * AI 推测（`aiInferred`）：推测偏好、软避雷、稀疏餐段习惯、摘要与提炼水位线。
  */
 @Serializable
 data class AiInferredProfile(
@@ -69,7 +69,7 @@ data class AiInferredProfile(
 )
 
 /**
- * 口味画像：用户锁定区 + AI 提炼区 + 已忽略标签列表 + 上一版 AI 快照（单步撤销）。
+ * 饮食偏好：我的固定偏好 + AI 推测 + 已忽略标签列表 + 上一版 AI 快照（单步撤销）。
  */
 @Serializable
 data class TasteProfile(

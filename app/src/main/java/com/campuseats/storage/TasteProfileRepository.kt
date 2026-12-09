@@ -12,8 +12,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
- * 口味画像仓库：单行表持久化、响应式读取与事务级原子写入。
- * 用户锁定区为最高权威；AI 提炼区的替换保留上一版快照以支持单步撤销。
+ * 饮食偏好仓库：单行表持久化、响应式读取与事务级原子写入。
+ * 我的固定偏好为最高权威；AI 推测的替换保留上一版快照以支持单步撤销。
  */
 class TasteProfileRepository(
     private val database: CampusEatsDatabase,
@@ -36,7 +36,7 @@ class TasteProfileRepository(
 
     suspend fun profile(): TasteProfile = observeProfile().first()
 
-    /** 覆写用户锁定区；容量截断、过期状态清理与去重由仓库统一完成。 */
+    /** 覆写我的固定偏好；容量截断、过期状态清理与去重由仓库统一完成。 */
     suspend fun updateUserLocked(locked: UserLockedProfile) {
         val now = clock.nowEpochMillis()
         database.withTransaction {
@@ -45,7 +45,7 @@ class TasteProfileRepository(
         }
     }
 
-    /** 写入新一版 AI 提炼区；旧版 AI 区进入快照，供单步撤销。 */
+    /** 写入新一版 AI 推测；旧版 AI 区进入快照，供单步撤销。 */
     suspend fun replaceAiInferred(next: AiInferredProfile) {
         database.withTransaction {
             val current = readCurrent()
@@ -58,7 +58,7 @@ class TasteProfileRepository(
         }
     }
 
-    /** 单步撤销：回到上一版 AI 提炼区，快照随之清空。 */
+    /** 单步撤销：回到上一版 AI 推测，快照随之清空。 */
     suspend fun undoAiInferred() {
         database.withTransaction {
             val current = readCurrent()
@@ -67,7 +67,7 @@ class TasteProfileRepository(
         }
     }
 
-    /** 重置 AI 提炼区与水位线；保留用户锁定区全部手改内容。 */
+    /** 重置 AI 推测与水位线；保留我的固定偏好全部手改内容。 */
     suspend fun resetAiInferred() {
         database.withTransaction {
             val current = readCurrent()
@@ -88,7 +88,7 @@ class TasteProfileRepository(
         }
     }
 
-    /** 升格某个 AI 标签到用户锁定偏好：移出 AI 区，进入锁定偏好且不随衰减失效。 */
+    /** 升格某个 AI 标签到手动偏好：移出 AI 区，进入手动偏好且不随衰减失效。 */
     suspend fun promoteAiTag(tag: String) {
         val key = tag.trim()
         if (key.isEmpty()) return
@@ -107,7 +107,7 @@ class TasteProfileRepository(
         }
     }
 
-    /** 恢复某个已忽略标签：仅移出已忽略列表，不自动回灌 AI 提炼区。 */
+    /** 恢复某个已忽略标签：仅移出已忽略列表，不自动回灌 AI 推测。 */
     suspend fun restoreSuppressedTag(tag: String) {
         val key = tag.trim()
         if (key.isEmpty()) return
@@ -135,7 +135,7 @@ class TasteProfileRepository(
         write(profile)
     }
 
-    /** 清空用户锁定区；属独立的二次确认动作，不触碰 AI 提炼区。 */
+    /** 清空我的固定偏好；属独立的二次确认动作，不触碰 AI 推测。 */
     suspend fun resetUserLocked() {
         database.withTransaction {
             val current = readCurrent()

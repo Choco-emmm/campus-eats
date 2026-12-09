@@ -11,8 +11,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
 /**
- * 宽松解析大模型返回的口味画像 JSON：先剥离思考块与 Markdown 围栏，再容忍缺字段、
- * 字符串标签与对象标签混排。任何解析异常都返回 null，由上层保留原画像，不破坏已有数据。
+ * 宽松解析大模型返回的饮食偏好 JSON：先剥离思考块与 Markdown 围栏，再容忍缺字段、
+ * 字符串标签与对象标签混排。任何解析异常都返回 null，由上层保留原偏好，不破坏已有数据。
  */
 object TasteProfileResponseParser {
 

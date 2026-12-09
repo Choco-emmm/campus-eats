@@ -431,11 +431,11 @@ fun MealRecordEditorScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "不计入口味画像",
+                                    "不计入饮食偏好",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 Text(
-                                    "勾选后这条记录不会用于提炼长期口味偏好。",
+                                    "勾选后这条记录不会用于提炼长期饮食偏好。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
