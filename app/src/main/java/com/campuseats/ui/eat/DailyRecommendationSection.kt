@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.recommend.BudgetVerdict
 import com.campuseats.recommend.DailyRecommendationResult
 import com.campuseats.recommend.RecommendedMerchant
 import com.campuseats.storage.MealSlot
@@ -209,14 +210,29 @@ private fun RecommendationCard(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = item.badge,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier
-                        .testTag("eat_slot_badge")
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = item.badge,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .testTag("eat_slot_badge")
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                    if (item.budgetVerdict == BudgetVerdict.SLIGHTLY_OVER) {
+                        Text(
+                            text = "略超预算",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier
+                                .testTag("eat_budget_over")
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
             Text(
                 text = item.reason,

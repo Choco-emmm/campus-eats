@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.campuseats.recommend.BudgetVerdict
 import com.campuseats.recommend.CandidateBucket
 import com.google.common.truth.Truth.assertThat
 import com.campuseats.recommend.DailyRecommendationResult
@@ -113,5 +114,66 @@ class DailyRecommendationSectionUiTest {
         composeRule.onNodeWithTag("eat_profile_shortcut").assertExists()
         composeRule.onNodeWithTag("eat_profile_shortcut").performClick()
         assertThat(opened).isEqualTo(1)
+    }
+
+    @Test
+    fun slightlyOverBudgetCardShowsOverBudgetChip() {
+        val profile = TestFixtures.merchantProfile(id = "m1", name = "小贵店")
+        val result = DailyRecommendationResult(
+            items = listOf(
+                RecommendedMerchant(
+                    profile = profile,
+                    slot = RecommendSlot.SAFE,
+                    badge = "稳妥复购",
+                    reason = "口碑稳定，略超参考预算",
+                    bucket = CandidateBucket.SAFE,
+                    budgetVerdict = BudgetVerdict.SLIGHTLY_OVER,
+                ),
+            ),
+            source = RecommendationSource.AI,
+            fallbackNotice = null,
+        )
+
+        composeRule.setScrollableThemedContent {
+            DailyRecommendationSection(
+                coordinator = coordinator(result),
+                activeStatuses = emptyList(),
+                onOpenProfile = {},
+                onMerchantClick = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("eat_budget_over", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("略超预算", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun withinBudgetCardHidesOverBudgetChip() {
+        val profile = TestFixtures.merchantProfile(id = "m2", name = "平价店")
+        val result = DailyRecommendationResult(
+            items = listOf(
+                RecommendedMerchant(
+                    profile = profile,
+                    slot = RecommendSlot.SAFE,
+                    badge = "稳妥复购",
+                    reason = "回购",
+                    bucket = CandidateBucket.SAFE,
+                    budgetVerdict = BudgetVerdict.WITHIN_BUDGET,
+                ),
+            ),
+            source = RecommendationSource.AI,
+            fallbackNotice = null,
+        )
+
+        composeRule.setScrollableThemedContent {
+            DailyRecommendationSection(
+                coordinator = coordinator(result),
+                activeStatuses = emptyList(),
+                onOpenProfile = {},
+                onMerchantClick = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("eat_budget_over", useUnmergedTree = true).assertDoesNotExist()
     }
 }
