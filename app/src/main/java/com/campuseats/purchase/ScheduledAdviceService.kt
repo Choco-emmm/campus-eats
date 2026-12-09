@@ -18,7 +18,7 @@ class ScheduledAdviceService(
     private val preferences: UserPreferencesRepository,
     private val detector: AdviceChangeDetector,
     private val notificationGateway: NotificationGateway,
-    secretStore: SecretStore,
+    private val secretStore: SecretStore,
     private val clock: Clock,
 ) {
     private val configResolver = ByokConfigResolver(preferences, secretStore)

@@ -1,6 +1,7 @@
 package com.campuseats.ui.purchase
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,6 +11,7 @@ import androidx.compose.runtime.setValue
 import com.campuseats.core.AppContainer
 import com.campuseats.purchase.PurchaseAdviceResult
 import com.campuseats.purchase.PurchaseAdviceService
+import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MerchantProfile
@@ -58,14 +60,61 @@ class PurchaseAdviceCoordinator(
     }
 }
 
-/** 视图宿主状态：协调器 + 顶部空间与在途概览快照。 */
+/** 视图宿主状态：协调器 + 空间在途快照 + 待处理线上团购 + 建议偏好改动回调。 */
 class PurchaseAdviceHostState(
     val coordinator: PurchaseAdviceCoordinator,
-    val snapshot: PantrySpaceSnapshot,
+    snapshot: PantrySpaceSnapshot,
+    pendingOnlineActivities: List<GroupBuyActivity>,
+    private val preferencesRepository: com.campuseats.storage.UserPreferencesRepository,
+    private val adviceReminderScheduler: com.campuseats.purchase.AdviceReminderScheduler,
+    private val hostScope: CoroutineScope,
     val onOpenByokSettings: () -> Unit,
     val onNavigateToMerchant: (String) -> Unit,
     val onLaunchPreferred: (MerchantProfile) -> Unit,
-)
+) {
+    /** 空间与在途排单快照，随聚合流更新；重建宿主状态不会丢失对话态。 */
+    var snapshot by mutableStateOf(snapshot)
+        private set
+
+    /** 待处理线上团购，随仓库流更新。 */
+    var pendingOnlineActivities by mutableStateOf(pendingOnlineActivities)
+        private set
+
+    fun updateSnapshot(value: PantrySpaceSnapshot) { snapshot = value }
+
+    fun updatePendingOnlineActivities(value: List<GroupBuyActivity>) {
+        pendingOnlineActivities = value
+    }
+
+    /** 采购建议弹层对话态：开启即触发一次加载，关闭即释放。 */
+    var dialogOpen by mutableStateOf(false)
+        private set
+
+    fun open() {
+        dialogOpen = true
+        coordinator.load()
+    }
+
+    fun dismiss() {
+        dialogOpen = false
+    }
+
+    /** 自动生成开关：写偏好后按新开关重排每日闹钟。 */
+    fun toggleAutoGenerate(enabled: Boolean) {
+        hostScope.launch {
+            preferencesRepository.setAdviceAutoGenerateEnabled(enabled)
+            adviceReminderScheduler.onEnabledToggled(enabled)
+        }
+    }
+
+    /** 自动生成时刻变更：写偏好后重排每日闹钟。 */
+    fun setDailyTime(hour: Int, minute: Int) {
+        hostScope.launch {
+            preferencesRepository.setAdviceDailyTime(hour, minute)
+            adviceReminderScheduler.onTimeChanged()
+        }
+    }
+}
 
 @Composable
 fun rememberPurchaseAdviceHost(
@@ -82,15 +131,24 @@ fun rememberPurchaseAdviceHost(
             scope = scope,
         )
     }
-    val snapshot by container.pantrySpaceInflightService.observeSnapshot()
-        .collectAsState(initial = PantrySpaceSnapshot(zones = emptyList(), inflightOrders = emptyList()))
-    return remember(container, snapshot) {
+    val host = remember(container) {
         PurchaseAdviceHostState(
             coordinator = coordinator,
-            snapshot = snapshot,
+            snapshot = PantrySpaceSnapshot(zones = emptyList(), inflightOrders = emptyList()),
+            pendingOnlineActivities = emptyList(),
+            preferencesRepository = container.preferencesRepository,
+            adviceReminderScheduler = container.adviceReminderScheduler,
+            hostScope = scope,
             onOpenByokSettings = onOpenByokSettings,
             onNavigateToMerchant = onNavigateToMerchant,
             onLaunchPreferred = onLaunchPreferred,
         )
     }
+    val snapshot by container.pantrySpaceInflightService.observeSnapshot()
+        .collectAsState(initial = PantrySpaceSnapshot(zones = emptyList(), inflightOrders = emptyList()))
+    val pendingOnlineActivities by container.groupBuyRepository.observePendingOnlineActivities()
+        .collectAsState(initial = emptyList())
+    LaunchedEffect(snapshot) { host.updateSnapshot(snapshot) }
+    LaunchedEffect(pendingOnlineActivities) { host.updatePendingOnlineActivities(pendingOnlineActivities) }
+    return host
 }

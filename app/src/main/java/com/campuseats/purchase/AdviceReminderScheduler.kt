@@ -20,25 +20,23 @@ class AdviceReminderScheduler(
     private val mutex = Mutex()
 
     /** 重启 / 应用更新后全量对账：关闭撤回闹钟，开启排下一次每日闹钟。 */
-    suspend fun rescheduleAll() = mutex.withLock {
-        alarmPort.cancelAll()
-        val prefs = preferences.observePreferences().first()
-        if (!prefs.adviceAutoGenerateEnabled) return@withLock
-        alarmPort.scheduleDaily(nextTriggerAt(prefs))
-    }
+    suspend fun rescheduleAll() = rescheduleInternal()
 
     /** 总开关切换：开启排闹钟，关闭撤回。 */
-    suspend fun onEnabledToggled(enabled: Boolean) = mutex.withLock {
-        alarmPort.cancelAll()
-        if (!enabled) return@withLock
-        alarmPort.scheduleDaily(nextTriggerAt(preferences.observePreferences().first()))
-    }
+    suspend fun onEnabledToggled(enabled: Boolean) = rescheduleInternal(enabled)
 
     /** 触发时刻变更：重排下一次闹钟。 */
-    suspend fun onTimeChanged() = mutex.withLock {
+    suspend fun onTimeChanged() = rescheduleInternal()
+
+    /**
+     * 统一的「撤回既有闹钟 → 读偏好 → 按开关门控 → 排下一次每日闹钟」流程；
+     * [overrideEnabled] 非空时以切换后的开关为准（总开关场景），否则读本机偏好。
+     */
+    private suspend fun rescheduleInternal(overrideEnabled: Boolean? = null) = mutex.withLock {
         alarmPort.cancelAll()
         val prefs = preferences.observePreferences().first()
-        if (!prefs.adviceAutoGenerateEnabled) return@withLock
+        val enabled = overrideEnabled ?: prefs.adviceAutoGenerateEnabled
+        if (!enabled) return@withLock
         alarmPort.scheduleDaily(nextTriggerAt(prefs))
     }
 

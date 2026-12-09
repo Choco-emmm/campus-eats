@@ -201,6 +201,11 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
             content()
         }
     }
@@ -218,12 +223,6 @@ private fun PermissionCard(
                 contentDescription = null,
                 modifier = Modifier.width(20.dp),
                 tint = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "通知使用权",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
             )
         }
         Text(
@@ -249,11 +248,6 @@ private fun BatteryKeepAliveCard(
     onRefresh: () -> Unit,
 ) {
     SettingsCard(title = "后台保活") {
-        Text(
-            "后台保活（两步）",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
         Text(
             "开团提醒、跟团发货与查价都靠本地闹钟。系统清理后台会吞掉提醒，建议两步都做完：",
             style = MaterialTheme.typography.bodySmall,
@@ -292,51 +286,54 @@ private fun BatteryKeepAliveCard(
     }
 }
 
+/** 偏好开关行：左侧说明文案，右侧开关；临期汇总与采购建议卡片共用同一行口径。 */
+@Composable
+private fun PreferenceToggleRow(
+    description: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+    switchTag: String,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onToggle,
+            modifier = Modifier.testTag(switchTag),
+        )
+    }
+}
+
+/** 偏好时刻选择行：触发时刻按钮 + TimePicker 弹窗；两张卡片共用同一套交互。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExpirySummaryCard(
-    enabled: Boolean,
+private fun PreferenceTimeRow(
     hour: Int,
     minute: Int,
-    onToggle: (Boolean) -> Unit,
     onSetTime: (hour: Int, minute: Int) -> Unit,
+    buttonTag: String,
+    confirmTag: String,
+    dialogTitle: String,
 ) {
     var showTimePicker by remember { mutableStateOf(false) }
 
-    SettingsCard(title = "每日临期汇总通知") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "每日临期汇总通知",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    "每天固定时刻汇总当天临期 / 已过期的囤货条目，只发一条；仅记生产日期、没有到期日的条目不会误报。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle,
-                modifier = Modifier.testTag("expiry_summary_switch"),
-            )
-        }
-        if (enabled) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "触发时刻",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(
-                    onClick = { showTimePicker = true },
-                    modifier = Modifier.testTag("expiry_summary_time_button"),
-                ) {
-                    Text("%02d:%02d".format(hour, minute))
-                }
-            }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "触发时刻",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedButton(
+            onClick = { showTimePicker = true },
+            modifier = Modifier.testTag(buttonTag),
+        ) {
+            Text("%02d:%02d".format(hour, minute))
         }
     }
 
@@ -348,7 +345,7 @@ private fun ExpirySummaryCard(
         )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
-            title = { Text("选择每日提醒时刻") },
+            title = { Text(dialogTitle) },
             text = { TimePicker(state = pickerState) },
             confirmButton = {
                 TextButton(
@@ -356,13 +353,42 @@ private fun ExpirySummaryCard(
                         onSetTime(pickerState.hour, pickerState.minute)
                         showTimePicker = false
                     },
-                    modifier = Modifier.testTag("expiry_summary_time_confirm"),
+                    modifier = Modifier.testTag(confirmTag),
                 ) { Text("确定") }
             },
             dismissButton = {
                 TextButton(onClick = { showTimePicker = false }) { Text("取消") }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpirySummaryCard(
+    enabled: Boolean,
+    hour: Int,
+    minute: Int,
+    onToggle: (Boolean) -> Unit,
+    onSetTime: (hour: Int, minute: Int) -> Unit,
+) {
+    SettingsCard(title = "每日临期汇总通知") {
+        PreferenceToggleRow(
+            description = "每天固定时刻汇总当天临期 / 已过期的囤货条目，只发一条；仅记生产日期、没有到期日的条目不会误报。",
+            checked = enabled,
+            onToggle = onToggle,
+            switchTag = "expiry_summary_switch",
+        )
+        if (enabled) {
+            PreferenceTimeRow(
+                hour = hour,
+                minute = minute,
+                onSetTime = onSetTime,
+                buttonTag = "expiry_summary_time_button",
+                confirmTag = "expiry_summary_time_confirm",
+                dialogTitle = "选择每日提醒时刻",
+            )
+        }
     }
 }
 
@@ -377,42 +403,22 @@ private fun AdviceAutoGenerateCard(
     onSetTime: (hour: Int, minute: Int) -> Unit,
     onToggleNotify: (Boolean) -> Unit,
 ) {
-    var showTimePicker by remember { mutableStateOf(false) }
-
     SettingsCard(title = "每日定时自动生成 AI 采购建议") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "每日定时自动生成 AI 采购建议",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    "每天固定时刻比对本地囤货、关注单品与团购活动，确有新变化才生成一次采购建议；没有实质变化不会打扰你。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle,
-                modifier = Modifier.testTag("advice_auto_switch"),
-            )
-        }
+        PreferenceToggleRow(
+            description = "每天固定时刻比对本地囤货、关注单品与团购活动，确有新变化才生成一次采购建议；没有实质变化不会打扰你。",
+            checked = enabled,
+            onToggle = onToggle,
+            switchTag = "advice_auto_switch",
+        )
         if (enabled) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "触发时刻",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(
-                    onClick = { showTimePicker = true },
-                    modifier = Modifier.testTag("advice_time_button"),
-                ) {
-                    Text("%02d:%02d".format(hour, minute))
-                }
-            }
+            PreferenceTimeRow(
+                hour = hour,
+                minute = minute,
+                onSetTime = onSetTime,
+                buttonTag = "advice_time_button",
+                confirmTag = "advice_time_confirm",
+                dialogTitle = "选择每日生成时刻",
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "生成后发送通知",
@@ -426,31 +432,6 @@ private fun AdviceAutoGenerateCard(
                 )
             }
         }
-    }
-
-    if (showTimePicker) {
-        val pickerState = rememberTimePickerState(
-            initialHour = hour,
-            initialMinute = minute,
-            is24Hour = true,
-        )
-        AlertDialog(
-            onDismissRequest = { showTimePicker = false },
-            title = { Text("选择每日生成时刻") },
-            text = { TimePicker(state = pickerState) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSetTime(pickerState.hour, pickerState.minute)
-                        showTimePicker = false
-                    },
-                    modifier = Modifier.testTag("advice_time_confirm"),
-                ) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) { Text("取消") }
-            },
-        )
     }
 }
 
@@ -472,11 +453,6 @@ private fun WatchSourceCard(
     var editingKeywordsFor by remember { mutableStateOf<WatchSource?>(null) }
 
     SettingsCard(title = "发团来源") {
-        Text(
-            "发团来源",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
         Text(
             "绑定为发团来源的微信群收到 @所有人 / 活动等词，或商家私聊发来小程序 / 链接 / 时间，即使没写「开团」也会直接建今日活动；普通群友闲聊不误建。",
             style = MaterialTheme.typography.bodySmall,
@@ -702,11 +678,6 @@ private fun IgnoredSourcesCard(
     onRemove: (String) -> Unit,
 ) {
     SettingsCard(title = "已屏蔽来源") {
-        Text(
-            "已屏蔽来源",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
         Text(
             "在捕获线索卡片点「忽略此来源」后，该群 / 客服 / 小程序不再参与捕获；移除后立即恢复监听。",
             style = MaterialTheme.typography.bodySmall,

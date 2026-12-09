@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
         sharedText = extractSharedText(intent)
         sharedImageUris = extractSharedImages(intent)
         openActivityId = extractCaptureActivityId(intent)
-        openPurchaseAdvice = extractsOpenPurchaseAdvice(intent)
+        openPurchaseAdvice = extractOpenPurchaseAdvice(intent)
         requestNotificationPermissionIfNeeded()
         setContent {
             CampusEatsApp(
@@ -54,14 +54,14 @@ class MainActivity : ComponentActivity() {
         extractSharedText(intent)?.let { sharedText = it }
         extractSharedImages(intent).takeIf { it.isNotEmpty() }?.let { sharedImageUris = it }
         extractCaptureActivityId(intent)?.let { openActivityId = it }
-        if (extractsOpenPurchaseAdvice(intent)) openPurchaseAdvice = true
+        if (extractOpenPurchaseAdvice(intent)) openPurchaseAdvice = true
     }
 
     private fun extractCaptureActivityId(intent: Intent?): String? =
         intent?.getStringExtra(AndroidCaptureAlertPort.EXTRA_CAPTURE_ACTIVITY_ID)
             ?.takeIf { it.isNotBlank() }
 
-    private fun extractsOpenPurchaseAdvice(intent: Intent?): Boolean =
+    private fun extractOpenPurchaseAdvice(intent: Intent?): Boolean =
         intent?.getBooleanExtra(AndroidNotificationGateway.EXTRA_OPEN_PURCHASE_ADVICE, false) == true
 
     private fun extractSharedText(intent: Intent?): String? {

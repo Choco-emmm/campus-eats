@@ -19,8 +19,8 @@ class AdviceChangeDetector(
     /** 三类信号各自归一化后的稳定键集合。 */
     data class Snapshot(
         val pendingOnlineActivityIds: Set<String>,
-        val depletedStapleKeys: Set<String>,
-        val wantToTryKeys: Set<String>,
+        val depletedStapleKeys: Set<TrackedItemKey>,
+        val wantToTryKeys: Set<TrackedItemKey>,
     ) {
         val isEmpty: Boolean
             get() = pendingOnlineActivityIds.isEmpty() &&
@@ -41,8 +41,9 @@ class AdviceChangeDetector(
         val staples = trackedItemRepository.trackedItems().filter { it.tag == TrackedItemTag.STAPLE }
         val depletedStapleKeys = depleted.mapNotNull { item ->
             val merchantId = item.merchantId ?: return@mapNotNull null
-            if (staples.any { it.merchantId == merchantId && it.itemName == item.itemName }) {
-                "$merchantId|${item.itemName}"
+            val key = TrackedItemKey(merchantId, item.itemName.trim())
+            if (staples.any { TrackedItemKey(it.merchantId, it.itemName.trim()) == key }) {
+                key
             } else {
                 null
             }
@@ -50,17 +51,30 @@ class AdviceChangeDetector(
 
         val wantToTryKeys = trackedItemRepository.trackedItems()
             .filter { it.tag == TrackedItemTag.WANT_TO_TRY }
-            .map { "${it.merchantId}|${it.itemName}" }
+            .map { TrackedItemKey(it.merchantId, it.itemName.trim()) }
             .toSet()
 
         return Snapshot(pendingActivities, depletedStapleKeys, wantToTryKeys)
     }
 
-    /** 把快照编码成可持久化、可比对的稳定指纹字符串。 */
+    /** 把快照编码成可持久化、可比对的稳定指纹字符串；纯本地编码，不产生网络请求。 */
     fun encode(snapshot: Snapshot): String {
-        val activities = snapshot.pendingOnlineActivityIds.sorted().joinToString(",")
-        val staples = snapshot.depletedStapleKeys.sorted().joinToString(",")
-        val wantToTry = snapshot.wantToTryKeys.sorted().joinToString(",")
+        val activities = snapshot.pendingOnlineActivityIds.sorted().joinToString(RECORD_SEPARATOR)
+        val staples = snapshot.depletedStapleKeys.map(::encodeKey).sorted().joinToString(RECORD_SEPARATOR)
+        val wantToTry = snapshot.wantToTryKeys.map(::encodeKey).sorted().joinToString(RECORD_SEPARATOR)
         return "A($activities)|S($staples)|W($wantToTry)"
+    }
+
+    private fun encodeKey(key: TrackedItemKey): String =
+        encodeField(key.merchantId ?: "") + FIELD_SEPARATOR + encodeField(key.itemName)
+
+    private fun encodeField(raw: String): String = raw
+        .replace("\\", "\\\\")
+        .replace(FIELD_SEPARATOR, "\\1")
+        .replace(RECORD_SEPARATOR, "\\2")
+
+    private companion object {
+        const val FIELD_SEPARATOR = "\u001F"
+        const val RECORD_SEPARATOR = "\u001E"
     }
 }

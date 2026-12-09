@@ -74,8 +74,8 @@ data class UserPreferences(
     /** 每日定时自动生成采购建议总开关；关闭后不排闹钟、不触发后台请求。 */
     val adviceAutoGenerateEnabled: Boolean = false,
     /** 每日采购建议自动生成触发时刻（24 小时制，默认 20:00）。 */
-    val adviceDailyHour: Int = 20,
-    val adviceDailyMinute: Int = 0,
+    val adviceDailyHour: Int = DEFAULT_ADVICE_DAILY_HOUR,
+    val adviceDailyMinute: Int = DEFAULT_ADVICE_DAILY_MINUTE,
     /** 采购建议生成后是否发本地汇总通知（独立开关，默认跟随总开关）。 */
     val adviceNotifyEnabled: Boolean = true,
     /** 最近一次已自动生成采购建议的自然日（epoch day），同一天重复触发时去重。 */
@@ -468,8 +468,8 @@ class UserPreferencesRepository(
 
         const val DEFAULT_EXPIRY_SUMMARY_HOUR = 10
         const val DEFAULT_EXPIRY_SUMMARY_MINUTE = 0
-        const val DEFAULT_ADVICE_DAILY_HOUR = 20
-        const val DEFAULT_ADVICE_DAILY_MINUTE = 0
+        const val DEFAULT_ADVICE_DAILY_HOUR = com.campuseats.storage.DEFAULT_ADVICE_DAILY_HOUR
+        const val DEFAULT_ADVICE_DAILY_MINUTE = com.campuseats.storage.DEFAULT_ADVICE_DAILY_MINUTE
 
         fun create(context: Context): UserPreferencesRepository {
             return UserPreferencesRepository(context.applicationContext.userPreferencesDataStore)

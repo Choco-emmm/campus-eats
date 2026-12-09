@@ -184,7 +184,8 @@ private fun ZoneSpaceRow(
             )
             TextButton(
                 onClick = {
-                    val cap = capText.trim().toIntOrNull()?.coerceAtLeast(1)
+                    // 正整数下限校验留在仓储层；界面只做文本解析，空白 / 非数字按清除处理。
+                    val cap = capText.trim().toIntOrNull()
                     onSetCap(zone.storageType, cap)
                 },
                 modifier = Modifier.testTag("space_cap_save_${zone.storageType.name}"),
