@@ -549,7 +549,7 @@ class CaptureLeadRepository(
 
         val zone = clock.zoneId()
         val summary = summaryOverride?.trim()?.takeIf { it.isNotEmpty() }
-            ?: lead.rawText?.lineSequence()?.firstOrNull()?.take(40)
+            ?: lead.rawText?.lineSequence()?.firstOrNull()
             ?: lead.candidateMerchantName.orEmpty()
 
         val created = chosen.map { selection ->
