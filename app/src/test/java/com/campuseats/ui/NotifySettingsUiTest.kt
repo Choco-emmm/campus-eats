@@ -3,6 +3,7 @@ package com.campuseats.ui
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -308,6 +309,7 @@ class NotifySettingsUiTest {
             )
         }
 
+        assertThat(composeRule.onAllNodesWithText("通知监听三步引导").fetchSemanticsNodes()).hasSize(1)
         composeRule.onNodeWithText("通知显示消息详情", substring = true)
             .performScrollTo()
             .assertIsDisplayed()

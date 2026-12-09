@@ -277,11 +277,6 @@ private fun PermissionCard(
 private fun NotifyGuideCard(onDismiss: () -> Unit) {
     SettingsCard(title = "通知监听三步引导") {
         Text(
-            "通知监听三步引导",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
             "按下面三步设置，锁屏和后台才能正常收到微信群消息：",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -316,11 +311,6 @@ private fun KeepAliveNotificationCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "后台常驻保活通知",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
                     "开启后显示一条常驻通知，保持后台监听微信群消息；不想被通知打扰时可以随时关闭。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -343,11 +333,6 @@ private fun NotificationHealthCard(
 ) {
     val semanticColors = LocalSemanticColors.current
     SettingsCard(title = "通知健康卡") {
-        Text(
-            "通知健康卡",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
         Text(
             "只记录最近一条通知的元数据：时间、来源 App、正文长度、是否有正文；不保存标题、正文和群名。",
             style = MaterialTheme.typography.bodySmall,

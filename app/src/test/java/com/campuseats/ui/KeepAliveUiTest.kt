@@ -3,6 +3,7 @@ package com.campuseats.ui
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -47,6 +48,7 @@ class KeepAliveUiTest {
             )
         }
 
+        assertThat(composeRule.onAllNodesWithText("后台常驻保活通知").fetchSemanticsNodes()).hasSize(1)
         composeRule.onNodeWithTag("battery_step_one_status")
             .performScrollTo()
             .assertIsDisplayed()
