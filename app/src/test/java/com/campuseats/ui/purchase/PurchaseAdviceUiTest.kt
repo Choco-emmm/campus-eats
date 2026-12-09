@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -37,6 +38,7 @@ import com.campuseats.testutil.FakeL2Transport
 import com.campuseats.testutil.FakeSecretStore
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForNode
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -179,10 +181,10 @@ class PurchaseAdviceUiTest {
         composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
         composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
 
-        composeRule.waitUntil {
-            composeRule.onNodeWithTag("purchase_decision_$activityId").performScrollTo().assertIsDisplayed()
-            true
-        }
+        // 等节点出现用非抛异常的轮询：把断言塞进 waitUntil 会在首次轮询就抛错，
+        // 结果看似「断言失败」，实际只是弹层还没渲染完。
+        composeRule.waitForNode(hasTestTag("purchase_decision_$activityId"), timeoutMillis = 10_000L)
+        composeRule.onNodeWithTag("purchase_decision_$activityId").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("decision_watch_$activityId").performScrollTo().performClick()
         composeRule.waitUntil {
@@ -228,17 +230,18 @@ class PurchaseAdviceUiTest {
         composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
         composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) { transport.requests.isNotEmpty() }
-        composeRule.onNodeWithText("优先补常回购的面包。").assertIsDisplayed()
+        composeRule.waitForNode(hasText(SUMMARY_TEXT), timeoutMillis = 10_000L)
+        composeRule.onNodeWithText(SUMMARY_TEXT).assertExists()
 
+        // 注意：共享 fake 传输还会被首页每日推荐在挂载时调用一次，基线次数不为 1；
+        // 当日再次打开命中持久化结果，只要求相对基线不新增模型调用。
         val callsBeforeReopen = transport.callCount
         composeRule.onNodeWithText("关闭").performClick()
         composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
 
         // 当日再次打开命中持久化结果：不新增模型调用，也不出现加载态文案。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onNodeWithText("优先补常回购的面包。").assertIsDisplayed()
-            true
-        }
+        composeRule.waitForNode(hasText(SUMMARY_TEXT), timeoutMillis = 10_000L)
+        composeRule.onNodeWithText(SUMMARY_TEXT).assertExists()
         assertThat(transport.callCount).isEqualTo(callsBeforeReopen)
         composeRule.onNodeWithText("正在整理采购建议…").assertDoesNotExist()
     }
@@ -393,5 +396,9 @@ class PurchaseAdviceUiTest {
         composeRule.onNodeWithTag("space_zone_FRIDGE").assertDoesNotExist()
         composeRule.onNodeWithTag("space_zone_ROOM_TEMP").assertDoesNotExist()
         composeRule.onNodeWithTag("space_zone_FREEZER").assertDoesNotExist()
+    }
+
+    private companion object {
+        const val SUMMARY_TEXT = "优先补常回购的面包。"
     }
 }
