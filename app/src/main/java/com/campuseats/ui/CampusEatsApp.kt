@@ -47,7 +47,9 @@ import com.campuseats.parser.WatchSourceType
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
+import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.HomeGroupSummary
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MealInsights
@@ -82,6 +84,7 @@ import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
+import com.campuseats.ui.home.PendingPickupEntry
 import com.campuseats.ui.home.TodayCampusMealsSection
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MealSuggestions
@@ -395,6 +398,31 @@ fun CampusEatsApp(
                 .sortedBy {
                     it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: it.pickupAtEpochMillis ?: Long.MAX_VALUE
                 }
+        }
+
+        // 首页「现在可订」：按当前可订状态汇总校园团餐，支持当天晚餐与次日午餐同时出现。
+        val homeBookableActivities = remember(groupBuyActivities, todayEpochDay) {
+            val now = container.clock.nowEpochMillis()
+            groupBuyActivities.filter { activity ->
+                HomeGroupSummary.isHomeBookable(activity, todayEpochDay.toLong(), now)
+            }
+        }
+
+        // 首页「待取餐」：已跟团且未取餐的订单；活动停接 / 关闭与可订状态分别判断。
+        val pendingPickupEntries = remember(groupBuyActivities, groupBuyOrders) {
+            val byActivity = groupBuyActivities.associateBy { it.id }
+            groupBuyOrders.mapNotNull { order ->
+                val activity = byActivity[order.activityId]
+                if (HomeGroupSummary.isPendingPickup(order, activity) && activity != null) {
+                    PendingPickupEntry(
+                        activity = activity,
+                        order = order,
+                        merchantName = merchantNames[activity.merchantId] ?: "商家已删除",
+                    )
+                } else {
+                    null
+                }
+            }
         }
 
         // 统一「面板内极简新建商家」：创建成功返回新 id，供选择器自动选中回填。
@@ -1121,6 +1149,13 @@ fun CampusEatsApp(
                             pantryMerchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name },
                             todayEpochDay = todayEpochDay,
                             zoneId = container.clock.zoneId(),
+                            bookableActivities = homeBookableActivities,
+                            pendingPickupEntries = pendingPickupEntries,
+                            homeMerchantNames = merchantNames,
+                            onOpenGroupActivity = { activity ->
+                                navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                            },
+                            pickupPointName = { id -> pickupPoints.find { it.id == id }?.name },
                         )
                     }
 
