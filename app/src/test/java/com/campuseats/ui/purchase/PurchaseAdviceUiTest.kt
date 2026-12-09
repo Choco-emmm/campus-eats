@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -208,7 +209,9 @@ class PurchaseAdviceUiTest {
             secretStore.write("sk-test-key")
         }
         transport.response = openAiBody(
-            """{"summary":"总览","groupBuyDecisions":[],"purchaseSuggestions":[],"openInspirations":[]}""",
+            """{"summary":"优先补常回购的面包。","groupBuyDecisions":[],
+            "purchaseSuggestions":[{"merchantId":"$merchantId","reason":"面包快吃完了","targetPriceNote":null}],
+            "openInspirations":[]}""".trimIndent(),
         )
 
         composeRule.setContent { com.campuseats.ui.CampusEatsApp(container = container) }
@@ -224,5 +227,10 @@ class PurchaseAdviceUiTest {
             transport.requests.any { it.userText.contains("想补点燕麦") }
         }
         assertThat(transport.requests.any { it.userText.contains("想补点燕麦") }).isTrue()
+
+        // 建议视图展示生成时间与本次一次性需求快照。
+        composeRule.onNodeWithTag("purchase_advice_generated_at").assertIsDisplayed()
+        composeRule.onNodeWithTag("purchase_advice_demand").assertIsDisplayed()
+        composeRule.onNodeWithText("本次需求：想补点燕麦").assertIsDisplayed()
     }
 }
