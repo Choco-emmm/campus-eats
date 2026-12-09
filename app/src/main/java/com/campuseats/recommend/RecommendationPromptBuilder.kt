@@ -50,6 +50,7 @@ class RecommendationPromptBuilder {
         ratio: SlotContract.Ratio,
         pantryItems: List<PantryContextRow> = emptyList(),
         trackedItems: List<TrackedContextRow> = emptyList(),
+        knownItems: List<String> = emptyList(),
     ): Assembly {
         val codeToMerchant = LinkedHashMap<String, String>()
         val merchantToCode = LinkedHashMap<String, String>()
@@ -81,6 +82,7 @@ class RecommendationPromptBuilder {
         val sections = buildList {
             profileSection(profile, activeStatuses, slot)?.let { add(it) }
             recentRecordsSection(recentRecords, slot)?.let { add(it) }
+            knownItemsSection(knownItems)?.let { add(it) }
             pantryTrackedSection(pantryItems, trackedItems)?.let { add(it) }
             oneShotDemand?.takeIf { it.isNotBlank() }?.let { add("【这一顿当下需求】\n$it") }
             add("【候选池（只能从下表短码中选择）】\n$poolTable")
@@ -92,7 +94,7 @@ class RecommendationPromptBuilder {
         }
 
         return Assembly(
-            systemPrompt = SYSTEM_PROMPT,
+            systemPrompt = SYSTEM_PROMPT + "\n" + KNOWN_ITEMS_GUARD,
             userText = sections.joinToString("\n\n"),
             codeToMerchantId = codeToMerchant,
             merchantIdToCode = merchantToCode,
@@ -158,6 +160,11 @@ class RecommendationPromptBuilder {
         return "【当前囤货现货与关注单品（补充参考，不挤占主推位）】\n" + lines.joinToString("\n")
     }
 
+    private fun knownItemsSection(items: List<String>): String? {
+        if (items.isEmpty()) return null
+        return "【我吃过 / 关注过的菜品】\n" + items.joinToString("、")
+    }
+
     private fun recentRecordsSection(records: List<MealRecord>, slot: MealSlot?): String? {
         if (records.isEmpty()) return null
         val lines = records.map { record ->
@@ -179,6 +186,11 @@ class RecommendationPromptBuilder {
         const val MAX_CODES = 16
         const val COLD_START_INLINE_MAX = 9
         const val WINDOW_RECORDS_MAX = 10
+
+        private const val KNOWN_ITEMS_GUARD =
+            "已知菜品规则：理由中出现的菜品必须出自「我吃过 / 关注过的菜品」清单；" +
+                "清单为空时不要猜菜品，理由只写「还没吃过，去试试」，" +
+                "不得根据店名、品类或备注臆测、扩展具体菜品。"
 
         private val SYSTEM_PROMPT = """
             你是本地餐饮推荐助手，只根据给定候选池与用户偏好推荐这一顿吃什么。
