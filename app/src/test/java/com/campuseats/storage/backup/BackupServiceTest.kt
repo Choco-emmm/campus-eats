@@ -16,8 +16,14 @@ import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.PantryRepository
+import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.PriceCheckPlanDraft
 import com.campuseats.storage.PriceCheckPlanRepository
+import com.campuseats.storage.TrackedItemDraft
+import com.campuseats.storage.TrackedItemRepository
+import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.AiInferredProfile
 import com.campuseats.storage.AiInferredTag
 import com.campuseats.storage.SupplyMode
@@ -55,6 +61,8 @@ class BackupServiceTest {
     private lateinit var plans: PriceCheckPlanRepository
     private lateinit var groupBuys: GroupBuyRepository
     private lateinit var profiles: TasteProfileRepository
+    private lateinit var pantry: PantryRepository
+    private lateinit var tracked: TrackedItemRepository
     private lateinit var service: BackupService
     private lateinit var store: DirectoryBackupFileStore
     private val keywordStore = InMemoryLocalKeywordStore()
@@ -68,6 +76,8 @@ class BackupServiceTest {
         plans = PriceCheckPlanRepository(database, clock)
         groupBuys = GroupBuyRepository(database, clock)
         profiles = TasteProfileRepository(database, clock)
+        pantry = PantryRepository(database, clock)
+        tracked = TrackedItemRepository(database, clock)
         service = BackupService(
             database,
             clock,
@@ -133,6 +143,30 @@ class BackupServiceTest {
                 merchantId = merchant.merchant.id,
                 summary = "本周面包开团",
             )
+        )
+    }
+
+    private suspend fun seedPantryAndTracked(merchantId: String) {
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = merchantId,
+                itemName = "辛拉面",
+                quantity = 3,
+                unit = "包",
+                storageType = PantryStorageType.FRIDGE,
+                producedOnEpochDay = 20_000,
+                expiresOnEpochDay = 20_010,
+                referencePriceCents = 1500,
+                note = "临期优先吃",
+            ),
+        )
+        tracked.upsert(
+            TrackedItemDraft(
+                merchantId = merchantId,
+                itemName = "生吐司",
+                tag = TrackedItemTag.STAPLE,
+                targetPriceNote = "20 元以内",
+            ),
         )
     }
 
@@ -768,6 +802,90 @@ class BackupServiceTest {
                 ChannelPlatform.OFFLINE_MARKET,
             ).inOrder()
         targetDb.close()
+    }
+
+    @Test
+    fun fullBackupRoundTripsPantryItemsAndTrackedItems() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "超市货架",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                channels = emptyList(),
+            ),
+        )
+        seedPantryAndTracked(merchant.merchant.id)
+
+        val text = service.encode(service.exportFull())
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-pantry")),
+        )
+
+        val pantryRows = targetDb.pantryItemDao().getAll()
+        assertThat(pantryRows).hasSize(1)
+        val restoredPantry = pantryRows.single()
+        assertThat(restoredPantry.itemName).isEqualTo("辛拉面")
+        assertThat(restoredPantry.quantity).isEqualTo(3)
+        assertThat(restoredPantry.unit).isEqualTo("包")
+        assertThat(restoredPantry.storageType).isEqualTo(PantryStorageType.FRIDGE)
+        assertThat(restoredPantry.expiresOnEpochDay).isEqualTo(20_010)
+        assertThat(restoredPantry.note).isEqualTo("临期优先吃")
+
+        val trackedRows = targetDb.trackedItemDao().getAll()
+        assertThat(trackedRows).hasSize(1)
+        val restoredTracked = trackedRows.single()
+        assertThat(restoredTracked.itemName).isEqualTo("生吐司")
+        assertThat(restoredTracked.tag).isEqualTo(TrackedItemTag.STAPLE)
+        assertThat(restoredTracked.targetPriceNote).isEqualTo("20 元以内")
+        targetDb.close()
+    }
+
+    @Test
+    fun exportTemplate_stripsPantryButKeepsTrackedItems() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "同校商超",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                channels = emptyList(),
+            ),
+        )
+        seedPantryAndTracked(merchant.merchant.id)
+
+        val file = service.exportTemplate()
+        val text = service.encode(file)
+
+        assertThat(file.pantryItems).isEmpty()
+        assertThat(file.trackedItems).hasSize(1)
+        // 关注单品随模板带出；私人囤货库存信息一律不得进入模板。
+        assertThat(text).contains("生吐司")
+        assertThat(text).doesNotContain("辛拉面")
+        assertThat(text).doesNotContain("pantryItems")
+        assertThat(text).doesNotContain("临期优先吃")
+    }
+
+    @Test
+    fun decodeLegacyBackupWithoutPantryAndTrackedItems_keepsDefaultsAndImportsSafely() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [
+                {"id": "m-legacy-pantry", "name": "旧版小店", "aliases": [], "supplyMode": "DELIVERY"}
+              ]
+            }
+        """.trimIndent()
+
+        val file = service.decode(legacy)
+        assertThat(file.pantryItems).isEmpty()
+        assertThat(file.trackedItems).isEmpty()
+
+        service.importFull(file, FullImportMode.MERGE, store)
+        assertThat(requireNotNull(merchants.observeMerchant("m-legacy-pantry").first())).isNotNull()
     }
 
     @Test
