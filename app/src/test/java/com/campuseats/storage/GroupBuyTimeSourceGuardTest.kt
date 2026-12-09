@@ -61,6 +61,8 @@ class GroupBuyTimeSourceGuardTest {
     @Test
     fun manualLockedActivity_isNotOverwrittenByAiReRecognition() = runTest {
         val merchant = createMerchant()
+        // 人工表面保存（autoCaptured=false）→ manuallyEdited=true，这才是锁定信号；
+        // 缺省 / 旧数据默认 MANUAL 不代表人工手改。
         val manual = repository.upsert(
             GroupBuyActivityDraft(
                 merchantId = merchant.merchant.id,
@@ -70,8 +72,10 @@ class GroupBuyTimeSourceGuardTest {
                 summary = "双拼 13.8 元",
                 pickupPointRaw = "七饭天台",
                 timeSource = TimeSource.MANUAL,
+                autoCaptured = false,
             ),
         )
+        assertThat(manual.manuallyEdited).isTrue()
         assertThat(manual.timeSource).isEqualTo(TimeSource.MANUAL)
 
         // 模拟 AI 再次识别：给出另一组时刻与取餐点描述，只应作为建议候选，不得落库覆盖。
@@ -110,8 +114,10 @@ class GroupBuyTimeSourceGuardTest {
                 cutoffAtEpochMillis = now + 10 * 60_000L,
                 summary = "手改团",
                 timeSource = TimeSource.MANUAL,
+                autoCaptured = false,
             ),
         )
+        assertThat(manual.manuallyEdited).isTrue()
 
         val reRecognized = repository.upsertWatchCaptured(
             GroupBuyActivityDraft(
