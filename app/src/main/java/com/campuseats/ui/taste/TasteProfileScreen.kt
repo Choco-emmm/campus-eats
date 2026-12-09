@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.core.Money
 import com.campuseats.storage.ExplorationLevel
 import com.campuseats.storage.MealSlot
+import com.campuseats.storage.NoteKind
 import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TasteProfileRepository
@@ -56,6 +57,7 @@ import com.campuseats.storage.TemporaryStatus
 import com.campuseats.storage.UserLockedProfile
 import com.campuseats.taste.DistillOutcome
 import com.campuseats.taste.TasteProfileService
+import com.campuseats.ui.components.NoteVisibilityTag
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -832,7 +834,13 @@ private fun NoteCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("补充说明", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("补充说明", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                NoteVisibilityTag(NoteKind.TASTE_SUPPLEMENT)
+            }
             OutlinedTextField(
                 value = note,
                 onValueChange = onNoteChange,

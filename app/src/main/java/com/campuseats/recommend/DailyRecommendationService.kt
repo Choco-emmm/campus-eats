@@ -39,6 +39,7 @@ class DailyRecommendationService(
     private val engine: RecommendationEngine = RecommendationEngine(),
     private val recall: CandidateRecall = CandidateRecall(),
     private val promptBuilder: RecommendationPromptBuilder = RecommendationPromptBuilder(),
+    private val knownItemsCollector: KnownItemsCollector = KnownItemsCollector(),
     private val parser: AiRecommendationParser = AiRecommendationParser(),
     private val cache: RecommendationCache = RecommendationCache(clock),
     private val pantryContext: PantryContextSource? = null,
@@ -68,7 +69,9 @@ class DailyRecommendationService(
         val urgent = urgentProvider.observeUrgentCutoffs().first()
         val profile = tasteProfileRepository.profile()
         val pantryRows = pantryContext?.let { buildPantryRows(it.stockPantryItems(), profiles) }.orEmpty()
-        val trackedRows = trackedContext?.let { buildTrackedRows(it.trackedItems(), profiles) }.orEmpty()
+        val trackedItems = trackedContext?.trackedItems().orEmpty()
+        val trackedRows = buildTrackedRows(trackedItems, profiles)
+        val knownItems = knownItemsCollector.collect(trackedItems, records, clock.nowEpochMillis())
 
         val excluded = excludedFor(slot).toSet()
         val candidates = recall.recall(
@@ -99,6 +102,7 @@ class DailyRecommendationService(
                 ratio = ratio,
                 pantryItems = pantryRows,
                 trackedItems = trackedRows,
+                knownItems = knownItems,
             )
             val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
             val request = L2ChatRequest(
