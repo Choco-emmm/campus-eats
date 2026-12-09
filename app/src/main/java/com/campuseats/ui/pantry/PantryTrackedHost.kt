@@ -63,14 +63,19 @@ class PantryTrackedHost internal constructor(
     }
 
     fun logPantryMeal(item: PantryItem) {
+        val merchantId = item.merchantId
+        if (merchantId == null) {
+            onMessage("私人来源条目暂不能记一笔")
+            return
+        }
         onPrefillMeal(
             MealRecordDraft(
-                merchantId = item.merchantId,
+                merchantId = merchantId,
                 itemNames = listOf(item.itemName),
                 paidPriceCents = item.referencePriceCents,
             ),
         )
-        onNavigateToMealRecord(item.merchantId)
+        onNavigateToMealRecord(merchantId)
     }
 
     fun saveTrackedDraft(draft: TrackedItemDraft) {
@@ -96,9 +101,14 @@ class PantryTrackedHost internal constructor(
     }
 
     fun staplePantryAsStaple(item: PantryItem) {
+        val merchantId = item.merchantId
+        if (merchantId == null) {
+            onMessage("私人来源条目暂不能加入常回购")
+            return
+        }
         scope.launch {
             runCatching {
-                container.trackedItemRepository.stapleFromPantry(item.merchantId, item.itemName)
+                container.trackedItemRepository.stapleFromPantry(merchantId, item.itemName)
             }
                 .onSuccess { onMessage("已加入常回购「${it.itemName}」") }
                 .onFailure { onMessage(it.message ?: "加入常回购失败") }

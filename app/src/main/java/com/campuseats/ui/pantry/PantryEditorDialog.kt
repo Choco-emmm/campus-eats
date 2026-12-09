@@ -43,6 +43,7 @@ fun PantryEditorDialog(
     initialMerchantId: String? = null,
 ) {
     var merchantId by remember { mutableStateOf(existing?.merchantId ?: initialMerchantId) }
+    var sourceLabel by remember { mutableStateOf(existing?.sourceLabel.orEmpty()) }
     var itemName by remember { mutableStateOf(existing?.itemName.orEmpty()) }
     var quantityText by remember { mutableStateOf(existing?.quantity?.toString() ?: "1") }
     var unit by remember { mutableStateOf(existing?.unit ?: "份") }
@@ -79,15 +80,15 @@ fun PantryEditorDialog(
         val qty = quantityText.trim().toIntOrNull() ?: 0
         val reminderDays = reminderDaysText.trim().toIntOrNull()
             ?: PantryItem.DEFAULT_REMINDER_DAYS_BEFORE
+        val boundMerchantId = merchantId?.trim()?.takeIf { it.isNotEmpty() }
         when {
-            merchantId == null -> error = "请选择商家"
             cleanedName.isEmpty() -> error = "请填写品名"
             qty <= 0 -> error = "数量需大于 0"
             reminderDays !in 1..30 -> error = "提前提醒天数需在 1 到 30 之间"
             else -> onSave(
                 PantryItemDraft(
                     id = existing?.id,
-                    merchantId = merchantId!!,
+                    merchantId = boundMerchantId,
                     itemName = cleanedName,
                     quantity = qty,
                     unit = unit.trim().ifEmpty { "份" },
@@ -97,6 +98,11 @@ fun PantryEditorDialog(
                     reminderDaysBefore = reminderDays,
                     referencePriceCents = Money.parseYuanToCents(priceText),
                     note = note.trim().ifEmpty { null },
+                    sourceLabel = if (boundMerchantId == null) {
+                        sourceLabel.trim().ifEmpty { null }
+                    } else {
+                        null
+                    },
                 )
             )
         }
@@ -129,9 +135,15 @@ fun PantryEditorDialog(
                 MerchantSelectorField(
                     merchants = merchants,
                     selectedMerchantId = merchantId,
-                    label = "归属商家",
+                    label = "归属商家（可选）",
                     onSelect = { merchantId = it },
                     tagPrefix = "pantry_merchant",
+                )
+                PantryPrivateSourceSection(
+                    merchantId = merchantId,
+                    sourceLabel = sourceLabel,
+                    onMerchantClear = { merchantId = null },
+                    onSourceLabelChange = { sourceLabel = it },
                 )
                 OutlinedTextField(
                     value = itemName,
@@ -246,6 +258,36 @@ fun PantryEditorDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+}
+
+/**
+ * 无商家私人来源选择区块：仅当条目未绑定商家时展示可选的来源说明输入项；
+ * 绑定商家时隐藏来源说明，表单保存时一并置空。
+ */
+@Composable
+internal fun PantryPrivateSourceSection(
+    merchantId: String?,
+    sourceLabel: String,
+    onMerchantClear: () -> Unit,
+    onSourceLabelChange: (String) -> Unit,
+) {
+    FilterChip(
+        selected = merchantId == null,
+        onClick = onMerchantClear,
+        label = { Text("无商家 / 私人来源") },
+        modifier = Modifier.testTag("pantry_private_source_chip"),
+    )
+    if (merchantId == null) {
+        OutlinedTextField(
+            value = sourceLabel,
+            onValueChange = onSourceLabelChange,
+            label = { Text("来源说明（选填，如「老妈寄的」）") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pantry_source_label_input"),
+        )
+    }
 }
 
 private enum class ShelfLifeUnit(val displayName: String) { DAY("天"), MONTH("月") }
