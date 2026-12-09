@@ -78,6 +78,8 @@ data class MealRecordDraft(
     val reviewNote: String? = null,
     val photoPaths: List<String> = emptyList(),
     val excludeFromTasteProfile: Boolean = false,
+    /** 从截屏记一餐时带入的源截图内容 URI；仅在编辑器内暂存，保存时按需压缩，不落库。 */
+    val sourcePhotoUri: String? = null,
 )
 
 /**

@@ -1,11 +1,13 @@
 package com.campuseats.ui.meal
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,6 +42,8 @@ import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.orderedTimedThenUntimed
+import com.campuseats.ui.components.MealPhotoPreviewDialog
+import com.campuseats.ui.components.MealPhotoThumbnail
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.ui.theme.TABULAR_NUMERALS
 import com.campuseats.ui.theme.tabularNumerals
@@ -67,7 +72,9 @@ fun MerchantRecordsSection(
     var dismissedSuggestionId by rememberSaveable(profile.merchant.id) { mutableStateOf<String?>(null) }
     val visibleSuggestion = suggestion?.takeIf { it.sourceRecordId != dismissedSuggestionId }
     val orderedRecords = records.orderedTimedThenUntimed()
+    var previewPaths by remember { mutableStateOf<List<String>?>(null) }
 
+    Box(Modifier.fillMaxSize()) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -277,11 +284,16 @@ fun MerchantRecordsSection(
                             )
                         }
                         if (record.photoPaths.isNotEmpty()) {
-                            Text(
-                                text = "回看图 ${record.photoPaths.size} 张",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                record.photoPaths.forEachIndexed { photoIndex, path ->
+                                    MealPhotoThumbnail(
+                                        path = path,
+                                        index = photoIndex,
+                                        tagPrefix = "merchant_record_photo_$index",
+                                        onClick = { previewPaths = record.photoPaths },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -290,5 +302,10 @@ fun MerchantRecordsSection(
                 }
             }
         }
+    }
+
+    previewPaths?.let { paths ->
+        MealPhotoPreviewDialog(paths = paths, onDismiss = { previewPaths = null })
+    }
     }
 }

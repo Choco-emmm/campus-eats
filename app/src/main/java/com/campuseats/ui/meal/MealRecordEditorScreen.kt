@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -66,6 +67,8 @@ import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.ui.components.MealPhotoPreviewDialog
+import com.campuseats.ui.components.MealPhotoThumbnail
 import com.campuseats.ui.components.StatusPill
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -98,6 +101,11 @@ fun MealRecordEditorScreen(
     val baseChannelId = existing?.channelEntryId ?: prefill?.channelEntryId
     val basePhotos = existing?.photoPaths ?: prefill?.photoPaths.orEmpty()
     val baseExclude = existing?.excludeFromTasteProfile ?: prefill?.excludeFromTasteProfile ?: false
+    // 从截屏带入的源截图：仅在编辑器内暂存 URI，保存时按需压缩，取消则不产生本地文件。
+    val sourcePhotoUri = existing?.let { null } ?: prefill?.sourcePhotoUri
+    var keepSourcePhoto by remember(baseKey) { mutableStateOf(sourcePhotoUri != null) }
+    var previewIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
 
     val prefillHour = Instant.ofEpochMilli(baseEatenAt ?: nowEpochMillis).atZone(zoneId).hour
     var eatenAt: Long? by remember(baseKey) { mutableStateOf(baseEatenAt ?: nowEpochMillis) }
@@ -149,7 +157,8 @@ fun MealRecordEditorScreen(
         }
     }
 
-    Scaffold(
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
@@ -323,22 +332,53 @@ fun MealRecordEditorScreen(
                     .testTag("meal_review_input"),
             )
 
-            if (photoPort != null) {
+            if (photoPort != null || photoPaths.isNotEmpty() || sourcePhotoUri != null) {
                 Text(
                     text = "回看图（${photoPaths.size}/${MealInsights.MAX_PHOTOS}，仅存本机）",
                     style = MaterialTheme.typography.labelMedium,
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    photoPaths.forEachIndexed { index, path ->
-                        AssistChip(
-                            onClick = { photoPaths.removeAt(index) },
-                            label = { Text("图 ${index + 1}") },
-                            trailingIcon = {
-                                Icon(Icons.Default.Close, contentDescription = "移除第 ${index + 1} 张图", modifier = Modifier.size(14.dp))
-                            },
+                if (sourcePhotoUri != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(
+                            checked = keepSourcePhoto,
+                            onCheckedChange = { keepSourcePhoto = it },
+                            modifier = Modifier.testTag("meal_keep_source_photo"),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "把这张截图保留为回看图",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (photoPaths.size < MealInsights.MAX_PHOTOS) {
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    photoPaths.forEachIndexed { index, path ->
+                        Box {
+                            MealPhotoThumbnail(
+                                path = path,
+                                index = index,
+                                tagPrefix = "meal_photo",
+                                onClick = { previewIndex = index },
+                                delete = null,
+                            )
+                            IconButton(
+                                onClick = { pendingDeleteIndex = index },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(20.dp)
+                                    .testTag("meal_photo_delete_$index"),
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "移除第 ${index + 1} 张图",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (photoPort != null && photoPaths.size < MealInsights.MAX_PHOTOS) {
                         OutlinedButton(
                             onClick = { pickImage.launch("image/*") },
                             modifier = Modifier.testTag("meal_add_photo_button"),
@@ -417,22 +457,39 @@ fun MealRecordEditorScreen(
                         priceError = "请填写数字金额，如 12.5"
                         return@Button
                     }
-                    onSave(
-                        MealRecordDraft(
-                            id = existing?.id,
-                            merchantId = merchant.merchant.id,
-                            channelEntryId = channelId,
-                            eatenAtEpochMillis = eatenAt,
-                            mealSlot = mealSlot,
-                            itemNames = splitItems(itemsText),
-                            paidPriceCents = cents,
-                            couponNote = couponText,
-                            sentiment = sentiment,
-                            reviewNote = reviewText,
-                            photoPaths = photoPaths.toList(),
-                            excludeFromTasteProfile = excludeFromTasteProfile,
+                    val basePhotos = photoPaths.toList()
+                    val pendingSource = if (keepSourcePhoto && sourcePhotoUri != null) sourcePhotoUri else null
+                    fun submit(photos: List<String>) {
+                        onSave(
+                            MealRecordDraft(
+                                id = existing?.id,
+                                merchantId = merchant.merchant.id,
+                                channelEntryId = channelId,
+                                eatenAtEpochMillis = eatenAt,
+                                mealSlot = mealSlot,
+                                itemNames = splitItems(itemsText),
+                                paidPriceCents = cents,
+                                couponNote = couponText,
+                                sentiment = sentiment,
+                                reviewNote = reviewText,
+                                photoPaths = photos,
+                                excludeFromTasteProfile = excludeFromTasteProfile,
+                            )
                         )
-                    )
+                    }
+                    if (pendingSource != null && photoPort != null) {
+                        scope.launch {
+                            val saved = photoPort.importCompressed(pendingSource)
+                            val finalPhotos = when {
+                                saved == null -> basePhotos
+                                basePhotos.size >= MealInsights.MAX_PHOTOS -> basePhotos
+                                else -> listOf(saved) + basePhotos
+                            }
+                            submit(finalPhotos)
+                        }
+                    } else {
+                        submit(basePhotos)
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -491,6 +548,39 @@ fun MealRecordEditorScreen(
             dismissButton = {
                 TextButton(onClick = { showDateTimePicker = false }) { Text("取消") }
             },
+        )
+    }
+
+    previewIndex?.let { idx ->
+        MealPhotoPreviewDialog(
+            paths = photoPaths.toList(),
+            initialIndex = idx,
+            onDismiss = { previewIndex = null },
+        )
+    }
+    }
+
+    pendingDeleteIndex?.let { idx ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteIndex = null },
+            title = { Text("删除这张回看图？") },
+            text = { Text("删除后这张图不再随记录保留；其它记录引用的图片不会被移除。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        photoPaths.removeAt(idx)
+                        pendingDeleteIndex = null
+                    },
+                    modifier = Modifier.testTag("meal_photo_delete_confirm"),
+                ) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteIndex = null },
+                    modifier = Modifier.testTag("meal_photo_delete_cancel"),
+                ) { Text("取消") }
+            },
+            modifier = Modifier.testTag("meal_photo_delete_dialog"),
         )
     }
 }

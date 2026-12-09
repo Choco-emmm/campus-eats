@@ -77,6 +77,7 @@ open class AppContainer(
     val preferencesRepository: UserPreferencesRepository,
     val externalLaunchPort: ExternalLaunchPort,
     val mealPhotoPort: MealPhotoPort? = null,
+    private val mealPhotoFilePort: com.campuseats.capture.MealPhotoFilePort? = null,
     val reminderPort: ReminderPort = NoOpReminderPort,
     val groupBuyReminderPort: GroupBuyReminderPort = NoOpGroupBuyReminderPort,
     val calendarPort: CalendarPort = NoOpCalendarPort,
@@ -143,7 +144,7 @@ open class AppContainer(
     }
 
     val mealRecordRepository: MealRecordRepository by lazy {
-        MealRecordRepository(database, clock)
+        MealRecordRepository(database, clock, mealPhotoFilePort)
     }
 
     val pantryRepository: PantryRepository by lazy {
@@ -449,6 +450,9 @@ open class AppContainer(
                 preferencesRepository = UserPreferencesRepository.create(appContext),
                 externalLaunchPort = AndroidExternalLaunchPort(appContext),
                 mealPhotoPort = AndroidMealPhotoPort(appContext),
+                mealPhotoFilePort = com.campuseats.capture.LocalMealPhotoFileStore(
+                    java.io.File(appContext.filesDir, "meal_photos"),
+                ),
                 reminderPort = AndroidReminderPort(appContext),
                 groupBuyReminderPort = AndroidGroupBuyReminderPort(appContext),
                 calendarPort = AndroidCalendarPort(appContext, clock),

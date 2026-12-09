@@ -140,6 +140,23 @@ class MealCaptureServiceTest {
     }
 
     @Test
+    fun toDraft_carriesSourceScreenshotUriForLaterAttachedPreview() = runTest {
+        val merchant = merchant("甜品商家A")
+        ocr.text = """
+            订单已送达
+            甜品商家A >
+            招牌菜A
+            ¥8.5
+        """.trimIndent()
+        val order = service.analyze("content://shot/1").getOrThrow().selectable.single().order
+
+        val draft = service.toDraft(order, merchant.merchant.id, sourcePhotoUri = "content://shot/1")
+
+        assertThat(draft.sourcePhotoUri).isEqualTo("content://shot/1")
+        assertThat(draft.photoPaths).isEmpty()
+    }
+
+    @Test
     fun matchMerchant_prefersExactThenBaseName() = runTest {
         val withBranch = merchant("商家X(分店A)")
         val all = merchants.observeMerchants().first()
