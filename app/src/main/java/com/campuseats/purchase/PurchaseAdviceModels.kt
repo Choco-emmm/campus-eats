@@ -63,7 +63,6 @@ data class PurchaseSuggestion(
 data class PurchaseInspiration(
     val label: String,
     val reason: String,
-    val tag: String = "库外灵感",
 )
 
 /**
