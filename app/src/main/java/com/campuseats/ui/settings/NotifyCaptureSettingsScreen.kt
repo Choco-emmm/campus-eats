@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,6 +57,7 @@ import com.campuseats.parser.LocalCaptureRules
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.parseWatchKeywords
 import com.campuseats.ui.theme.LocalSemanticColors
@@ -73,12 +76,14 @@ fun NotifyCaptureSettingsScreen(
     ignoredSources: List<String>,
     watchSources: List<WatchSource> = emptyList(),
     merchants: List<MerchantProfile> = emptyList(),
+    pickupPoints: List<PickupPoint> = emptyList(),
     captureAlertsEnabled: Boolean = true,
     onToggleCaptureAlerts: (Boolean) -> Unit = {},
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>) -> Unit = { _, _, _, _ -> },
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
     onRemoveWatchSource: (String) -> Unit = {},
     onToggleWatchSource: (String, Boolean) -> Unit = { _, _ -> },
     onUpdateWatchKeywords: (String, List<String>) -> Unit = { _, _ -> },
+    onUpdateWatchSupportedPoints: (String, List<String>) -> Unit = { _, _ -> },
     captureRules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
@@ -187,12 +192,14 @@ fun NotifyCaptureSettingsScreen(
             WatchSourceCard(
                 watchSources = watchSources,
                 merchants = merchants,
+                points = pickupPoints,
                 captureAlertsEnabled = captureAlertsEnabled,
                 onToggleCaptureAlerts = onToggleCaptureAlerts,
                 onAddWatchSource = onAddWatchSource,
                 onRemoveWatchSource = onRemoveWatchSource,
                 onToggleWatchSource = onToggleWatchSource,
                 onUpdateWatchKeywords = onUpdateWatchKeywords,
+                onUpdateWatchSupportedPoints = onUpdateWatchSupportedPoints,
             )
 
             KeywordLexiconEntryCard(
@@ -594,22 +601,27 @@ private fun AdviceAutoGenerateCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun WatchSourceCard(
     watchSources: List<WatchSource>,
     merchants: List<MerchantProfile>,
+    points: List<PickupPoint>,
     captureAlertsEnabled: Boolean,
     onToggleCaptureAlerts: (Boolean) -> Unit,
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>) -> Unit,
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit,
     onRemoveWatchSource: (String) -> Unit,
     onToggleWatchSource: (String, Boolean) -> Unit,
     onUpdateWatchKeywords: (String, List<String>) -> Unit,
+    onUpdateWatchSupportedPoints: (String, List<String>) -> Unit,
 ) {
     var sourceName by remember { mutableStateOf("") }
     var merchantId by remember { mutableStateOf<String?>(null) }
     var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
     var ignoredKeywordsText by remember { mutableStateOf("") }
+    var selectedPointIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var editingKeywordsFor by remember { mutableStateOf<WatchSource?>(null) }
+    var editingPointsFor by remember { mutableStateOf<WatchSource?>(null) }
 
     SettingsCard(title = "发团来源") {
         Text(
@@ -650,12 +662,23 @@ private fun WatchSourceCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        source.pickupPointSummary(points),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 TextButton(
                     onClick = { editingKeywordsFor = source },
                     modifier = Modifier.testTag("watch_keywords_${source.id.hashCode()}"),
                 ) {
                     Text("屏蔽词")
+                }
+                TextButton(
+                    onClick = { editingPointsFor = source },
+                    modifier = Modifier.testTag("watch_points_${source.id.hashCode()}"),
+                ) {
+                    Text("取餐点")
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Checkbox(
@@ -731,14 +754,45 @@ private fun WatchSourceCard(
                 )
             }
         }
+        Text(
+            "支持的取餐点（可多选，不选表示未指定）",
+            style = MaterialTheme.typography.labelMedium,
+        )
+        if (points.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                points.forEach { point ->
+                    FilterChip(
+                        selected = point.id in selectedPointIds,
+                        onClick = {
+                            selectedPointIds = if (point.id in selectedPointIds) {
+                                selectedPointIds - point.id
+                            } else {
+                                selectedPointIds + point.id
+                            }
+                        },
+                        label = { Text(point.name) },
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .testTag("watch_add_point_${point.id.hashCode()}"),
+                    )
+                }
+            }
+        } else {
+            Text(
+                "还没有常用取餐点；可先在「常用取餐点」里新增。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         FilledTonalButton(
             onClick = {
                 val name = sourceName.trim()
                 val target = merchantId
                 if (name.isNotEmpty() && target != null) {
-                    onAddWatchSource(target, name, type, parseKeywordText(ignoredKeywordsText))
+                    onAddWatchSource(target, name, type, parseKeywordText(ignoredKeywordsText), selectedPointIds.toList())
                     sourceName = ""
                     ignoredKeywordsText = ""
+                    selectedPointIds = emptySet()
                 }
             },
             modifier = Modifier.testTag("watch_add"),
@@ -787,10 +841,56 @@ private fun WatchSourceCard(
             },
         )
     }
+
+    editingPointsFor?.let { source ->
+        var draft by remember(source.id) { mutableStateOf(source.pickupPointIds.toSet()) }
+        AlertDialog(
+            onDismissRequest = { editingPointsFor = null },
+            title = { Text("「${source.sourceName}」的取餐点") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "勾选该来源支持的取餐点；不选表示未指定。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        points.forEach { point ->
+                            FilterChip(
+                                selected = point.id in draft,
+                                onClick = {
+                                    draft = if (point.id in draft) draft - point.id else draft + point.id
+                                },
+                                label = { Text(point.name) },
+                                modifier = Modifier.testTag("watch_point_edit_${point.id.hashCode()}"),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateWatchSupportedPoints(source.id, draft.toList())
+                        editingPointsFor = null
+                    },
+                    modifier = Modifier.testTag("watch_points_save"),
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingPointsFor = null }) { Text("取消") }
+            },
+        )
+    }
 }
 
 /** 把「甲,乙 丙、丁」这类输入切成去重词表。 */
 private fun parseKeywordText(raw: String): List<String> = parseWatchKeywords(raw)
+
+private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
+    val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
+    return if (names.isEmpty()) "取餐点：未指定" else "取餐点：${names.joinToString("、")}"
+}
 
 @Composable
 private fun KeywordLexiconEntryCard(

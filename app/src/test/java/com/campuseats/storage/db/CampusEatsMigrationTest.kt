@@ -559,6 +559,11 @@ class CampusEatsMigrationTest {
                     "VALUES ('p-1', 'm-1', '冷冻贝果', 3, '袋', 'FREEZER', 20000, 20010, 7, 1200, " +
                     "NULL, '冰箱冷冻层', '老妈寄的', NULL, 1, 1)"
             )
+            execSQL(
+                "INSERT INTO watch_sources (id, merchantId, sourceName, sourceType, enabled, ignoredKeywords, " +
+                    "createdAtEpochMillis) " +
+                    "VALUES ('ws-1', 'm-1', '旧团群', 'GROUP_CHAT', 1, '[]', 1)"
+            )
             close()
         }
 
@@ -578,6 +583,11 @@ class CampusEatsMigrationTest {
             assertThat(cursor.moveToFirst()).isTrue()
             assertThat(cursor.getString(0)).isEqualTo("老妈寄的")
         }
+        // 既有发团来源行原样保留。
+        db.query("SELECT sourceName FROM watch_sources WHERE id = 'ws-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧团群")
+        }
 
         // 新表为空，迁移后可写入取餐点（名称、别名、排序序号、时间戳齐全）。
         db.query("SELECT COUNT(*) FROM pickup_points").use { cursor ->
@@ -594,6 +604,29 @@ class CampusEatsMigrationTest {
             assertThat(cursor.getString(1)).isEqualTo("[\"三饭自提点\"]")
             assertThat(cursor.getInt(2)).isEqualTo(0)
         }
+
+        // 来源 ↔ 取餐点多对多关联表存在、初始为空，迁移后可读写。
+        db.query("SELECT COUNT(*) FROM source_pickup_points").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        db.execSQL(
+            "INSERT INTO source_pickup_points (watchSourceId, pickupPointId) VALUES ('ws-1', 'pp-1')"
+        )
+        db.query("SELECT pickupPointId FROM source_pickup_points WHERE watchSourceId = 'ws-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("pp-1")
+        }
+        val linkColumns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`source_pickup_points`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                linkColumns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(linkColumns.keys).containsExactly("watchSourceId", "pickupPointId")
+        linkColumns.values.forEach { assertThat(it).isTrue() }
 
         val columns = mutableMapOf<String, Boolean>()
         db.query("PRAGMA table_info(`pickup_points`)").use { cursor ->

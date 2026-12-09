@@ -6,6 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
+import androidx.room.Upsert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import com.campuseats.parser.WatchSourceType
@@ -38,6 +39,34 @@ data class WatchSourceEntity(
     val createdAtEpochMillis: Long,
 )
 
+/**
+ * 发团来源 ↔ 常用取餐点多对多关联：一个来源支持 0..N 个取餐点。
+ * 两侧父行删除时关联行级联清理，不保留悬空引用。
+ */
+@Entity(
+    tableName = "source_pickup_points",
+    primaryKeys = ["watchSourceId", "pickupPointId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = WatchSourceEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["watchSourceId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = PickupPointEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pickupPointId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("pickupPointId")],
+)
+data class SourcePickupPointEntity(
+    val watchSourceId: String,
+    val pickupPointId: String,
+)
+
 @Dao
 interface WatchSourceDao {
     @Query("SELECT * FROM watch_sources ORDER BY createdAtEpochMillis ASC")
@@ -52,9 +81,32 @@ interface WatchSourceDao {
     @Query("SELECT * FROM watch_sources WHERE id = :id")
     suspend fun get(id: String): WatchSourceEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // 发团来源现已被多对多关联表引用为父表：不能用 REPLACE 先删父行（会级联清空关联），
+    // 改用 @Upsert：既有行更新、缺失行插入，不删除父行。
+    @Upsert
     suspend fun upsert(entity: WatchSourceEntity)
 
     @Query("DELETE FROM watch_sources WHERE id = :id")
     suspend fun delete(id: String)
+}
+
+@Dao
+interface SourcePickupPointDao {
+    @Query("SELECT pickupPointId FROM source_pickup_points WHERE watchSourceId = :sourceId")
+    suspend fun listPointIdsForSource(sourceId: String): List<String>
+
+    @Query("SELECT watchSourceId FROM source_pickup_points WHERE pickupPointId = :pointId")
+    suspend fun listSourceIdsForPoint(pointId: String): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(rows: List<SourcePickupPointEntity>)
+
+    @Query("DELETE FROM source_pickup_points WHERE watchSourceId = :sourceId")
+    suspend fun deleteForSource(sourceId: String)
+
+    @Query("DELETE FROM source_pickup_points WHERE pickupPointId = :pointId")
+    suspend fun deleteForPoint(pointId: String)
+
+    @Query("SELECT COUNT(*) FROM source_pickup_points")
+    suspend fun countAll(): Int
 }

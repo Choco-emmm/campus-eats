@@ -26,6 +26,7 @@ import com.campuseats.storage.ChannelPlatform
         PantryItemEntity::class,
         TrackedItemEntity::class,
         PickupPointEntity::class,
+        SourcePickupPointEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
@@ -52,6 +53,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun pantryItemDao(): PantryItemDao
     abstract fun trackedItemDao(): TrackedItemDao
     abstract fun pickupPointDao(): PickupPointDao
+    abstract fun sourcePickupPointDao(): SourcePickupPointDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -391,8 +393,9 @@ abstract class CampusEatsDatabase : RoomDatabase() {
         }
 
         /**
-         * 19 → 20：新增用户级常用取餐点表（名称、别名、排序序号与时间戳）及排序索引。
-         * 旧库无该表，建表后为空；既有商家、活动、订单等数据原样保留。
+         * 19 → 20：新增用户级常用取餐点表（名称、别名、排序序号与时间戳）及排序索引；
+         * 同时新建发团来源 ↔ 取餐点多对多关联表，两侧父行删除时关联行级联清理。
+         * 旧库无这两张表，建表后为空；既有商家、活动、订单、发团来源等数据原样保留。
          */
         internal val MIGRATION_19_20 = object : Migration(19, 20) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -412,6 +415,23 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_pickup_points_sortOrder` " +
                         "ON `pickup_points` (`sortOrder`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `source_pickup_points` (
+                        `watchSourceId` TEXT NOT NULL,
+                        `pickupPointId` TEXT NOT NULL,
+                        PRIMARY KEY(`watchSourceId`, `pickupPointId`),
+                        FOREIGN KEY(`watchSourceId`) REFERENCES `watch_sources`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_source_pickup_points_pickupPointId` " +
+                        "ON `source_pickup_points` (`pickupPointId`)"
                 )
             }
         }
