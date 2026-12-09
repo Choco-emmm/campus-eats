@@ -101,6 +101,9 @@ interface PantryItemDao {
     @Query("SELECT * FROM pantry_items WHERE id = :id")
     fun observeById(id: String): Flow<PantryItemEntity?>
 
+    @Query("SELECT DISTINCT sourceOrderId FROM pantry_items WHERE sourceOrderId IS NOT NULL")
+    fun observeDistinctSourceOrderIds(): Flow<List<String>>
+
     @Query("SELECT * FROM pantry_items")
     suspend fun getAll(): List<PantryItemEntity>
 
