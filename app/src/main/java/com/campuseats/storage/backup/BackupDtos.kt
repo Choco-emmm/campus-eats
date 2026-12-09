@@ -205,6 +205,19 @@ data class TrackedItemDto(
     val updatedAtEpochMillis: Long,
 )
 
+/**
+ * 常用取餐点备份视图：仅个人全量备份携带；同校清单模板剥离用户私人取餐点，不导出本 DTO。
+ */
+@Serializable
+data class PickupPointDto(
+    val id: String,
+    val name: String,
+    val aliases: List<String>,
+    val sortOrder: Int,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
 @Serializable
 data class BackupFile(
     val schemaVersion: Int,
@@ -225,6 +238,8 @@ data class BackupFile(
     val tasteProfile: TasteProfileDto? = null,
     /** 仅个人全量备份携带；缺省（旧备份或模板）表示「无词表定制」，导入时不覆盖本机词表。 */
     val localKeywords: LocalKeywordDto? = null,
+    /** 常用取餐点：仅全量备份携带；旧备份缺该字段时按空列表处理，模板导出固定为空。 */
+    val pickupPoints: List<PickupPointDto> = emptyList(),
 )
 
 val backupJson: Json = Json {

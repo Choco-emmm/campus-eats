@@ -25,6 +25,7 @@ import com.campuseats.storage.ChannelPlatform
         TasteProfileEntity::class,
         PantryItemEntity::class,
         TrackedItemEntity::class,
+        PickupPointEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
@@ -32,7 +33,8 @@ import com.campuseats.storage.ChannelPlatform
     // 批次级囤货条目表升到 17。
     // 跨全形态轻量关注单品表升到 18。
     // 囤货条目允许无商家私人来源并新增可选来源说明列，升到 19。
-    version = 19,
+    // 新增用户级常用取餐点表，升到 20。
+    version = 20,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -49,6 +51,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun tasteProfileDao(): TasteProfileDao
     abstract fun pantryItemDao(): PantryItemDao
     abstract fun trackedItemDao(): TrackedItemDao
+    abstract fun pickupPointDao(): PickupPointDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -387,6 +390,32 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 19 → 20：新增用户级常用取餐点表（名称、别名、排序序号与时间戳）及排序索引。
+         * 旧库无该表，建表后为空；既有商家、活动、订单等数据原样保留。
+         */
+        internal val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pickup_points` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `aliases` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pickup_points_sortOrder` " +
+                        "ON `pickup_points` (`sortOrder`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -406,6 +435,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_16_17,
                     MIGRATION_17_18,
                     MIGRATION_18_19,
+                    MIGRATION_19_20,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

@@ -26,6 +26,7 @@ import com.campuseats.storage.db.MerchantEntity
 import com.campuseats.storage.db.MerchantGroupCrossRef
 import com.campuseats.storage.db.PantryItemEntity
 import com.campuseats.storage.db.PriceCheckPlanEntity
+import com.campuseats.storage.db.PickupPointEntity
 import com.campuseats.storage.db.TrackedItemEntity
 import com.campuseats.storage.db.dayMaskToDays
 import com.campuseats.storage.db.daysToDayMask
@@ -84,6 +85,7 @@ class BackupService(
     private val planDao get() = database.priceCheckPlanDao()
     private val pantryDao get() = database.pantryItemDao()
     private val trackedDao get() = database.trackedItemDao()
+    private val pickupPointDao get() = database.pickupPointDao()
 
     // ---------------------------------------------------------------------
     // 导出
@@ -168,6 +170,7 @@ class BackupService(
             // 画像与词表定制都属于个人偏好：模板导出不带，全量备份才同步；未定制时不写空字段。
             tasteProfile = profiles?.profile()?.toBackupDto(),
             localKeywords = keywords?.readKeywords()?.takeUnless { it.isEmpty },
+            pickupPoints = pickupPointDao.getAll().map { it.toDto() },
         )
     }
 
@@ -310,6 +313,7 @@ class BackupService(
         mergeOrders(file, activityIdMap, summary)
         mergePantry(file)
         mergeTracked(file, merchantIdMap)
+        mergePickupPoints(file)
         // 增量合并保留本机画像手改，不被备份覆盖；画像随清空恢复路径整行覆写。
         return summary
     }
@@ -557,6 +561,16 @@ class BackupService(
         }
     }
 
+    private suspend fun mergePickupPoints(file: BackupFile) {
+        val existing = pickupPointDao.getAll()
+        val existingIds = existing.map { it.id }.toSet()
+        val existingKeys = existing.map { normalizeName(it.name) }.toSet()
+        for (dto in file.pickupPoints) {
+            if (dto.id in existingIds || normalizeName(dto.name) in existingKeys) continue
+            pickupPointDao.insert(dto.toEntity())
+        }
+    }
+
     private suspend fun insertAll(file: BackupFile) {
         file.groups.forEach { dto ->
             groupDao.insertGroup(
@@ -686,6 +700,7 @@ class BackupService(
         }
         file.pantryItems.forEach { dto -> pantryDao.insert(dto.toEntity()) }
         file.trackedItems.forEach { dto -> trackedDao.insert(dto.toEntity(dto.merchantId)) }
+        file.pickupPoints.forEach { dto -> pickupPointDao.insert(dto.toEntity()) }
     }
 
     // ---------------------------------------------------------------------
@@ -851,6 +866,24 @@ class BackupService(
         note = note,
         sourceLabel = sourceLabel,
         depletedAtEpochMillis = depletedAtEpochMillis,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+
+    private fun PickupPointEntity.toDto(): PickupPointDto = PickupPointDto(
+        id = id,
+        name = name,
+        aliases = aliases,
+        sortOrder = sortOrder,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+
+    private fun PickupPointDto.toEntity(): PickupPointEntity = PickupPointEntity(
+        id = id,
+        name = name.trim(),
+        aliases = aliases,
+        sortOrder = sortOrder,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

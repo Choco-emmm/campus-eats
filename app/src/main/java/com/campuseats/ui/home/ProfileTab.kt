@@ -35,6 +35,7 @@ fun ProfileTabBody(
     onOpenBackup: () -> Unit,
     onOpenNotifySettings: () -> Unit,
     onOpenByokSettings: () -> Unit,
+    onOpenPickupPoints: () -> Unit = {},
     updateEntry: (@Composable () -> Unit)? = null,
     tasteProfileEntry: @Composable () -> Unit = {},
     copyGuideDirectJump: Boolean = false,
@@ -67,6 +68,12 @@ fun ProfileTabBody(
                 ?: "未设置，跟团订单无法自动推演跨省时效。",
             tag = "profile_province",
             onClick = onOpenProvince,
+        )
+        ProfileEntryCard(
+            title = "常用取餐点",
+            description = "宿舍、工位、三饭、南门等自提点与匹配别名，仅记自提点不记外卖地址。",
+            tag = "profile_pickup_points",
+            onClick = onOpenPickupPoints,
         )
         Text(
             "自动捕获与解析",
