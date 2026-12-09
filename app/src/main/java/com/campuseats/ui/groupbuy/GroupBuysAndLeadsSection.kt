@@ -293,6 +293,7 @@ fun GroupBuysAndLeadsSection(
             lead = batchTarget,
             merchants = merchants,
             zoneId = zoneId,
+            nowEpochMillis = nowEpochMillis,
             l2Draft = leadL2Outcomes[batchTarget.id]?.draft,
             onDismiss = { convertingLead = null },
             onConfirm = { merchantId, selections, summary, bindAsSource, rememberAlias ->
@@ -1181,6 +1182,7 @@ private fun LeadBatchConvertDialog(
     lead: CaptureLead,
     merchants: List<MerchantProfile>,
     zoneId: ZoneId,
+    nowEpochMillis: Long,
     l2Draft: L2Draft? = null,
     onDismiss: () -> Unit,
     onConfirm: (String?, List<LeadSlotSelection>, String?, Boolean, Boolean) -> Unit,
@@ -1198,6 +1200,7 @@ private fun LeadBatchConvertDialog(
     var bindAsSource by remember(lead.id) { mutableStateOf(true) }
     // 别名只在用户显式勾选后写入，默认不记，避免覆盖既有商家别名。
     var rememberAlias by remember(lead.id) { mutableStateOf(false) }
+    val today = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1225,11 +1228,44 @@ private fun LeadBatchConvertDialog(
                             modifier = Modifier.testTag("lead_slot_checkbox_$index"),
                         )
                         Column(modifier = Modifier.weight(1f)) {
+                            val mealDate = selection.mealDateEpochDay?.let(LocalDate::ofEpochDay)
                             Text(
-                                text = LocalDate.ofEpochDay(slot.dateEpochDay)
-                                    .format(DateTimeFormatter.ofPattern("M月d日")),
+                                text = mealDate?.format(DAY_HEADER_FORMATTER) ?: "用餐日待核实",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(-1L, 0L, 1L).forEach { offset ->
+                                    val candidate = today.plusDays(offset)
+                                    FilterChip(
+                                        selected = selection.mealDateEpochDay == candidate.toEpochDay(),
+                                        onClick = {
+                                            selections[index] = selection.copy(
+                                                mealDateEpochDay = candidate.toEpochDay()
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                when (offset) {
+                                                    -1L -> "昨天"
+                                                    0L -> "今天"
+                                                    else -> "明天"
+                                                }
+                                            )
+                                        },
+                                        modifier = Modifier.testTag(
+                                            "lead_slot_date_${index}_${offset}"
+                                        ),
+                                    )
+                                }
+                                FilterChip(
+                                    selected = selection.mealDateEpochDay == null,
+                                    onClick = {
+                                        selections[index] = selection.copy(mealDateEpochDay = null)
+                                    },
+                                    label = { Text("不清楚") },
+                                    modifier = Modifier.testTag("lead_slot_date_${index}_unknown"),
+                                )
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SlotTimeField(
                                     label = "开团",
