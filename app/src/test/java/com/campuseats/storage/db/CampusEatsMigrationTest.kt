@@ -885,10 +885,10 @@ class CampusEatsMigrationTest {
     }
 
     @Test
-    fun migration21To23_runsChainedMigrationsAndValidatesSchema() {
-        // 串联校验：21→22（活动多点关联）+ 22→23（商家预订窗口）必须能一次性升到当前版本，
-        // 且结果与 23.json 一致（validateDroppedTables = true 会逐表比对）。
-        helper.createDatabase(DB_NAME_21_23_CHAIN, 21).apply {
+    fun migration21To24_runsChainedMigrationsAndValidatesSchema() {
+        // 串联校验：21→22（活动多点关联）+ 22→23（商家预订窗口）+ 23→24（关注/提醒列）必须能一次性
+        // 升到当前版本，且结果与 24.json 一致（validateDroppedTables = true 会逐表比对）。
+        helper.createDatabase(DB_NAME_21_24_CHAIN, 21).apply {
             execSQL(
                 "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, isArchived, " +
                     "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
@@ -912,11 +912,12 @@ class CampusEatsMigrationTest {
         }
 
         val db = helper.runMigrationsAndValidate(
-            DB_NAME_21_23_CHAIN,
-            23,
+            DB_NAME_21_24_CHAIN,
+            24,
             true,
             CampusEatsDatabase.MIGRATION_21_22,
             CampusEatsDatabase.MIGRATION_22_23,
+            CampusEatsDatabase.MIGRATION_23_24,
         )
 
         db.query("SELECT pickupPointId FROM activity_pickup_points WHERE activityId = 'a-1'").use { cursor ->
@@ -927,6 +928,46 @@ class CampusEatsMigrationTest {
             assertThat(cursor.moveToFirst()).isTrue()
             assertThat(cursor.getString(0)).isEqualTo("旧小馆")
             assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.query("SELECT followed, reminderAtEpochMillis FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.close()
+    }
+
+    @Test
+    fun migration23To24_addsFollowAndReminderColumnsWithSafeDefaults() {
+        val db = helper.createDatabase(DB_NAME_23_24, 21)
+        db.execSQL(
+            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('m-1', '旧吐司店', '[]', 'ONLINE_BAKERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                "manuallyEdited, tags, timeSource, bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('a-1', 'm-1', 'ONLINE_GROUP_BUY', NULL, NULL, NULL, 0, NULL, '旧预告', 0, " +
+                "'PENDING', 0, '[]', 'MANUAL', 'UNKNOWN', 1, 1)"
+        )
+
+        CampusEatsDatabase.MIGRATION_23_24.migrate(db)
+
+        db.query("SELECT followed, reminderAtEpochMillis FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        // 迁移后可写入新关注标记与绝对提醒时刻。
+        db.execSQL(
+            "UPDATE group_buy_activities SET followed = 1, reminderAtEpochMillis = 1760000000000 WHERE id = 'a-1'"
+        )
+        db.query("SELECT followed, reminderAtEpochMillis FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(1)
+            assertThat(cursor.getLong(1)).isEqualTo(1760000000000L)
         }
         db.close()
     }
@@ -949,6 +990,7 @@ class CampusEatsMigrationTest {
         const val DB_NAME_20_21 = "migration-20-21-test"
         const val DB_NAME_21_22 = "migration-21-22-test"
         const val DB_NAME_21_23 = "migration-21-23-test"
-        const val DB_NAME_21_23_CHAIN = "migration-21-23-chain-test"
+        const val DB_NAME_21_24_CHAIN = "migration-21-24-chain-test"
+        const val DB_NAME_23_24 = "migration-23-24-test"
     }
 }

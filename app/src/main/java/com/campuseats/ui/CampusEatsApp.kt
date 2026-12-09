@@ -870,6 +870,27 @@ fun CampusEatsApp(
                             showMessage("已删除该开团活动")
                         }
                     },
+                    onFollow = { activity, followed ->
+                        scope.launch {
+                            container.groupBuyRepository.setFollowed(activity.id, followed)
+                            container.groupBuyReminderScheduler.onActivitySaved(activity.id)
+                            showMessage(if (followed) "已关注预告" else "已取消关注")
+                        }
+                    },
+                    onSetReminder = { activity, leadMinutes, reminderAt ->
+                        scope.launch {
+                            container.groupBuyRepository.setReminder(activity.id, leadMinutes, reminderAt)
+                            container.groupBuyReminderScheduler.onActivitySaved(activity.id)
+                        }
+                    },
+                    onLaunchChannel = { activity ->
+                        val profile = merchants.firstOrNull { it.merchant.id == activity.merchantId }
+                        if (profile != null) {
+                            guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump)
+                        } else {
+                            showMessage("该商家已不存在")
+                        }
+                    },
                     defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
                     calendarSyncEnabled = preferences.calendarSyncEnabled,
                     onChangeDefaultLeadMinutes = { minutes ->

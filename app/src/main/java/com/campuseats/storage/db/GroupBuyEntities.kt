@@ -74,6 +74,8 @@ data class GroupBuyActivityEntity(
     val mealSlot: CampusMealSlot? = null,
     val bookingKey: String? = null,
     val bookingState: BookingState = BookingState.UNKNOWN,
+    val followed: Boolean = false,
+    val reminderAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -101,6 +103,8 @@ data class GroupBuyActivityEntity(
         mealSlot = mealSlot,
         bookingKey = bookingKey,
         bookingState = bookingState,
+        followed = followed,
+        reminderAtEpochMillis = reminderAtEpochMillis,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

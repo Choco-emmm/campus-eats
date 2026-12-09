@@ -28,6 +28,7 @@ import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
@@ -107,6 +108,7 @@ class GroupBuyUiTest {
         isClosed: Boolean = false,
         activityMode: GroupBuyActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
         tags: List<String> = emptyList(),
+        bookingState: BookingState = BookingState.UNKNOWN,
     ) = GroupBuyActivity(
         activityMode = activityMode,
         id = id,
@@ -121,6 +123,7 @@ class GroupBuyUiTest {
         disposition = disposition,
         manuallyEdited = true,
         tags = tags,
+        bookingState = bookingState,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
     )
@@ -455,16 +458,14 @@ class GroupBuyUiTest {
         composeRule.onNodeWithText("校园团餐·到点自提").assertIsDisplayed()
         composeRule.onNodeWithText("12 分钟后截单").assertIsDisplayed()
         composeRule.onNodeWithText("双拼 13.8 元").assertIsDisplayed()
-        // 四个处置文案统一，当前「未处理」常驻展示。
-        listOf("未处理", "关注中", "已跟团", "已跳过").forEach { label ->
-            composeRule.onAllNodesWithText(label).onFirst().performScrollTo().assertIsDisplayed()
-        }
-
-        composeRule.onNodeWithTag("disposition_a-1_JOINED").performScrollTo().performClick()
+        // 待开团预告：主操作为「关注」，跳过为次要操作，删除收进「更多」菜单。
+        composeRule.onNodeWithTag("card_main_preview_follow_a-1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("skip_activity_a-1").performScrollTo().performClick()
         assertThat(pickedDisposition?.first?.id).isEqualTo("a-1")
-        assertThat(pickedDisposition?.second).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(pickedDisposition?.second).isEqualTo(GroupBuyDisposition.SKIPPED)
 
-        composeRule.onNodeWithTag("delete_activity_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("activity_overflow_a-1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("delete_activity_a-1").performClick()
         assertThat(deleted?.id).isEqualTo("a-1")
     }
 
@@ -1180,12 +1181,14 @@ class GroupBuyUiTest {
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
             disposition = GroupBuyDisposition.PENDING,
+            bookingState = BookingState.ACCEPTING,
         )
         val skipped = activity(
             "a-2",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
             disposition = GroupBuyDisposition.SKIPPED,
+            bookingState = BookingState.ACCEPTING,
         )
         var savedDraft: GroupBuyOrderDraft? = null
 

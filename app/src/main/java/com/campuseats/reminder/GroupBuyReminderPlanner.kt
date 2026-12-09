@@ -48,8 +48,9 @@ object GroupBuyReminderPlanner {
         val result = mutableListOf<GroupBuyAlarm>()
 
         activity.openAtEpochMillis?.let { openAt ->
-            val lead = openLeadMinutes(activity, defaultLeadMinutes)
-            val triggerAt = openAt - lead * 60_000L
+            // 绝对提醒时刻优先；否则按相对提前分钟数推算开订前提醒。
+            val triggerAt = activity.reminderAtEpochMillis
+                ?: openAt - openLeadMinutes(activity, defaultLeadMinutes) * 60_000L
             if (triggerAt > earliest) {
                 result += GroupBuyAlarm(activity.id, GroupBuyReminderSlot.OPEN, triggerAt, openAt)
             }

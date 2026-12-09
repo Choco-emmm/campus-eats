@@ -572,6 +572,8 @@ class BackupService(
                 mealSlot = CampusMealSlot.fromName(dto.mealSlot),
                 bookingKey = dto.bookingKey,
                 bookingState = BookingState.fromName(dto.bookingState),
+                followed = dto.followed,
+                reminderAtEpochMillis = dto.reminderAtEpochMillis,
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
             )
@@ -804,6 +806,8 @@ class BackupService(
                     mealSlot = CampusMealSlot.fromName(dto.mealSlot),
                     bookingKey = dto.bookingKey,
                     bookingState = BookingState.fromName(dto.bookingState),
+                    followed = dto.followed,
+                    reminderAtEpochMillis = dto.reminderAtEpochMillis,
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
@@ -943,6 +947,8 @@ class BackupService(
         mealSlot = mealSlot?.name,
         bookingKey = bookingKey,
         bookingState = bookingState.name,
+        followed = followed,
+        reminderAtEpochMillis = reminderAtEpochMillis,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

@@ -146,9 +146,13 @@ class GroupBuyRepository(
                     draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
                 )
             }
+        // 预告（开订时刻在未来）在确认接单前保持 UNKNOWN，不默认成正在接单。
+        val isFuturePreview = draft.openAtEpochMillis != null &&
+            draft.openAtEpochMillis > now &&
+            draft.bookingState != BookingState.ACCEPTING
         val bookingState = draft.bookingState.takeIf { it != BookingState.UNKNOWN }
             ?: existing?.bookingState
-            ?: BookingState.ACCEPTING
+            ?: if (isFuturePreview) BookingState.UNKNOWN else BookingState.ACCEPTING
         val providedIds = draft.providedPickupPointIds
             .mapNotNull { it.trim().ifEmpty { null } }
             .distinct()
@@ -179,6 +183,8 @@ class GroupBuyRepository(
             mealSlot = mealSlot,
             bookingKey = draft.bookingKey?.takeIf { it.isNotBlank() } ?: existing?.bookingKey,
             bookingState = bookingState,
+            followed = existing?.followed ?: draft.followed,
+            reminderAtEpochMillis = existing?.reminderAtEpochMillis ?: draft.reminderAtEpochMillis,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
@@ -238,6 +244,68 @@ class GroupBuyRepository(
 
     suspend fun delete(activityId: String) {
         activityDao.delete(activityId)
+    }
+
+    /**
+     * 关注 / 取消关注：关注态与既有「关注中」处置对齐，取消关注回到未处理；
+     * 关注标记随活动身份保留，自动捕获不覆盖。
+     */
+    suspend fun setFollowed(activityId: String, followed: Boolean): GroupBuyActivity {
+        val existing = requireNotNull(activityDao.getById(activityId)) { "开团活动不存在" }
+        val disposition = if (followed) {
+            GroupBuyDisposition.WATCHING
+        } else if (existing.disposition == GroupBuyDisposition.WATCHING) {
+            GroupBuyDisposition.PENDING
+        } else {
+            existing.disposition
+        }
+        val updated = existing.copy(
+            followed = followed,
+            disposition = disposition,
+            updatedAtEpochMillis = clock.nowEpochMillis(),
+        )
+        upsertActivity(updated)
+        return updated.toDomain()
+    }
+
+    /**
+     * 设置开团提醒：相对提前分钟数与绝对时刻二选一；绝对时刻非空时优先绝对时刻。
+     * 传 null 清空对应覆写，回到全局默认 / 无绝对提醒。
+     */
+    suspend fun setReminder(
+        activityId: String,
+        leadMinutes: Int?,
+        reminderAtEpochMillis: Long?,
+    ): GroupBuyActivity {
+        val existing = requireNotNull(activityDao.getById(activityId)) { "开团活动不存在" }
+        val updated = existing.copy(
+            openLeadMinutesOverride = leadMinutes?.coerceIn(0, 120),
+            reminderAtEpochMillis = reminderAtEpochMillis,
+            updatedAtEpochMillis = clock.nowEpochMillis(),
+        )
+        upsertActivity(updated)
+        return updated.toDomain()
+    }
+
+    /**
+     * 到点预告转正：开订时刻已到且仍为待开团的活动，转为正在接单；
+     * 活动 id、关注状态与渠道入口原样保留。
+     */
+    suspend fun promoteDuePreviews(nowMillis: Long): List<GroupBuyActivity> {
+        val targets = getAllActivities().filter { activity ->
+            !activity.isClosed &&
+                activity.bookingState != BookingState.ACCEPTING &&
+                activity.openAtEpochMillis != null &&
+                activity.openAtEpochMillis!! <= nowMillis
+        }
+        return targets.map { activity ->
+            val updated = activity.copy(
+                bookingState = BookingState.ACCEPTING,
+                updatedAtEpochMillis = nowMillis,
+            )
+            upsertActivity(entityOf(updated))
+            updated
+        }
     }
 
     /** 持久化系统日历事件 id（同步成功写入；移除事件时传 null）。 */
@@ -417,6 +485,23 @@ class GroupBuyRepository(
         return upsert(draft.copy(autoCaptured = true, activityMode = mode))
     }
 
+    /**
+     * 正式预告自动写入：作用域与发团来源自动捕获一致；预告固定按线上团购形态落库，
+     * 确认接单前保持待开团状态；关注状态与提醒设置不被自动捕获覆盖。
+     */
+    suspend fun upsertPreviewCaptured(draft: GroupBuyActivityDraft): GroupBuyActivity? {
+        require(draft.merchantId.trim().isNotEmpty()) { "开团活动必须归属一个商家" }
+        findProtected(draft, GroupBuyActivityMode.ONLINE_GROUP_BUY)?.let { return it }
+        findMergeable(draft, GroupBuyActivityMode.ONLINE_GROUP_BUY)?.let { return mergeCaptured(it, draft) }
+        return upsert(
+            draft.copy(
+                autoCaptured = true,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                bookingState = BookingState.UNKNOWN,
+            )
+        )
+    }
+
     private suspend fun mergeCaptured(existing: GroupBuyActivity, draft: GroupBuyActivityDraft): GroupBuyActivity {
         // 锁定以用户显式编辑（manuallyEdited）或已结束处置为准；缺省 / 旧数据默认 MANUAL
         // 不代表人工手改，不能据此拦截后续精确时刻的合并升级。
@@ -549,6 +634,8 @@ class GroupBuyRepository(
         mealSlot = activity.mealSlot,
         bookingKey = activity.bookingKey,
         bookingState = activity.bookingState,
+        followed = activity.followed,
+        reminderAtEpochMillis = activity.reminderAtEpochMillis,
         createdAtEpochMillis = activity.createdAtEpochMillis,
         updatedAtEpochMillis = activity.updatedAtEpochMillis,
     )
