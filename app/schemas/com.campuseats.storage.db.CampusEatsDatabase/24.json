@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 24,
-    "identityHash": "297b98824826f829102d2e715b01159e",
+    "identityHash": "93c4614c170fe3f9b9e6b730309c6c39",
     "entities": [
       {
         "tableName": "merchants",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `aliases` TEXT NOT NULL, `supplyMode` TEXT NOT NULL, `stance` TEXT NOT NULL, `noteUrl` TEXT, `notes` TEXT, `isArchived` INTEGER NOT NULL, `deletedAtEpochMillis` INTEGER, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `aliases` TEXT NOT NULL, `supplyMode` TEXT NOT NULL, `stance` TEXT NOT NULL, `noteUrl` TEXT, `notes` TEXT, `lunchBookingWindow` TEXT, `dinnerBookingWindow` TEXT, `isArchived` INTEGER NOT NULL, `deletedAtEpochMillis` INTEGER, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -46,6 +46,16 @@
           {
             "fieldPath": "notes",
             "columnName": "notes",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lunchBookingWindow",
+            "columnName": "lunchBookingWindow",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "dinnerBookingWindow",
+            "columnName": "dinnerBookingWindow",
             "affinity": "TEXT"
           },
           {
@@ -1549,11 +1559,71 @@
             ]
           }
         ]
+      },
+      {
+        "tableName": "activity_pickup_points",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`activityId` TEXT NOT NULL, `pickupPointId` TEXT NOT NULL, PRIMARY KEY(`activityId`, `pickupPointId`), FOREIGN KEY(`activityId`) REFERENCES `group_buy_activities`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "activityId",
+            "columnName": "activityId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pickupPointId",
+            "columnName": "pickupPointId",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "activityId",
+            "pickupPointId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_activity_pickup_points_pickupPointId",
+            "unique": false,
+            "columnNames": [
+              "pickupPointId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_activity_pickup_points_pickupPointId` ON `${TABLE_NAME}` (`pickupPointId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "group_buy_activities",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "activityId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "pickup_points",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "pickupPointId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '297b98824826f829102d2e715b01159e')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '93c4614c170fe3f9b9e6b730309c6c39')"
     ]
   }
 }
