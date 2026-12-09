@@ -80,9 +80,16 @@ class PantryRepository(
     }
 
     suspend fun upsert(draft: PantryItemDraft): PantryItem {
-        val merchantId = draft.merchantId.trim()
-        require(merchantId.isNotEmpty()) { "囤货条目必须归属一个商家" }
-        requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在，无法入库" }
+        val boundMerchantId = draft.merchantId?.trim()?.takeIf { it.isNotEmpty() }
+        if (boundMerchantId != null) {
+            requireNotNull(merchantDao.getMerchantWithRelations(boundMerchantId)) { "商家不存在，无法入库" }
+        }
+        // 仅无商家私人来源保留来源说明；绑定商家时一律置空，不随草稿残留。
+        val sourceLabel = if (boundMerchantId != null) {
+            null
+        } else {
+            draft.sourceLabel?.trim()?.takeIf { it.isNotEmpty() }
+        }
         val itemName = draft.itemName.trim()
         require(itemName.isNotEmpty()) { "品名不能为空" }
         require(draft.quantity >= 0) { "数量不能为负" }
@@ -90,8 +97,14 @@ class PantryRepository(
         val now = clock.nowEpochMillis()
         val existing = draft.id?.takeIf { it.isNotBlank() }?.let { dao.getById(it) }
         val unit = draft.unit.trim().ifEmpty { "份" }
+        val normalizedDraft = draft.copy(
+            merchantId = boundMerchantId,
+            sourceLabel = sourceLabel,
+            itemName = itemName,
+            unit = unit,
+        )
         val entity = PantryItemEntity.fromDraft(
-            draft = draft.copy(itemName = itemName, unit = unit),
+            draft = normalizedDraft,
             existing = existing,
         ).copy(
             id = existing?.id ?: draft.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),

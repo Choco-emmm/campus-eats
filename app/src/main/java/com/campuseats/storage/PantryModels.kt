@@ -32,13 +32,16 @@ enum class PantryFreshness(val displayName: String) {
     ;
 }
 
+/** 无商家私人来源条目未填来源说明时的兜底展示文案。 */
+const val PRIVATE_SOURCE_FALLBACK = "私人来源"
+
 /**
- * 囤货条目：归属于某个商家的一批具体实物存货，按独立批次存储，
- * 允许同商家、同品名存在多个不同生产日期 / 到期日的独立批次。
+ * 囤货条目：一批具体实物存货，按独立批次存储，允许同商家、同品名存在多个不同
+ * 生产日期 / 到期日的独立批次；也可标记为无商家私人来源，此时可选填一句话来源说明。
  */
 data class PantryItem(
     val id: String,
-    val merchantId: String,
+    val merchantId: String?,
     val itemName: String,
     val quantity: Int,
     val unit: String,
@@ -50,6 +53,8 @@ data class PantryItem(
     /** 来源跟团订单 ID：跟团订单一键入库时回填，用于标记该囤货条目所对应的原订单。 */
     val sourceOrderId: String?,
     val note: String?,
+    /** 无商家私人来源的一句话说明；绑定商家时恒为空。 */
+    val sourceLabel: String? = null,
     val depletedAtEpochMillis: Long?,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
@@ -81,10 +86,10 @@ data class PantryItem(
     }
 }
 
-/** 囤货条目录入草稿；生产日期与到期日完全解耦，可只填其一。 */
+/** 囤货条目录入草稿；生产日期与到期日完全解耦，可只填其一。merchantId 为空表示无商家私人来源。 */
 data class PantryItemDraft(
     val id: String? = null,
-    val merchantId: String,
+    val merchantId: String? = null,
     val itemName: String,
     val quantity: Int,
     val unit: String,
@@ -95,6 +100,7 @@ data class PantryItemDraft(
     val referencePriceCents: Long? = null,
     val sourceOrderId: String? = null,
     val note: String? = null,
+    val sourceLabel: String? = null,
 )
 
 /** 一次扣减前的快照：撤销时据此恢复原数量与原耗尽状态。 */

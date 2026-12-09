@@ -210,6 +210,29 @@ class ExpirySummaryServiceTest {
     }
 
     @Test
+    fun privateUrgentItem_isIncludedInSummaryWithoutMerchant() = runTest {
+        preferences.setExpirySummaryEnabled(true)
+        val today = clock.today().toEpochDay().toInt()
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = null,
+                itemName = "私寄临期核桃",
+                quantity = 2,
+                unit = "袋",
+                storageType = PantryStorageType.FRIDGE,
+                expiresOnEpochDay = today + 1,
+                sourceLabel = "老妈寄的",
+            ),
+        )
+
+        val result = service.onDailyAlarm()
+
+        val notified = result as ExpirySummaryService.Result.Notified
+        assertThat(notified.items.map { it.itemName }).containsExactly("私寄临期核桃")
+        assertThat(gateway.posted).hasSize(1)
+    }
+
+    @Test
     fun depletedUrgentItem_isExcludedFromSummary() = runTest {
         seedMerchant()
         preferences.setExpirySummaryEnabled(true)
