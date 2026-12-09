@@ -84,6 +84,7 @@ import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
 import com.campuseats.ui.home.TodayCampusMealsSection
 import com.campuseats.ui.meal.MealRecordEditorScreen
+import com.campuseats.ui.meal.MealSuggestions
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.pantry.PantryMerchantSectionHost
 import com.campuseats.ui.pantry.PantryTabContent
@@ -129,6 +130,7 @@ import com.campuseats.ui.share.ShareImportScreen
 import com.campuseats.ui.share.ShareOrderPickScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -1393,6 +1395,14 @@ fun CampusEatsApp(
                         val profile by remember(merchantId) {
                             container.merchantRepository.observeMerchant(merchantId)
                         }.collectAsState(initial = null)
+                        val mealSuggestions by remember(merchantId) {
+                            combine(
+                                container.trackedItemRepository.observeForMerchant(merchantId),
+                                container.mealRecordRepository.observeRecords(merchantId),
+                            ) { tracked, records ->
+                                MealSuggestions.from(tracked, records, container.clock.nowEpochMillis())
+                            }
+                        }.collectAsState(initial = emptyList())
 
                         profile?.let { merchantProfile ->
                             MealRecordEditorScreen(
@@ -1402,6 +1412,7 @@ fun CampusEatsApp(
                                 zoneId = container.clock.zoneId(),
                                 photoPort = container.mealPhotoPort,
                                 prefill = mealPrefill?.takeIf { it.merchantId == merchantId },
+                                suggestions = mealSuggestions,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
@@ -1436,6 +1447,14 @@ fun CampusEatsApp(
                         val record by remember(recordId) {
                             container.mealRecordRepository.observeRecord(recordId)
                         }.collectAsState(initial = null)
+                        val mealSuggestions by remember(merchantId) {
+                            combine(
+                                container.trackedItemRepository.observeForMerchant(merchantId),
+                                container.mealRecordRepository.observeRecords(merchantId),
+                            ) { tracked, records ->
+                                MealSuggestions.from(tracked, records, container.clock.nowEpochMillis())
+                            }
+                        }.collectAsState(initial = emptyList())
 
                         if (profile != null && record != null) {
                             MealRecordEditorScreen(
@@ -1444,6 +1463,7 @@ fun CampusEatsApp(
                                 nowEpochMillis = container.clock.nowEpochMillis(),
                                 zoneId = container.clock.zoneId(),
                                 photoPort = container.mealPhotoPort,
+                                suggestions = mealSuggestions,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
