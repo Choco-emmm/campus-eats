@@ -1753,6 +1753,17 @@ fun CampusEatsApp(
                                     container.expiryReminderScheduler.onTimeChanged()
                                 }
                             },
+                            notifyGuideSeen = preferences.notifyGuideSeen,
+                            onGuideDismissed = {
+                                scope.launch { container.preferencesRepository.markNotifyGuideSeen() }
+                            },
+                            keepAliveNotificationEnabled = preferences.keepAliveNotificationEnabled,
+                            onToggleKeepAlive = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setKeepAliveNotificationEnabled(enabled)
+                                    container.keepAlivePort.setKeepAliveNotification(enabled)
+                                }
+                            },
                             onAddWatchSource = { merchantId, name, type, ignoredKeywords ->
                                 watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords)
                             },
