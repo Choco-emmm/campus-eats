@@ -173,7 +173,7 @@ data class GroupBuyOrderDto(
 @Serializable
 data class PantryItemDto(
     val id: String,
-    val merchantId: String,
+    val merchantId: String? = null,
     val itemName: String,
     val quantity: Int,
     val unit: String,
@@ -184,6 +184,7 @@ data class PantryItemDto(
     val referencePriceCents: Long? = null,
     val sourceOrderId: String? = null,
     val note: String? = null,
+    val sourceLabel: String? = null,
     val depletedAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,

@@ -31,7 +31,7 @@ import kotlinx.coroutines.flow.Flow
 )
 data class PantryItemEntity(
     @PrimaryKey val id: String,
-    val merchantId: String,
+    val merchantId: String?,
     val itemName: String,
     val quantity: Int,
     val unit: String,
@@ -42,6 +42,7 @@ data class PantryItemEntity(
     val referencePriceCents: Long?,
     val sourceOrderId: String?,
     val note: String?,
+    val sourceLabel: String?,
     val depletedAtEpochMillis: Long?,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
@@ -59,6 +60,7 @@ data class PantryItemEntity(
         referencePriceCents = referencePriceCents,
         sourceOrderId = sourceOrderId,
         note = note,
+        sourceLabel = sourceLabel,
         depletedAtEpochMillis = depletedAtEpochMillis,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
@@ -79,6 +81,7 @@ data class PantryItemEntity(
                 referencePriceCents = draft.referencePriceCents,
                 sourceOrderId = draft.sourceOrderId,
                 note = draft.note,
+                sourceLabel = draft.sourceLabel,
                 depletedAtEpochMillis = existing?.depletedAtEpochMillis,
                 createdAtEpochMillis = existing?.createdAtEpochMillis ?: 0L,
                 updatedAtEpochMillis = existing?.updatedAtEpochMillis ?: 0L,
