@@ -1,8 +1,8 @@
 package com.campuseats.ui.pantry
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -34,12 +34,18 @@ class PantryTrackedHost internal constructor(
     private val onPrefillMeal: (MealRecordDraft) -> Unit,
     private val onNavigateToMealRecord: (String) -> Unit,
     private val onNavigateToMerchantDetail: (String) -> Unit,
-    val stock: List<PantryItem>,
-    val depleted: List<PantryItem>,
-    val urgent: List<PantryItem>,
-    val importedOrderIds: Set<String>,
-    val replenishment: List<ReplenishmentEntry>,
+    private val stockState: State<List<PantryItem>>,
+    private val depletedState: State<List<PantryItem>>,
+    private val urgentState: State<List<PantryItem>>,
+    private val importedOrderIdsState: State<Set<String>>,
+    private val replenishmentState: State<List<ReplenishmentEntry>>,
 ) {
+    val stock: List<PantryItem> get() = stockState.value
+    val depleted: List<PantryItem> get() = depletedState.value
+    val urgent: List<PantryItem> get() = urgentState.value
+    val importedOrderIds: Set<String> get() = importedOrderIdsState.value
+    val replenishment: List<ReplenishmentEntry> get() = replenishmentState.value
+
     fun savePantryDraft(draft: PantryItemDraft) {
         scope.launch {
             runCatching { container.pantryRepository.upsert(draft) }
@@ -121,39 +127,39 @@ fun rememberPantryTrackedHost(
     onNavigateToMerchantDetail: (String) -> Unit,
 ): PantryTrackedHost {
     val scope = rememberCoroutineScope()
-    val stock by container.pantryRepository.observeStock()
+    val stockState = container.pantryRepository.observeStock()
         .collectAsState(initial = emptyList())
-    val depleted by container.pantryRepository.observeDepleted()
+    val depletedState = container.pantryRepository.observeDepleted()
         .collectAsState(initial = emptyList())
-    val urgent by container.pantryRepository.observeUrgentStock()
+    val urgentState = container.pantryRepository.observeUrgentStock()
         .collectAsState(initial = emptyList())
-    val importedOrderIds by container.pantryRepository.observeImportedOrderIds()
+    val importedOrderIdsState = container.pantryRepository.observeImportedOrderIds()
         .collectAsState(initial = emptySet())
-    val replenishment by container.replenishmentListProvider.observeReplenishmentList()
+    val replenishmentState = container.replenishmentListProvider.observeReplenishmentList()
         .collectAsState(initial = emptyList())
 
-    val latestMerchants by rememberUpdatedState(merchants)
-    val latestMessage by rememberUpdatedState(onMessage)
-    val latestPrefillMeal by rememberUpdatedState(onPrefillMeal)
-    val latestNavigateMeal by rememberUpdatedState(onNavigateToMealRecord)
-    val latestNavigateMerchant by rememberUpdatedState(onNavigateToMerchantDetail)
+    val latestMerchants = rememberUpdatedState(merchants)
+    val latestMessage = rememberUpdatedState(onMessage)
+    val latestPrefillMeal = rememberUpdatedState(onPrefillMeal)
+    val latestNavigateMeal = rememberUpdatedState(onNavigateToMealRecord)
+    val latestNavigateMerchant = rememberUpdatedState(onNavigateToMerchantDetail)
 
     return remember(container, guide, copyGuideDirectJump, scope) {
         PantryTrackedHost(
             container = container,
-            merchants = { latestMerchants },
+            merchants = { latestMerchants.value },
             guide = guide,
             copyGuideDirectJump = copyGuideDirectJump,
             scope = scope,
-            onMessage = { latestMessage(it) },
-            onPrefillMeal = { latestPrefillMeal(it) },
-            onNavigateToMealRecord = { latestNavigateMeal(it) },
-            onNavigateToMerchantDetail = { latestNavigateMerchant(it) },
-            stock = stock,
-            depleted = depleted,
-            urgent = urgent,
-            importedOrderIds = importedOrderIds,
-            replenishment = replenishment,
+            onMessage = { latestMessage.value(it) },
+            onPrefillMeal = { latestPrefillMeal.value(it) },
+            onNavigateToMealRecord = { latestNavigateMeal.value(it) },
+            onNavigateToMerchantDetail = { latestNavigateMerchant.value(it) },
+            stockState = stockState,
+            depletedState = depletedState,
+            urgentState = urgentState,
+            importedOrderIdsState = importedOrderIdsState,
+            replenishmentState = replenishmentState,
         )
     }
 }
