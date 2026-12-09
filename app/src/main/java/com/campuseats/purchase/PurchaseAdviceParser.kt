@@ -66,6 +66,7 @@ class PurchaseAdviceParser {
                 merchantName = profile?.merchant?.name,
                 activitySummary = activity.summary,
                 profile = profile,
+                cardState = activity.cardState(context.nowEpochMillis),
             )
         }
 

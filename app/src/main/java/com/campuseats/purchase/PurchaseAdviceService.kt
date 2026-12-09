@@ -193,6 +193,7 @@ class PurchaseAdviceService(
         val profile = tasteProfileRepository.profile()
         val activeStatuses = tasteProfileRepository.activeStatuses(profile)
         val records = mealRecordRepository.observeAllRecords().first()
+        val nowEpochMillis = clock.nowEpochMillis()
 
         return AdviceContext(
             eligibleMerchants = eligibleMerchants,
@@ -204,6 +205,7 @@ class PurchaseAdviceService(
             activeStatuses = activeStatuses,
             records = records,
             oneShotDemand = demand,
+            nowEpochMillis = nowEpochMillis,
             excludedCandidates = excluded,
         )
     }

@@ -1,6 +1,7 @@
 package com.campuseats.purchase
 
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantProfile
@@ -11,6 +12,7 @@ import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TemporaryStatus
 import com.campuseats.storage.TrackedItem
 import com.campuseats.storage.TrackedItemTag
+import java.time.ZoneId
 
 /** 交付给大模型的拼装结果：系统提示划定职责边界，用户正文按本地 ID 给出候选与现状。 */
 data class AdviceAssembly(
@@ -25,6 +27,8 @@ data class AdviceAssembly(
  * - 采购预算只来自本次输入的一次性需求文本，不读取画像预算、不落持久字段。
  */
 class PurchaseContextBuilder {
+
+    private val zoneId: ZoneId = ZoneId.systemDefault()
 
     fun build(context: AdviceContext): AdviceAssembly {
         return AdviceAssembly(
@@ -56,6 +60,25 @@ class PurchaseContextBuilder {
         appendLine("生效中临时状态：${context.activeStatuses.joinToString("、") { it.label }.ifEmpty { "无" }}")
 
         val merchantName = context.eligibleMerchants.associate { it.merchant.id to it.merchant.name }
+        val channelsByMerchant = context.eligibleMerchants.associate {
+            it.merchant.id to it.channels
+        }
+
+        fun channelLabel(activity: GroupBuyActivity): String {
+            val channels = channelsByMerchant[activity.merchantId].orEmpty()
+            val entry = activity.channelEntryId
+                ?.let { id -> channels.firstOrNull { it.id == id } }
+                ?: channels.firstOrNull { it.isPreferred }
+            return entry?.label ?: "渠道未绑定"
+        }
+
+        fun stateLabel(activity: GroupBuyActivity): String = when (
+            activity.cardState(context.nowEpochMillis)
+        ) {
+            com.campuseats.storage.ActivityCardState.UPCOMING_PREVIEW -> "待开团预告"
+            com.campuseats.storage.ActivityCardState.BOOKABLE -> "正在接单"
+            com.campuseats.storage.ActivityCardState.JOINED -> "已跟团"
+        }
 
         appendLine()
         appendLine("【候选商家（零售品牌 / 线上团购，非避雷）】")
@@ -97,15 +120,37 @@ class PurchaseContextBuilder {
             }
         }
 
+        val previews = context.activities.filter { it.isUpcomingPreview(context.nowEpochMillis) }
+        val bookable = context.activities.filterNot { it.isUpcomingPreview(context.nowEpochMillis) }
+
         appendLine()
-        appendLine("【待处理线上团购活动】")
-        if (context.activities.isEmpty()) {
-            appendLine("（无待处理线上团购活动）")
+        appendLine("【待开团线上团预告（已确认，开订时刻在未来）】")
+        if (previews.isEmpty()) {
+            appendLine("（无待开团预告）")
         } else {
-            context.activities.forEach { activity ->
+            previews.forEach { activity ->
                 appendLine(
                     "- 活动 ID ${activity.id}｜${merchantName[activity.merchantId] ?: activity.merchantId}" +
-                        "｜${activity.summary.ifBlank { "无摘要" }}｜当前处置 ${activity.disposition.displayName}",
+                        "｜${activity.summary.ifBlank { "无摘要" }}" +
+                        "｜开订 ${GroupBuyTimes.instantText(activity.openAtEpochMillis, zoneId)}" +
+                        "｜截单 ${GroupBuyTimes.instantText(activity.cutoffAtEpochMillis, zoneId)}" +
+                        "｜渠道 ${channelLabel(activity)}｜关注 ${if (activity.followed) "是" else "否"}" +
+                        "｜状态 ${stateLabel(activity)}",
+                )
+            }
+        }
+
+        appendLine()
+        appendLine("【待处理线上团购活动】")
+        if (bookable.isEmpty()) {
+            appendLine("（无待处理线上团购活动）")
+        } else {
+            bookable.forEach { activity ->
+                appendLine(
+                    "- 活动 ID ${activity.id}｜${merchantName[activity.merchantId] ?: activity.merchantId}" +
+                        "｜${activity.summary.ifBlank { "无摘要" }}" +
+                        "｜渠道 ${channelLabel(activity)}｜当前处置 ${activity.disposition.displayName}" +
+                        "｜状态 ${stateLabel(activity)}",
                 )
             }
         }
@@ -168,6 +213,8 @@ data class AdviceContext(
     val activeStatuses: List<TemporaryStatus>,
     val records: List<MealRecord>,
     val oneShotDemand: String?,
+    /** 采集上下文时的注入时钟时刻，用于判定预告 / 可订状态；不读取本机墙钟。 */
+    val nowEpochMillis: Long = 0L,
     /** 因温区「无此空间」被确定性剔除的候选记录，保留剔除原因供测试与界面说明。 */
     val excludedCandidates: List<FilteredCandidate> = emptyList(),
 )

@@ -6,6 +6,7 @@ import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.storage.ActivityCardState
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.ExplorationLevel
@@ -309,6 +310,46 @@ class PurchaseAdviceServiceTest {
     }
 
     @Test
+    fun upcomingPreviewEntersContextAndKeepsGenerationStateSnapshot() = runTest {
+        configureByok()
+        val online = onlineMerchant("面包房")
+        val preview = activities.upsert(
+            GroupBuyActivityDraft(
+                merchantId = online.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                openAtEpochMillis = clock.nowEpochMillis() + 24 * 60 * 60_000L,
+                summary = "明天贝果预告 12 元",
+                disposition = GroupBuyDisposition.PENDING,
+            ),
+        )
+
+        transport.response = openAiBody(
+            """
+            {"summary":"预告可先对比。",
+            "groupBuyDecisions":[{"activityId":"${preview.id}","verdict":"WATCH","reason":"预告价划算","suggestedItems":["贝果"]}],
+            "purchaseSuggestions":[],"openInspirations":[]}
+            """.trimIndent(),
+        )
+
+        val result = svc.advise(oneShotDemand = null)
+
+        assertThat(result.source).isEqualTo(AdviceSource.AI)
+        val request = transport.requests.single()
+        val body = request.systemPrompt + "\n" + request.userText
+
+        // 已确认预告进入上下文：选品 / 价格线索、开订时刻、渠道与待开团状态都在正文中。
+        assertThat(body).contains("明天贝果预告 12 元")
+        assertThat(body).contains("面包房")
+        assertThat(body).contains("待开团预告")
+
+        // 决策卡片冻结生成时刻的活动状态快照；生成时间随结果保留。
+        val decision = result.decisions.single()
+        assertThat(decision.activityId).isEqualTo(preview.id)
+        assertThat(decision.cardState).isEqualTo(ActivityCardState.UPCOMING_PREVIEW)
+        assertThat(result.generatedAtEpochMillis).isGreaterThan(0L)
+    }
+
+    @Test
     fun unavailableZoneExcludesAffiliatedCandidatesAndRecordsReason() = runTest {
         configureByok()
         val fridgeMerchant = retailMerchant("冷藏面包店")
@@ -351,6 +392,44 @@ class PurchaseAdviceServiceTest {
         assertThat(body).contains("冷藏面包店：现有囤货归属已标记无此空间的温区")
         // 系统提示明确要求避开需要冷藏 / 冷冻保存的商品。
         assertThat(request.systemPrompt).contains("无此空间")
+    }
+
+    @Test
+    fun localFallback_doesNotBreakPersistedDecisionCardState() = runTest {
+        configureByok()
+        val online = onlineMerchant("面包房")
+        val preview = activities.upsert(
+            GroupBuyActivityDraft(
+                merchantId = online.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                openAtEpochMillis = clock.nowEpochMillis() + 24 * 60 * 60_000L,
+                summary = "明天贝果预告 12 元",
+                disposition = GroupBuyDisposition.PENDING,
+            ),
+        )
+        transport.response = openAiBody(
+            """
+            {"summary":"预告可先对比。",
+            "groupBuyDecisions":[{"activityId":"${preview.id}","verdict":"WATCH","reason":"预告价划算","suggestedItems":["贝果"]}],
+            "purchaseSuggestions":[],"openInspirations":[]}
+            """.trimIndent(),
+        )
+        val first = svc.advise(oneShotDemand = null)
+        assertThat(first.source).isEqualTo(AdviceSource.AI)
+        assertThat(first.decisions.single().cardState).isEqualTo(ActivityCardState.UPCOMING_PREVIEW)
+
+        // AI 不可用：走既有本地降级路径，不覆盖持久化的历史建议卡片状态。
+        transport.response = Result.failure(IllegalStateException("网关 500"))
+        val fallback = svc.advise(oneShotDemand = null, forceRefresh = true)
+        assertThat(fallback.source).isEqualTo(AdviceSource.LOCAL_FALLBACK)
+
+        val restarted = service()
+        val cached = restarted.advise(oneShotDemand = null)
+        assertThat(cached.source).isEqualTo(AdviceSource.AI)
+        val cachedDecision = cached.decisions.single()
+        assertThat(cachedDecision.activityId).isEqualTo(preview.id)
+        assertThat(cachedDecision.cardState).isEqualTo(ActivityCardState.UPCOMING_PREVIEW)
+        assertThat(cached.generatedAtEpochMillis).isEqualTo(first.generatedAtEpochMillis)
     }
 
     @Test
