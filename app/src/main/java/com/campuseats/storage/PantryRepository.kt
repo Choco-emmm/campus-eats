@@ -58,6 +58,25 @@ class PantryRepository(
 
     override suspend fun urgentStock(): List<PantryItem> = observeUrgentStock().first()
 
+    /** 已被囤货条目引用过的来源跟团订单 ID 集合；订单「已入库」标记只据此判定。 */
+    fun observeImportedOrderIds(): Flow<Set<String>> =
+        dao.observeDistinctSourceOrderIds().map { it.toSet() }
+
+    /**
+     * 跟团订单单向一键入库：把订单商品清单一次性写入多条囤货条目，统一打上
+     * 来源订单 ID。本方法只写囤货表，不回写、不更新、不删除原跟团订单记录。
+     */
+    suspend fun importOrderItems(
+        sourceOrderId: String,
+        drafts: List<PantryItemDraft>,
+    ): List<PantryItem> {
+        require(sourceOrderId.isNotBlank()) { "来源订单 ID 不能为空" }
+        require(drafts.isNotEmpty()) { "请至少保留一个入库商品" }
+        return drafts.map { draft ->
+            upsert(draft.copy(sourceOrderId = sourceOrderId))
+        }
+    }
+
     suspend fun upsert(draft: PantryItemDraft): PantryItem {
         val merchantId = draft.merchantId.trim()
         require(merchantId.isNotEmpty()) { "囤货条目必须归属一个商家" }

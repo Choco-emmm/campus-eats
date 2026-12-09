@@ -63,6 +63,7 @@ import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.PantryItemDraft
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantPickerSheet
@@ -117,6 +118,9 @@ fun GroupBuysAndLeadsSection(
     onSaveQuickOrder: (GroupBuyOrderDraft, String) -> Unit = { draft, _ -> onSaveOrder(draft) },
     onDeleteOrder: (GroupBuyOrder) -> Unit = {},
     onCheckInOrder: (GroupBuyActivity, GroupBuyOrder, String, Long) -> Unit = { _, _, _, _ -> },
+    todayEpochDay: Int = 0,
+    importedOrderIds: Set<String> = emptySet(),
+    onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit = { _, _, _ -> },
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -243,6 +247,9 @@ fun GroupBuysAndLeadsSection(
                 onSaveOrder = onSaveOrder,
                 onDeleteOrder = onDeleteOrder,
                 onCheckInOrder = onCheckInOrder,
+                todayEpochDay = todayEpochDay,
+                importedOrderIds = importedOrderIds,
+                onImportOrder = onImportOrder,
             )
         }
     }
@@ -662,6 +669,9 @@ private fun ActivityTimeline(
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
     onCheckInOrder: (GroupBuyActivity, GroupBuyOrder, String, Long) -> Unit,
+    todayEpochDay: Int,
+    importedOrderIds: Set<String>,
+    onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
     val grouped = activities
@@ -704,6 +714,9 @@ private fun ActivityTimeline(
                     onSaveOrder = onSaveOrder,
                     onDeleteOrder = onDeleteOrder,
                     onCheckInOrder = { order, name, price -> onCheckInOrder(activity, order, name, price) },
+                    todayEpochDay = todayEpochDay,
+                    importedOrderIds = importedOrderIds,
+                    onImportOrder = { targetOrder, drafts -> onImportOrder(activity, targetOrder, drafts) },
                 )
                 flatIndex += 1
             }
@@ -732,10 +745,14 @@ private fun ActivityCard(
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
     onCheckInOrder: (GroupBuyOrder, String, Long) -> Unit,
+    todayEpochDay: Int,
+    importedOrderIds: Set<String>,
+    onImportOrder: (GroupBuyOrder, List<PantryItemDraft>) -> Unit,
 ) {
     var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
     var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
     var checkInTarget by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
+    var importTarget by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
     val cutoff = activity.cutoffAtEpochMillis
     val minutesLeft = cutoff?.let { (it - nowEpochMillis) / 60_000L }
     Card(
@@ -876,6 +893,20 @@ private fun ActivityCard(
                                 onClick = { checkInTarget = order },
                                 modifier = Modifier.testTag("checkin_order_${activity.id}_$orderIndex"),
                             ) { Text("去打卡") }
+                            TextButton(
+                                onClick = { importTarget = order },
+                                modifier = Modifier.testTag("import_order_${activity.id}_$orderIndex"),
+                            ) {
+                                Text(if (order.id in importedOrderIds) "补录入库" else "一键入库")
+                            }
+                        }
+                        if (order.id in importedOrderIds) {
+                            StatusPill(
+                                text = "已入库",
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.testTag("order_imported_badge_${activity.id}_$orderIndex"),
+                            )
                         }
                     }
                     TextButton(
@@ -963,6 +994,21 @@ private fun ActivityCard(
             onConfirm = { name, price, _ ->
                 checkInTarget = null
                 onCheckInOrder(order, name, price)
+            },
+        )
+    }
+
+    importTarget?.let { order ->
+        OrderPantryImportDialog(
+            order = order,
+            merchantId = activity.merchantId,
+            merchantName = merchantName,
+            todayEpochDay = todayEpochDay,
+            alreadyImported = order.id in importedOrderIds,
+            onDismiss = { importTarget = null },
+            onConfirm = { drafts ->
+                importTarget = null
+                onImportOrder(order, drafts)
             },
         )
     }

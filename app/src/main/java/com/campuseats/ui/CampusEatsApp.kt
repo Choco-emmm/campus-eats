@@ -204,6 +204,9 @@ fun CampusEatsApp(
         val pantryUrgent by remember {
             container.pantryRepository.observeUrgentStock()
         }.collectAsState(initial = emptyList())
+        val pantryImportedOrderIds by remember {
+            container.pantryRepository.observeImportedOrderIds()
+        }.collectAsState(initial = emptySet())
         val todayEpochDay = container.clock.today().toEpochDay().toInt()
         val groupBuyOrders by remember {
             container.groupBuyOrderRepository.observeOrders()
@@ -827,6 +830,15 @@ fun CampusEatsApp(
                             paidPriceCents = price,
                         )
                         navController.navigate(AppRoutes.newMealRecord(activity.merchantId))
+                    },
+                    todayEpochDay = todayEpochDay,
+                    importedOrderIds = pantryImportedOrderIds,
+                    onImportOrder = { _, order, drafts ->
+                        scope.launch {
+                            runCatching { container.pantryRepository.importOrderItems(order.id, drafts) }
+                                .onSuccess { showMessage("已入库 ${it.size} 条囤货条目") }
+                                .onFailure { showMessage(it.message ?: "入库失败") }
+                        }
                     },
                 )
             },
