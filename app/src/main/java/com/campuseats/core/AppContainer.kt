@@ -161,6 +161,17 @@ open class AppContainer(
         )
     }
 
+    /** 三温区空间摘要与在途排单聚合：囤货页面板与 AI 采购建议上下文共用。 */
+    val pantrySpaceInflightService: com.campuseats.storage.PantrySpaceInflightService by lazy {
+        com.campuseats.storage.PantrySpaceInflightService(
+            pantry = pantryRepository,
+            orders = groupBuyOrderRepository,
+            activities = groupBuyRepository,
+            merchants = merchantRepository,
+            preferences = preferencesRepository,
+        )
+    }
+
     val tasteProfileRepository: TasteProfileRepository by lazy {
         TasteProfileRepository(database, clock)
     }

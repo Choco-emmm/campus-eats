@@ -44,6 +44,9 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryFreshness
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.PantrySpaceSnapshot
+import com.campuseats.storage.PantrySpaceStatus
+import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.ReplenishmentEntry
 import com.campuseats.storage.expiryRelativeLabel
 import com.campuseats.ui.theme.LocalSemanticColors
@@ -69,6 +72,10 @@ fun PantryTabContent(
     onLogMeal: (PantryItem) -> Unit,
     onLaunchReplenishment: (ReplenishmentEntry) -> Unit,
     onStapleFromPantry: (PantryItem) -> Unit,
+    spaceSnapshot: PantrySpaceSnapshot,
+    onSetSpaceStatus: (PantryStorageType, PantrySpaceStatus) -> Unit,
+    onSetSpaceCap: (PantryStorageType, Int?) -> Unit,
+    onSetSpaceNote: (PantryStorageType, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showDepleted by rememberSaveable { mutableStateOf(false) }
@@ -98,6 +105,15 @@ fun PantryTabContent(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                SpaceInflightOverviewBar(
+                    snapshot = spaceSnapshot,
+                    onSetStatus = onSetSpaceStatus,
+                    onSetCap = onSetSpaceCap,
+                    onSetNote = onSetSpaceNote,
+                )
+            }
+
             item {
                 ReplenishmentSection(
                     entries = replenishment,

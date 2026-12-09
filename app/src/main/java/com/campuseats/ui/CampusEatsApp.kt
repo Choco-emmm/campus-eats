@@ -835,6 +835,10 @@ fun CampusEatsApp(
                     onLogMeal = pantryTracked::logPantryMeal,
                     onLaunchReplenishment = pantryTracked::launchReplenishment,
                     onStapleFromPantry = pantryTracked::staplePantryAsStaple,
+                    spaceSnapshot = pantryTracked.spaceSnapshot,
+                    onSetSpaceStatus = pantryTracked::setSpaceStatus,
+                    onSetSpaceCap = pantryTracked::setSpaceCap,
+                    onSetSpaceNote = pantryTracked::setSpaceNote,
                 )
             },
             todayCampusMeals = {
