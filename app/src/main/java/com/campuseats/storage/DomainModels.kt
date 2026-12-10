@@ -2,11 +2,63 @@ package com.campuseats.storage
 
 import com.campuseats.core.PlatformPackages
 
-enum class SupplyMode(val displayName: String) {
-    DELIVERY("常驻外卖"),
-    CAMPUS_GROUP_MEAL("校园团餐"),
-    ONLINE_BAKERY("线上团购"),
-    RETAIL_BRAND("零售品牌"),
+/**
+ * 供给形态（GLOSSARY.md「供给形态」）：四个形态各自声明能力边界。
+ *
+ * 池子归属与默认行为只在本枚举内定义一次，其余代码读取属性，不再散落等值白名单。
+ * 持久化编码沿用枚举名（DELIVERY / CAMPUS_GROUP_MEAL / ONLINE_BAKERY / RETAIL_BRAND），不随属性调整。
+ */
+enum class SupplyMode(
+    val displayName: String,
+    /** 是否进入每日推荐池。 */
+    val feedsDailyRecommendation: Boolean,
+    /** 是否进入采购建议池。 */
+    val feedsPurchaseAdvice: Boolean,
+    /** 新建开团活动时的默认活动形态。 */
+    val defaultActivityMode: GroupBuyActivityMode,
+    /** 是否具备餐段（午 / 晚）概念。 */
+    val supportsMealSlot: Boolean,
+    /** 该形态新建活动时的默认履约标签。 */
+    val defaultFulfillmentLabel: String,
+) {
+    DELIVERY(
+        "常驻外卖",
+        feedsDailyRecommendation = true,
+        feedsPurchaseAdvice = false,
+        defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+        supportsMealSlot = false,
+        defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel,
+    ),
+    CAMPUS_GROUP_MEAL(
+        "校园团餐",
+        feedsDailyRecommendation = true,
+        feedsPurchaseAdvice = false,
+        defaultActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+        supportsMealSlot = true,
+        defaultFulfillmentLabel = GroupBuyActivityMode.CAMPUS_GROUP_MEAL.fulfillmentLabel,
+    ),
+    ONLINE_BAKERY(
+        "线上团购",
+        feedsDailyRecommendation = false,
+        feedsPurchaseAdvice = true,
+        defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+        supportsMealSlot = false,
+        defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel,
+    ),
+    RETAIL_BRAND(
+        "零售品牌",
+        feedsDailyRecommendation = false,
+        feedsPurchaseAdvice = true,
+        defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+        supportsMealSlot = false,
+        defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel,
+    ),
+    ;
+
+    companion object {
+        /** 固定顺序的形态列表，供商家编辑 / 列表筛选 / 选择器 / 分享回填统一遍历。 */
+        val all: List<SupplyMode> = entries
+    }
 }
 
 /**

@@ -243,7 +243,7 @@ fun MerchantEditorScreen(
             // 供给形态
             SectionHeader("供给形态")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SupplyMode.entries.forEach { mode ->
+                SupplyMode.all.forEach { mode ->
                     FilterChip(
                         selected = supplyMode == mode,
                         onClick = { supplyMode = mode },

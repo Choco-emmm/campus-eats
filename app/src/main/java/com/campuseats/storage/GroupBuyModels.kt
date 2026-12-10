@@ -117,9 +117,9 @@ enum class GroupBuyActivityMode(
     val title: String get() = "$displayName·$fulfillmentLabel"
 
     companion object {
-        /** 新建活动时的默认形态：仅当商家是校园团餐时走自提，其余线上供给按派送处理。 */
+        /** 新建活动时的默认形态：取自商家供给形态声明的默认活动形态。 */
         fun fromSupplyMode(supplyMode: SupplyMode): GroupBuyActivityMode =
-            if (supplyMode == SupplyMode.CAMPUS_GROUP_MEAL) CAMPUS_GROUP_MEAL else ONLINE_GROUP_BUY
+            supplyMode.defaultActivityMode
     }
 }
 
