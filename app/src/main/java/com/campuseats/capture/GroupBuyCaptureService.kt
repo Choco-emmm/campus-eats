@@ -573,8 +573,7 @@ class GroupBuyCaptureService(
     }
 
     private fun isOnlineSupply(match: MerchantMatch): Boolean =
-        GroupBuyActivityMode.fromSupplyMode(match.profile.merchant.supplyMode) !=
-            GroupBuyActivityMode.CAMPUS_GROUP_MEAL
+        !match.profile.merchant.supplyMode.supportsMealSlot
 
     private fun activityReason(match: MerchantMatch, evidence: OpenEvidence): String = buildString {
         append("正文明确开订")

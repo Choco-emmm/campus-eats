@@ -15,7 +15,6 @@ import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.PRIVATE_SOURCE_FALLBACK
 import com.campuseats.storage.PantryContextSource
 import com.campuseats.storage.PantryItem
-import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItem
@@ -193,7 +192,7 @@ class DailyRecommendationService(
                 is GuardDecision.Kept -> guarded.reason
                 GuardDecision.Dropped -> continue
             }
-            val isCampus = candidate.profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
+            val isCampus = candidate.profile.merchant.supplyMode.supportsMealSlot
             val badge = SlotContract.badge(slot, candidate.bucket, isCampus)
             items += RecommendedMerchant(
                 profile = candidate.profile,
@@ -280,7 +279,7 @@ class DailyRecommendationService(
                 SlotAssigner.safeEligible(stance, recommendation.recentGoodCount) -> RecommendSlot.SAFE
                 else -> RecommendSlot.EXPLORE
             }
-            val isCampus = profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
+            val isCampus = profile.merchant.supplyMode.supportsMealSlot
             RecommendedMerchant(
                 profile = profile,
                 slot = slotAssigned,

@@ -328,7 +328,7 @@ private fun QuickCreateMerchantDialog(
                 )
                 Text("供给形态", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SupplyMode.entries.forEach { item ->
+                    SupplyMode.all.forEach { item ->
                         FilterChip(
                             selected = mode == item,
                             onClick = { mode = item },

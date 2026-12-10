@@ -1394,7 +1394,7 @@ fun CampusEatsApp(
                         ),
                     ) { backStackEntry ->
                         val initialModeName = backStackEntry.arguments?.getString("supplyMode")
-                        val initialMode = SupplyMode.entries.firstOrNull { it.name == initialModeName }
+                        val initialMode = SupplyMode.all.firstOrNull { it.name == initialModeName }
                             ?: SupplyMode.DELIVERY
 
                         MerchantEditorScreen(

@@ -180,7 +180,7 @@ fun MerchantListScreen(
                     onClick = { onFilterChange(filter.copy(supplyMode = null)) },
                     label = { Text("全部形态") },
                 )
-                SupplyMode.entries.forEach { mode ->
+                SupplyMode.all.forEach { mode ->
                     FilterChip(
                         selected = filter.supplyMode == mode,
                         onClick = {

@@ -16,7 +16,6 @@ import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PantrySpaceSnapshot
 import com.campuseats.storage.PantrySpaceSnapshotProvider
 import com.campuseats.storage.ReplenishmentListProvider
-import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItemRepository
 import com.campuseats.storage.UserPreferencesRepository
@@ -123,8 +122,7 @@ class PurchaseAdviceService(
         // 已归档商家及其关注单品 / 活动都不再进入采购候选池，历史记录本身仍保留。
         val eligibleMerchantIds = profiles.mapTo(HashSet()) { it.merchant.id }
         val candidates = profiles.filter { profile ->
-            profile.merchant.supplyMode == SupplyMode.RETAIL_BRAND ||
-                profile.merchant.supplyMode == SupplyMode.ONLINE_BAKERY
+            profile.merchant.supplyMode.feedsPurchaseAdvice
         }.filter { profile ->
             profile.merchant.stance != MerchantStance.AVOID &&
                 !profile.merchant.isArchived &&

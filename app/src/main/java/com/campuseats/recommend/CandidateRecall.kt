@@ -6,7 +6,6 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
-import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.orderedTimedThenUntimed
 
@@ -105,9 +104,7 @@ class CandidateRecall(
         val merchant = profile.merchant
         if (merchant.deletedAtEpochMillis != null || merchant.isArchived) return false
         if (merchant.stance == MerchantStance.AVOID) return false
-        if (merchant.supplyMode != SupplyMode.DELIVERY &&
-            merchant.supplyMode != SupplyMode.CAMPUS_GROUP_MEAL
-        ) return false
+        if (!merchant.supplyMode.feedsDailyRecommendation) return false
         return merchant.id !in excluded
     }
 
@@ -117,7 +114,7 @@ class CandidateRecall(
         cutoff: Long?,
     ): CandidateBucket {
         val merchant = profile.merchant
-        if (merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL && cutoff != null) {
+        if (merchant.supplyMode.supportsMealSlot && cutoff != null) {
             return CandidateBucket.CAMPUS
         }
         if (merchant.stance == MerchantStance.FAVORITE) return CandidateBucket.SAFE

@@ -142,8 +142,7 @@ fun HomeScreen(
     var groupSubtab by rememberSaveable { mutableStateOf(GroupSubtab.GROUP) }
 
     val dailyMerchants = merchants.filter {
-        it.merchant.supplyMode == SupplyMode.DELIVERY ||
-            it.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
+        it.merchant.supplyMode.feedsDailyRecommendation
     }
     val groupBuyMerchants = merchants.filter {
         it.merchant.supplyMode == SupplyMode.ONLINE_BAKERY ||

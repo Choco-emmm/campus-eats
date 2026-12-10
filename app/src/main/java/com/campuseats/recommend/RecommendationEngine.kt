@@ -6,7 +6,6 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.orderedTimedThenUntimed
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
-import com.campuseats.storage.SupplyMode
 
 data class RecommendationFilters(
     val groupId: String? = null,
@@ -107,10 +106,8 @@ class RecommendationEngine(
             .toList()
     }
 
-    private fun MerchantProfile.isInDailyPool(): Boolean {
-        return merchant.supplyMode == SupplyMode.DELIVERY ||
-            merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
-    }
+    private fun MerchantProfile.isInDailyPool(): Boolean =
+        merchant.supplyMode.feedsDailyRecommendation
 
     private fun timedRecords(records: List<MealRecord>): List<MealRecord> =
         records.filter { it.eatenAtEpochMillis != null }
