@@ -187,6 +187,9 @@ class OrderPickupPointSelectionUiTest {
                     merchantId = "m-1",
                     pickupPointId = "pp-1",
                     providedPickupPointIds = listOf("pp-1", "pp-2"),
+                    // 可订中场：开订时刻已到、接单中，落在默认可订段。
+                    openAtEpochMillis = now - 3_600_000L,
+                    bookingState = BookingState.ACCEPTING,
                 ),
             )
         }
