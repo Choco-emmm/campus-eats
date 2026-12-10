@@ -30,9 +30,14 @@ class AndroidWakeLockPort(
     override fun acquire(timeoutMillis: Long) {
         releaseIfHeld()
         val manager = powerManager ?: return
-        val lock = manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG)
-        wakeLock = lock
-        lock.acquire(timeoutMillis)
+        // 持锁只是尽力而为：权限被拒或厂商限制时退化为不持锁，绝不让通知捕获因它中断。
+        try {
+            val lock = manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG)
+            lock.acquire(timeoutMillis)
+            wakeLock = lock
+        } catch (_: SecurityException) {
+            wakeLock = null
+        }
     }
 
     override fun release() {
