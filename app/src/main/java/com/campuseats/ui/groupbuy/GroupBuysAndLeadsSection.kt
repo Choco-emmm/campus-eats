@@ -71,6 +71,7 @@ import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
+import com.campuseats.storage.LeadTimeField
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
@@ -328,7 +329,9 @@ fun GroupBuysAndLeadsSection(
                 val l2Draft = leadL2Outcomes[bindTarget.id]?.draft
                 val selections = when {
                     l2Draft != null && l2Draft.slots.isNotEmpty() ->
-                        l2Draft.slots.map { LeadSlotSelection(it.toLeadSlot()) }
+                        l2Draft.slots.map {
+                            LeadSlotSelection(it.toLeadSlot(), timeSource = TimeSource.AI)
+                        }
                     bindTarget.slots.isNotEmpty() ->
                         LeadSlotSelection.single(bindTarget.slots.first())
                     else -> emptyList()
@@ -1432,7 +1435,8 @@ private fun LeadBatchConvertDialog(
                                     tag = "lead_slot_open_$index",
                                 ) { minute ->
                                     selections[index] = selections[index].copy(
-                                        slot = selections[index].slot.copy(openMinuteOfDay = minute)
+                                        slot = selections[index].slot.copy(openMinuteOfDay = minute),
+                                        manualTimes = selections[index].manualTimes + LeadTimeField.OPEN,
                                     )
                                 }
                                 SlotTimeField(
@@ -1441,7 +1445,8 @@ private fun LeadBatchConvertDialog(
                                     tag = "lead_slot_cutoff_$index",
                                 ) { minute ->
                                     selections[index] = selections[index].copy(
-                                        slot = selections[index].slot.copy(cutoffMinuteOfDay = minute)
+                                        slot = selections[index].slot.copy(cutoffMinuteOfDay = minute),
+                                        manualTimes = selections[index].manualTimes + LeadTimeField.CUTOFF,
                                     )
                                 }
                                 SlotTimeField(
@@ -1450,7 +1455,8 @@ private fun LeadBatchConvertDialog(
                                     tag = "lead_slot_pickup_$index",
                                 ) { minute ->
                                     selections[index] = selections[index].copy(
-                                        slot = selections[index].slot.copy(pickupMinuteOfDay = minute)
+                                        slot = selections[index].slot.copy(pickupMinuteOfDay = minute),
+                                        manualTimes = selections[index].manualTimes + LeadTimeField.PICKUP,
                                     )
                                 }
                             }

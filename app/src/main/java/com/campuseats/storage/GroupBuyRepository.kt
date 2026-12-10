@@ -867,13 +867,22 @@ class CaptureLeadRepository(
             val explicitCutoff = slot.cutoffMillis(zone)
             val cutoff = explicitCutoff
                 ?: pickup?.minus(GroupBuyTimes.ESTIMATED_CUTOFF_LEAD_MINUTES * 60_000L)
+            val cutoffEstimated = explicitCutoff == null && cutoff != null
+            // 人工改写过任一字段即固定为人工来源；未改写时沿用解析 / AI 草稿带来的来源，
+            // 缺明确截单才记估算。人工锁定的场次后续规则更新与重新捕获不覆盖。
+            val timeSource = when {
+                selection.manualTimes.isNotEmpty() -> TimeSource.MANUAL
+                selection.timeSource != null -> selection.timeSource!!
+                cutoffEstimated -> TimeSource.ESTIMATE
+                else -> TimeSource.LOCAL_RULE
+            }
             groupBuyRepository.upsert(
                 GroupBuyActivityDraft(
                     merchantId = merchantId,
                     activityMode = activityMode,
                     openAtEpochMillis = slot.openMillis(zone),
                     cutoffAtEpochMillis = cutoff,
-                    cutoffIsEstimated = explicitCutoff == null && cutoff != null,
+                    cutoffIsEstimated = cutoffEstimated,
                     pickupAtEpochMillis = pickup,
                     summary = summary,
                     mealDateEpochDay = selection.mealDateEpochDay,
@@ -881,6 +890,8 @@ class CaptureLeadRepository(
                     mealDateResolved = selection.mealDateEpochDay != null,
                     mealSlotResolved = slot.mealSlot != null,
                     bookingState = BookingState.ACCEPTING,
+                    timeSource = timeSource,
+                    autoCaptured = selection.manualTimes.isEmpty(),
                 )
             )
         }
