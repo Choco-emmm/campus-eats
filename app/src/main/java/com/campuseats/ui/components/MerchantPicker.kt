@@ -135,6 +135,8 @@ fun MerchantPickerSheet(
     onBindAsSourceChange: ((Boolean) -> Unit)? = null,
     rememberAlias: Boolean = false,
     onRememberAliasChange: ((Boolean) -> Unit)? = null,
+    /** 提供后在面板底部展示「暂不绑定商家」入口（未归属餐流程，#208）。 */
+    onSkip: (() -> Unit)? = null,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showQuickCreate by rememberSaveable { mutableStateOf(false) }
@@ -235,6 +237,14 @@ fun MerchantPickerSheet(
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("新建商家（不离开当前页面）")
+                }
+            }
+            if (onSkip != null) {
+                TextButton(
+                    onClick = onSkip,
+                    modifier = Modifier.testTag("${tagPrefix}_skip"),
+                ) {
+                    Text("暂不绑定商家")
                 }
             }
         }

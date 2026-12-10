@@ -74,8 +74,8 @@ object TestFixtures {
 
     fun mealRecord(
         id: String = "r-1",
-        merchantId: String = "m-1",
-        channelEntryId: String? = "c-$merchantId",
+        merchantId: String? = "m-1",
+        channelEntryId: String? = merchantId?.let { "c-$it" },
         eatenAtEpochMillis: Long? = DEFAULT_NOW_EPOCH_MILLIS,
         mealSlot: MealSlot? = null,
         itemNames: List<String> = listOf("招牌套餐"),
@@ -85,6 +85,7 @@ object TestFixtures {
         reviewNote: String? = null,
         photoPaths: List<String> = emptyList(),
         excludeFromTasteProfile: Boolean = false,
+        merchantNameSnapshot: String? = null,
         now: Long = DEFAULT_NOW_EPOCH_MILLIS,
     ): MealRecord = MealRecord(
         id = id,
@@ -99,6 +100,7 @@ object TestFixtures {
         reviewNote = reviewNote,
         photoPaths = photoPaths,
         excludeFromTasteProfile = excludeFromTasteProfile,
+        merchantNameSnapshot = merchantNameSnapshot,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
     )

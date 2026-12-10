@@ -219,7 +219,8 @@ class BackupService(
             channels = channels.map { it.toDto() },
             groups = groups.map { GroupDto(id = it.id, name = it.name, sortOrder = it.sortOrder) },
             meals = mealDao.getAllRecords()
-                .filter { it.merchantId in merchantIds }
+                // 未归属餐不挂商家，必须随全量备份一起带走（#208）。
+                .filter { it.merchantId == null || it.merchantId in merchantIds }
                 .map { it.toDto() },
             priceCheckPlans = planDao.getAllPlans().map { it.toDto() },
             groupBuyActivities = activities.map { activity ->
@@ -558,8 +559,10 @@ class BackupService(
     ) {
         val existing = mealDao.getAllRecords().map { it.id }.toSet()
         for (dto in file.meals) {
-            val targetMerchantId = merchantIdMap[dto.merchantId]
-            if (targetMerchantId == null) {
+            val sourceMerchantId = dto.merchantId?.takeIf { it.isNotEmpty() }
+            val targetMerchantId = sourceMerchantId?.let { merchantIdMap[it] }
+            // 未归属餐（sourceMerchantId == null）原样恢复；已归属但商家映射缺失才计冲突。
+            if (sourceMerchantId != null && targetMerchantId == null) {
                 summary.conflicts++
                 continue
             }
@@ -570,7 +573,7 @@ class BackupService(
             val entity = MealRecordEntity(
                 id = dto.id,
                 merchantId = targetMerchantId,
-                channelEntryId = dto.channelEntryId,
+                channelEntryId = dto.channelEntryId?.takeIf { targetMerchantId != null },
                 eatenAtEpochMillis = dto.eatenAtEpochMillis,
                 mealSlot = MealSlot.fromRaw(dto.mealSlot),
                 itemNames = dto.itemNames,
@@ -580,6 +583,7 @@ class BackupService(
                 reviewNote = dto.reviewNote,
                 photoPaths = emptyList(),
                 excludeFromTasteProfile = dto.excludeFromTasteProfile,
+                merchantNameSnapshot = dto.merchantNameSnapshot,
                 createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
                 updatedAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
             )
@@ -862,7 +866,7 @@ class BackupService(
                 MealRecordEntity(
                     id = dto.id,
                     merchantId = dto.merchantId,
-                    channelEntryId = dto.channelEntryId,
+                    channelEntryId = dto.channelEntryId?.takeIf { dto.merchantId != null },
                     eatenAtEpochMillis = dto.eatenAtEpochMillis,
                     mealSlot = MealSlot.fromRaw(dto.mealSlot),
                     itemNames = dto.itemNames,
@@ -872,6 +876,7 @@ class BackupService(
                     reviewNote = dto.reviewNote,
                     photoPaths = emptyList(),
                     excludeFromTasteProfile = dto.excludeFromTasteProfile,
+                    merchantNameSnapshot = dto.merchantNameSnapshot,
                     createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
                     updatedAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
                 )
@@ -1021,6 +1026,7 @@ class BackupService(
         sentiment = sentiment?.name,
         reviewNote = reviewNote,
         excludeFromTasteProfile = excludeFromTasteProfile,
+        merchantNameSnapshot = merchantNameSnapshot,
     )
 
     private fun PriceCheckPlanEntity.toDto(): PriceCheckPlanDto = PriceCheckPlanDto(

@@ -313,5 +313,33 @@ class CandidateRecallTest {
             .isEqualTo(BudgetVerdict.SLIGHTLY_OVER)
     }
 
+    @Test
+    fun unassignedRecordDoesNotContributeToMerchantRecall() {
+        val fresh = profile("fresh-1", "陌生店")
+        val records = listOf(
+            TestFixtures.mealRecord(
+                id = "r-unbound",
+                merchantId = null,
+                merchantNameSnapshot = "路边摊",
+                eatenAtEpochMillis = now - hour,
+                sentiment = MealSentiment.GOOD,
+            ),
+        )
+
+        val result = recall.recall(
+            profiles = listOf(fresh),
+            records = records,
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+        )
+
+        val candidate = result.single()
+        assertThat(candidate.recentlyEatenWithinWindow).isFalse()
+        assertThat(candidate.recentGoodCount).isEqualTo(0)
+    }
+
     private val hour = 3_600_000L
 }
