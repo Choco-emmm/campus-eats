@@ -32,6 +32,12 @@ class NotificationCaptureOrchestrator(
     private val healthRecorder: NotificationHealthRecorder = NotificationHealthRecorder(preferences),
 ) {
 
+    /**
+     * 来源级被过滤通知计数（进程内存态）：键为来源 App 包名，与健康卡 [NotificationHealthStatus.sourceAppPackage]
+     * 同一口径；不含标题 / 正文 / 群名，仅供诊断过滤效果。
+     */
+    private val filteredNoiseByPackage = mutableMapOf<String, Int>()
+
     suspend fun handle(snapshot: NotificationSnapshot): NotificationHandleResult {
         wakeLockPort.acquire(WAKE_LOCK_TIMEOUT_MILLIS)
         return try {
@@ -48,7 +54,10 @@ class NotificationCaptureOrchestrator(
         val decision = policy.decide(snapshot, prefs.toNotificationPolicy())
 
         val accepted = decision as? ChannelDecision.Accepted
-            ?: return NotificationHandleResult(decision, outcome = null)
+        if (accepted == null) {
+            recordFilteredNoise(snapshot.packageName)
+            return NotificationHandleResult(decision, outcome = null)
+        }
 
         // 标题是会话名（群名 / 客服名 / 小程序名），只用于来源标识；
         // 解析入库只取通知正文，避免会话名污染候选商家名提取。
@@ -82,6 +91,7 @@ class NotificationCaptureOrchestrator(
 
         // 未命中开团 / 接龙 / 截单特征：静默丢弃，不写线索也不写捕获日志。
         if (outcome == GroupBuyCaptureOutcome.Ignored) {
+            recordFilteredNoise(snapshot.packageName)
             return NotificationHandleResult(decision, outcome)
         }
 
@@ -105,9 +115,18 @@ class NotificationCaptureOrchestrator(
         return NotificationHandleResult(decision, outcome)
     }
 
+    /** 来源级被过滤通知计数快照（只读）：键为来源 App 包名；诊断过滤效果用，不含标题 / 正文 / 会话名。 */
+    fun filteredNoiseCounts(): Map<String, Int> = filteredNoiseByPackage.toMap()
+
+    private fun recordFilteredNoise(packageName: String?) {
+        val key = packageName?.trim().orEmpty().ifEmpty { UNKNOWN_NOISE_SOURCE }
+        filteredNoiseByPackage[key] = (filteredNoiseByPackage[key] ?: 0) + 1
+    }
+
     companion object {
         const val FAILED_OUTCOME = "Failed"
         const val UNKNOWN_OUTCOME = "Unknown"
         const val WAKE_LOCK_TIMEOUT_MILLIS = 10_000L
+        private const val UNKNOWN_NOISE_SOURCE = "unknown"
     }
 }

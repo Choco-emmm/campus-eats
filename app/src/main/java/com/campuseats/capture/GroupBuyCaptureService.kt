@@ -185,6 +185,13 @@ class GroupBuyCaptureService(
         epochMillis: Long,
         channelTarget: String?,
     ): GroupBuyCaptureOutcome {
+        // 团购小程序订单状态回执（下单 / 提交 / 支付 / 付款 / 发货）：平台来源与订单模板
+        // 同时命中才静默丢弃；普通群聊 / 私聊同类字样不走此闸门，也不进全局屏蔽词表。
+        // 闸门先于聚合：噪声正文不进入滑动窗口，也不并入后续开团正文；同时清掉同来源挂起的旧载荷。
+        if (OrderStatusTemplate.isOrderStatusNotification(groupKey, text)) {
+            aggregator.evict(groupKey)
+            return GroupBuyCaptureOutcome.Ignored
+        }
         val payload = aggregator.ingest(
             MessageAggregator.IncomingMessage(
                 groupKey = groupKey,
@@ -193,9 +200,8 @@ class GroupBuyCaptureService(
                 epochMillis = epochMillis,
             )
         )
-        // 团购小程序订单状态回执（下单 / 提交 / 支付 / 付款 / 发货）：平台来源与订单模板
-        // 同时命中才静默丢弃；普通群聊 / 私聊同类字样不走此闸门，也不进全局屏蔽词表。
         if (OrderStatusTemplate.isOrderStatusNotification(groupKey, payload.text)) {
+            aggregator.evict(groupKey)
             return GroupBuyCaptureOutcome.Ignored
         }
         val watch = watchSources?.match(groupKey)

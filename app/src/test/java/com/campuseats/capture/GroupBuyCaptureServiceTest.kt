@@ -647,4 +647,34 @@ class GroupBuyCaptureServiceTest {
         // 不走订单模板闸门；是否落线索仍由既有开团词 / 商家匹配门槛决定。
         assertThat(outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
     }
+
+    @Test
+    fun orderStatusNotice_beforeOpenMessage_doesNotLeakIntoLeadOrActivityBody() = runTest {
+        createMerchant("甜品商家A")
+
+        service.ingestNotification("g", "m-noise", "群接龙: 下单成功", now)
+        val outcome = service.ingestNotification(
+            "g", "m-open", "甜品商家A：明天 11:40 开团下单", now + 5_000L,
+        )
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+        val activities = groupBuys.observeActivities().first()
+        assertThat(activities).hasSize(1)
+        assertThat(activities.first().summary).doesNotContain("下单成功")
+    }
+
+    @Test
+    fun orderStatusNotice_afterCardFragment_evictsPendingWithoutMergingNoise() = runTest {
+        createMerchant("甜品商家A")
+
+        service.ingestNotification("g", "m-card", "[小程序] 本店精选好物", now)
+        service.ingestNotification("g", "m-noise", "群接龙: 订单已提交", now + 2_000L)
+        val outcome = service.ingestNotification(
+            "g", "m-open", "甜品商家A：明天 11:40 开团下单", now + 5_000L,
+        )
+
+        assertThat(outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+    }
 }
