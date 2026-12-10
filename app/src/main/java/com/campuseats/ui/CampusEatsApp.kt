@@ -953,6 +953,16 @@ fun CampusEatsApp(
                             showMessage("已切换为「${disposition.displayName}」")
                         }
                     },
+                    onConfirmReceipt = { activity ->
+                        scope.launch {
+                            runCatching {
+                                container.groupBuyRepository.confirmReceipt(activity.id)
+                            }.onSuccess {
+                                container.groupBuyReminderScheduler.onActivityDismissed(activity.id)
+                                showMessage("已记录收货，本场结束")
+                            }.onFailure { showMessage(it.message ?: "收货记录失败") }
+                        }
+                    },
                     onDeleteActivity = { activity ->
                         scope.launch {
                             container.groupBuyReminderScheduler.onActivityDeleted(activity)

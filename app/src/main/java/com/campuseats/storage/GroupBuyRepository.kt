@@ -242,6 +242,25 @@ class GroupBuyRepository(
         return requireNotNull(activityDao.getById(activityId)).toDomainWithLinks()
     }
 
+    /**
+     * 「已收到货」结单：以当下作为收货时刻，时间来源记为人工，接单状态置为已停接，
+     * 同时结束这场活动；人工锁定后的收货时刻不被后续自动捕获覆盖。
+     */
+    suspend fun confirmReceipt(activityId: String): GroupBuyActivity {
+        val existing = requireNotNull(activityDao.getById(activityId)) { "开团活动不存在" }
+        val now = clock.nowEpochMillis()
+        val updated = existing.copy(
+            isClosed = true,
+            pickupAtEpochMillis = now,
+            timeSource = TimeSource.MANUAL,
+            bookingState = BookingState.CLOSED,
+            manuallyEdited = true,
+            updatedAtEpochMillis = now,
+        )
+        upsertActivity(updated)
+        return requireNotNull(activityDao.getById(activityId)).toDomainWithLinks()
+    }
+
     suspend fun delete(activityId: String) {
         activityDao.delete(activityId)
     }

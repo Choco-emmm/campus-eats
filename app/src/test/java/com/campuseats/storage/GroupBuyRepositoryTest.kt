@@ -173,6 +173,57 @@ class GroupBuyRepositoryTest {
     }
 
     @Test
+    fun confirmReceipt_writesManualPickupAndClosesActivity_autoCaptureDoesNotOverwrite() = runTest {
+        val online = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
+        val cutoffPast = now - 3_600_000L
+        val created = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = online.merchant.id,
+                openAtEpochMillis = cutoffPast - 3_600_000L,
+                cutoffAtEpochMillis = cutoffPast,
+                pickupAtEpochMillis = null,
+                summary = "贝果团",
+                bookingState = BookingState.UNKNOWN,
+            )
+        )
+
+        assertThat(ActivityStageRules.shouldShowReceiptConfirm(created, now)).isTrue()
+
+        val confirmed = repository.confirmReceipt(created.id)
+
+        assertThat(confirmed.isClosed).isTrue()
+        assertThat(confirmed.pickupAtEpochMillis).isEqualTo(now)
+        assertThat(confirmed.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(confirmed.bookingState).isEqualTo(BookingState.CLOSED)
+        assertThat(ActivityStageRules.derive(confirmed, now)).isEqualTo(ActivityStage.ENDED)
+        assertThat(ActivityStageRules.shouldShowReceiptConfirm(confirmed, now)).isFalse()
+
+        // 后续自动捕获：人工锁定的收货时刻与来源不被覆盖，也不另建活动。
+        repository.upsertAutoCaptured(
+            GroupBuyActivityDraft(
+                merchantId = online.merchant.id,
+                openAtEpochMillis = now + 3_600_000L,
+                cutoffAtEpochMillis = now + 5 * 3_600_000L,
+                pickupAtEpochMillis = now + 6 * 3_600_000L,
+                summary = "AI 重新识别",
+                timeSource = TimeSource.AI,
+                autoCaptured = true,
+            )
+        )
+        val stored = requireNotNull(repository.getActivity(created.id))
+        assertThat(stored.pickupAtEpochMillis).isEqualTo(now)
+        assertThat(stored.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(repository.observeActivities().first()).hasSize(1)
+    }
+
+    @Test
+    fun confirmReceipt_unknownActivityThrows() = runTest {
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { repository.confirmReceipt("no-such-id") }
+        }
+    }
+
+    @Test
     fun setDisposition_doesNotCascadeDeleteGroupBuyOrders() = runTest {
         val merchant = createMerchant("甜品商家A")
         val target = activity(merchantId = merchant.merchant.id)

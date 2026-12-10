@@ -200,6 +200,29 @@ class ActivityStageTest {
     }
 
     @Test
+    fun receiptConfirm_onlyWhenCutoffAndPickupTimeMissing() {
+        val past = now - 2 * 3_600_000L
+        val future = now + 2 * 3_600_000L
+
+        data class Case(val name: String, val activity: GroupBuyActivity, val expected: Boolean)
+        val cases = listOf(
+            Case("已截单且无收货时刻展示", activity(openAt = past, cutoffAt = past, pickupAt = null), true),
+            Case("已截单但已有收货时刻不展示", activity(openAt = past, cutoffAt = past, pickupAt = future), false),
+            Case("已结束不展示", activity(isClosed = true, cutoffAt = past, pickupAt = null), false),
+            Case("可订中不展示", activity(openAt = past, cutoffAt = future, pickupAt = null), false),
+            Case("待开订不展示", activity(openAt = future, pickupAt = null), false),
+            Case("待核实不展示", activity(bookingState = BookingState.UNKNOWN, pickupAt = null), false),
+        )
+
+        cases.forEachIndexed { index, case ->
+            val actual = ActivityStageRules.shouldShowReceiptConfirm(case.activity, now)
+            check(actual == case.expected) {
+                "case #$index ${case.name}: expected ${case.expected}, got $actual"
+            }
+        }
+    }
+
+    @Test
     fun partition_bookableDoesNotDependOnMealDate() {
         // 明天用餐日的团今晚仍进可订中：派生口径不读用餐日字段。
         val tomorrowLunch = activity(
