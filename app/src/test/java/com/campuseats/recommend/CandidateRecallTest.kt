@@ -3,6 +3,7 @@ package com.campuseats.recommend
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteBudget
@@ -20,13 +21,18 @@ class CandidateRecallTest {
         name: String,
         stance: MerchantStance = MerchantStance.TO_EXPLORE,
         mode: SupplyMode = SupplyMode.DELIVERY,
-    ): MerchantProfile = TestFixtures.merchantProfile(
-        id = id,
-        name = name,
-        supplyMode = mode,
-        stance = stance,
-        platform = ChannelPlatform.MEITUAN,
-    )
+        schedule: MerchantSchedule = MerchantSchedule.PERMANENT,
+        openOnEpochDay: Int? = null,
+    ): MerchantProfile {
+        val base = TestFixtures.merchantProfile(
+            id = id,
+            name = name,
+            supplyMode = mode,
+            stance = stance,
+            platform = ChannelPlatform.MEITUAN,
+        )
+        return base.copy(merchant = base.merchant.copy(schedule = schedule, openOnEpochDay = openOnEpochDay))
+    }
 
     @Test
     fun threeBucketsRespectQuotaWhenPoolIsLarge() {
@@ -45,6 +51,7 @@ class CandidateRecallTest {
             oneShotDemand = null,
             slot = null,
             now = now,
+            todayEpochDay = 0,
         )
 
         val byBucket = result.groupBy { it.bucket }
@@ -66,6 +73,7 @@ class CandidateRecallTest {
             oneShotDemand = null,
             slot = null,
             now = now,
+            todayEpochDay = 0,
         )
 
         assertThat(result.map { it.profile.merchant.id }).containsExactlyElementsIn(
@@ -88,6 +96,7 @@ class CandidateRecallTest {
             oneShotDemand = "麻辣",
             slot = null,
             now = now,
+            todayEpochDay = 0,
         )
 
         val boosted = result.filter { it.oneShotMatched }
@@ -132,6 +141,7 @@ class CandidateRecallTest {
             oneShotDemand = "20元以内",
             slot = null,
             now = now,
+            todayEpochDay = 0,
         )
 
         val boosted = result.filter { it.oneShotMatched }
@@ -165,6 +175,7 @@ class CandidateRecallTest {
             oneShotDemand = null,
             slot = null,
             now = now,
+            todayEpochDay = 0,
         )
 
         // 72h 内吃过的外卖店不再硬排除，仍可翻到，仅标记降权；今日开团校园团餐不降级。
@@ -205,6 +216,7 @@ class CandidateRecallTest {
             oneShotDemand = null,
             slot = null,
             now = now,
+            todayEpochDay = 0,
         )
 
         val byId = result.associateBy { it.profile.merchant.id }
@@ -234,6 +246,7 @@ class CandidateRecallTest {
             oneShotDemand = null,
             slot = null,
             now = now,
+            todayEpochDay = 0,
         )
 
         assertThat(result.map { it.profile.merchant.id })
@@ -260,6 +273,7 @@ class CandidateRecallTest {
             oneShotDemand = null,
             slot = null,
             now = now,
+            todayEpochDay = 0,
         )
 
         assertThat(result.map { it.profile.merchant.id }).containsExactly(kept.merchant.id)
@@ -300,6 +314,7 @@ class CandidateRecallTest {
             oneShotDemand = null,
             slot = null,
             now = now,
+            todayEpochDay = 0,
             budget = budget,
         )
 
@@ -334,11 +349,64 @@ class CandidateRecallTest {
             oneShotDemand = null,
             slot = null,
             now = now,
+            todayEpochDay = 0,
         )
 
         val candidate = result.single()
         assertThat(candidate.recentlyEatenWithinWindow).isFalse()
         assertThat(candidate.recentGoodCount).isEqualTo(0)
+    }
+
+    @Test
+    fun temporaryMerchantWithoutTodayMark_isExcludedFromRecall() {
+        val offToday = profile(
+            id = "temp-off",
+            name = "临时摊（未标记）",
+            schedule = MerchantSchedule.TEMPORARY,
+            openOnEpochDay = null,
+        )
+        val permanent = profile("permanent-1", "常驻店", stance = MerchantStance.FAVORITE)
+
+        val result = recall.recall(
+            profiles = listOf(offToday, permanent),
+            records = emptyList(),
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+            todayEpochDay = 0,
+        )
+
+        val ids = result.map { it.profile.merchant.id }
+        assertThat(ids).contains(permanent.merchant.id)
+        assertThat(ids).doesNotContain(offToday.merchant.id)
+    }
+
+    @Test
+    fun temporaryMerchantMarkedToday_isIncludedInRecall() {
+        val openToday = profile(
+            id = "temp-open",
+            name = "临时摊（今日出摊）",
+            schedule = MerchantSchedule.TEMPORARY,
+            openOnEpochDay = 0,
+        )
+        val permanent = profile("permanent-2", "常驻店", stance = MerchantStance.FAVORITE)
+
+        val result = recall.recall(
+            profiles = listOf(openToday, permanent),
+            records = emptyList(),
+            urgentCutoffs = emptyMap(),
+            excludedMerchantIds = emptySet(),
+            oneShotDemand = null,
+            slot = null,
+            now = now,
+            todayEpochDay = 0,
+        )
+
+        val ids = result.map { it.profile.merchant.id }
+        assertThat(ids).contains(openToday.merchant.id)
+        assertThat(ids).contains(permanent.merchant.id)
     }
 
     private val hour = 3_600_000L

@@ -80,6 +80,7 @@ class DailyRecommendationService(
         val knownItems = knownItemsCollector.collect(trackedItems, records, clock.nowEpochMillis())
 
         val excluded = excludedFor(slot).toSet()
+        val todayEpochDay = clock.today().toEpochDay().toInt()
         val candidates = recall.recall(
             profiles = profiles,
             records = records,
@@ -88,6 +89,7 @@ class DailyRecommendationService(
             oneShotDemand = demand,
             slot = slot,
             now = clock.nowEpochMillis(),
+            todayEpochDay = todayEpochDay,
             budget = profile.userLocked.budget,
         )
 
@@ -256,6 +258,7 @@ class DailyRecommendationService(
             urgentCutoffs = urgent,
             filters = RecommendationFilters(),
             nowEpochMillis = clock.nowEpochMillis(),
+            todayEpochDay = clock.today().toEpochDay().toInt(),
             antiRepeatMode = AntiRepeatMode.DOWNGRAGE,
         )
         val effectiveBudget = budget?.effectiveFor(slot)

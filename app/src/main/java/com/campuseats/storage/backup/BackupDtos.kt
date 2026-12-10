@@ -99,6 +99,10 @@ data class MerchantDto(
     val lunchBookingWindow: String? = null,
     /** 仅全量备份携带；晚餐预订窗口的 JSON 编码串，未配置为 null。 */
     val dinnerBookingWindow: String? = null,
+    /** 出摊节奏编码；旧备份 / 模板缺该字段时按「常驻」恢复。 */
+    val schedule: String? = null,
+    /** 临时出摊「今天出摊了」标记日（epochDay）；旧备份缺该字段时按未标记恢复。 */
+    val openOnEpochDay: Int? = null,
     val groupIds: List<String> = emptyList(),
     /**
      * 商家归档标记；旧备份 / 同校模板缺该字段（键省略）时按未归档恢复，

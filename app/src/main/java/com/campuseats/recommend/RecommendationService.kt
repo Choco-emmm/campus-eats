@@ -41,6 +41,7 @@ class RecommendationService(
                 urgentCutoffs = urgent,
                 filters = filters,
                 nowEpochMillis = clock.nowEpochMillis(),
+                todayEpochDay = clock.today().toEpochDay().toInt(),
             )
         }
     }

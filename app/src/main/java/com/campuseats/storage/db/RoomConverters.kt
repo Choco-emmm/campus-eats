@@ -13,6 +13,7 @@ import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantMatchTier
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.PantryStorageType
@@ -46,8 +47,15 @@ class RoomConverters {
     fun fromMerchantStance(value: MerchantStance): String = value.name
 
     @TypeConverter
-    fun toMerchantStance(raw: String): MerchantStance =
-        runCatching { MerchantStance.valueOf(raw) }.getOrDefault(MerchantStance.TO_EXPLORE)
+    fun toMerchantStance(raw: String?): MerchantStance =
+        runCatching { MerchantStance.valueOf(raw ?: "") }.getOrDefault(MerchantStance.TO_EXPLORE)
+
+    @TypeConverter
+    fun fromMerchantSchedule(value: MerchantSchedule): String = value.code
+
+    @TypeConverter
+    fun toMerchantSchedule(raw: String?): MerchantSchedule =
+        raw?.let { runCatching { MerchantSchedule.fromCode(it) }.getOrNull() } ?: MerchantSchedule.PERMANENT
 
     @TypeConverter
     fun fromMealSlot(value: MealSlot?): String? = value?.name

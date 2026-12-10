@@ -60,7 +60,10 @@ import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.NoteKind
+import com.campuseats.storage.OnSiteState
+import com.campuseats.storage.onSiteState
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.displayTitle
@@ -82,6 +85,9 @@ fun MerchantDetailScreen(
     onUpdateStance: (MerchantStance) -> Unit,
     onToggleArchive: (Boolean) -> Unit,
     onSoftDelete: () -> Unit,
+    /** 临时出摊：点「今天出摊了」把该商家标记为今日在场；常驻商家不展示入口。 */
+    onMarkOpenToday: () -> Unit = {},
+    todayEpochDay: Int = 0,
     onUpdateBookingWindow: (CampusMealSlot, MealBookingWindow) -> Unit = { _, _ -> },
     onLaunchChannel: (ChannelEntry) -> Unit,
     onLaunchNoteUrl: (String) -> Unit,
@@ -231,6 +237,17 @@ fun MerchantDetailScreen(
                                 onClick = { onUpdateStance(item) },
                                 label = { Text(item.displayName) },
                             )
+                        }
+                    }
+
+                    if (profile.merchant.schedule == MerchantSchedule.TEMPORARY) {
+                        val onSiteState = profile.merchant.onSiteState(todayEpochDay)
+                        FilledTonalButton(
+                            onClick = onMarkOpenToday,
+                            enabled = onSiteState != OnSiteState.ON_SITE,
+                            modifier = Modifier.testTag("mark_open_today"),
+                        ) {
+                            Text(if (onSiteState == OnSiteState.ON_SITE) "今日已出摊" else "今天出摊了")
                         }
                     }
 

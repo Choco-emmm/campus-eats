@@ -15,6 +15,7 @@ import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.SupplyMode
@@ -212,6 +213,8 @@ class BackupService(
                     notes = m.notes,
                     lunchBookingWindow = m.lunchBookingWindow.encodeWindow(),
                     dinnerBookingWindow = m.dinnerBookingWindow.encodeWindow(),
+                    schedule = m.schedule.code,
+                    openOnEpochDay = m.openOnEpochDay,
                     groupIds = refs.filter { it.merchantId == m.id }.map { it.groupId }.distinct(),
                     isArchived = m.isArchived,
                 )
@@ -308,6 +311,8 @@ class BackupService(
                 notes = null,
                 lunchBookingWindow = null,
                 dinnerBookingWindow = null,
+                schedule = MerchantSchedule.PERMANENT,
+                openOnEpochDay = null,
                 isArchived = dto.isArchived ?: false,
                 deletedAtEpochMillis = null,
                 createdAtEpochMillis = now,
@@ -423,6 +428,8 @@ class BackupService(
                 notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
                 lunchBookingWindow = decodeWindow(dto.lunchBookingWindow),
                 dinnerBookingWindow = decodeWindow(dto.dinnerBookingWindow),
+                schedule = parseSchedule(dto.schedule),
+                openOnEpochDay = dto.openOnEpochDay,
                 isArchived = dto.isArchived ?: false,
                 deletedAtEpochMillis = null,
                 createdAtEpochMillis = now,
@@ -817,6 +824,8 @@ class BackupService(
                     notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
                     lunchBookingWindow = decodeWindow(dto.lunchBookingWindow),
                     dinnerBookingWindow = decodeWindow(dto.dinnerBookingWindow),
+                    schedule = parseSchedule(dto.schedule),
+                    openOnEpochDay = dto.openOnEpochDay,
                     isArchived = dto.isArchived ?: false,
                     deletedAtEpochMillis = null,
                     createdAtEpochMillis = clock.nowEpochMillis(),
@@ -982,6 +991,10 @@ class BackupService(
     }
 
     private fun parseSupplyMode(raw: String): SupplyMode = SupplyMode.fromCode(raw)
+
+    private fun parseSchedule(raw: String?): MerchantSchedule =
+        raw?.let { runCatching { MerchantSchedule.fromCode(it) }.getOrDefault(MerchantSchedule.PERMANENT) }
+            ?: MerchantSchedule.PERMANENT
 
     private fun parseStance(raw: String?): MerchantStance =
         raw?.let { runCatching { MerchantStance.valueOf(it) }.getOrNull() } ?: MerchantStance.TO_EXPLORE

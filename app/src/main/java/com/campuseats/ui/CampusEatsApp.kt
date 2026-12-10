@@ -1457,6 +1457,14 @@ fun CampusEatsApp(
                                     showMessage("已更新商家印象为「${newStance.displayName}」")
                                 }
                             },
+                            onMarkOpenToday = {
+                                scope.launch {
+                                    container.merchantRepository.markOpenToday(merchantId)
+                                    dailyHost.markDirty()
+                                    showMessage("已标记该商家今日出摊")
+                                }
+                            },
+                            todayEpochDay = todayEpochDay,
                             onToggleArchive = { archived -> archiveMerchant(merchantId, archived) },
                             onUpdateBookingWindow = { slot, window ->
                                 scope.launch {
