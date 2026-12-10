@@ -104,8 +104,7 @@ import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
 import com.campuseats.ui.merchant.MerchantManagementTab
-import com.campuseats.ui.merchant.MerchantQuickCreateRetractionHost
-import com.campuseats.ui.merchant.rememberMerchantQuickCreateRetractionState
+import com.campuseats.ui.merchant.showQuickCreateRetraction
 import com.campuseats.ui.merchant.FavoritesAiUi
 import com.campuseats.ui.merchant.FavoritesImportScreen
 import com.campuseats.ui.merchant.FavoritesImportUiState
@@ -426,10 +425,23 @@ fun CampusEatsApp(
         }
 
         // 统一「面板内极简新建商家」：创建成功返回新 id，供选择器自动选中回填。
-        val quickCreateRetraction = rememberMerchantQuickCreateRetractionState()
+        // 误建的撤回不阻塞表单流程：只挂一条带「撤回」动作的 Snackbar，点动作即归档该商家。
         val quickCreateMerchant: suspend (String, SupplyMode) -> String? = { name, mode ->
             runCatching { container.merchantRepository.createQuickMerchant(name, mode) }
-                .onSuccess { quickCreateRetraction.onCreated(it) }
+                .onSuccess { created ->
+                    scope.launch {
+                        snackbarHostState.showQuickCreateRetraction(created) { merchantId ->
+                            scope.launch {
+                                runCatching { container.merchantRepository.setArchived(merchantId, true) }
+                                    .onSuccess {
+                                        dailyHost.markDirty()
+                                        showMessage("已撤回新建商家")
+                                    }
+                                    .onFailure { showMessage(it.message ?: "撤回新建商家失败") }
+                            }
+                        }
+                    }
+                }
                 .onFailure { showMessage(it.message ?: "新建商家失败") }
                 .getOrNull()?.merchant?.id
         }
@@ -2352,11 +2364,6 @@ fun CampusEatsApp(
                         title = "这餐吃的是哪家？",
                     )
                 }
-
-                MerchantQuickCreateRetractionHost(
-                    state = quickCreateRetraction,
-                    onRetract = { merchantId -> archiveMerchant(merchantId, true) },
-                )
 
                 if (shareChooserUris.isNotEmpty()) {
                     ShareImageChooserSheet(

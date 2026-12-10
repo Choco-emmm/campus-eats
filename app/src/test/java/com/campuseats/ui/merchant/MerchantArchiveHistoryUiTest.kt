@@ -149,7 +149,7 @@ class MerchantArchiveHistoryUiTest {
                 onLaunchNoteUrl = {},
             )
         }
-        composeRule.onNodeWithTag("detail_unarchive_button").assertExists()
+        composeRule.onNodeWithTag("detail_archive_button").assertExists()
     }
 
     private suspend fun seedArchivedMerchant(): String {

@@ -129,6 +129,24 @@ fun MerchantDetailScreen(
                 },
                 actions = {
                     if (profile != null) {
+                        // 归档入口固定在顶栏：不随用餐记录 / 囤货条目多少被推走。
+                        // 归档方向先弹二次确认；已归档时直接恢复，无需确认。
+                        val archived = profile.merchant.isArchived
+                        IconButton(
+                            onClick = {
+                                if (archived) {
+                                    onToggleArchive(false)
+                                } else {
+                                    showArchiveConfirm = true
+                                }
+                            },
+                            modifier = Modifier.testTag("detail_archive_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (archived) Icons.Default.Unarchive else Icons.Default.Archive,
+                                contentDescription = if (archived) "取消归档" else "归档商家",
+                            )
+                        }
                         IconButton(onClick = onEdit, modifier = Modifier.testTag("detail_edit_button")) {
                             Icon(Icons.Default.Edit, contentDescription = "编辑商家")
                         }
@@ -443,34 +461,11 @@ fun MerchantDetailScreen(
 
             recordsSlot(profile.merchant.id)
 
-            // Archive & Delete actions：归档只移出列表 / 推荐 / 采购候选，历史引用保持可回看。
+            // 删除动作留在滚动列底部：归档入口已上移到顶栏，这里不再重复归档。
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedButton(
-                    onClick = {
-                        if (profile.merchant.isArchived) {
-                            onToggleArchive(false)
-                        } else {
-                            showArchiveConfirm = true
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag(
-                            if (profile.merchant.isArchived) "detail_unarchive_button" else "detail_archive_button"
-                        ),
-                ) {
-                    Icon(
-                        imageVector = if (profile.merchant.isArchived) Icons.Default.Unarchive else Icons.Default.Archive,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (profile.merchant.isArchived) "取消归档" else "归档商家")
-                }
-
                 OutlinedButton(
                     onClick = { showDeleteConfirm = true },
                     colors = ButtonDefaults.outlinedButtonColors(

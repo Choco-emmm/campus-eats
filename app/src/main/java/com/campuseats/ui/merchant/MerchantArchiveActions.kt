@@ -2,14 +2,12 @@ package com.campuseats.ui.merchant
 
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.campuseats.storage.MerchantProfile
@@ -54,68 +52,27 @@ fun MerchantArchiveConfirmDialog(
     )
 }
 
-/**
- * 面板内极简新建后的「当场撤回」状态：新建成功即挂起一个待确认的误建商家，
- * 用户确认撤回即按归档处理（不物理删除，历史与后续恢复都不受影响）。
- */
-class MerchantQuickCreateRetractionState {
-
-    var pending by mutableStateOf<MerchantProfile?>(null)
-        private set
-
-    fun onCreated(profile: MerchantProfile) {
-        pending = profile
-    }
-
-    fun clear() {
-        pending = null
-    }
-}
-
-@Composable
-fun rememberMerchantQuickCreateRetractionState(): MerchantQuickCreateRetractionState =
-    remember { MerchantQuickCreateRetractionState() }
+/** 面板内极简新建成功后的提示文案：说明可当场撤回，也可稍后在「含已归档」恢复。 */
+fun quickCreateRetractionMessage(merchantName: String): String =
+    "已新建商家「$merchantName」，可稍后在「含已归档」恢复"
 
 /**
- * 撤回提示宿主：挂在根部壳层，面板内快建后立即弹出，避免误建商家先混进列表与候选池。
- * 撤回动作由调用方执行归档，本组件只负责提示与状态清理。
+ * 面板内极简新建后的撤回入口：只挂一条带「撤回」动作的 Snackbar，不打断创建流程
+ * （派发方在协程里调用，不等用户选择，快建弹窗照常关闭、新商家照常自动选中）。
+ * 用户点「撤回」时由调用方把该商家归档：不物理删除，历史与后续恢复都不受影响。
  */
-@Composable
-fun MerchantQuickCreateRetractionHost(
-    state: MerchantQuickCreateRetractionState,
+suspend fun SnackbarHostState.showQuickCreateRetraction(
+    profile: MerchantProfile,
     onRetract: (merchantId: String) -> Unit,
-) {
-    val pending = state.pending ?: return
-    AlertDialog(
-        onDismissRequest = { state.clear() },
-        modifier = Modifier.testTag("quick_create_retract_dialog"),
-        title = { Text("刚新建的商家") },
-        text = {
-            Text(
-                "「${pending.merchant.name}」已在面板内新建。若名称或供给形态填错，可当场撤回；" +
-                    "撤回会把该商家归档，历史记录保留，之后也能在「含已归档」筛选里恢复。",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val merchantId = pending.merchant.id
-                    state.clear()
-                    onRetract(merchantId)
-                },
-                modifier = Modifier.testTag("quick_create_retract_confirm"),
-            ) {
-                Text("撤回（归档）")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = { state.clear() },
-                modifier = Modifier.testTag("quick_create_retract_keep"),
-            ) {
-                Text("保留")
-            }
-        },
+): SnackbarResult {
+    val result = showSnackbar(
+        message = quickCreateRetractionMessage(profile.merchant.name),
+        actionLabel = "撤回",
+        withDismissAction = true,
+        duration = SnackbarDuration.Long,
     )
+    if (result == SnackbarResult.ActionPerformed) {
+        onRetract(profile.merchant.id)
+    }
+    return result
 }
