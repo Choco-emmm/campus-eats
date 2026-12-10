@@ -262,6 +262,37 @@ class WatchSourceSettingsUiTest {
     }
 
     @Test
+    fun sourceRowJumpFiresOpenMerchantCallback() {
+        val target = WatchSource(
+            id = "w-1",
+            merchantId = "m-1",
+            sourceName = "吐司店团购群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            enabled = true,
+            createdAtEpochMillis = now,
+        )
+        var openedMerchantId: String? = null
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = true,
+                ignoredSources = emptyList(),
+                watchSources = listOf(target),
+                merchants = listOf(profile("m-1", "吐司店")),
+                onOpenMerchant = { openedMerchantId = it },
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("watch_open_${"w-1".hashCode()}").performScrollTo().performClick()
+        assertThat(openedMerchantId).isEqualTo("m-1")
+    }
+
+    @Test
     fun alertsSwitchReflectsAndTogglesPreference() {
         var enabled: Boolean? = null
         render(alertsEnabled = true, onToggleAlerts = { enabled = it })

@@ -14,6 +14,8 @@ import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.delivery.DistanceTier
+import com.campuseats.storage.CampusMealSlot
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyDisposition
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.Flow
         Index(value = ["cutoffAtEpochMillis"]),
         Index(value = ["openAtEpochMillis"]),
         Index(value = ["pickupPointId"]),
+        Index(value = ["merchantId", "mealDateEpochDay", "mealSlot"]),
     ],
 )
 data class GroupBuyActivityEntity(
@@ -63,9 +66,16 @@ data class GroupBuyActivityEntity(
     val openLeadMinutesOverride: Int?,
     val cutoffLeadMinutesOverride: Int?,
     val calendarEventId: String?,
+    val tags: List<String> = emptyList(),
     val pickupPointId: String? = null,
     val pickupPointRaw: String? = null,
     val timeSource: TimeSource = TimeSource.MANUAL,
+    val mealDateEpochDay: Long? = null,
+    val mealSlot: CampusMealSlot? = null,
+    val bookingKey: String? = null,
+    val bookingState: BookingState = BookingState.UNKNOWN,
+    val followed: Boolean = false,
+    val reminderAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -85,9 +95,16 @@ data class GroupBuyActivityEntity(
         openLeadMinutesOverride = openLeadMinutesOverride,
         cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
         calendarEventId = calendarEventId,
+        tags = tags,
         pickupPointId = pickupPointId,
         pickupPointRaw = pickupPointRaw,
         timeSource = timeSource,
+        mealDateEpochDay = mealDateEpochDay,
+        mealSlot = mealSlot,
+        bookingKey = bookingKey,
+        bookingState = bookingState,
+        followed = followed,
+        reminderAtEpochMillis = reminderAtEpochMillis,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
@@ -195,6 +212,53 @@ data class GroupBuyOrderEntity(
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
+}
+
+/**
+ * 活动 ↔ 常用取餐点多对多关联：一场团餐可提供 0..N 个可选取餐点。
+ * 两侧父行删除时关联行级联清理；仓储层删除常用点时也显式清关联，不依赖级联在所有驱动上生效。
+ */
+@Entity(
+    tableName = "activity_pickup_points",
+    primaryKeys = ["activityId", "pickupPointId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = GroupBuyActivityEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["activityId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = PickupPointEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pickupPointId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["pickupPointId"])],
+)
+data class ActivityPickupPointEntity(
+    val activityId: String,
+    val pickupPointId: String,
+)
+
+@Dao
+interface ActivityPickupPointDao {
+
+    @Query("SELECT pickupPointId FROM activity_pickup_points WHERE activityId = :activityId")
+    suspend fun listPointIdsForActivity(activityId: String): List<String>
+
+    @Query("SELECT activityId, pickupPointId FROM activity_pickup_points")
+    suspend fun listAll(): List<ActivityPickupPointEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(rows: List<ActivityPickupPointEntity>)
+
+    @Query("DELETE FROM activity_pickup_points WHERE activityId = :activityId")
+    suspend fun deleteForActivity(activityId: String)
+
+    @Query("DELETE FROM activity_pickup_points WHERE pickupPointId = :pointId")
+    suspend fun deleteForPoint(pointId: String)
 }
 
 @Dao

@@ -545,7 +545,7 @@ class CampusEatsMigrationTest {
     }
 
     @Test
-    fun migration19To20_addsPickupPointsTableWithoutLosingLegacyRows() {
+    fun migration19To20_addsTagsAndPickupPointsWithoutLosingLegacyRows() {
         helper.createDatabase(DB_NAME_19_20, 19).apply {
             execSQL(
                 "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
@@ -590,6 +590,21 @@ class CampusEatsMigrationTest {
             CampusEatsDatabase.MIGRATION_19_20,
         )
 
+        // 旧活动标签默认空数组，不回填历史内容。
+        db.query("SELECT tags FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("[]")
+        }
+        // 迁移后新标签列可正常写入。
+        db.execSQL(
+            "UPDATE group_buy_activities SET tags = ? WHERE id = 'a-1'",
+            arrayOf("[\"面包\"]"),
+        )
+        db.query("SELECT tags FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("[\"面包\"]")
+        }
+
         // 既有商家与囤货行原样保留。
         db.query("SELECT name FROM merchants WHERE id = 'm-1'").use { cursor ->
             assertThat(cursor.moveToFirst()).isTrue()
@@ -626,14 +641,15 @@ class CampusEatsMigrationTest {
             "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
                 "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
                 "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
-                "pickupPointId, pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "tags, pickupPointId, pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis) " +
                 "VALUES ('a-2', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1500, 0, 1700, '新团', 0, " +
-                "'PENDING', 0, NULL, NULL, NULL, NULL, '七饭天台', 'AI', 2, 2)"
+                "'PENDING', 0, NULL, NULL, NULL, '[\"饭团\"]', NULL, '七饭天台', 'AI', 2, 2)"
         )
-        db.query("SELECT pickupPointRaw, timeSource FROM group_buy_activities WHERE id = 'a-2'").use { cursor ->
+        db.query("SELECT pickupPointRaw, timeSource, tags FROM group_buy_activities WHERE id = 'a-2'").use { cursor ->
             assertThat(cursor.moveToFirst()).isTrue()
             assertThat(cursor.getString(0)).isEqualTo("七饭天台")
             assertThat(cursor.getString(1)).isEqualTo("AI")
+            assertThat(cursor.getString(2)).isEqualTo("[\"饭团\"]")
         }
 
         // 新表为空，迁移后可写入取餐点（名称、别名、排序序号、时间戳齐全）。
@@ -690,6 +706,272 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration20To21_retainsLegacyActivityAsAmbiguousAndAllowsSessionFields() {
+        helper.createDatabase(DB_NAME_20_21, 20).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'DELIVERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                    "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                    "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                    "tags, pickupPointId, pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1000, 0, 1200, '旧团摘要', 0, " +
+                    "'PENDING', 1, NULL, NULL, NULL, '[]', NULL, NULL, 'MANUAL', 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_20_21,
+            21,
+            true,
+            CampusEatsDatabase.MIGRATION_20_21,
+        )
+
+        // 旧活动归属含糊保留：用餐日 / 用餐段 / 接龙标识为空，可订状态回退 UNKNOWN，不被默认成接单中。
+        db.query(
+            "SELECT mealDateEpochDay, mealSlot, bookingKey, bookingState FROM group_buy_activities WHERE id = 'a-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.isNull(0)).isTrue()
+            assertThat(cursor.isNull(1)).isTrue()
+            assertThat(cursor.isNull(2)).isTrue()
+            assertThat(cursor.getString(3)).isEqualTo("UNKNOWN")
+        }
+
+        // 迁移后可写入场次归属与可订状态字段。
+        db.execSQL(
+            "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                "tags, pickupPointId, pickupPointRaw, timeSource, mealDateEpochDay, mealSlot, bookingKey, " +
+                "bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('a-2', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1500, 0, 1700, '新团', 0, " +
+                "'PENDING', 0, NULL, NULL, NULL, '[]', NULL, NULL, 'MANUAL', 20000, 'LUNCH', 'link-x', " +
+                "'ACCEPTING', 2, 2)"
+        )
+        db.query(
+            "SELECT mealDateEpochDay, mealSlot, bookingKey, bookingState FROM group_buy_activities WHERE id = 'a-2'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getLong(0)).isEqualTo(20000)
+            assertThat(cursor.getString(1)).isEqualTo("LUNCH")
+            assertThat(cursor.getString(2)).isEqualTo("link-x")
+            assertThat(cursor.getString(3)).isEqualTo("ACCEPTING")
+        }
+        db.close()
+    }
+
+    @Test
+    fun migration21To22_backfillsActivityPrimaryPointIntoLinksAndKeepsOrderReferences() {
+        helper.createDatabase(DB_NAME_21_22, 21).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO pickup_points (id, name, aliases, sortOrder, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('pp-1', '三饭', '[]', 0, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                    "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                    "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                    "tags, pickupPointId, pickupPointRaw, timeSource, mealDateEpochDay, mealSlot, bookingKey, " +
+                    "bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1000, 0, 1200, '旧团摘要', 0, " +
+                    "'PENDING', 1, NULL, NULL, NULL, '[]', 'pp-1', NULL, 'MANUAL', 20000, 'LUNCH', 'bk-1', " +
+                    "'ACCEPTING', 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_orders (id, activityId, items, totalPaidCents, totalManuallyOverridden, " +
+                    "shipDateEpochDay, courier, origin, destinationProvince, distanceTierOverride, etaStartEpochDay, " +
+                    "etaEndEpochDay, etaManuallyOverridden, calendarEventId, calendarSyncEnabled, notes, " +
+                    "orderImagePaths, pickupPointId, pickupPointRaw, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('o-1', 'a-1', '[]', 1800, 1, 20000, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, 1, " +
+                    "'旧备注', '[]', 'pp-1', NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_21_22,
+            22,
+            true,
+            CampusEatsDatabase.MIGRATION_21_22,
+        )
+
+        // 活动身份与主点引用原样保留；订单实际点引用接续。
+        db.query("SELECT id, pickupPointId, pickupPointRaw FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("a-1")
+            assertThat(cursor.getString(1)).isEqualTo("pp-1")
+            assertThat(cursor.isNull(2)).isTrue()
+        }
+        db.query("SELECT pickupPointId FROM group_buy_orders WHERE id = 'o-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("pp-1")
+        }
+        // 旧主点回填为一条活动提供点关联；关联表可读写。
+        db.query("SELECT pickupPointId FROM activity_pickup_points WHERE activityId = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("pp-1")
+            assertThat(cursor.moveToNext()).isFalse()
+        }
+        db.close()
+    }
+
+    @Test
+    fun migration22To23_addsMerchantBookingWindowColumnsKeepingExistingRows() {
+        // 本迁移只对 merchants 表追加两个可空窗口列，直接在 v21 库上执行 22→23 迁移验证；
+        // 21→22 的活动↔取餐点多对多由相邻迁移负责，见上一个用例。
+        val db = helper.createDatabase(DB_NAME_21_23, 21)
+        db.execSQL(
+            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, isArchived, " +
+                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 0, NULL, 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                "tags, pickupPointId, pickupPointRaw, timeSource, mealDateEpochDay, mealSlot, bookingKey, " +
+                "bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1000, 0, 1200, '旧团', 0, " +
+                "'PENDING', 0, NULL, NULL, NULL, '[]', NULL, NULL, 'MANUAL', 20000, 'LUNCH', NULL, " +
+                "'ACCEPTING', 1, 1)"
+        )
+
+        CampusEatsDatabase.MIGRATION_22_23.migrate(db)
+
+        // 既有商家行与活动行原样保留。
+        db.query("SELECT name FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+        }
+        db.query("SELECT summary FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧团")
+        }
+
+        // 两个新列可空、可读写；未配置窗口时为 NULL。
+        val columns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`merchants`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                columns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(columns.keys).containsAtLeast("lunchBookingWindow", "dinnerBookingWindow")
+        assertThat(columns["lunchBookingWindow"]).isFalse()
+        assertThat(columns["dinnerBookingWindow"]).isFalse()
+
+        db.execSQL(
+            "UPDATE merchants SET lunchBookingWindow = ?, dinnerBookingWindow = ? WHERE id = 'm-1'",
+            arrayOf("{\"openMinuteOfDay\":1140,\"cutoffMinuteOfDay\":630,\"openDayOffset\":1}", null),
+        )
+        db.query("SELECT lunchBookingWindow, dinnerBookingWindow FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).contains("1140")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.close()
+    }
+
+    @Test
+    fun migration21To24_runsChainedMigrationsAndValidatesSchema() {
+        // 串联校验：21→22（活动多点关联）+ 22→23（商家预订窗口）+ 23→24（关注/提醒列）必须能一次性
+        // 升到当前版本，且结果与 24.json 一致（validateDroppedTables = true 会逐表比对）。
+        helper.createDatabase(DB_NAME_21_24_CHAIN, 21).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO pickup_points (id, name, aliases, sortOrder, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('pp-1', '三饭', '[]', 0, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                    "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                    "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                    "tags, pickupPointId, pickupPointRaw, timeSource, mealDateEpochDay, mealSlot, bookingKey, " +
+                    "bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, NULL, 1000, 0, 1200, '旧团', 0, " +
+                    "'PENDING', 0, NULL, NULL, NULL, '[]', 'pp-1', NULL, 'MANUAL', 20000, 'LUNCH', NULL, " +
+                    "'ACCEPTING', 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_21_24_CHAIN,
+            24,
+            true,
+            CampusEatsDatabase.MIGRATION_21_22,
+            CampusEatsDatabase.MIGRATION_22_23,
+            CampusEatsDatabase.MIGRATION_23_24,
+        )
+
+        db.query("SELECT pickupPointId FROM activity_pickup_points WHERE activityId = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("pp-1")
+        }
+        db.query("SELECT name, lunchBookingWindow FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.query("SELECT followed, reminderAtEpochMillis FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.close()
+    }
+
+    @Test
+    fun migration23To24_addsFollowAndReminderColumnsWithSafeDefaults() {
+        val db = helper.createDatabase(DB_NAME_23_24, 21)
+        db.execSQL(
+            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('m-1', '旧吐司店', '[]', 'ONLINE_BAKERY', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                "manuallyEdited, tags, timeSource, bookingState, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('a-1', 'm-1', 'ONLINE_GROUP_BUY', NULL, NULL, NULL, 0, NULL, '旧预告', 0, " +
+                "'PENDING', 0, '[]', 'MANUAL', 'UNKNOWN', 1, 1)"
+        )
+
+        CampusEatsDatabase.MIGRATION_23_24.migrate(db)
+
+        db.query("SELECT followed, reminderAtEpochMillis FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        // 迁移后可写入新关注标记与绝对提醒时刻。
+        db.execSQL(
+            "UPDATE group_buy_activities SET followed = 1, reminderAtEpochMillis = 1760000000000 WHERE id = 'a-1'"
+        )
+        db.query("SELECT followed, reminderAtEpochMillis FROM group_buy_activities WHERE id = 'a-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(1)
+            assertThat(cursor.getLong(1)).isEqualTo(1760000000000L)
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -705,5 +987,10 @@ class CampusEatsMigrationTest {
         const val DB_NAME_17_18 = "migration-17-18-test"
         const val DB_NAME_18_19 = "migration-18-19-test"
         const val DB_NAME_19_20 = "migration-19-20-test"
+        const val DB_NAME_20_21 = "migration-20-21-test"
+        const val DB_NAME_21_22 = "migration-21-22-test"
+        const val DB_NAME_21_23 = "migration-21-23-test"
+        const val DB_NAME_21_24_CHAIN = "migration-21-24-chain-test"
+        const val DB_NAME_23_24 = "migration-23-24-test"
     }
 }

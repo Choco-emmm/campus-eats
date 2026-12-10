@@ -21,12 +21,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
@@ -105,6 +107,8 @@ class GroupBuyUiTest {
         disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
         isClosed: Boolean = false,
         activityMode: GroupBuyActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+        tags: List<String> = emptyList(),
+        bookingState: BookingState = BookingState.UNKNOWN,
     ) = GroupBuyActivity(
         activityMode = activityMode,
         id = id,
@@ -118,6 +122,8 @@ class GroupBuyUiTest {
         isClosed = isClosed,
         disposition = disposition,
         manuallyEdited = true,
+        tags = tags,
+        bookingState = bookingState,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
     )
@@ -151,7 +157,7 @@ class GroupBuyUiTest {
                     merchants = emptyList(),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -185,7 +191,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, merchantId, selections, _, _ -> converted = merchantId to selections },
+                    onConvertLead = { _, merchantId, selections, _, _, _ -> converted = merchantId to selections },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -203,6 +209,86 @@ class GroupBuyUiTest {
         assertThat(converted?.first).isEqualTo("m-a")
         assertThat(converted?.second).hasSize(1)
         assertThat(converted?.second?.first()?.slot?.pickupMinuteOfDay).isEqualTo(18 * 60)
+    }
+
+    @Test
+    fun batchDialogAliasCheckboxDefaultsOffAndReportsFalse() {
+        val merchant = profile("m-a", "甜品商家A")
+        var capturedAlias: Boolean? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(
+                        lead(
+                            id = "l-alias-off",
+                            merchantId = merchant.merchant.id,
+                            candidateName = "甜品商家A",
+                            slots = listOf(
+                                LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                                LeadSlot(today.plusDays(1).toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                            ),
+                        ),
+                    ),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, rememberAlias -> capturedAlias = rememberAlias },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        // 默认不勾别名：确认后回调 rememberAlias = false
+        composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_alias_checkbox").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("lead_batch_confirm").performClick()
+        assertThat(capturedAlias).isFalse()
+    }
+
+    @Test
+    fun batchDialogAliasCheckboxCheckedReportsTrue() {
+        val merchant = profile("m-a", "甜品商家A")
+        var capturedAlias: Boolean? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(
+                        lead(
+                            id = "l-alias-on",
+                            merchantId = merchant.merchant.id,
+                            candidateName = "甜品商家A",
+                            slots = listOf(
+                                LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                                LeadSlot(today.plusDays(1).toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                            ),
+                        ),
+                    ),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, rememberAlias -> capturedAlias = rememberAlias },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        // 显式勾选后确认：回调 rememberAlias = true
+        composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_alias_checkbox").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_batch_confirm").performClick()
+        assertThat(capturedAlias).isTrue()
     }
 
     @Test
@@ -227,7 +313,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, merchantId, selections, _, _ -> captured = merchantId to selections },
+                    onConvertLead = { _, merchantId, selections, _, _, _ -> captured = merchantId to selections },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -244,9 +330,9 @@ class GroupBuyUiTest {
         // 默认只勾第一场，避免一次误触把整周的场次都建出来
         composeRule.onNodeWithText("生成 1 场").assertExists()
 
-        composeRule.onNodeWithTag("lead_slot_checkbox_1").performClick()
+        composeRule.onNodeWithTag("lead_slot_checkbox_1").performScrollTo().performClick()
         composeRule.onNodeWithText("生成 2 场").assertExists()
-        composeRule.onNodeWithTag("lead_slot_checkbox_1").performClick()
+        composeRule.onNodeWithTag("lead_slot_checkbox_1").performScrollTo().performClick()
         composeRule.onNodeWithText("生成 1 场").assertExists()
         composeRule.onNodeWithTag("lead_slot_open_0").performTextInput("08:30")
         composeRule.onNodeWithTag("lead_batch_confirm").performClick()
@@ -255,6 +341,91 @@ class GroupBuyUiTest {
         assertThat(selections.count { it.createActivity }).isEqualTo(1)
         assertThat(selections.first { it.createActivity }.slot.openMinuteOfDay).isEqualTo(8 * 60 + 30)
         assertThat(captured?.first).isEqualTo("m-a")
+    }
+
+    @Test
+    fun batchDialogCarriesPickedMealDateAndSlotIntoConversion() {
+        val merchant = profile("m-a", "甜品商家A")
+        val target = lead(
+            id = "l-date",
+            merchantId = merchant.merchant.id,
+            candidateName = "甜品商家A",
+            slots = listOf(
+                LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                LeadSlot(today.plusDays(1).toEpochDay(), pickupMinuteOfDay = 12 * 60),
+            ),
+        )
+        var captured: List<LeadSlotSelection>? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(target),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, selections, _, _, _ -> captured = selections },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lead_slot_date_0_1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_slot_meal_0_LUNCH").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_batch_confirm").performClick()
+
+        val selection = captured?.first { it.createActivity }
+        assertThat(selection?.mealDateEpochDay).isEqualTo(today.plusDays(1).toEpochDay())
+        assertThat(selection?.slot?.mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+    }
+
+    @Test
+    fun batchDialogLeavesMealDateNullWhenUnclear() {
+        val merchant = profile("m-a", "甜品商家A")
+        val target = lead(
+            id = "l-unclear",
+            merchantId = merchant.merchant.id,
+            candidateName = "甜品商家A",
+            slots = listOf(
+                LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60),
+                LeadSlot(today.plusDays(1).toEpochDay(), pickupMinuteOfDay = 12 * 60),
+            ),
+        )
+        var captured: List<LeadSlotSelection>? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(target),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, selections, _, _, _ -> captured = selections },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lead_slot_date_0_unknown").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_batch_confirm").performClick()
+
+        val selection = captured?.first { it.createActivity }
+        assertThat(selection?.mealDateEpochDay).isNull()
+        assertThat(selection?.slot?.mealSlot).isNull()
     }
 
     @Test
@@ -272,7 +443,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -282,21 +453,19 @@ class GroupBuyUiTest {
             }
         }
 
-        composeRule.onNodeWithTag("activity_card_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_card_0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("甜品商家A").assertIsDisplayed()
         composeRule.onNodeWithText("校园团餐·到点自提").assertIsDisplayed()
         composeRule.onNodeWithText("12 分钟后截单").assertIsDisplayed()
         composeRule.onNodeWithText("双拼 13.8 元").assertIsDisplayed()
-        // 四个处置文案统一，当前「未处理」常驻展示。
-        listOf("未处理", "关注中", "已跟团", "已跳过").forEach { label ->
-            composeRule.onAllNodesWithText(label).onFirst().performScrollTo().assertIsDisplayed()
-        }
-
-        composeRule.onNodeWithTag("disposition_a-1_JOINED").performScrollTo().performClick()
+        // 待开团预告：主操作为「关注」，跳过为次要操作，删除收进「更多」菜单。
+        composeRule.onNodeWithTag("card_main_preview_follow_a-1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("skip_activity_a-1").performScrollTo().performClick()
         assertThat(pickedDisposition?.first?.id).isEqualTo("a-1")
-        assertThat(pickedDisposition?.second).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(pickedDisposition?.second).isEqualTo(GroupBuyDisposition.SKIPPED)
 
-        composeRule.onNodeWithTag("delete_activity_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("activity_overflow_a-1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("delete_activity_a-1").performClick()
         assertThat(deleted?.id).isEqualTo("a-1")
     }
 
@@ -397,7 +566,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -474,7 +643,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -630,7 +799,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -642,7 +811,7 @@ class GroupBuyUiTest {
             }
         }
 
-        composeRule.onNodeWithText("跟团订单（1）").assertIsDisplayed()
+        composeRule.onNodeWithText("跟团订单（1）").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("生吐司×2 · 实付 ¥36.00").assertIsDisplayed()
 
         composeRule.onNodeWithTag("add_order_${joined.id}").performScrollTo().performClick()
@@ -692,7 +861,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -758,7 +927,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -770,7 +939,7 @@ class GroupBuyUiTest {
             }
         }
 
-        composeRule.onNodeWithText("已入库").assertIsDisplayed()
+        composeRule.onNodeWithText("已入库").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("import_order_${joined.id}_0").assert(hasText("补录入库"))
     }
 
@@ -805,7 +974,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -854,7 +1023,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -908,7 +1077,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -941,7 +1110,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -979,7 +1148,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -1012,12 +1181,14 @@ class GroupBuyUiTest {
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
             disposition = GroupBuyDisposition.PENDING,
+            bookingState = BookingState.ACCEPTING,
         )
         val skipped = activity(
             "a-2",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
             disposition = GroupBuyDisposition.SKIPPED,
+            bookingState = BookingState.ACCEPTING,
         )
         var savedDraft: GroupBuyOrderDraft? = null
 
@@ -1029,7 +1200,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -1084,7 +1255,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -1135,7 +1306,7 @@ class GroupBuyUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -1176,5 +1347,104 @@ class GroupBuyUiTest {
         composeRule.onNodeWithTag("activity_date_picker_confirm").assertExists()
         composeRule.onNodeWithText("取消").performClick()
         composeRule.onNodeWithTag("activity_date_picker_confirm").assertDoesNotExist()
+    }
+
+    @Test
+    fun sectionFiltersByModeAndTagCombinedIncludingUntaggedLegacy() {
+        val campus = profile("m-a", "校园馆")
+        val online = profile("m-b", "线上店", SupplyMode.ONLINE_BAKERY)
+        val campusBread = activity(
+            "a-1",
+            campus.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "面包团",
+            tags = listOf("面包"),
+        )
+        val campusUntagged = activity(
+            "a-2",
+            campus.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "无标签团",
+        )
+        val onlineRice = activity(
+            "a-3",
+            online.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "饭团团",
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            tags = listOf("饭团"),
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(campusBread, campusUntagged, onlineRice),
+                    leads = emptyList(),
+                    merchants = listOf(campus, online),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        // 默认「全部」：带标签、无标签旧活动都可见。
+        composeRule.onNodeWithText("面包团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("无标签团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("饭团团").performScrollTo().assertIsDisplayed()
+
+        // 按形态筛选：线上团购不出现，校园团餐两张都在。
+        composeRule.onNodeWithTag("filter_mode_CAMPUS_GROUP_MEAL").performScrollTo().performClick()
+        composeRule.onNodeWithText("面包团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("无标签团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("饭团团").assertDoesNotExist()
+
+        // 叠加标签筛选：无标签旧活动被滤掉，只剩面包团。
+        composeRule.onNodeWithTag("filter_tag_0").performScrollTo().performClick()
+        composeRule.onNodeWithText("面包团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("无标签团").assertDoesNotExist()
+
+        // 形态切到线上团购且标签仍是面包：组合条件下无匹配。
+        composeRule.onNodeWithTag("filter_mode_ONLINE_GROUP_BUY").performScrollTo().performClick()
+        composeRule.onNodeWithText("当前筛选条件下没有开团活动。").performScrollTo().assertIsDisplayed()
+
+        // 取消标签、保留线上团购：饭团团回到列表。
+        composeRule.onNodeWithTag("filter_tag_0").performScrollTo().performClick()
+        composeRule.onNodeWithText("饭团团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("面包团").assertDoesNotExist()
+    }
+
+    @Test
+    fun editorReusesExistingTagsAndAddsNewTagIntoDraft() {
+        val merchant = profile("m-a", "甜品商家A")
+        var saved: GroupBuyActivityDraft? = null
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = null,
+                zoneId = zone,
+                nowEpochMillis = now,
+                existingTags = listOf("面包", "饭团"),
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        // 复用已有标签：点建议 chips 加入已选集合。
+        composeRule.onNodeWithTag("activity_tag_suggestion_0").performScrollTo().performClick()
+        // 新增标签：输入后添加。
+        composeRule.onNodeWithTag("activity_tag_input").performScrollTo().performTextInput(" 甜品 ")
+        composeRule.onNodeWithTag("activity_tag_add").performClick()
+
+        composeRule.onNodeWithTag("save_activity_button").performClick()
+
+        val draft = requireNotNull(saved)
+        assertThat(draft.tags).containsExactly("面包", "甜品")
     }
 }

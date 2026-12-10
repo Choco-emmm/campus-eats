@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +29,7 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryStorageType
+import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.expiryFromProducedOn
 import com.campuseats.ui.components.MerchantSelectorField
 
@@ -41,6 +45,7 @@ fun PantryEditorDialog(
     onDismiss: () -> Unit,
     onSave: (PantryItemDraft) -> Unit,
     initialMerchantId: String? = null,
+    onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
 ) {
     var merchantId by remember { mutableStateOf(existing?.merchantId ?: initialMerchantId) }
     var sourceLabel by remember { mutableStateOf(existing?.sourceLabel.orEmpty()) }
@@ -131,12 +136,19 @@ fun PantryEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "囤货入库" else "再次入库") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 MerchantSelectorField(
                     merchants = merchants,
                     selectedMerchantId = merchantId,
                     label = "归属商家（可选）",
                     onSelect = { merchantId = it },
+                    quickCreate = onQuickCreateMerchant,
                     tagPrefix = "pantry_merchant",
                 )
                 PantryPrivateSourceSection(
@@ -145,15 +157,20 @@ fun PantryEditorDialog(
                     onMerchantClear = { merchantId = null },
                     onSourceLabelChange = { sourceLabel = it },
                 )
-                OutlinedTextField(
-                    value = itemName,
-                    onValueChange = { itemName = it; error = null },
-                    label = { Text("品名") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pantry_name_input"),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = itemName,
+                        onValueChange = { itemName = it; error = null },
+                        label = { Text("品名") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pantry_name_input"),
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = quantityText,
@@ -199,7 +216,10 @@ fun PantryEditorDialog(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedTextField(
                         value = shelfLifeText,
                         onValueChange = { shelfLifeText = it },
@@ -227,23 +247,33 @@ fun PantryEditorDialog(
                         .width(180.dp)
                         .testTag("pantry_reminder_days_input"),
                 )
-                OutlinedTextField(
-                    value = priceText,
-                    onValueChange = { priceText = it },
-                    label = { Text("参考单价（选填，元）") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pantry_price_input"),
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("备注（选填）") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pantry_note_input"),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = it },
+                        label = { Text("参考单价（选填，元）") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pantry_price_input"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("备注（选填）") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pantry_note_input"),
+                    )
+                }
                 error?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
@@ -278,15 +308,20 @@ internal fun PantryPrivateSourceSection(
         modifier = Modifier.testTag("pantry_private_source_chip"),
     )
     if (merchantId == null) {
-        OutlinedTextField(
-            value = sourceLabel,
-            onValueChange = onSourceLabelChange,
-            label = { Text("来源说明（选填，如「老妈寄的」）") },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("pantry_source_label_input"),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = sourceLabel,
+                onValueChange = onSourceLabelChange,
+                label = { Text("来源说明（选填，如「老妈寄的」）") },
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("pantry_source_label_input"),
+            )
+        }
     }
 }
 

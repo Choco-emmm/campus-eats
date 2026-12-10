@@ -101,6 +101,23 @@ class PickupPointSelectorUiTest {
         assertThat(selectedIds.last()).isEqualTo("pp-new")
     }
 
+    @Test
+    fun multiSelector_togglesChipsAndAccumulatesSelection() {
+        val selected = mutableListOf<String>()
+        mountMulti(
+            points = listOf(point("pp-1", "三饭"), point("pp-2", "南门")),
+            selectedIds = selected,
+        )
+
+        rule.onNodeWithTag("activity_pickup_chip_pp-1").performClick()
+        rule.onNodeWithTag("activity_pickup_chip_pp-2").performClick()
+        assertThat(selected).containsExactly("pp-1", "pp-2")
+
+        // 再次点击取消勾选：宿主按 onToggle 回流移除，多选集合不重复。
+        rule.onNodeWithTag("activity_pickup_chip_pp-1").performClick()
+        assertThat(selected).containsExactly("pp-2")
+    }
+
     private fun point(id: String, name: String, alias: String? = null): PickupPoint =
         PickupPoint(id = id, name = name, aliases = listOfNotNull(alias), sortOrder = 0, createdAtEpochMillis = 1, updatedAtEpochMillis = 1)
 
@@ -123,6 +140,21 @@ class PickupPointSelectorUiTest {
                     addedName = name
                     point("pp-new", name)
                 },
+            )
+        }
+    }
+
+    private fun mountMulti(points: List<PickupPoint>, selectedIds: MutableList<String>) {
+        rule.setScrollableThemedContent {
+            ActivityPickupPointMultiSelector(
+                supportedPoints = points,
+                selectedIds = selectedIds,
+                recognizedText = null,
+                onToggle = { id ->
+                    if (id in selectedIds) selectedIds.remove(id) else selectedIds.add(id)
+                },
+                onAddFavorite = { name -> point("pp-new", name) },
+                tagPrefix = "activity_pickup",
             )
         }
     }

@@ -47,11 +47,12 @@ class CandidateRecall(
         val eligible = profiles.mapNotNull { profile ->
             if (!passesHardFilter(profile, excludedMerchantIds)) return@mapNotNull null
             val stats = stats(profile.merchant.id, byMerchant[profile.merchant.id].orEmpty(), slot, now)
-            val recentlyEaten = stats.lastEatenAt != null &&
-                stats.lastEatenAt >= now - antiRepeatHours * MILLIS_PER_HOUR
+            val ageMillis = stats.lastEatenAt?.let { now - it }
+            // 严格小于 72 小时才算近期吃过；恰为 72 小时或更久不触发降权。
+            val recentlyEaten = ageMillis != null && ageMillis < antiRepeatHours * MILLIS_PER_HOUR
             val cutoff = urgentCutoffs[profile.merchant.id]
-            // 72h 防重复豁免：今日仍在开团的校园团餐即使刚吃过也保留，避免错过截单。
-            if (recentlyEaten && cutoff == null) return@mapNotNull null
+            // 72h 防重复豁免：今日仍在开团的校园团餐即使刚吃过也不降级，避免错过截单。
+            val downgraded = recentlyEaten && cutoff == null
             // 预算软参考：超出容忍上限的候选排除；略超预算保留并在结果上标注。
             val verdict = BudgetPolicy.verdict(effectiveBudget, stats.referencePriceCents)
             if (verdict == BudgetVerdict.OVER_BUDGET) return@mapNotNull null
@@ -71,6 +72,7 @@ class CandidateRecall(
                 historyRecordCount = stats.recordCount,
                 historyGoodCount = stats.goodCount,
                 budgetVerdict = verdict,
+                recentlyEatenWithinWindow = downgraded,
             )
         }
 
@@ -215,19 +217,23 @@ class CandidateRecall(
         )
     }
 
-    private val campusOrder = compareBy<RecalledCandidate> { it.urgentCutoffAtEpochMillis ?: Long.MAX_VALUE }
+    // 近期吃过（72h 内）的候选在桶内排到最后，其余按既有印象与历史信号排序。
+    private val campusOrder = compareBy<RecalledCandidate> { if (it.recentlyEatenWithinWindow) 1 else 0 }
+        .thenBy { it.urgentCutoffAtEpochMillis ?: Long.MAX_VALUE }
         .thenBy { it.profile.merchant.name }
 
-    private val safeOrder = compareByDescending<RecalledCandidate> {
-        it.slotHits * SLOT_HIT_WEIGHT +
-            it.recentGoodCount * RECENT_GOOD_WEIGHT +
-            minOf(it.daysSinceLastEaten ?: 0L, RECENCY_DAYS_CAP) * RECENCY_DAYS_WEIGHT -
-            it.recentBadCount * RECENT_BAD_WEIGHT
-    }.thenBy { it.profile.merchant.name }
+    private val safeOrder = compareBy<RecalledCandidate> { if (it.recentlyEatenWithinWindow) 1 else 0 }
+        .thenByDescending {
+            it.slotHits * SLOT_HIT_WEIGHT +
+                it.recentGoodCount * RECENT_GOOD_WEIGHT +
+                minOf(it.daysSinceLastEaten ?: 0L, RECENCY_DAYS_CAP) * RECENCY_DAYS_WEIGHT -
+                it.recentBadCount * RECENT_BAD_WEIGHT
+        }.thenBy { it.profile.merchant.name }
 
-    private val exploreOrder = compareByDescending<RecalledCandidate> {
-        minOf(it.daysSinceLastEaten ?: 30L, 30L).toDouble()
-    }.thenBy { it.profile.merchant.name }
+    private val exploreOrder = compareBy<RecalledCandidate> { if (it.recentlyEatenWithinWindow) 1 else 0 }
+        .thenByDescending {
+            minOf(it.daysSinceLastEaten ?: 30L, 30L).toDouble()
+        }.thenBy { it.profile.merchant.name }
 
     companion object {
         const val MAX_CAMPUS = 3

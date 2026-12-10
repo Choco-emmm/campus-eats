@@ -60,6 +60,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.ActivitySummary
+import com.campuseats.storage.ActivityTags
+import com.campuseats.storage.BookingState
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
@@ -93,6 +96,8 @@ fun GroupBuyActivityEditorScreen(
     onSave: (GroupBuyActivityDraft) -> Unit,
     onDelete: ((String) -> Unit)? = null,
     recentMerchantIds: List<String> = emptyList(),
+    /** 本机已有活动标签，供编辑时复用；按归一结果去重展示。 */
+    existingTags: List<String> = emptyList(),
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
     /** 进入归属商家的编辑表单；返回后本页草稿保持不变。 */
     onEditMerchant: (String) -> Unit = {},
@@ -111,13 +116,15 @@ fun GroupBuyActivityEditorScreen(
     var merchantId by remember(existing?.id) {
         mutableStateOf(existing?.merchantId ?: merchants.firstOrNull()?.merchant?.id)
     }
-    var selectedDate by remember(existing?.id) {
-        mutableStateOf(
-            existing?.openAtEpochMillis
-                ?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
-                ?: today
-        )
+    // 三段时刻各自归属日期：允许前晚开订、次日截单与取餐，或提前数天开订。
+    var openDate by remember(existing?.id) { mutableStateOf(dateOf(existing?.openAtEpochMillis, zoneId) ?: today) }
+    var cutoffDate by remember(existing?.id) { mutableStateOf(dateOf(existing?.cutoffAtEpochMillis, zoneId) ?: today) }
+    var pickupDate by remember(existing?.id) { mutableStateOf(dateOf(existing?.pickupAtEpochMillis, zoneId) ?: today) }
+    // 校园团餐用餐日与用餐段：归场依据；未明确时保留可人工核实，不静默猜测。
+    var mealDate by remember(existing?.id) {
+        mutableStateOf(existing?.mealDateEpochDay?.let(LocalDate::ofEpochDay) ?: today)
     }
+    var mealSlot by remember(existing?.id) { mutableStateOf(existing?.mealSlot) }
     var openMinute by remember(existing?.id) { mutableStateOf(minuteOfDay(existing?.openAtEpochMillis, zoneId)) }
     var cutoffMinute by remember(existing?.id) { mutableStateOf(minuteOfDay(existing?.cutoffAtEpochMillis, zoneId)) }
     var pickupMinute by remember(existing?.id) { mutableStateOf(minuteOfDay(existing?.pickupAtEpochMillis, zoneId)) }
@@ -134,18 +141,25 @@ fun GroupBuyActivityEditorScreen(
     var modeOverride by remember(existing?.id) {
         mutableStateOf(existing?.activityMode)
     }
-    var pickupPointId by remember(existing?.id) { mutableStateOf(existing?.pickupPointId) }
+    var tags by remember(existing?.id) { mutableStateOf(existing?.tags ?: emptyList()) }
+    var tagInput by remember { mutableStateOf("") }
+    // 这场活动提供的取餐点集合；主点取首个选中。旧活动只有主点时回填为唯一提供点。
+    var providedPointIds by remember(existing?.id) {
+        mutableStateOf(
+            existing?.providedPickupPointIds?.takeIf { it.isNotEmpty() }
+                ?: listOfNotNull(existing?.pickupPointId),
+        )
+    }
     var pickupPointRaw by remember(existing?.id) { mutableStateOf(existing?.pickupPointRaw) }
     var timeSource by remember(existing?.id) {
         mutableStateOf(existing?.timeSource ?: com.campuseats.storage.TimeSource.MANUAL)
     }
     var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
     var showMerchantEditor by remember { mutableStateOf(false) }
-    var showDatePicker by remember { mutableStateOf(false) }
+    var datePickerTarget by remember { mutableStateOf<DateTarget?>(null) }
     var timePickerTarget by remember { mutableStateOf<TimeTarget?>(null) }
 
     val pickupCandidates = pickupPointsForMerchant(merchantId)
-    val rememberedPickupPointId = rememberedPickupPointIdForMerchant(merchantId)
 
     val selectedProfile = merchants.firstOrNull { it.merchant.id == merchantId }
     // 快建或首屏无商家时，商家列表流入后自动选中第一家，避免保存按钮永久禁用。
@@ -203,10 +217,10 @@ fun GroupBuyActivityEditorScreen(
             Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
                 Button(
                     onClick = {
-                        val openAt = openMinute?.let { atDate(selectedDate, it, zoneId) }
-                        val pickup = pickupMinute?.let { atDate(selectedDate, it, zoneId) }
+                        val openAt = openMinute?.let { atDate(openDate, it, zoneId) }
+                        val pickup = pickupMinute?.let { atDate(pickupDate, it, zoneId) }
                         val cutoff = when {
-                            cutoffMinute != null -> atDate(selectedDate, cutoffMinute!!, zoneId)
+                            cutoffMinute != null -> atDate(cutoffDate, cutoffMinute!!, zoneId)
                             cutoffAuto && isCampusMeal -> pickup?.minus(ESTIMATED_CUTOFF_LEAD_MILLIS)
                             else -> null
                         }
@@ -225,9 +239,15 @@ fun GroupBuyActivityEditorScreen(
                                 disposition = disposition,
                                 openLeadMinutesOverride = openOverride,
                                 cutoffLeadMinutesOverride = cutoffOverride,
-                                pickupPointId = pickupPointId,
+                                tags = ActivityTags.normalize(tags),
+                                pickupPointId = providedPointIds.firstOrNull(),
                                 pickupPointRaw = pickupPointRaw,
+                                providedPickupPointIds = providedPointIds,
                                 timeSource = timeSource,
+                                mealDateEpochDay = if (isCampusMeal) mealDate.toEpochDay() else null,
+                                mealSlot = if (isCampusMeal) mealSlot else null,
+                                bookingKey = existing?.bookingKey,
+                                bookingState = if (closed) BookingState.CLOSED else BookingState.ACCEPTING,
                             )
                         )
                     },
@@ -306,12 +326,17 @@ fun GroupBuyActivityEditorScreen(
                 tagPrefix = "activity_merchant_picker",
             )
 
-            PickupPointSelector(
+            ActivityPickupPointMultiSelector(
                 supportedPoints = pickupCandidates,
-                selectedPointId = pickupPointId,
-                rememberedPointId = rememberedPickupPointId,
+                selectedIds = providedPointIds,
                 recognizedText = pickupPointRaw,
-                onSelect = { pickupPointId = it },
+                onToggle = { id ->
+                    providedPointIds = if (id in providedPointIds) {
+                        providedPointIds - id
+                    } else {
+                        providedPointIds + id
+                    }
+                },
                 onAddFavorite = onAddPickupFavorite,
                 tagPrefix = "activity_pickup_point",
             )
@@ -338,7 +363,53 @@ fun GroupBuyActivityEditorScreen(
                 modifier = Modifier.testTag("activity_mode_hint"),
             )
 
-            Text("日期", style = MaterialTheme.typography.labelMedium)
+            Text("活动标签", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                tags.forEachIndexed { index, tag ->
+                    FilterChip(
+                        selected = true,
+                        onClick = { tags = tags.filter { it != tag } },
+                        label = { Text(tag) },
+                        modifier = Modifier.testTag("activity_tag_chip_$index"),
+                    )
+                }
+                existingTags.filter { candidate ->
+                    tags.none { ActivityTags.normalizeKey(it) == ActivityTags.normalizeKey(candidate) }
+                }.forEachIndexed { index, tag ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { tags = (tags + ActivityTags.normalize(listOf(tag))).distinct() },
+                        label = { Text(tag) },
+                        modifier = Modifier.testTag("activity_tag_suggestion_$index"),
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = tagInput,
+                    onValueChange = { tagInput = it },
+                    label = { Text("新增标签（可选）", style = MaterialTheme.typography.labelSmall) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("activity_tag_input"),
+                )
+                TextButton(
+                    onClick = {
+                        ActivityTags.normalize(listOf(tagInput)).forEach { candidate ->
+                            if (tags.none { ActivityTags.normalizeKey(it) == ActivityTags.normalizeKey(candidate) }) {
+                                tags = tags + candidate
+                            }
+                        }
+                        tagInput = ""
+                    },
+                    modifier = Modifier.testTag("activity_tag_add"),
+                ) {
+                    Text("添加")
+                }
+            }
+
+            Text(if (isCampusMeal) "用餐日" else "日期", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0L, 1L, 2L).forEach { offset ->
                     val date = today.plusDays(offset)
@@ -348,27 +419,42 @@ fun GroupBuyActivityEditorScreen(
                         else -> " 后天"
                     }
                     FilterChip(
-                        selected = selectedDate == date,
-                        onClick = { selectedDate = date },
+                        selected = mealDate == date,
+                        onClick = { mealDate = date },
                         label = { Text("${date.format(DateTimeFormatter.ofPattern("M/d"))}$suffix") },
                         modifier = Modifier.testTag("activity_date_$offset"),
                     )
                 }
-                val isCustomDate = selectedDate != today && selectedDate != today.plusDays(1) && selectedDate != today.plusDays(2)
+                val isCustomDate = mealDate != today && mealDate != today.plusDays(1) && mealDate != today.plusDays(2)
                 FilterChip(
                     selected = isCustomDate,
-                    onClick = { showDatePicker = true },
+                    onClick = { datePickerTarget = DateTarget.MEAL },
                     label = {
-                        Text(if (isCustomDate) selectedDate.format(DateTimeFormatter.ofPattern("M/d")) else "其他日期")
+                        Text(if (isCustomDate) mealDate.format(DateTimeFormatter.ofPattern("M/d")) else "其他日期")
                     },
                     modifier = Modifier.testTag("activity_date_other"),
                 )
+            }
+
+            if (isCampusMeal) {
+                Text("用餐段", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CampusMealSlot.entries.forEach { slot ->
+                        FilterChip(
+                            selected = mealSlot == slot,
+                            onClick = { mealSlot = if (mealSlot == slot) null else slot },
+                            label = { Text(slot.displayName) },
+                            modifier = Modifier.testTag("activity_slot_${slot.name}"),
+                        )
+                    }
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TimeCard(
                     label = "开团时刻",
                     value = openMinute,
+                    dateText = openDate.format(DateTimeFormatter.ofPattern("M/d")),
                     badge = timeSource.displayName,
                     onClick = { timePickerTarget = TimeTarget.OPEN },
                     onClear = { openMinute = null },
@@ -378,6 +464,7 @@ fun GroupBuyActivityEditorScreen(
                 TimeCard(
                     label = "截单时刻",
                     value = effectiveCutoffMinute,
+                    dateText = cutoffDate.format(DateTimeFormatter.ofPattern("M/d")),
                     badge = if (cutoffMinute == null && effectiveCutoffMinute != null) {
                         "推算"
                     } else {
@@ -396,6 +483,7 @@ fun GroupBuyActivityEditorScreen(
                     TimeCard(
                         label = "取餐时刻",
                         value = pickupMinute,
+                        dateText = pickupDate.format(DateTimeFormatter.ofPattern("M/d")),
                         badge = timeSource.displayName,
                         onClick = { timePickerTarget = TimeTarget.PICKUP },
                         onClear = {
@@ -406,6 +494,33 @@ fun GroupBuyActivityEditorScreen(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+
+            SegmentDateRow(
+                label = "开团日期",
+                date = openDate,
+                today = today,
+                onSelect = { openDate = it },
+                onCustom = { datePickerTarget = DateTarget.OPEN },
+                tagPrefix = "activity_open",
+            )
+            SegmentDateRow(
+                label = "截单日期",
+                date = cutoffDate,
+                today = today,
+                onSelect = { cutoffDate = it },
+                onCustom = { datePickerTarget = DateTarget.CUTOFF },
+                tagPrefix = "activity_cutoff",
+            )
+            if (isCampusMeal) {
+                SegmentDateRow(
+                    label = "取餐日期",
+                    date = pickupDate,
+                    today = today,
+                    onSelect = { pickupDate = it },
+                    onCustom = { datePickerTarget = DateTarget.PICKUP },
+                    tagPrefix = "activity_pickup",
+                )
             }
 
             if (isCampusMeal) {
@@ -559,24 +674,36 @@ fun GroupBuyActivityEditorScreen(
         )
     }
 
-    if (showDatePicker) {
-        val initialMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    datePickerTarget?.let { target ->
+        val initialDate = when (target) {
+            DateTarget.MEAL -> mealDate
+            DateTarget.OPEN -> openDate
+            DateTarget.CUTOFF -> cutoffDate
+            DateTarget.PICKUP -> pickupDate
+        }
+        val initialMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val dateState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
         DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
+            onDismissRequest = { datePickerTarget = null },
             confirmButton = {
                 TextButton(
                     onClick = {
                         dateState.selectedDateMillis?.let { millis ->
-                            selectedDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                            val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                            when (target) {
+                                DateTarget.MEAL -> mealDate = picked
+                                DateTarget.OPEN -> openDate = picked
+                                DateTarget.CUTOFF -> cutoffDate = picked
+                                DateTarget.PICKUP -> pickupDate = picked
+                            }
                         }
-                        showDatePicker = false
+                        datePickerTarget = null
                     },
                     modifier = Modifier.testTag("activity_date_picker_confirm"),
                 ) { Text("确定") }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
+                TextButton(onClick = { datePickerTarget = null }) { Text("取消") }
             },
         ) {
             DatePicker(state = dateState)
@@ -653,6 +780,48 @@ private const val ESTIMATED_CUTOFF_LEAD_MILLIS = 30L * 60_000L
 
 private enum class TimeTarget { OPEN, CUTOFF, PICKUP }
 
+private enum class DateTarget { MEAL, OPEN, CUTOFF, PICKUP }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SegmentDateRow(
+    label: String,
+    date: LocalDate,
+    today: LocalDate,
+    onSelect: (LocalDate) -> Unit,
+    onCustom: () -> Unit,
+    tagPrefix: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(-1L, 0L, 1L).forEach { offset ->
+                val candidate = today.plusDays(offset)
+                val suffix = when (offset) {
+                    -1L -> " 昨天"
+                    0L -> " 今天"
+                    else -> " 明天"
+                }
+                FilterChip(
+                    selected = date == candidate,
+                    onClick = { onSelect(candidate) },
+                    label = { Text("${candidate.format(DateTimeFormatter.ofPattern("M/d"))}$suffix") },
+                    modifier = Modifier.testTag("${tagPrefix}_date_${offset + 1}"),
+                )
+            }
+            val isCustom = date != today.minusDays(1) && date != today && date != today.plusDays(1)
+            FilterChip(
+                selected = isCustom,
+                onClick = onCustom,
+                label = {
+                    Text(if (isCustom) date.format(DateTimeFormatter.ofPattern("M/d")) else "其他日期")
+                },
+                modifier = Modifier.testTag("${tagPrefix}_date_other"),
+            )
+        }
+    }
+}
+
 @Composable
 private fun QuickTimeChip(
     label: String,
@@ -678,6 +847,7 @@ private fun TimeCard(
     modifier: Modifier = Modifier,
     badge: String? = null,
     placeholder: String = "未设置",
+    dateText: String? = null,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -720,6 +890,14 @@ private fun TimeCard(
                     fontWeight = FontWeight.SemiBold,
                     color = if (value == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 )
+                if (dateText != null && value != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = dateText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (badge != null) {
                 Text(
@@ -798,6 +976,11 @@ private fun minuteOfDay(epochMillis: Long?, zoneId: ZoneId): Int? {
     if (epochMillis == null) return null
     val time = Instant.ofEpochMilli(epochMillis).atZone(zoneId)
     return time.hour * 60 + time.minute
+}
+
+private fun dateOf(epochMillis: Long?, zoneId: ZoneId): LocalDate? {
+    if (epochMillis == null) return null
+    return Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalDate()
 }
 
 private fun atDate(date: LocalDate, minuteOfDay: Int, zoneId: ZoneId): Long =

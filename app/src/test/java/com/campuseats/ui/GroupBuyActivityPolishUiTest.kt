@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
@@ -100,6 +101,7 @@ class GroupBuyActivityPolishUiTest {
         isClosed = false,
         disposition = GroupBuyDisposition.PENDING,
         manuallyEdited = true,
+        bookingState = BookingState.ACCEPTING,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
     )
@@ -133,7 +135,7 @@ class GroupBuyActivityPolishUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -165,7 +167,7 @@ class GroupBuyActivityPolishUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -175,7 +177,7 @@ class GroupBuyActivityPolishUiTest {
             }
         }
 
-        composeRule.onNodeWithText("截单以群通知为准").assertIsDisplayed()
+        composeRule.onNodeWithText("截单以群通知为准").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -231,7 +233,7 @@ class GroupBuyActivityPolishUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -274,7 +276,7 @@ class GroupBuyActivityPolishUiTest {
                     merchants = listOf(merchant),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},

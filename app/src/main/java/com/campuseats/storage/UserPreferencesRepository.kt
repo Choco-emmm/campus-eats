@@ -491,6 +491,18 @@ class UserPreferencesRepository(
         }
     }
 
+    /** 读取上次成功手动 AI 推荐的持久化快照原文；无记录返回 null，解析容错由上层处理。 */
+    suspend fun readLastAiRecommendationJson(): String? =
+        dataStore.data.first()[KEY_LAST_AI_RECOMMENDATION_JSON]
+
+    /** 写入 / 覆盖上次成功手动 AI 推荐快照；传 null 清除。仅 AI 成功结果落盘。 */
+    suspend fun writeLastAiRecommendationJson(json: String?) {
+        dataStore.edit { prefs ->
+            if (json.isNullOrBlank()) prefs.remove(KEY_LAST_AI_RECOMMENDATION_JSON)
+            else prefs[KEY_LAST_AI_RECOMMENDATION_JSON] = json
+        }
+    }
+
     /** 读取当日采购建议持久化记录原文；无记录返回 null，解析容错由上层处理。 */
     suspend fun readAdviceCacheJson(): String? =
         dataStore.data.first()[KEY_ADVICE_CACHE_JSON]
@@ -646,6 +658,7 @@ class UserPreferencesRepository(
         private val KEY_LAST_ADVICE_FINGERPRINT = stringPreferencesKey("last_advice_fingerprint")
         private val KEY_ADVICE_CACHE_JSON = stringPreferencesKey("advice_cache_json")
         private val KEY_ADVICE_CACHE_DIRTY = booleanPreferencesKey("advice_cache_dirty")
+        private val KEY_LAST_AI_RECOMMENDATION_JSON = stringPreferencesKey("last_ai_recommendation_json")
 
         const val DEFAULT_EXPIRY_SUMMARY_HOUR = 10
         const val DEFAULT_EXPIRY_SUMMARY_MINUTE = 0

@@ -47,7 +47,9 @@ import com.campuseats.parser.WatchSourceType
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
+import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.HomeGroupSummary
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MealInsights
@@ -82,6 +84,7 @@ import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
+import com.campuseats.ui.home.PendingPickupEntry
 import com.campuseats.ui.home.TodayCampusMealsSection
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MealSuggestions
@@ -397,6 +400,31 @@ fun CampusEatsApp(
                 }
         }
 
+        // 首页「现在可订」：按当前可订状态汇总校园团餐，支持当天晚餐与次日午餐同时出现。
+        val homeBookableActivities = remember(groupBuyActivities, todayEpochDay) {
+            val now = container.clock.nowEpochMillis()
+            groupBuyActivities.filter { activity ->
+                HomeGroupSummary.isHomeBookable(activity, todayEpochDay.toLong(), now)
+            }
+        }
+
+        // 首页「待取餐」：已跟团且未取餐的订单；活动停接 / 关闭与可订状态分别判断。
+        val pendingPickupEntries = remember(groupBuyActivities, groupBuyOrders) {
+            val byActivity = groupBuyActivities.associateBy { it.id }
+            groupBuyOrders.mapNotNull { order ->
+                val activity = byActivity[order.activityId]
+                if (HomeGroupSummary.isPendingPickup(order, activity) && activity != null) {
+                    PendingPickupEntry(
+                        activity = activity,
+                        order = order,
+                        merchantName = merchantNames[activity.merchantId] ?: "商家已删除",
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+
         // 统一「面板内极简新建商家」：创建成功返回新 id，供选择器自动选中回填。
         val quickCreateMerchant: suspend (String, SupplyMode) -> String? = { name, mode ->
             runCatching {
@@ -408,6 +436,9 @@ fun CampusEatsApp(
                 .sortedByDescending { it.updatedAtEpochMillis }
                 .map { it.merchantId }
                 .distinct()
+        }
+        val existingActivityTags = remember(groupBuyActivities) {
+            groupBuyActivities.flatMap { it.tags }.distinct()
         }
 
         // 活动编辑页内嵌的商家编辑表单：覆盖层返回后活动草稿保持不变。
@@ -752,6 +783,7 @@ fun CampusEatsApp(
                         onMerchantClick = { profile ->
                             navController.navigate(AppRoutes.merchantDetail(profile.merchant.id))
                         },
+                        zoneId = container.clock.zoneId(),
                     )
                 }
             },
@@ -775,14 +807,16 @@ fun CampusEatsApp(
                     recentMerchantIds = recentMerchantIds,
                     zoneId = container.clock.zoneId(),
                     nowEpochMillis = container.clock.nowEpochMillis(),
-                    onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource ->
+                    onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource, rememberAlias ->
                         scope.launch {
                             runCatching {
                                 val targetId = merchantIdOverride ?: lead.merchantId
                                     ?: error("请先为这条线索指定商家")
-                                // 人工关联时默认把消息候选名记为该商家别名。
-                                lead.candidateMerchantName?.let {
-                                    container.groupBuyCaptureService.rememberAlias(targetId, it)
+                                // 别名只在用户显式勾选后写入；绑定来源不会自动覆盖既有别名。
+                                if (rememberAlias) {
+                                    lead.candidateMerchantName?.let {
+                                        container.groupBuyCaptureService.rememberAlias(targetId, it)
+                                    }
                                 }
                                 // 单条转换不能丢掉 AI 识别结果：未勾选题次时，回退采用 AI 草稿场次。
                                 val l2Draft = leadL2Outcomes[lead.id]?.draft
@@ -834,6 +868,27 @@ fun CampusEatsApp(
                             container.groupBuyReminderScheduler.onActivityDeleted(activity)
                             container.groupBuyRepository.delete(activity.id)
                             showMessage("已删除该开团活动")
+                        }
+                    },
+                    onFollow = { activity, followed ->
+                        scope.launch {
+                            container.groupBuyRepository.setFollowed(activity.id, followed)
+                            container.groupBuyReminderScheduler.onActivitySaved(activity.id)
+                            showMessage(if (followed) "已关注预告" else "已取消关注")
+                        }
+                    },
+                    onSetReminder = { activity, leadMinutes, reminderAt ->
+                        scope.launch {
+                            container.groupBuyRepository.setReminder(activity.id, leadMinutes, reminderAt)
+                            container.groupBuyReminderScheduler.onActivitySaved(activity.id)
+                        }
+                    },
+                    onLaunchChannel = { activity ->
+                        val profile = merchants.firstOrNull { it.merchant.id == activity.merchantId }
+                        if (profile != null) {
+                            guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump)
+                        } else {
+                            showMessage("该商家已不存在")
                         }
                     },
                     defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
@@ -951,6 +1006,7 @@ fun CampusEatsApp(
                     onSetSpaceStatus = pantryTracked::setSpaceStatus,
                     onSetSpaceCap = pantryTracked::setSpaceCap,
                     onSetSpaceNote = pantryTracked::setSpaceNote,
+                    onQuickCreateMerchant = quickCreateMerchant,
                 )
             },
             pantryPurchaseEntry = {
@@ -1114,6 +1170,13 @@ fun CampusEatsApp(
                             pantryMerchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name },
                             todayEpochDay = todayEpochDay,
                             zoneId = container.clock.zoneId(),
+                            bookableActivities = homeBookableActivities,
+                            pendingPickupEntries = pendingPickupEntries,
+                            homeMerchantNames = merchantNames,
+                            onOpenGroupActivity = { activity ->
+                                navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                            },
+                            pickupPointName = { id -> pickupPoints.find { it.id == id }?.name },
                         )
                     }
 
@@ -1308,6 +1371,14 @@ fun CampusEatsApp(
                                     showMessage(if (archived) "已归档该商家" else "已取消归档")
                                 }
                             },
+                            onUpdateBookingWindow = { slot, window ->
+                                scope.launch {
+                                    container.merchantRepository.updateBookingWindow(merchantId, slot, window)
+                                    dailyHost.markDirty()
+                                    val label = if (slot == com.campuseats.storage.CampusMealSlot.LUNCH) "午餐" else "晚餐"
+                                    showMessage(if (window.isConfigured) "已更新${label}预订窗口" else "已清空${label}预订窗口")
+                                }
+                            },
                             onSoftDelete = {
                                 scope.launch {
                                     container.merchantRepository.softDeleteMerchant(merchantId)
@@ -1371,6 +1442,7 @@ fun CampusEatsApp(
                                     onConsume = pantryTracked::consumePantry,
                                     onLogMeal = pantryTracked::logPantryMeal,
                                     onSaveDraft = pantryTracked::savePantryDraft,
+                                    onQuickCreateMerchant = quickCreateMerchant,
                                 )
                             },
                             trackedSlot = { mid ->
@@ -1973,6 +2045,9 @@ fun CampusEatsApp(
                                     }.onFailure { showMessage(it.message ?: "更新来源取餐点失败") }
                                 }
                             },
+                            onOpenMerchant = { merchantId ->
+                                navController.navigate(AppRoutes.merchantDetail(merchantId))
+                            },
                             captureRules = preferences.toLocalCaptureRules(),
                             auditLogs = auditLogs,
                             zoneId = container.clock.zoneId(),
@@ -2151,6 +2226,7 @@ fun CampusEatsApp(
                             nowEpochMillis = container.clock.nowEpochMillis(),
                             defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
                             recentMerchantIds = recentMerchantIds,
+                            existingTags = existingActivityTags,
                             onQuickCreateMerchant = quickCreateMerchant,
                             merchantEditorSlot = activityMerchantEditorSlot,
                             pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
@@ -2197,6 +2273,7 @@ fun CampusEatsApp(
                                 nowEpochMillis = container.clock.nowEpochMillis(),
                                 defaultLeadMinutes = preferences.defaultReminderLeadMinutes,
                                 recentMerchantIds = recentMerchantIds,
+                                existingTags = existingActivityTags,
                                 onQuickCreateMerchant = quickCreateMerchant,
                                 merchantEditorSlot = activityMerchantEditorSlot,
                                 pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },

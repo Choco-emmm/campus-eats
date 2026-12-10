@@ -41,6 +41,46 @@ class RecommendationEngineTest {
     }
 
     @Test
+    fun recentlyEatenWithin72HoursIsDowngradedButKeptAndRanksAfterFresh() {
+        val fresh = profile("fresh", "没吃过", SupplyMode.DELIVERY)
+        val eaten71h = profile("eaten-71", "71 小时前吃过", SupplyMode.DELIVERY)
+        val eaten73h = profile("eaten-73", "73 小时前吃过", SupplyMode.DELIVERY)
+        val records = mapOf(
+            eaten71h.merchant.id to listOf(
+                TestFixtures.mealRecord(
+                    id = "r-71",
+                    merchantId = eaten71h.merchant.id,
+                    eatenAtEpochMillis = now - 71 * HOUR,
+                ),
+            ),
+            eaten73h.merchant.id to listOf(
+                TestFixtures.mealRecord(
+                    id = "r-73",
+                    merchantId = eaten73h.merchant.id,
+                    eatenAtEpochMillis = now - 73 * HOUR,
+                ),
+            ),
+        )
+
+        val result = engine.rank(
+            candidates = listOf(fresh, eaten71h, eaten73h),
+            recordsByMerchant = records,
+            urgentCutoffs = emptyMap(),
+            filters = RecommendationFilters(),
+            nowEpochMillis = now,
+            antiRepeatMode = AntiRepeatMode.DOWNGRAGE,
+        )
+
+        val byId = result.associateBy { it.profile.merchant.id }
+        assertThat(byId.keys).containsExactly(fresh.merchant.id, eaten71h.merchant.id, eaten73h.merchant.id)
+        assertThat(byId[eaten71h.merchant.id]!!.recentlyEatenWithinWindow).isTrue()
+        assertThat(byId[eaten73h.merchant.id]!!.recentlyEatenWithinWindow).isFalse()
+        // 降权的 71h 店排在没吃过的新店之后。
+        val ids = result.map { it.profile.merchant.id }
+        assertThat(ids.indexOf(fresh.merchant.id)).isLessThan(ids.indexOf(eaten71h.merchant.id))
+    }
+
+    @Test
     fun retailBrand_staysExcludedEvenWhenFavoriteAndRecentlyEaten() {
         val retail = profile("retail-fav", "三养", SupplyMode.RETAIL_BRAND)
         val record = TestFixtures.mealRecord(
@@ -58,5 +98,9 @@ class RecommendationEngineTest {
         )
 
         assertThat(result).isEmpty()
+    }
+
+    private companion object {
+        const val HOUR = 3_600_000L
     }
 }

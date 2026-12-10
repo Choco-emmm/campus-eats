@@ -344,4 +344,179 @@ class GroupBuyRepositoryTest {
         assertThat(kept.cutoffAtEpochMillis).isEqualTo(manualCutoff)
         assertThat(kept.summary).isEqualTo("人工调整过的活动")
     }
+
+    @Test
+    fun upsert_persistsProvidedPickupPointIdsAndOfferedSet() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+
+        val saved = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-2", "pp-1"),
+            )
+        )
+
+        assertThat(saved.providedPickupPointIds).containsExactly("pp-2", "pp-1")
+        val reloaded = repository.getActivity(saved.id)!!
+        assertThat(reloaded.providedPickupPointIds).containsExactly("pp-2", "pp-1")
+        assertThat(reloaded.offeredPickupPointIds).containsExactly("pp-2", "pp-1")
+    }
+
+    @Test
+    fun upsert_withoutProvidedIdsKeepsExistingLinks() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        val saved = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+            )
+        )
+
+        val kept = repository.upsert(
+            GroupBuyActivityDraft(
+                id = saved.id,
+                merchantId = merchant.merchant.id,
+                summary = "改摘要",
+            )
+        )
+
+        assertThat(kept.providedPickupPointIds).containsExactly("pp-1", "pp-2")
+    }
+
+    @Test
+    fun autoCapture_sameSessionDifferentPickupPoints_mergesToOneActivityWithMultipleLinks() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+
+        val base = GroupBuyActivityDraft(
+            merchantId = merchant.merchant.id,
+            bookingKey = "bk-1",
+            mealDateEpochDay = 20_000L,
+            mealSlot = CampusMealSlot.LUNCH,
+            cutoffAtEpochMillis = now + 30 * 60_000L,
+            autoCaptured = true,
+        )
+        repository.upsertAutoCaptured(
+            base.copy(pickupPointId = "pp-1", providedPickupPointIds = listOf("pp-1")),
+        )
+        repository.upsertAutoCaptured(
+            base.copy(pickupPointId = "pp-2", providedPickupPointIds = listOf("pp-2")),
+        )
+
+        val activities = repository.observeActivities().first()
+        assertThat(activities).hasSize(1)
+        val activity = activities.first()
+        assertThat(activity.providedPickupPointIds).containsExactly("pp-1", "pp-2")
+        assertThat(activity.offeredPickupPointIds).containsExactly("pp-1", "pp-2")
+    }
+
+    @Test
+    fun upsert_normalizesTags_andPersistsAcrossReload() = runTest {
+        val merchant = createMerchant("标签小馆")
+
+        val saved = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "面包甜品团",
+                tags = listOf("面包", " 甜品 ", "面包", "  BREAD "),
+            )
+        )
+
+        assertThat(saved.tags).containsExactly("面包", "甜品", "bread")
+        val reloaded = repository.getActivity(saved.id)!!
+        assertThat(reloaded.tags).containsExactly("面包", "甜品", "bread")
+    }
+
+    @Test
+    fun savedActivity_tagsCanBeReusedOnAnotherActivity() = runTest {
+        val merchant = createMerchant("同店两团")
+        val first = repository.upsert(
+            GroupBuyActivityDraft(merchantId = merchant.merchant.id, tags = listOf("面包"))
+        )
+        val second = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                tags = listOf("面包", "饭团"),
+            )
+        )
+
+        assertThat(repository.getActivity(first.id)!!.tags).containsExactly("面包")
+        assertThat(repository.getActivity(second.id)!!.tags).containsExactly("面包", "饭团")
+    }
+
+    @Test
+    fun filter_combineModeAndTag_includingUntaggedLegacyActivities() = runTest {
+        val campus = createMerchant("校园馆", SupplyMode.CAMPUS_GROUP_MEAL)
+        val online = createMerchant("线上店", SupplyMode.ONLINE_BAKERY)
+        // 商家是校园团餐，但本活动按次指定为线上团购（覆盖用例）。
+        val campusMerchantOnlineActivity = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = campus.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                tags = listOf("面包"),
+            )
+        )
+        val campusTagged = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = campus.merchant.id,
+                tags = listOf("面包"),
+            )
+        )
+        // 旧活动：没有标签，仍应在全部与对应形态下可见。
+        val campusUntagged = repository.upsert(
+            GroupBuyActivityDraft(merchantId = campus.merchant.id)
+        )
+        val onlineTagged = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = online.merchant.id,
+                tags = listOf("饭团"),
+            )
+        )
+        val onlineUntagged = repository.upsert(
+            GroupBuyActivityDraft(merchantId = online.merchant.id)
+        )
+
+        data class Case(
+            val mode: GroupBuyActivityMode?,
+            val tag: String?,
+            val expected: Set<String>,
+        )
+        val cases = listOf(
+            Case(
+                null,
+                null,
+                setOf(
+                    campusMerchantOnlineActivity.id, campusTagged.id, campusUntagged.id,
+                    onlineTagged.id, onlineUntagged.id,
+                ),
+            ),
+            Case(GroupBuyActivityMode.CAMPUS_GROUP_MEAL, null, setOf(campusTagged.id, campusUntagged.id)),
+            Case(
+                GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                null,
+                setOf(campusMerchantOnlineActivity.id, onlineTagged.id, onlineUntagged.id),
+            ),
+            Case(null, "面包", setOf(campusMerchantOnlineActivity.id, campusTagged.id)),
+            Case(GroupBuyActivityMode.CAMPUS_GROUP_MEAL, "面包", setOf(campusTagged.id)),
+            Case(GroupBuyActivityMode.ONLINE_GROUP_BUY, "饭团", setOf(onlineTagged.id)),
+            Case(GroupBuyActivityMode.ONLINE_GROUP_BUY, "面包", setOf(campusMerchantOnlineActivity.id)),
+            Case(GroupBuyActivityMode.CAMPUS_GROUP_MEAL, "饭团", emptySet()),
+        )
+
+        cases.forEachIndexed { index, case ->
+            val filtered = repository.observeActivities(
+                GroupBuyActivityFilter(mode = case.mode, tag = case.tag),
+            ).first().map { it.id }.toSet()
+            check(filtered == case.expected) {
+                "case #$index mode=${case.mode} tag=${case.tag} expected=${case.expected} actual=$filtered"
+            }
+        }
+    }
 }

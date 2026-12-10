@@ -157,7 +157,10 @@ class PurchaseAdviceUiTest {
         composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
 
         composeRule.onNodeWithTag("purchase_advice_sheet").assertIsDisplayed()
+        // 弹层先出现、内容随后异步渲染：先轮询节点存在，再在轮询外断言，避免把「还没画出来」误判为失败。
+        composeRule.waitForNode(hasTestTag("purchase_local_panel"), timeoutMillis = 10_000L)
         composeRule.onNodeWithTag("purchase_local_panel").assertIsDisplayed()
+        composeRule.waitForNode(hasTestTag("purchase_config_guide"), timeoutMillis = 10_000L)
         composeRule.onNodeWithTag("purchase_config_guide").assertIsDisplayed()
     }
 
@@ -182,20 +185,61 @@ class PurchaseAdviceUiTest {
         composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
 
         // 等节点出现用非抛异常的轮询：把断言塞进 waitUntil 会在首次轮询就抛错，
-        // 结果看似「断言失败」，实际只是弹层还没渲染完。
-        composeRule.waitForNode(hasTestTag("purchase_decision_$activityId"), timeoutMillis = 10_000L)
+        // 结果看似「断言失败」，实际只是弹层还没渲染完。CI 机器较慢，给到 30s。
+        composeRule.waitForNode(hasTestTag("purchase_advice_sheet"), timeoutMillis = 30_000L)
+        composeRule.waitForNode(hasTestTag("purchase_decision_$activityId"), timeoutMillis = 30_000L)
         composeRule.onNodeWithTag("purchase_decision_$activityId").performScrollTo().assertIsDisplayed()
+        // 决策卡片实时展示活动当前状态，生成时间随建议元信息一并展示。
+        composeRule.onNodeWithTag("decision_state_$activityId").assertIsDisplayed()
+        composeRule.onNodeWithText("正在接单").assertIsDisplayed()
 
         composeRule.onNodeWithTag("decision_watch_$activityId").performScrollTo().performClick()
-        composeRule.waitUntil {
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
             runBlocking {
                 container.groupBuyRepository.getAllActivities().first().disposition == GroupBuyDisposition.WATCHING
             }
         }
 
         composeRule.onNodeWithTag("decision_channel_$activityId").performScrollTo().performClick()
-        composeRule.waitUntil { fakeLaunch.openedUris.isNotEmpty() }
+        composeRule.waitUntil(timeoutMillis = 10_000L) { fakeLaunch.openedUris.isNotEmpty() }
         assertThat(fakeLaunch.openedUris.first().uri).contains("weidian.com")
+    }
+
+    @Test
+    fun upcomingPreview_decisionCardShowsPreviewStateAndGeneratedAt() {
+        val preview = runBlocking {
+            container.groupBuyRepository.upsert(
+                GroupBuyActivityDraft(
+                    merchantId = merchantId,
+                    activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                    openAtEpochMillis = clock.nowEpochMillis() + 24 * 60 * 60_000L,
+                    summary = "明天贝果预告 12 元",
+                    disposition = GroupBuyDisposition.PENDING,
+                ),
+            )
+        }
+        runBlocking {
+            container.preferencesRepository.updateL2Config("https://api.example.com/v1", "demo-model")
+            secretStore.write("sk-test-key")
+        }
+        val inner = """
+            {"summary":"预告可先对比。",
+            "groupBuyDecisions":[{"activityId":"${preview.id}","verdict":"WATCH","reason":"预告价划算","suggestedItems":["贝果"]}],
+            "purchaseSuggestions":[],"openInspirations":[]}
+        """.trimIndent()
+        transport.response = openAiBody(inner)
+
+        composeRule.setContent { com.campuseats.ui.CampusEatsApp(container = container) }
+
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
+
+        composeRule.waitForNode(hasTestTag("purchase_decision_${preview.id}"), timeoutMillis = 30_000L)
+        // 预告决策卡片展示待开团状态，并保留建议生成时间。
+        composeRule.onNodeWithTag("decision_state_${preview.id}").assertIsDisplayed()
+        composeRule.onNodeWithText("待开团预告").assertIsDisplayed()
+        composeRule.onNodeWithTag("purchase_advice_generated_at").assertIsDisplayed()
     }
 
     @Test

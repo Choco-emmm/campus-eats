@@ -43,9 +43,20 @@ data class Recommendation(
     val referencePriceCents: Long?,
     val recentGoodCount: Int,
     val urgentCutoffAtEpochMillis: Long?,
+    /** 严格小于 72 小时内吃过：降权排序靠后但仍可翻到；≥72 小时不标记。 */
+    val recentlyEatenWithinWindow: Boolean = false,
 ) {
     val merchantName: String get() = profile.merchant.name
     val reasonTexts: List<String> get() = reasons.map { it.describe() }
+}
+
+/** 72 小时避腻策略：每日推荐流硬排除跨渠道刚吃过的商家；首页翻牌 / 手动 AI 降权保留。 */
+enum class AntiRepeatMode {
+    /** 72h 内吃过（非今日开团校园团餐）直接排除，跨渠道避腻。 */
+    HARD_EXCLUDE,
+
+    /** 72h 内吃过降权排后，候选稀疏时仍有机会翻到；≥72h 不降权。 */
+    DOWNGRAGE,
 }
 
 class RecommendationEngine(
@@ -56,6 +67,7 @@ class RecommendationEngine(
     companion object {
         const val MILLIS_PER_HOUR = 3_600_000L
         const val MILLIS_PER_DAY = 24 * MILLIS_PER_HOUR
+        private const val RECENT_EATEN_PENALTY = 30.0
     }
 
     fun rank(
@@ -64,9 +76,9 @@ class RecommendationEngine(
         urgentCutoffs: Map<String, Long>,
         filters: RecommendationFilters,
         nowEpochMillis: Long,
+        antiRepeatMode: AntiRepeatMode = AntiRepeatMode.HARD_EXCLUDE,
     ): List<Recommendation> {
         val recentFrom = nowEpochMillis - recentWindowDays * MILLIS_PER_DAY
-        val antiRepeatFrom = nowEpochMillis - antiRepeatHours * MILLIS_PER_HOUR
 
         return candidates.asSequence()
             .filter { it.merchant.deletedAtEpochMillis == null && !it.merchant.isArchived }
@@ -78,9 +90,15 @@ class RecommendationEngine(
                 val records = recordsByMerchant[profile.merchant.id].orEmpty()
                 val lastEatenAt = timedRecords(records).mapNotNull { it.eatenAtEpochMillis }.maxOrNull()
                 val cutOff = urgentCutoffs[profile.merchant.id]
-                // 不记时间的补录记录不触发 72 小时防重复惩罚。
-                val recentlyEaten = lastEatenAt != null && lastEatenAt >= antiRepeatFrom
-                if (recentlyEaten && cutOff == null) null else build(profile, records, recentFrom, cutOff, lastEatenAt, nowEpochMillis)
+                // 不记时间的补录记录不触发避腻；严格小于 72 小时才算近期吃过。
+                val ageMillis = lastEatenAt?.let { nowEpochMillis - it }
+                val recentlyEaten = ageMillis != null && ageMillis < antiRepeatHours * MILLIS_PER_HOUR
+                val downgraded = recentlyEaten && cutOff == null
+                when (antiRepeatMode) {
+                    AntiRepeatMode.HARD_EXCLUDE -> if (downgraded) return@mapNotNull null
+                    AntiRepeatMode.DOWNGRAGE -> Unit
+                }
+                build(profile, records, recentFrom, cutOff, lastEatenAt, nowEpochMillis, downgraded)
             }
             .sortedWith(
                 compareByDescending<Recommendation> { it.score }
@@ -108,6 +126,7 @@ class RecommendationEngine(
         urgentCutoff: Long?,
         lastEatenAt: Long?,
         now: Long,
+        recentlyEatenWithinWindow: Boolean,
     ): Recommendation {
         // 14 天近期权重只统计带时间的记录；不记时间的补录记录跳过时间窗口计算。
         val recentGood = records.count {
@@ -160,6 +179,9 @@ class RecommendationEngine(
             reasons += RecommendationReason.GroupMealClosing(minutesLeft)
         }
 
+        // 72 小时内吃过：降权排后，但候选过少时仍保留可翻。
+        if (recentlyEatenWithinWindow) score -= RECENT_EATEN_PENALTY
+
         // 同日翻牌顺序的确定性抖动：同一商家在同一天内排序稳定，跨天轮换。
         score += deterministicJitter(profile.merchant.id, now)
 
@@ -171,6 +193,7 @@ class RecommendationEngine(
             referencePriceCents = referencePrice,
             recentGoodCount = recentGood,
             urgentCutoffAtEpochMillis = urgentCutoff,
+            recentlyEatenWithinWindow = recentlyEatenWithinWindow,
         )
     }
 

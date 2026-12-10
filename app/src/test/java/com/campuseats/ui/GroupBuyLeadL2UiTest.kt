@@ -71,7 +71,7 @@ class GroupBuyLeadL2UiTest {
                     merchants = emptyList(),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -132,7 +132,7 @@ class GroupBuyLeadL2UiTest {
                     merchants = emptyList(),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -165,7 +165,7 @@ class GroupBuyLeadL2UiTest {
                     merchants = emptyList(),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _ -> },
+                    onConvertLead = { _, _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
                     onCreateActivity = {},
@@ -207,7 +207,7 @@ class GroupBuyLeadL2UiTest {
                     merchants = merchants,
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, merchantId, selections, _, _ ->
+                    onConvertLead = { _, merchantId, selections, _, _, _ ->
                         convertedMerchantId = merchantId
                         convertedSelections = selections
                     },

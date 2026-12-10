@@ -1,6 +1,7 @@
 package com.campuseats.storage.backup
 
 import com.campuseats.storage.AiInferredProfile
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_HOUR
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_MINUTE
 import com.campuseats.storage.PantryItem
@@ -94,6 +95,10 @@ data class MerchantDto(
     val noteUrl: String? = null,
     /** 仅全量备份携带；纯文本商家备注。 */
     val notes: String? = null,
+    /** 仅全量备份携带；午餐预订窗口的 JSON 编码串，未配置为 null。 */
+    val lunchBookingWindow: String? = null,
+    /** 仅全量备份携带；晚餐预订窗口的 JSON 编码串，未配置为 null。 */
+    val dinnerBookingWindow: String? = null,
     val groupIds: List<String> = emptyList(),
 )
 
@@ -176,12 +181,28 @@ data class GroupBuyActivityDto(
     val cutoffLeadMinutesOverride: Int? = null,
     /** 已同步的系统日历事件 id（仅本机有效，恢复后按需重建）。 */
     val calendarEventId: String? = null,
+    /** 活动标签；旧备份缺该字段时按空标签恢复，不报错。 */
+    val tags: List<String> = emptyList(),
     /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
     val pickupPointId: String? = null,
     /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
     val pickupPointRaw: String? = null,
+    /** 这场活动提供的常用取餐点 id 集合；旧版备份无此字段，恢复时回退到主点 / 原文。 */
+    val providedPickupPointIds: List<String> = emptyList(),
     /** 时刻可信度来源枚举名；旧备份缺字段 / 非法枚举名时按 MANUAL 回退。 */
     val timeSource: String = TimeSource.MANUAL.name,
+    /** 用餐日 epoch day；旧备份缺字段按 null（归属含糊保留）恢复。 */
+    val mealDateEpochDay: Long? = null,
+    /** 用餐段枚举名；旧备份缺字段 / 非法枚举名按 null 恢复。 */
+    val mealSlot: String? = null,
+    /** 同一接龙跨午夜的稳定标识；旧备份缺字段按 null 恢复。 */
+    val bookingKey: String? = null,
+    /** 可订状态枚举名；旧备份缺字段 / 非法枚举名按 UNKNOWN（含糊保留）恢复。 */
+    val bookingState: String = BookingState.UNKNOWN.name,
+    /** 用户关注标记；旧备份缺字段按未关注恢复。 */
+    val followed: Boolean = false,
+    /** 绝对提醒时刻；null 表示跟随相对提前分钟数，旧备份缺字段按 null 恢复。 */
+    val reminderAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 )

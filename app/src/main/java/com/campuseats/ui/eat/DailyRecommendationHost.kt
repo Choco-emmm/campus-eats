@@ -33,13 +33,17 @@ fun rememberDailyRecommendationHost(
         container.tasteProfileRepository.activeStatuses(tasteProfile)
     }
     val coordinator = rememberDailyRecommendationCoordinator(
-        runner = { s, demand, force ->
-            container.dailyRecommendationService.recommend(s, demand, force)
+        runner = { s, demand, force, manual ->
+            container.dailyRecommendationService.recommend(s, demand, force, manual = manual)
         },
+        localRunner = { s -> container.dailyRecommendationService.localFlip(s) },
         onDirty = { container.dailyRecommendationService.markCacheDirty() },
         slot = slot,
     )
-    LaunchedEffect(Unit) { coordinator.load() }
+    LaunchedEffect(Unit) {
+        coordinator.recallLastAi(container.lastAiRecommendationStore.recall())
+        coordinator.load()
+    }
     return remember(coordinator, activeStatuses) {
         DailyRecommendationHost(
             coordinator = coordinator,

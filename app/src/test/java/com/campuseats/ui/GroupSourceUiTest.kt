@@ -22,7 +22,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.LeadSlot
+import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.WatchSource
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
@@ -44,6 +48,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -134,9 +141,9 @@ class GroupSourceUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
         openMerchantDetail("团餐店")
 
-        // 空区块：发团来源（0）
-        composeRule.onNodeWithTag("detail_source_section").assertIsDisplayed()
-        composeRule.onNodeWithText("发团来源（0）").assertIsDisplayed()
+        // 空区块：发团来源（0）。预订窗口卡片在来源区块之上，需先滚到该区块。
+        composeRule.onNodeWithTag("detail_source_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("发团来源（0）").performScrollTo().assertIsDisplayed()
 
         // 新增一条发团来源
         composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
@@ -145,7 +152,7 @@ class GroupSourceUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("午团群").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("发团来源（1）").assertIsDisplayed()
+        composeRule.onNodeWithText("发团来源（1）").performScrollTo().assertIsDisplayed()
 
         // 卡片开关即时启停：轮询仓储直到启停态落库，避免异步写库未落地时读到旧快照。
         composeRule.onNodeWithTag("detail_source_switch_0").performScrollTo().performClick()
@@ -355,5 +362,222 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
         assertThat(composeRule.onAllNodesWithText("特别关注").fetchSemanticsNodes()).isEmpty()
+    }
+
+    private fun todayEpochDay(): Int =
+        Instant.ofEpochMilli(clock.nowEpochMillis()).atZone(ZoneId.of("Asia/Shanghai"))
+            .toLocalDate().toEpochDay().toInt()
+
+    @Test
+    fun emptySourceBlockCollapsesByDefaultAndExpandsOnDemand(): Unit = runBlocking {
+        seedMerchant("团餐店", "栗子泥面包团")
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        openMerchantDetail("团餐店")
+
+        // 空来源区块：标题入口保留，空态正文默认收起不可见
+        composeRule.onNodeWithTag("detail_source_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("发团来源（0）").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("尚未绑定发团来源；绑定后该群 / 客服的开团消息可直接生成今日活动。")
+            .assertDoesNotExist()
+
+        composeRule.onNodeWithTag("detail_source_expand").performScrollTo().performClick()
+        composeRule
+            .onNodeWithText("尚未绑定发团来源；绑定后该群 / 客服的开团消息可直接生成今日活动。")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyPantryBlockCollapsesByDefaultAndExpandsOnDemand(): Unit = runBlocking {
+        seedMerchant("团餐店", "栗子泥面包团")
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        openMerchantDetail("团餐店")
+
+        // 空库存区块：标题入口保留，空态正文默认收起不可见
+        composeRule.onNodeWithTag("detail_pantry_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("当前库存（0）").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("这家商家还没有在库批次，到货后可按批次录入。")
+            .assertDoesNotExist()
+
+        composeRule.onNodeWithTag("detail_pantry_expand").performScrollTo().performClick()
+        composeRule
+            .onNodeWithText("这家商家还没有在库批次，到货后可按批次录入。")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun nonEmptySourceAndPantryBlocksVisibleByDefault(): Unit = runBlocking {
+        val merchantId = seedMerchant("团餐店", "栗子泥面包团")
+        container.watchSourceRepository.save(
+            merchantId = merchantId,
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+        )
+        container.pantryRepository.upsert(
+            PantryItemDraft(
+                merchantId = merchantId,
+                itemName = "双拼饭",
+                quantity = 2,
+                unit = "份",
+                storageType = PantryStorageType.ROOM_TEMP,
+            ),
+        )
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) { sources().isNotEmpty() }
+        composeRule.setContent { CampusEatsApp(container = container) }
+        openMerchantDetail("团餐店")
+
+        // 已有内容的区块默认展开：来源卡片与库存条目直接可见
+        composeRule.onNodeWithText("午团群").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("双拼饭").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun bindingCustomerServiceSourceKeepsExistingAlias(): Unit = runBlocking {
+        val merchantId = container.merchantRepository.createMerchant(
+            MerchantDraft(
+                name = "团餐店",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                aliases = listOf("老店别名"),
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.WECHAT_GROUP,
+                        rawTarget = "栗子泥面包团",
+                        isPreferred = true,
+                    ),
+                ),
+            ),
+        ).merchant.id
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        openMerchantDetail("团餐店")
+
+        // 从详情新增一条私聊 / 客服来源：只写来源记录，不得覆盖既有别名
+        composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_source_type_MERCHANT_DM").performClick()
+        composeRule.onNodeWithTag("detail_source_name_input").performTextInput("客服小王")
+        composeRule.onNodeWithTag("detail_source_add_confirm").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            sources().any { it.sourceName == "客服小王" }
+        }
+
+        val stored = merchants().single().merchant
+        assertThat(stored.aliases).containsExactly("老店别名")
+        assertThat(sources().single().sourceName).isEqualTo("客服小王")
+    }
+
+    @Test
+    fun settingsToggleMatchesDetailStateAcrossPages(): Unit = runBlocking {
+        val merchantId = seedMerchant("团餐店", "栗子泥面包团")
+        container.watchSourceRepository.save(
+            merchantId = merchantId,
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+        )
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        openMerchantDetail("团餐店")
+        composeRule.onNodeWithTag("detail_source_switch_0").performScrollTo().assertIsDisplayed()
+
+        // 到设置总览关闭该来源
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
+        val source = sources().single()
+        composeRule.onNodeWithTag("watch_toggle_${source.id.hashCode()}").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { sources().single().enabled == false }
+
+        // 返回商家详情：同一仓储，详情开关应同步为关闭态
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
+        openMerchantDetail("团餐店")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { sources().single().enabled == false }
+        assertThat(sources().single().enabled).isFalse()
+    }
+
+    @Test
+    fun settingsRowJumpOpensMerchantDetail(): Unit = runBlocking {
+        val merchantId = seedMerchant("团餐店", "栗子泥面包团")
+        container.watchSourceRepository.save(
+            merchantId = merchantId,
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+        )
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
+        composeRule.waitForNode(hasText("午团群"), timeoutMillis = 5_000L)
+
+        val source = sources().single()
+        composeRule.onNodeWithTag("watch_open_${source.id.hashCode()}")
+            .performScrollTo()
+            .performClick()
+
+        // 总览跳转进入对应商家详情
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("detail_source_section").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("团餐店").assertIsDisplayed()
+    }
+
+    @Test
+    fun leadConvertWithoutAliasConfirmDoesNotWriteAlias(): Unit = runBlocking {
+        val merchantId = seedMerchant("团餐店", "栗子泥面包团")
+        val lead = container.captureLeadRepository.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "双拼 13.8 元 群里接龙",
+            candidateMerchantName = "候选店名",
+            slots = listOf(LeadSlot(dateEpochDay = todayEpochDay().toLong(), pickupMinuteOfDay = 12 * 60)),
+        )
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
+
+        // 别名勾选默认关闭：绑定商家后不把候选名写进别名
+        composeRule.onNodeWithTag("lead_merchant_picker_bind_alias").assertIsDisplayed()
+        composeRule.onNodeWithTag("lead_merchant_picker_row_$merchantId").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking {
+                container.captureLeadRepository.getLead(lead.id)?.status !=
+                    com.campuseats.storage.CaptureLeadStatus.PENDING
+            }
+        }
+        assertThat(merchants().single().merchant.aliases).isEmpty()
+    }
+
+    @Test
+    fun leadConvertWithAliasConfirmWritesAlias(): Unit = runBlocking {
+        val merchantId = seedMerchant("团餐店", "栗子泥面包团")
+        val lead = container.captureLeadRepository.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "双拼 13.8 元 群里接龙",
+            candidateMerchantName = "候选店名",
+            slots = listOf(LeadSlot(dateEpochDay = todayEpochDay().toLong(), pickupMinuteOfDay = 12 * 60)),
+        )
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
+
+        // 显式勾选「把候选名记为商家别名」后才写入
+        composeRule.onNodeWithTag("lead_merchant_picker_bind_alias").performClick()
+        composeRule.onNodeWithTag("lead_merchant_picker_row_$merchantId").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking {
+                container.captureLeadRepository.getLead(lead.id)?.status !=
+                    com.campuseats.storage.CaptureLeadStatus.PENDING
+            }
+        }
+        assertThat(merchants().single().merchant.aliases).containsExactly("候选店名")
     }
 }

@@ -27,6 +27,7 @@ import com.campuseats.storage.ChannelPlatform
         TrackedItemEntity::class,
         PickupPointEntity::class,
         SourcePickupPointEntity::class,
+        ActivityPickupPointEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
@@ -34,8 +35,12 @@ import com.campuseats.storage.ChannelPlatform
     // 批次级囤货条目表升到 17。
     // 跨全形态轻量关注单品表升到 18。
     // 囤货条目允许无商家私人来源并新增可选来源说明列，升到 19。
-    // 新增用户级常用取餐点表，升到 20。
-    version = 20,
+    // 常用取餐点表 + 来源↔取餐点多对多关联、活动/订单取餐点外键与时间来源，以及活动标签列，升到 20。
+    // 活动补用餐日 / 用餐段 / 独立接龙标识与可订状态列，旧活动归为含糊保留，升到 21。
+    // 活动↔取餐点多对多关联表，一场团餐可提供多个取餐点，旧主点回填为关联点，升到 22。
+    // 商家表补午餐 / 晚餐常用预订窗口两列，辅助通知归属场次，升到 23。
+    // 活动补关注标记与绝对提醒时刻列，预告待开团与关注提醒沿用，升到 24。
+    version = 24,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -54,6 +59,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun trackedItemDao(): TrackedItemDao
     abstract fun pickupPointDao(): PickupPointDao
     abstract fun sourcePickupPointDao(): SourcePickupPointDao
+    abstract fun activityPickupPointDao(): ActivityPickupPointDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -393,10 +399,12 @@ abstract class CampusEatsDatabase : RoomDatabase() {
         }
 
         /**
-         * 19 → 20：新增用户级常用取餐点表（名称、别名、排序序号与时间戳）及排序索引；
-         * 同时新建发团来源 ↔ 取餐点多对多关联表，两侧父行删除时关联行级联清理。
-         * 活动与订单各挂一个可空取餐点外键（删除常用点时置空），发团来源记录上次选择的
-         * 取餐点作为记忆。SQLite 无法用 ALTER 追加外键，活动 / 订单按整表重建后回迁既有行。
+         * 19 → 20：
+         * - 新增用户级常用取餐点表（名称、别名、排序序号与时间戳）及排序索引；
+         * - 新建发团来源 ↔ 取餐点多对多关联表，两侧父行删除时关联行级联清理；
+         * - 活动与订单各挂一个可空取餐点外键（删除常用点时置空），活动另挂取餐点原文与时间来源，
+         *   发团来源记录上次选择的取餐点作为记忆；SQLite 无法用 ALTER 追加外键，活动 / 订单按整表重建后回迁既有行；
+         * - 活动新增可多选、可复用的标签列（JSON 字符串数组），旧活动标签默认为空，不回填历史内容。
          * 旧库无取餐点相关表，建表后为空；既有商家、活动、订单、发团来源等数据原样保留。
          */
         internal val MIGRATION_19_20 = object : Migration(19, 20) {
@@ -441,7 +449,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     "ALTER TABLE `watch_sources` ADD COLUMN `lastPickupPointId` TEXT"
                 )
 
-                // 活动整表重建：追加可空取餐点外键与索引，旧行回迁、取餐点默认 null。
+                // 活动整表重建：追加标签列、可空取餐点外键与索引、取餐点原文与时间来源；旧行回迁。
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `group_buy_activities_new` (
@@ -460,6 +468,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                         `openLeadMinutesOverride` INTEGER,
                         `cutoffLeadMinutesOverride` INTEGER,
                         `calendarEventId` TEXT,
+                        `tags` TEXT NOT NULL DEFAULT '[]',
                         `pickupPointId` TEXT,
                         `pickupPointRaw` TEXT,
                         `timeSource` TEXT NOT NULL DEFAULT 'MANUAL',
@@ -478,12 +487,12 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     INSERT INTO `group_buy_activities_new`
                         (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, cutoffAtEpochMillis,
                          cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, manuallyEdited,
-                         openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, pickupPointId,
-                         pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis)
+                         openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, tags,
+                         pickupPointId, pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis)
                     SELECT id, merchantId, activityMode, channelEntryId, openAtEpochMillis, cutoffAtEpochMillis,
                         cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, manuallyEdited,
-                        openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, NULL,
-                        NULL, 'MANUAL', createdAtEpochMillis, updatedAtEpochMillis
+                        openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, '[]',
+                        NULL, NULL, 'MANUAL', createdAtEpochMillis, updatedAtEpochMillis
                     FROM `group_buy_activities`
                     """.trimIndent()
                 )
@@ -571,6 +580,100 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 20 → 21：活动补场次归属与可订状态列。
+         * - 用餐日、用餐段、独立接龙标识均可空：旧活动归属含糊，原样保留，可人工补充，不回填猜测；
+         * - 可订状态非空默认 UNKNOWN（状态待核实），不把旧活动默认成正在接单；
+         * - 新增「商家 + 用餐日 + 用餐段」归属索引，供同场合并与首页按场次读取复用。
+         * 既有商家、活动、订单、取餐点与来源数据原样保留。
+         */
+        internal val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `mealDateEpochDay` INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `mealSlot` TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `bookingKey` TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `bookingState` TEXT NOT NULL DEFAULT 'UNKNOWN'"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_merchantId_mealDateEpochDay_mealSlot` " +
+                        "ON `group_buy_activities` (`merchantId`, `mealDateEpochDay`, `mealSlot`)"
+                )
+            }
+        }
+
+        /**
+         * 21 → 22：新增活动 ↔ 取餐点多对多关联表。
+         * - 一场团餐可提供 0..N 个可选取餐点；既有活动的主点（`pickupPointId`）回填为一条关联，
+         *   保留活动身份与订单接续；悬空主点（父点已不存在）不回填，避免外键悬空。
+         * - 活动既有主点列与订单取餐点列原样保留，作为兼容单点 / 订单实际选择。
+         */
+        internal val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `activity_pickup_points` (
+                        `activityId` TEXT NOT NULL,
+                        `pickupPointId` TEXT NOT NULL,
+                        PRIMARY KEY(`activityId`, `pickupPointId`),
+                        FOREIGN KEY(`activityId`) REFERENCES `group_buy_activities`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_activity_pickup_points_pickupPointId` " +
+                        "ON `activity_pickup_points` (`pickupPointId`)"
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `activity_pickup_points` (`activityId`, `pickupPointId`)
+                    SELECT a.`id`, a.`pickupPointId`
+                    FROM `group_buy_activities` a
+                    JOIN `pickup_points` p ON p.`id` = a.`pickupPointId`
+                    """.trimIndent()
+                )
+            }
+        }
+
+        /** 22 → 23：商家表补午餐 / 晚餐常用预订窗口两列，辅助通知归属场次。 */
+        internal val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 仅对商家表追加两个可空窗口列；不重建活动 / 订单 / 取餐点表。
+                db.execSQL(
+                    "ALTER TABLE `merchants` ADD COLUMN `lunchBookingWindow` TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE `merchants` ADD COLUMN `dinnerBookingWindow` TEXT"
+                )
+            }
+        }
+
+        /**
+         * 23 → 24：活动补关注标记与绝对提醒时刻列。
+         * - 关注标记默认未关注（0），旧活动不回填关注态；
+         * - 绝对提醒时刻可空，旧活动无绝对提醒，沿用相对提前分钟数 / 全局默认；
+         * - 仅对 `group_buy_activities` 追加列，不重建表。
+         */
+        internal val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `followed` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `group_buy_activities` ADD COLUMN `reminderAtEpochMillis` INTEGER"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -591,6 +694,10 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_17_18,
                     MIGRATION_18_19,
                     MIGRATION_19_20,
+                    MIGRATION_20_21,
+                    MIGRATION_21_22,
+                    MIGRATION_22_23,
+                    MIGRATION_23_24,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

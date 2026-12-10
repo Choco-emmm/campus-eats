@@ -135,6 +135,42 @@ object ActivitySummary {
 }
 
 /**
+ * 开团卡片主状态：待开团预告 / 正在接单 / 已跟团。每态只呈现一个主操作。
+ */
+enum class ActivityCardState {
+    /** 已确认预告：开订时刻在未来，尚未接单。 */
+    UPCOMING_PREVIEW,
+
+    /** 正在接单，可下单跟团。 */
+    BOOKABLE,
+
+    /** 已跟团，主操作进入订单 / 取餐信息。 */
+    JOINED,
+}
+
+/**
+ * 活动标签：多选、可复用；保存前归一（去首尾空白、合并内部空白、转小写）并按归一结果去重。
+ */
+object ActivityTags {
+    /** 单标签归一：去空白、压缩内部空格、转小写；空串归一为空串。 */
+    fun normalizeKey(raw: String): String =
+        raw.trim().replace(Regex("\\s+"), " ").lowercase()
+
+    /** 整批标签归一并去重，保留首次出现顺序。 */
+    fun normalize(raw: List<String>): List<String> =
+        raw.mapNotNull { tag -> normalizeKey(tag).takeIf { it.isNotEmpty() } }.distinct()
+}
+
+/**
+ * 开团活动列表筛选：形态为 null 表示「全部」；标签为 null / 空表示不限标签。
+ * 形态按活动实际保存值计算，不回查商家供给形态。
+ */
+data class GroupBuyActivityFilter(
+    val mode: GroupBuyActivityMode? = null,
+    val tag: String? = null,
+)
+
+/**
  * 开团活动 — 由某个商家发起的一次限时供给事件（GLOSSARY.md）。
  */
 data class GroupBuyActivity(
@@ -157,18 +193,53 @@ data class GroupBuyActivity(
     val cutoffLeadMinutesOverride: Int? = null,
     /** 已写入系统日历的事件 id；未同步或已删除时为 null。 */
     val calendarEventId: String? = null,
-    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    /** 用户维护的活动标签（面包 / 甜品 / 饭团等），可多选、可复用。 */
+    val tags: List<String> = emptyList(),
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。作为主点 / 兼容单点保留。 */
     val pickupPointId: String? = null,
     /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
     val pickupPointRaw: String? = null,
+    /** 这场活动提供的常用取餐点 id 集合（多对多关联）；主点 [pickupPointId] 是其中首个 / 兼容单点。 */
+    val providedPickupPointIds: List<String> = emptyList(),
     /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
     val timeSource: TimeSource = TimeSource.MANUAL,
+    /** 用餐日（本地时区 epoch day）；null 表示归属含糊的历史活动，可人工补充，不强制归场。 */
+    val mealDateEpochDay: Long? = null,
+    /** 用餐段（午餐 / 晚餐）；null 表示归属含糊，待人工核实。 */
+    val mealSlot: CampusMealSlot? = null,
+    /** 同一接龙跨午夜的稳定标识；null 表示尚未解析到独立接龙标识。 */
+    val bookingKey: String? = null,
+    /** 接受预订状态；与 [disposition] 正交，供通知、首页与开团囤货页共用读取。 */
+    val bookingState: BookingState = BookingState.UNKNOWN,
+    /** 用户关注标记；关注状态随活动身份保留，按原排期开订时不被自动捕获覆盖。 */
+    val followed: Boolean = false,
+    /** 绝对提醒时刻；null 表示跟随相对提前分钟数（[openLeadMinutesOverride] / 全局默认）。 */
+    val reminderAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
+    /** 订单可选的实际取餐点：活动提供集合与主点归一并去重；取餐点不参与归场键。 */
+    val offeredPickupPointIds: List<String>
+        get() = (providedPickupPointIds + listOfNotNull(pickupPointId)).distinct()
+
     /** 未停接且未被「已跟团 / 本期跳过」处置的活动才允许继续打扰用户。 */
     val acceptsReminders: Boolean
         get() = !isClosed && disposition != GroupBuyDisposition.JOINED && disposition != GroupBuyDisposition.SKIPPED
+
+    /** 明确正在接单；状态待核实的旧活动不算确定可订，供首页 / 通知筛选复用。 */
+    val isAccepting: Boolean get() = bookingState == BookingState.ACCEPTING
+
+    /** 待开团预告：未停接、尚未接单，且开订时刻仍在未来。 */
+    fun isUpcomingPreview(nowMillis: Long): Boolean =
+        !isClosed && bookingState != BookingState.ACCEPTING &&
+            openAtEpochMillis != null && openAtEpochMillis > nowMillis
+
+    /** 卡片主状态：已跟团 > 正在接单 > 待开团预告。 */
+    fun cardState(nowMillis: Long): ActivityCardState = when {
+        disposition == GroupBuyDisposition.JOINED -> ActivityCardState.JOINED
+        bookingState == BookingState.ACCEPTING -> ActivityCardState.BOOKABLE
+        else -> ActivityCardState.UPCOMING_PREVIEW
+    }
 
     /**
      * 履约文案：校园团餐固定「到点自提」；线上团购按物流 / 取餐证据判定
@@ -201,14 +272,34 @@ data class GroupBuyActivityDraft(
     val disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
     val openLeadMinutesOverride: Int? = null,
     val cutoffLeadMinutesOverride: Int? = null,
+    /** 活动标签：保存时归一去重；空表示未打标签。 */
+    val tags: List<String> = emptyList(),
     /** 自动捕获写入标记：人工编辑 / 既有处置不被自动捕获覆盖。 */
     val autoCaptured: Boolean = false,
-    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。作为主点 / 兼容单点保留。 */
     val pickupPointId: String? = null,
     /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
     val pickupPointRaw: String? = null,
+    /** 这场活动提供的常用取餐点 id 集合；空表示沿用既有关联，不覆盖历史多点。 */
+    val providedPickupPointIds: List<String> = emptyList(),
     /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
     val timeSource: TimeSource = TimeSource.MANUAL,
+    /** 用餐日（本地时区 epoch day）；null 时由三段时刻推演，仍缺失则保留含糊。 */
+    val mealDateEpochDay: Long? = null,
+    /** 用餐段；null 时由锚点时刻推演，无法归类则保留 null。 */
+    val mealSlot: CampusMealSlot? = null,
+    /** 用餐日是否已核实；false 时不按时刻推演，保留 null 待人工补充。 */
+    val mealDateResolved: Boolean = true,
+    /** 用餐段是否已核实；false 时不按锚点时段推演，保留 null 待人工补充。 */
+    val mealSlotResolved: Boolean = true,
+    /** 同一接龙跨午夜的稳定标识；两条独立接龙各持不同标识分别成场。 */
+    val bookingKey: String? = null,
+    /** 接受预订状态；UNKNOWN 时仓储沿用既有活动状态，新建默认正在接单。 */
+    val bookingState: BookingState = BookingState.UNKNOWN,
+    /** 关注标记；新建预告默认未关注，复用既有活动时沿用既有关注状态。 */
+    val followed: Boolean = false,
+    /** 绝对提醒时刻；null 表示跟随相对提前分钟数。 */
+    val reminderAtEpochMillis: Long? = null,
 )
 
 /**
@@ -236,6 +327,8 @@ data class LeadSlot(
     val openMinuteOfDay: Int? = null,
     val cutoffMinuteOfDay: Int? = null,
     val pickupMinuteOfDay: Int? = null,
+    /** 用餐段候选；null 表示线索未明确午 / 晚，确认时可人工核实补录。 */
+    val mealSlot: CampusMealSlot? = null,
 ) {
     fun openMillis(zoneId: ZoneId): Long? = openMinuteOfDay?.let { at(zoneId, it) }
     fun cutoffMillis(zoneId: ZoneId): Long? = cutoffMinuteOfDay?.let { at(zoneId, it) }
@@ -268,6 +361,17 @@ data class CaptureLead(
 ) {
     val isPending: Boolean get() = status == CaptureLeadStatus.PENDING
     val hasMultipleSlots: Boolean get() = slots.size > 1
+
+    /**
+     * 收件箱展示用的待确认 / 触发依据概要；由既有字段派生，不新增持久化列。
+     * 与捕获结果上的证据文案互补：线索落库后仍能看出是缺商家、缺场次还是多候选场次。
+     */
+    fun confirmationHint(): String = when {
+        merchantId == null && candidateMerchantIds.isEmpty() -> "未匹配到商家，待核对发团来源"
+        slots.isEmpty() -> "场次信息不足，待补用餐日 / 餐段"
+        slots.size > 1 -> "${slots.size} 个候选场次，待确认归属"
+        else -> "待核实"
+    }
 }
 
 /**
@@ -276,30 +380,51 @@ data class CaptureLead(
 data class LeadSlotSelection(
     val slot: LeadSlot,
     val createActivity: Boolean = true,
+    /** 人工核实的用餐日；null 表示归属含糊（不清楚），转化后保留 null 待补充。 */
+    val mealDateEpochDay: Long? = slot.dateEpochDay,
 ) {
     companion object {
         fun defaultsOf(slots: List<LeadSlot>): List<LeadSlotSelection> =
             slots.mapIndexed { index, slot ->
-                LeadSlotSelection(slot = slot, createActivity = index == 0 || slots.size == 1)
+                LeadSlotSelection(
+                    slot = slot,
+                    createActivity = index == 0 || slots.size == 1,
+                    mealDateEpochDay = slot.dateEpochDay,
+                )
             }
 
-        fun single(slot: LeadSlot): List<LeadSlotSelection> = listOf(LeadSlotSelection(slot))
+        fun single(slot: LeadSlot): List<LeadSlotSelection> =
+            listOf(LeadSlotSelection(slot, mealDateEpochDay = slot.dateEpochDay))
     }
 }
 
-/** 解析候选场次转换为线索场次；开团 / 截单 / 取餐三字段逐一保留。 */
+/** 解析候选场次转换为线索场次；开团 / 截单 / 取餐三字段逐一保留，时段词归入午 / 晚候选。 */
 internal fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
     dateEpochDay = dateEpochDay,
     openMinuteOfDay = openMinuteOfDay,
     cutoffMinuteOfDay = cutoffMinuteOfDay,
     pickupMinuteOfDay = pickupMinuteOfDay,
+    mealSlot = bucket.toMealSlot(),
 )
+
+internal fun com.campuseats.parser.TimeBucket.toMealSlot(): CampusMealSlot? = when (this) {
+    com.campuseats.parser.TimeBucket.MORNING, com.campuseats.parser.TimeBucket.NOON -> CampusMealSlot.LUNCH
+    com.campuseats.parser.TimeBucket.EVENING -> CampusMealSlot.DINNER
+    com.campuseats.parser.TimeBucket.ALL_DAY -> null
+}
 
 internal object GroupBuyTimes {
     const val ESTIMATED_CUTOFF_LEAD_MINUTES = 30L
 
     /** 未解析到截单时间时的兜底文案：以群通知为准，界面不编造默认时间。 */
     const val CUTOFF_UNKNOWN_LABEL = "截单以群通知为准"
+
+    /** 归属 / 状态待核实的旧活动缺截单时间时的提示：先补录再展示群通知口径。 */
+    const val CUTOFF_PENDING_LABEL = "待补截单"
+
+    /** 缺截单时刻时按可订状态选摘要文案：状态待核实用「待补截单」，其余用「以群通知为准」。 */
+    fun cutoffMissingLabel(bookingState: BookingState): String =
+        if (bookingState == BookingState.UNKNOWN) CUTOFF_PENDING_LABEL else CUTOFF_UNKNOWN_LABEL
 
     fun instantText(epochMillis: Long?, zoneId: ZoneId): String {
         if (epochMillis == null) return "—"

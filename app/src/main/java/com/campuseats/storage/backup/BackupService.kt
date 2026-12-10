@@ -3,11 +3,15 @@ package com.campuseats.storage.backup
 import androidx.room.withTransaction
 import com.campuseats.core.Clock
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.BookingState
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
+import com.campuseats.storage.ActivityTags
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrderItem
+import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantRepository
@@ -18,6 +22,7 @@ import com.campuseats.storage.TasteProfile
 import com.campuseats.storage.TimeSource
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItemTag
+import com.campuseats.storage.db.ActivityPickupPointEntity
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.ChannelEntryEntity
 import com.campuseats.storage.db.CustomGroupEntity
@@ -98,6 +103,7 @@ class BackupService(
     private val pickupPointDao get() = database.pickupPointDao()
     private val watchSourceDao get() = database.watchSourceDao()
     private val sourceLinkDao get() = database.sourcePickupPointDao()
+    private val activityLinkDao get() = database.activityPickupPointDao()
 
     // ---------------------------------------------------------------------
     // 导出
@@ -146,6 +152,7 @@ class BackupService(
         val refs = merchantDao.getAllCrossRefs()
         val activities = activityDao.getAllActivities().filter { it.merchantId in merchantIds }
         val activityIds = activities.map { it.id }.toSet()
+        val activityLinks = activityLinkDao.listAll().groupBy { it.activityId }
 
         return BackupFile(
             schemaVersion = BACKUP_SCHEMA_VERSION,
@@ -160,6 +167,8 @@ class BackupService(
                     stance = m.stance.name,
                     noteUrl = m.noteUrl,
                     notes = m.notes,
+                    lunchBookingWindow = m.lunchBookingWindow.encodeWindow(),
+                    dinnerBookingWindow = m.dinnerBookingWindow.encodeWindow(),
                     groupIds = refs.filter { it.merchantId == m.id }.map { it.groupId }.distinct(),
                 )
             },
@@ -169,7 +178,9 @@ class BackupService(
                 .filter { it.merchantId in merchantIds }
                 .map { it.toDto() },
             priceCheckPlans = planDao.getAllPlans().map { it.toDto() },
-            groupBuyActivities = activities.map { it.toDto() },
+            groupBuyActivities = activities.map { activity ->
+                activity.toDto(activityLinks[activity.id].orEmpty().map { it.pickupPointId })
+            },
             groupBuyOrders = orderDao.getAllOrders()
                 .filter { it.activityId in activityIds }
                 .map { it.toDto() },
@@ -200,8 +211,15 @@ class BackupService(
      * 备份契约版本门禁：接受 v1（缺新字段按默认值回退）与当前版本；
      * 高于当前支持版本的文件明确拒绝并给可读原因，不静默降级丢字段。
      */
-    private fun requireSupportedSchema(file: BackupFile) {
-        require(file.schemaVersion in BACKUP_SCHEMA_MIN_SUPPORTED..BACKUP_SCHEMA_VERSION) {
+    private fun MealBookingWindow?.encodeWindow(): String? =
+        this?.takeIf { it.isConfigured }?.let { backupJson.encodeToString(it) }
+
+    private fun decodeWindow(raw: String?): MealBookingWindow? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { backupJson.decodeFromString<MealBookingWindow>(raw) }.getOrNull()
+    }
+
+    private fun requireSupportedSchema(file: BackupFile) {        require(file.schemaVersion in BACKUP_SCHEMA_MIN_SUPPORTED..BACKUP_SCHEMA_VERSION) {
             "备份文件版本 ${file.schemaVersion} 高于当前应用支持的版本 ${BACKUP_SCHEMA_VERSION}，请升级应用后再导入"
         }
     }
@@ -243,6 +261,8 @@ class BackupService(
                 stance = MerchantStance.TO_EXPLORE,
                 noteUrl = null,
                 notes = null,
+                lunchBookingWindow = null,
+                dinnerBookingWindow = null,
                 isArchived = false,
                 deletedAtEpochMillis = null,
                 createdAtEpochMillis = now,
@@ -331,6 +351,8 @@ class BackupService(
                 stance = parseStance(dto.stance),
                 noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
                 notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
+                lunchBookingWindow = decodeWindow(dto.lunchBookingWindow),
+                dinnerBookingWindow = decodeWindow(dto.dinnerBookingWindow),
                 isArchived = false,
                 deletedAtEpochMillis = null,
                 createdAtEpochMillis = now,
@@ -521,6 +543,7 @@ class BackupService(
         val existing = activityDao.getAllActivities().map { it.id }.toSet()
         val existingPointIds = pickupPointDao.getAll().map { it.id }.toSet()
         val activityIdMap = mutableMapOf<String, String>()
+        val linkRows = mutableListOf<ActivityPickupPointEntity>()
         for (dto in file.groupBuyActivities) {
             val targetMerchantId = merchantIdMap[dto.merchantId] ?: continue
             activityIdMap[dto.id] = dto.id
@@ -541,15 +564,27 @@ class BackupService(
                 openLeadMinutesOverride = dto.openLeadMinutesOverride,
                 cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
                 calendarEventId = null,
+                tags = ActivityTags.normalize(dto.tags),
                 pickupPointId = dto.pickupPointId?.takeIf { it in existingPointIds },
                 pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
                 timeSource = TimeSource.fromName(dto.timeSource),
+                mealDateEpochDay = dto.mealDateEpochDay,
+                mealSlot = CampusMealSlot.fromName(dto.mealSlot),
+                bookingKey = dto.bookingKey,
+                bookingState = BookingState.fromName(dto.bookingState),
+                followed = dto.followed,
+                reminderAtEpochMillis = dto.reminderAtEpochMillis,
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
             )
             activityDao.insertActivity(entity)
+            val providedIds = (dto.providedPickupPointIds + listOfNotNull(dto.pickupPointId))
+                .distinct()
+                .filter { it in existingPointIds }
+            linkRows += providedIds.map { ActivityPickupPointEntity(entity.id, it) }
             summary.activitiesAdded++
         }
+        if (linkRows.isNotEmpty()) activityLinkDao.insertAll(linkRows)
         return activityIdMap
     }
 
@@ -661,6 +696,8 @@ class BackupService(
                     stance = parseStance(dto.stance),
                     noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
                     notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
+                    lunchBookingWindow = decodeWindow(dto.lunchBookingWindow),
+                    dinnerBookingWindow = decodeWindow(dto.dinnerBookingWindow),
                     isArchived = false,
                     deletedAtEpochMillis = null,
                     createdAtEpochMillis = clock.nowEpochMillis(),
@@ -742,6 +779,7 @@ class BackupService(
                 )
             )
         }
+        val restoredActivityLinks = mutableListOf<ActivityPickupPointEntity>()
         file.groupBuyActivities.forEach { dto ->
             activityDao.insertActivity(
                 GroupBuyActivityEntity(
@@ -760,14 +798,26 @@ class BackupService(
                     openLeadMinutesOverride = dto.openLeadMinutesOverride,
                     cutoffLeadMinutesOverride = dto.cutoffLeadMinutesOverride,
                     calendarEventId = null,
+                    tags = ActivityTags.normalize(dto.tags),
                     pickupPointId = dto.pickupPointId?.takeIf { it in restoredPointIds },
                     pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
                     timeSource = TimeSource.fromName(dto.timeSource),
+                    mealDateEpochDay = dto.mealDateEpochDay,
+                    mealSlot = CampusMealSlot.fromName(dto.mealSlot),
+                    bookingKey = dto.bookingKey,
+                    bookingState = BookingState.fromName(dto.bookingState),
+                    followed = dto.followed,
+                    reminderAtEpochMillis = dto.reminderAtEpochMillis,
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
                 )
             )
+            val providedIds = (dto.providedPickupPointIds + listOfNotNull(dto.pickupPointId))
+                .distinct()
+                .filter { it in restoredPointIds }
+            restoredActivityLinks += providedIds.map { ActivityPickupPointEntity(dto.id, it) }
         }
+        if (restoredActivityLinks.isNotEmpty()) activityLinkDao.insertAll(restoredActivityLinks)
         file.groupBuyOrders.forEach { dto ->
             orderDao.upsert(
                 GroupBuyOrderEntity(
@@ -870,7 +920,9 @@ class BackupService(
         couponUrl = couponUrl,
     )
 
-    private fun GroupBuyActivityEntity.toDto(): GroupBuyActivityDto = GroupBuyActivityDto(
+    private fun GroupBuyActivityEntity.toDto(
+        providedPointIds: List<String> = emptyList(),
+    ): GroupBuyActivityDto = GroupBuyActivityDto(
         id = id,
         merchantId = merchantId,
         activityMode = activityMode.name,
@@ -886,9 +938,17 @@ class BackupService(
         cutoffLeadMinutesOverride = cutoffLeadMinutesOverride,
         // 日历事件 id 属于本机系统资源，换机恢复后不复用，交给提醒调度按需重建。
         calendarEventId = null,
+        tags = tags,
         pickupPointId = pickupPointId,
         pickupPointRaw = normalizePickupRaw(pickupPointRaw),
+        providedPickupPointIds = providedPointIds,
         timeSource = timeSource.name,
+        mealDateEpochDay = mealDateEpochDay,
+        mealSlot = mealSlot?.name,
+        bookingKey = bookingKey,
+        bookingState = bookingState.name,
+        followed = followed,
+        reminderAtEpochMillis = reminderAtEpochMillis,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
