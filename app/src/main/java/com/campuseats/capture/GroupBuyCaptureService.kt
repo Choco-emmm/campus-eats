@@ -61,6 +61,8 @@ sealed interface GroupBuyCaptureOutcome {
         val lead: CaptureLead,
         val reason: String? = null,
         val silent: Boolean = false,
+        /** 停接线索不可唯一定位的原因；普通开团线索为 null。供线索分类展示，不持久化。 */
+        val reasonCode: StopClosureLocatability? = null,
     ) : GroupBuyCaptureOutcome
 
     /** 停接联动：已把当日未结束活动标为已停接，未新建活动。 */
@@ -292,32 +294,8 @@ class GroupBuyCaptureService(
         }
 
         if (result.action == CaptureAction.STOP_CLOSED) {
-            // 仅 ① 渠道精确绑定 / ② 名称别名两级可参与停接关单；③ 模糊命中只落线索，绝不自动关单。
-            // 唯一定位到一场才自动关闭；场次含糊时保留线索，其他场次与独立接龙保留原状态。
-            if (effectiveMatch != null && effectiveMatch.autoPromotable) {
-                val scope = resolveScope(result, effectiveMatch.profile.merchant)
-                val targets = groupBuyRepository.locateOpenActivities(
-                    effectiveMatch.profile.merchant.id,
-                    scope.dateEpochDay,
-                    scope.mealSlot,
-                    scope.bookingKey,
-                )
-                if (targets.size == 1) {
-                    val closed = groupBuyRepository.autoCloseActivity(targets.first().id)
-                    if (closed != null) {
-                        // 关单后立即撤回这些活动尚未触发的闹钟，并删除已同步的日历事件。
-                        dismissalPort.dismissActivity(closed.id)
-                        return GroupBuyCaptureOutcome.ClosedExisting(listOf(closed))
-                    }
-                }
-            }
-            val stopLead = persistLead(
-                text, result.candidateMerchantName, source, imageUri, effectiveMatch, allMerchants, result.slots,
-            )
-            return GroupBuyCaptureOutcome.LeadCreated(
-                lead = stopLead,
-                reason = "停接线索：${evidence.describe()}",
-                silent = effectiveMatch == null || !effectiveMatch.autoPromotable,
+            return handleStopClosure(
+                text, source, imageUri, effectiveMatch, allMerchants, result, evidence,
             )
         }
 
@@ -439,6 +417,86 @@ class GroupBuyCaptureService(
         }
         val mealSlot = slot?.bucket?.toMealSlot() ?: inferred?.slot
         return ResolvedScope(date, mealSlot, null)
+    }
+
+    /** 停接场次定位结论：唯一定位到一场可关闭活动，或给出不可唯一定位的原因。 */
+    private sealed interface StopClosureDecision {
+        data class Located(val activity: GroupBuyActivity) : StopClosureDecision
+        data class NotLocated(val reason: StopClosureLocatability) : StopClosureDecision
+    }
+
+    /**
+     * 明确停接联动：唯一未结束活动才关闭并同步提醒；来源未绑定 / 场次身份残缺 / 多场并存 /
+     * 无可关闭活动时只落待核实线索，不新建活动、不改人工开团 / 截单 / 取餐时间。
+     */
+    private suspend fun handleStopClosure(
+        text: String,
+        source: CaptureLeadSource,
+        imageUri: String?,
+        match: MerchantMatch?,
+        allMerchants: List<MerchantProfile>,
+        result: L1ParseResult,
+        evidence: OpenEvidence,
+    ): GroupBuyCaptureOutcome {
+        val decision = evaluateStopClosure(result, evidence, match)
+        if (decision is StopClosureDecision.Located) {
+            val closed = groupBuyRepository.autoCloseActivity(decision.activity.id)
+            if (closed != null) {
+                // 关单后立即撤回这些活动尚未触发的闹钟，并删除已同步的日历事件。
+                dismissalPort.dismissActivity(closed.id)
+                return GroupBuyCaptureOutcome.ClosedExisting(listOf(closed))
+            }
+        }
+        val reason = (decision as? StopClosureDecision.NotLocated)?.reason
+            ?: StopClosureLocatability.NO_MATCHING_ACTIVITY
+        val stopLead = persistLead(
+            text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+        )
+        return GroupBuyCaptureOutcome.LeadCreated(
+            lead = stopLead,
+            reason = "停接线索：${reason.confirmationHint}；${evidence.describe()}",
+            silent = match == null || !match.autoPromotable,
+            reasonCode = reason,
+        )
+    }
+
+    private suspend fun evaluateStopClosure(
+        result: L1ParseResult,
+        evidence: OpenEvidence,
+        match: MerchantMatch?,
+    ): StopClosureDecision {
+        // 仅 ① 渠道精确绑定 / ② 名称别名两级可参与停接关单；③ 模糊命中与未归属只落线索，绝不自动关单。
+        if (match == null || !match.autoPromotable) {
+            return StopClosureDecision.NotLocated(StopClosureLocatability.SOURCE_NOT_BOUND)
+        }
+        val scope = resolveScope(result, match.profile.merchant)
+        val targets = groupBuyRepository.locateOpenActivities(
+            match.profile.merchant.id,
+            scope.dateEpochDay,
+            scope.mealSlot,
+            scope.bookingKey,
+        )
+        // 同作用域多场并存：不能静默选一场关闭，其他场次与独立接龙保留原状态。
+        if (targets.size > 1) {
+            return StopClosureDecision.NotLocated(StopClosureLocatability.MULTIPLE_MATCHING_ACTIVITIES)
+        }
+        val identityReason = when {
+            result.explicitDate && !evidence.mealBucket -> StopClosureLocatability.DATE_ONLY_NO_MEAL_SLOT
+            !result.explicitDate && evidence.mealBucket -> StopClosureLocatability.MEAL_SLOT_ONLY_NO_DATE
+            !result.explicitDate && !evidence.mealBucket -> StopClosureLocatability.NO_SLOT_IDENTITY
+            else -> null
+        }
+        // 日期 / 餐段只给一端时不自动归场；两者都缺沿用商家预订窗口推断的定位基线。
+        if (identityReason == StopClosureLocatability.DATE_ONLY_NO_MEAL_SLOT ||
+            identityReason == StopClosureLocatability.MEAL_SLOT_ONLY_NO_DATE
+        ) {
+            return StopClosureDecision.NotLocated(identityReason)
+        }
+        return if (targets.size == 1) {
+            StopClosureDecision.Located(targets.first())
+        } else {
+            StopClosureDecision.NotLocated(identityReason ?: StopClosureLocatability.NO_MATCHING_ACTIVITY)
+        }
     }
 
     private suspend fun handleCountdownCutoff(
