@@ -101,7 +101,7 @@ class NotificationOrchestratorTest {
             ),
             scope = prefsScope,
         )
-        preferences = UserPreferencesRepository(dataStore)
+        preferences = UserPreferencesRepository(dataStore, clock)
 
         sink = GroupBuyCaptureService(
             ocrEngine = FakeOcrEngine(),
@@ -573,10 +573,10 @@ class NotificationOrchestratorTest {
         assertThat(auditRepository.observeLogs().first()).isEmpty()
         // 来源级计数按来源 App 包名归集；健康卡只留元数据，不落标题 / 正文 / 群名。
         assertThat(orchestrator.filteredNoiseCounts()).containsEntry("com.tencent.mm", 2)
-        val health = preferences.observePreferences().first().toNotificationHealthStatus()
-        assertThat(health.sourceAppPackage).isEqualTo("com.tencent.mm")
-        assertThat(health.bodyPresent).isTrue()
-        assertThat(preferences.observePreferences().first().toString()).doesNotContain("下单成功")
+        val health = preferences.observeNotificationHealth().first()
+        assertThat(health.latestOrNull?.sourceAppPackage).isEqualTo("com.tencent.mm")
+        assertThat(health.latestOrNull?.bodyPresent).isTrue()
+        assertThat(preferences.readNotificationHealthJson()).doesNotContain("下单成功")
     }
 
     @Test

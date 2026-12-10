@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.campuseats.notify.NotificationHealthRecord
 import com.campuseats.notify.NotificationHealthStatus
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.google.common.truth.Truth.assertThat
@@ -26,6 +27,24 @@ class NotificationHealthCardUiTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    private fun statusOf(
+        epochMillis: Long = 1_760_000_060_000L,
+        sourceAppPackage: String = "com.tencent.mm",
+        bodyLength: Int = 24,
+        titlePresent: Boolean = true,
+        bodyPresent: Boolean = true,
+    ) = NotificationHealthStatus(
+        records = listOf(
+            NotificationHealthRecord(
+                epochMillis = epochMillis,
+                sourceAppPackage = sourceAppPackage,
+                bodyLength = bodyLength,
+                titlePresent = titlePresent,
+                bodyPresent = bodyPresent,
+            ),
+        ),
+    )
 
     private fun mount(
         health: NotificationHealthStatus,
@@ -54,7 +73,7 @@ class NotificationHealthCardUiTest {
 
         assertThat(composeRule.onAllNodesWithText("通知健康卡").fetchSemanticsNodes()).hasSize(1)
         composeRule.onNodeWithText("通知健康卡").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("尚未收到通知；消息到达后这里会显示最近一条通知的元数据。")
+        composeRule.onNodeWithText("尚未收到通知；消息到达后这里会显示最近通知的元数据。")
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithTag("notify_health_warning").assertDoesNotExist()
@@ -63,14 +82,7 @@ class NotificationHealthCardUiTest {
 
     @Test
     fun populatedWithFullContent_showsMetadataWithoutWarning() {
-        val health = NotificationHealthStatus(
-            lastNotifiedEpochMillis = 1_760_000_060_000L,
-            sourceAppPackage = "com.tencent.mm",
-            bodyLength = 24,
-            titlePresent = true,
-            bodyPresent = true,
-        )
-        mount(health)
+        mount(statusOf(bodyLength = 24))
 
         assertThat(composeRule.onAllNodesWithText("通知健康卡").fetchSemanticsNodes()).hasSize(1)
         composeRule.onNodeWithText("通知健康卡").performScrollTo().assertIsDisplayed()
@@ -81,14 +93,13 @@ class NotificationHealthCardUiTest {
 
     @Test
     fun missingBody_showsHintPointingAtBothSystemSettings() {
-        val health = NotificationHealthStatus(
-            lastNotifiedEpochMillis = 1_760_000_060_000L,
-            sourceAppPackage = "com.tencent.mm",
-            bodyLength = 0,
-            titlePresent = true,
-            bodyPresent = false,
+        mount(
+            statusOf(
+                bodyLength = 0,
+                titlePresent = true,
+                bodyPresent = false,
+            ),
         )
-        mount(health)
 
         composeRule.onNodeWithTag("notify_health_warning").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("通知显示消息详情", substring = true).assertIsDisplayed()
@@ -97,28 +108,51 @@ class NotificationHealthCardUiTest {
 
     @Test
     fun missingTitle_showsWarningAsWell() {
-        val health = NotificationHealthStatus(
-            lastNotifiedEpochMillis = 1_760_000_060_000L,
-            sourceAppPackage = "com.tencent.mm",
-            bodyLength = 12,
-            titlePresent = false,
-            bodyPresent = true,
+        mount(
+            statusOf(
+                bodyLength = 12,
+                titlePresent = false,
+                bodyPresent = true,
+            ),
         )
-        mount(health)
 
         composeRule.onNodeWithTag("notify_health_warning").performScrollTo().assertIsDisplayed()
     }
 
     @Test
+    fun multipleRecords_listNewestFirst_withEarlierEntriesVisible() {
+        val health = NotificationHealthStatus(
+            records = listOf(
+                NotificationHealthRecord(
+                    epochMillis = 1_760_000_060_000L,
+                    sourceAppPackage = "com.tencent.mm",
+                    bodyLength = 24,
+                    titlePresent = true,
+                    bodyPresent = true,
+                ),
+                NotificationHealthRecord(
+                    epochMillis = 1_760_000_000_000L,
+                    sourceAppPackage = "com.koudai.weidian.buyer",
+                    bodyLength = 0,
+                    titlePresent = false,
+                    bodyPresent = false,
+                ),
+            ),
+        )
+        mount(health)
+
+        composeRule.onNodeWithText("来源：微信", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("来源：微店", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("正文长度：24 字 · 有正文", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("正文长度：0 字 · 无正文", substring = true).performScrollTo().assertIsDisplayed()
+        // 最新一条内容完整，不触发黄色告警。
+        composeRule.onNodeWithTag("notify_health_warning").assertDoesNotExist()
+    }
+
+    @Test
     fun clearButton_clearsCard_andOldDataDisappear() {
         var health by mutableStateOf(
-            NotificationHealthStatus(
-                lastNotifiedEpochMillis = 1_760_000_060_000L,
-                sourceAppPackage = "com.tencent.mm",
-                bodyLength = 24,
-                titlePresent = true,
-                bodyPresent = true,
-            )
+            statusOf(bodyLength = 24),
         )
         composeRule.setContent {
             NotifyCaptureSettingsScreen(
@@ -142,7 +176,7 @@ class NotificationHealthCardUiTest {
 
         composeRule.onNodeWithText("来源：微信", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("正文长度：24 字 · 有正文", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("尚未收到通知；消息到达后这里会显示最近一条通知的元数据。")
+        composeRule.onNodeWithText("尚未收到通知；消息到达后这里会显示最近通知的元数据。")
             .performScrollTo()
             .assertIsDisplayed()
     }
