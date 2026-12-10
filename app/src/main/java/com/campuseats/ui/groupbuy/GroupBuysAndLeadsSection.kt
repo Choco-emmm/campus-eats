@@ -64,6 +64,10 @@ import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ActivitySummary
 import com.campuseats.storage.ActivityTags
 import com.campuseats.storage.ActivityCardState
+import com.campuseats.storage.ActivityListAssembler
+import com.campuseats.storage.ActivityListSegment
+import com.campuseats.storage.ActivityStage
+import com.campuseats.storage.ActivityStageRules
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
@@ -161,12 +165,25 @@ fun GroupBuysAndLeadsSection(
 
     var selectedMode by remember { mutableStateOf<GroupBuyActivityMode?>(null) }
     var selectedTag by remember { mutableStateOf<String?>(null) }
+    var segment by remember { mutableStateOf(ActivityListSegment.BOOKABLE) }
+    var cutoffExpanded by remember { mutableStateOf(false) }
 
     val availableTags = remember(activities) {
         activities.flatMap { it.tags }.distinct()
     }
-    val filteredActivities = remember(activities, selectedMode, selectedTag) {
-        activities.filter { activity ->
+
+    val bucket = remember(activities, ordersByActivity, importedOrderIds, nowEpochMillis) {
+        ActivityListAssembler.partition(activities, ordersByActivity, importedOrderIds, nowEpochMillis)
+    }
+
+    val segmentActivities = when (segment) {
+        ActivityListSegment.BOOKABLE -> bucket.bookable
+        ActivityListSegment.ALL -> bucket.all
+        ActivityListSegment.HISTORY -> bucket.history
+    }
+
+    val filteredActivities = remember(segmentActivities, selectedMode, selectedTag) {
+        segmentActivities.filter { activity ->
             (selectedMode == null || activity.activityMode == selectedMode) &&
                 (selectedTag == null ||
                     activity.tags.any { ActivityTags.normalizeKey(it) == ActivityTags.normalizeKey(selectedTag!!) })
@@ -256,6 +273,21 @@ fun GroupBuysAndLeadsSection(
             }
         }
 
+        // 视图分区：默认只看可订中；已截单在「全部」里折叠，历史分区承载归档场。
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ActivityListSegment.entries.forEach { candidate ->
+                FilterChip(
+                    selected = segment == candidate,
+                    onClick = {
+                        segment = candidate
+                        cutoffExpanded = false
+                    },
+                    label = { Text(candidate.displayName) },
+                    modifier = Modifier.testTag("segment_${candidate.name}"),
+                )
+            }
+        }
+
         FilterChipsRow(
             selectedMode = selectedMode,
             onModeChange = { selectedMode = it },
@@ -264,26 +296,9 @@ fun GroupBuysAndLeadsSection(
             onTagChange = { selectedTag = it },
         )
 
-        if (filteredActivities.isEmpty()) {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = if (activities.isEmpty()) {
-                        "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。"
-                    } else {
-                        "当前筛选条件下没有开团活动。"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(14.dp),
-                )
-            }
-        } else {
+        val timeline: @Composable (List<GroupBuyActivity>) -> Unit = { list ->
             ActivityTimeline(
-                activities = filteredActivities,
+                activities = list,
                 merchants = merchants,
                 zoneId = zoneId,
                 nowEpochMillis = nowEpochMillis,
@@ -311,6 +326,65 @@ fun GroupBuysAndLeadsSection(
                 onAddPickupFavorite = onAddPickupFavorite,
                 pickupPointName = pickupPointName,
             )
+        }
+
+        if (filteredActivities.isEmpty()) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = if (activities.isEmpty()) {
+                        "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。"
+                    } else {
+                        "当前筛选条件下没有开团活动。"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        } else when (segment) {
+            ActivityListSegment.BOOKABLE, ActivityListSegment.HISTORY -> timeline(filteredActivities)
+            ActivityListSegment.ALL -> {
+                val primary = filteredActivities.filter {
+                    ActivityStageRules.derive(it, nowEpochMillis) != ActivityStage.CUTOFF
+                }
+                val cutoff = filteredActivities.filter {
+                    ActivityStageRules.derive(it, nowEpochMillis) == ActivityStage.CUTOFF
+                }
+                if (primary.isNotEmpty()) timeline(primary)
+                if (cutoff.isNotEmpty()) {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth().testTag("cutoff_section"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clickable { cutoffExpanded = !cutoffExpanded }
+                                .padding(14.dp)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "已截单（${cutoff.size}）",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = if (cutoffExpanded) "收起" else "展开",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (cutoffExpanded) timeline(cutoff)
+                }
+            }
         }
     }
 

@@ -171,6 +171,7 @@ class GroupBuyUiTest {
         composeRule.onNodeWithText("待核实 0 条").assertIsDisplayed()
         composeRule.onAllNodesWithText("还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。")
             .onFirst()
+            .performScrollTo()
             .assertIsDisplayed()
 
         composeRule.onNodeWithTag("quick_record_order").assertIsDisplayed()
@@ -1417,6 +1418,71 @@ class GroupBuyUiTest {
         composeRule.onNodeWithTag("filter_tag_0").performScrollTo().performClick()
         composeRule.onNodeWithText("饭团团").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("面包团").assertDoesNotExist()
+    }
+
+    @Test
+    fun defaultSegmentHidesCutoffAndHistory_segmentsSwitchThem() {
+        val merchant = profile("m-a", "甜品商家A")
+        val bookable = activity("a-book", merchant.merchant.id, cutoffAt = now + 3_600_000L, summary = "可订团")
+        val cutoff = GroupBuyActivity(
+            activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+            id = "a-cut",
+            merchantId = merchant.merchant.id,
+            channelEntryId = null,
+            openAtEpochMillis = now - 4 * 3_600_000L,
+            cutoffAtEpochMillis = now - 3_600_000L,
+            cutoffIsEstimated = false,
+            pickupAtEpochMillis = now + 3_600_000L,
+            summary = "截单团",
+            isClosed = false,
+            disposition = GroupBuyDisposition.PENDING,
+            manuallyEdited = true,
+            tags = emptyList(),
+            bookingState = BookingState.UNKNOWN,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        val ended = activity(
+            "a-end",
+            merchant.merchant.id,
+            cutoffAt = now - 24 * 3_600_000L,
+            summary = "结束团",
+            isClosed = true,
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(bookable, cutoff, ended),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        // 默认可订中：只看到可订团，截单与历史都不出现。
+        composeRule.onNodeWithText("可订团").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("截单团").assertDoesNotExist()
+        composeRule.onNodeWithText("结束团").assertDoesNotExist()
+
+        // 切全部：已截单折叠为分区头，展开后才看到截单团。
+        composeRule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
+        composeRule.onNodeWithText("已截单（1）").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("截单团").assertDoesNotExist()
+        composeRule.onNodeWithTag("cutoff_section").performScrollTo().performClick()
+        composeRule.onNodeWithText("截单团").performScrollTo().assertIsDisplayed()
+
+        // 切历史：看到已结束的场。
+        composeRule.onNodeWithTag("segment_HISTORY").performScrollTo().performClick()
+        composeRule.onNodeWithText("结束团").performScrollTo().assertIsDisplayed()
     }
 
     @Test
