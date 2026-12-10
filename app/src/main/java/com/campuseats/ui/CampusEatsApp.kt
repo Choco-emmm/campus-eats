@@ -1000,6 +1000,8 @@ fun CampusEatsApp(
                     leadL2NeedsConfig = leadL2NeedsConfig,
                     onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                     leadSourceNames = leadSourceNames,
+                    sourceNamesByMerchant = watchSources.groupBy { it.merchantId }
+                        .mapValues { entry -> entry.value.map { it.sourceName } },
                     onIgnoreSource = { source ->
                         scope.launch {
                             container.preferencesRepository.addIgnoredSource(source)

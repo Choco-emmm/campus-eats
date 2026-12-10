@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.CaptureLead
@@ -72,11 +73,12 @@ class GroupBuyUiTest {
         id: String,
         name: String,
         supplyMode: SupplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+        aliases: List<String> = emptyList(),
     ): MerchantProfile = MerchantProfile(
         merchant = Merchant(
             id = id,
             name = name,
-            aliases = emptyList(),
+            aliases = aliases,
             supplyMode = supplyMode,
             stance = MerchantStance.TO_EXPLORE,
             noteUrl = null,
@@ -1512,5 +1514,192 @@ class GroupBuyUiTest {
 
         val draft = requireNotNull(saved)
         assertThat(draft.tags).containsExactly("面包", "甜品")
+    }
+
+    @Test
+    fun searchHitsMerchantNameAliasSourceGroupAndSummary_keywordTrimsAndIgnoresCase() {
+        val sweet = profile("m-a", "岭南甜品屋", aliases = listOf("阿甜"))
+        val online = profile("m-b", "线上店", SupplyMode.ONLINE_BAKERY)
+        val sushi = profile("m-c", "寿司屋")
+        val sweetBread = activity("a-1", sweet.merchant.id, cutoffAt = now + 3_600_000L, summary = "贝果 9.9 元", tags = listOf("面包"))
+        val onlineBread = activity(
+            "a-2",
+            online.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "海盐面包",
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            tags = listOf("面包"),
+        )
+        val sushiMeal = activity("a-3", sushi.merchant.id, cutoffAt = now + 3_600_000L, summary = "寿司便当")
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(sweetBread, onlineBread, sushiMeal),
+                    leads = emptyList(),
+                    merchants = listOf(sweet, online, sushi),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    sourceNamesByMerchant = mapOf(sweet.merchant.id to listOf("二饭面包接龙群")),
+                )
+            }
+        }
+
+        val search = composeRule.onNodeWithTag("activity_search")
+
+        // 商家名命中（首尾空白归一）：只留甜品屋那条。
+        search.performTextInput(" 岭南甜品屋 ")
+        composeRule.onNodeWithText("贝果 9.9 元").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("海盐面包").assertDoesNotExist()
+        composeRule.onNodeWithText("寿司便当").assertDoesNotExist()
+
+        // 别名命中。
+        search.performTextClearance()
+        search.performTextInput("阿甜")
+        composeRule.onNodeWithText("贝果 9.9 元").performScrollTo().assertIsDisplayed()
+
+        // 来源群名命中。
+        search.performTextClearance()
+        search.performTextInput("二饭面包接龙群")
+        composeRule.onNodeWithText("贝果 9.9 元").performScrollTo().assertIsDisplayed()
+
+        // 活动摘要命中：锚定商家名，避免搜索框文本与摘要互相匹配。
+        search.performTextClearance()
+        search.performTextInput("贝果")
+        composeRule.onNodeWithText("岭南甜品屋").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("寿司便当").assertDoesNotExist()
+
+        // 关键词切到别家：前一条被滤掉，输入内容保留在搜索框。
+        search.performTextClearance()
+        search.performTextInput("寿司")
+        composeRule.onNodeWithText("寿司便当").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("贝果 9.9 元").assertDoesNotExist()
+        search.assert(hasText("寿司"))
+    }
+
+    @Test
+    fun searchStacksWithModeAndTag_keywordSurvivesFilterChange() {
+        val campus = profile("m-a", "校园馆")
+        val online = profile("m-b", "线上店", SupplyMode.ONLINE_BAKERY)
+        val campusBread = activity(
+            "a-1",
+            campus.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "海盐面包",
+            tags = listOf("面包"),
+        )
+        val campusRice = activity(
+            "a-2",
+            campus.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "饭团双拼",
+            tags = listOf("饭团"),
+        )
+        val onlineBread = activity(
+            "a-3",
+            online.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "全麦面包",
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            tags = listOf("面包"),
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(campusBread, campusRice, onlineBread),
+                    leads = emptyList(),
+                    merchants = listOf(campus, online),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("activity_search").performTextInput("面包")
+
+        // 叠加形态筛选：关键词不被清空，校园团餐里只剩面包那条。
+        composeRule.onNodeWithTag("filter_mode_CAMPUS_GROUP_MEAL").performScrollTo().performClick()
+        composeRule.onNodeWithText("海盐面包").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("饭团双拼").assertDoesNotExist()
+
+        // 叠加标签筛选：形态与标签同时命中，仍只剩面包那条。
+        composeRule.onNodeWithTag("filter_tag_0").performScrollTo().performClick()
+        composeRule.onNodeWithText("海盐面包").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("饭团双拼").assertDoesNotExist()
+
+        // 形态切到线上团购：关键词与标签仍生效，线上面包回到列表。
+        composeRule.onNodeWithTag("filter_mode_ONLINE_GROUP_BUY").performScrollTo().performClick()
+        composeRule.onNodeWithText("全麦面包").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("海盐面包").assertDoesNotExist()
+    }
+
+    @Test
+    fun emptyState_showsNoDataGuideWhenActivitiesEmpty() {
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = emptyList(),
+                    merchants = emptyList(),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyState_showsFilteredOutMessageWhenFiltersMatchNothing() {
+        val campus = profile("m-a", "校园馆")
+        val campusBread = activity(
+            "a-1",
+            campus.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            summary = "海盐面包",
+            tags = listOf("面包"),
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(campusBread),
+                    leads = emptyList(),
+                    merchants = listOf(campus),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("activity_search").performTextInput("寿司")
+        composeRule.onNodeWithText("当前筛选条件下没有开团活动。").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("海盐面包").assertDoesNotExist()
     }
 }

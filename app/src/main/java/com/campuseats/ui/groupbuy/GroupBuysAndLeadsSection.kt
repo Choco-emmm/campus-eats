@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -62,10 +63,11 @@ import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ActivitySummary
-import com.campuseats.storage.ActivityTags
 import com.campuseats.storage.ActivityCardState
 import com.campuseats.storage.ActivityListAssembler
+import com.campuseats.storage.ActivityListFilter
 import com.campuseats.storage.ActivityListSegment
+import com.campuseats.storage.ActivitySearchable
 import com.campuseats.storage.ActivityStage
 import com.campuseats.storage.ActivityStageRules
 import com.campuseats.storage.GroupBuyActivity
@@ -152,6 +154,8 @@ fun GroupBuysAndLeadsSection(
     },
     onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
     pickupPointName: (String?) -> String? = { null },
+    /** 按商家归属解析的发团来源群名，供关键词搜索；空表示该商家未绑定来源。 */
+    sourceNamesByMerchant: Map<String, List<String>> = emptyMap(),
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -167,6 +171,7 @@ fun GroupBuysAndLeadsSection(
     var selectedTag by remember { mutableStateOf<String?>(null) }
     var segment by remember { mutableStateOf(ActivityListSegment.BOOKABLE) }
     var cutoffExpanded by remember { mutableStateOf(false) }
+    var keyword by remember { mutableStateOf("") }
 
     val availableTags = remember(activities) {
         activities.flatMap { it.tags }.distinct()
@@ -182,12 +187,24 @@ fun GroupBuysAndLeadsSection(
         ActivityListSegment.HISTORY -> bucket.history
     }
 
-    val filteredActivities = remember(segmentActivities, selectedMode, selectedTag) {
-        segmentActivities.filter { activity ->
-            (selectedMode == null || activity.activityMode == selectedMode) &&
-                (selectedTag == null ||
-                    activity.tags.any { ActivityTags.normalizeKey(it) == ActivityTags.normalizeKey(selectedTag!!) })
+    val searchables = remember(segmentActivities, merchants, sourceNamesByMerchant) {
+        segmentActivities.map { activity ->
+            val profile = merchants.firstOrNull { it.merchant.id == activity.merchantId }
+            ActivitySearchable(
+                activity = activity,
+                merchantName = profile?.merchant?.name,
+                aliases = profile?.merchant?.aliases.orEmpty(),
+                sourceNames = sourceNamesByMerchant[activity.merchantId].orEmpty(),
+            )
         }
+    }
+
+    val filteredActivities = remember(searchables, selectedMode, selectedTag, keyword) {
+        ActivityListFilter(
+            mode = selectedMode,
+            tag = selectedTag,
+            keyword = keyword,
+        ).apply(searchables).map { it.activity }
     }
 
     Column(
@@ -287,6 +304,17 @@ fun GroupBuysAndLeadsSection(
                 )
             }
         }
+
+        OutlinedTextField(
+            value = keyword,
+            onValueChange = { keyword = it },
+            label = { Text("搜索商家 / 别名 / 群名 / 摘要") },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("activity_search"),
+        )
 
         FilterChipsRow(
             selectedMode = selectedMode,
