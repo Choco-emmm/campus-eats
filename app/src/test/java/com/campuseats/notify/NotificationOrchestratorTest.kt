@@ -6,9 +6,14 @@ import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.capture.CaptureAlert
+import com.campuseats.capture.CaptureAlertPort
+import com.campuseats.capture.GroupBuyActivitySavePort
 import com.campuseats.capture.GroupBuyCaptureOutcome
 import com.campuseats.capture.GroupBuyCaptureService
 import com.campuseats.capture.GroupBuyDismissalPort
+import com.campuseats.capture.NoOpCaptureAlertPort
+import com.campuseats.capture.NoOpGroupBuyActivitySavePort
 import com.campuseats.capture.StopClosureLocatability
 import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.parser.WatchSourceType
@@ -26,6 +31,7 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TimeSource
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -685,6 +691,8 @@ class NotificationOrchestratorTest {
 
     private fun StopRepos.buildService(
         dismissal: RecordingDismissalPort,
+        savePort: GroupBuyActivitySavePort = NoOpGroupBuyActivitySavePort,
+        alertPort: CaptureAlertPort = NoOpCaptureAlertPort,
     ): GroupBuyCaptureService = GroupBuyCaptureService(
         ocrEngine = FakeOcrEngine(),
         merchants = merchants,
@@ -694,6 +702,8 @@ class NotificationOrchestratorTest {
         rulesProvider = { preferences.observePreferences().first().toLocalCaptureRules() },
         watchSources = watchSources,
         dismissalPort = dismissal,
+        activitySavedPort = savePort,
+        alerts = alertPort,
     )
 
     private enum class ExpectedOutcome { CLOSED_EXISTING, LEAD_CREATED, CUTOFF_UPDATED }
@@ -970,6 +980,209 @@ class NotificationOrchestratorTest {
     private class RecordingDismissalPort : GroupBuyDismissalPort {
         val dismissed = mutableListOf<String>()
         override suspend fun dismissActivity(activityId: String) { dismissed += activityId }
+    }
+
+    //region 截单倒计时：唯一场次更新截单、多场只留线索、不误停接、提醒次数可观察
+
+    private enum class CountdownExpectation { CUTOFF_UPDATED, LEAD_CREATED }
+
+    private class CountdownCase(
+        val name: String,
+        val title: String,
+        val body: String,
+        val clockMillis: Long,
+        val expectation: CountdownExpectation,
+        val expectedCutoff: Long?,
+        val expectedReschedules: Int,
+        val expectedAlerts: Int,
+        val seed: suspend StopRepos.() -> List<GroupBuyActivity>,
+    )
+
+    @Test
+    fun countdownCutoff_tableDriven_assertsActivityCountStateCutoffAndReminders() = runTest {
+        val cases = listOf(
+            CountdownCase(
+                name = "唯一场次只更新截单时间，保持接单并重排一次提醒",
+                title = "波波福利群",
+                body = "波波团餐：还有 10 分钟截单",
+                clockMillis = millis(2025, 10, 10, 10, 20),
+                expectation = CountdownExpectation.CUTOFF_UPDATED,
+                expectedCutoff = millis(2025, 10, 10, 10, 30),
+                expectedReschedules = 1,
+                expectedAlerts = 1,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    listOf(
+                        seedActivity(
+                            merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.LUNCH,
+                            openAt = millis(2025, 10, 10, 10, 0), cutoffAt = millis(2025, 10, 10, 10, 30),
+                            summary = "10.10 午餐",
+                        ),
+                    )
+                },
+            ),
+            CountdownCase(
+                name = "晚餐倒计时只更新晚餐，午餐场次与截单时刻保持不变",
+                title = "波波福利群",
+                body = "波波团餐：晚餐还有 10 分钟截单",
+                clockMillis = millis(2025, 10, 10, 18, 0),
+                expectation = CountdownExpectation.CUTOFF_UPDATED,
+                expectedCutoff = millis(2025, 10, 10, 18, 10),
+                expectedReschedules = 1,
+                expectedAlerts = 1,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    val lunch = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.LUNCH,
+                        openAt = millis(2025, 10, 10, 10, 0), cutoffAt = millis(2025, 10, 10, 10, 30),
+                        summary = "10.10 午餐",
+                    )
+                    val dinner = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.DINNER,
+                        openAt = millis(2025, 10, 10, 17, 30), cutoffAt = millis(2025, 10, 10, 19, 0),
+                        summary = "10.10 晚餐",
+                    )
+                    listOf(lunch, dinner)
+                },
+            ),
+            CountdownCase(
+                name = "午晚两场并存只落线索，不新建活动、不误停接、不重复提醒",
+                title = "波波福利群",
+                body = "波波团餐：还有 10 分钟截单",
+                clockMillis = millis(2025, 10, 10, 13, 0),
+                expectation = CountdownExpectation.LEAD_CREATED,
+                expectedCutoff = null,
+                expectedReschedules = 0,
+                expectedAlerts = 0,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    val lunch = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.LUNCH,
+                        openAt = millis(2025, 10, 10, 10, 0), cutoffAt = millis(2025, 10, 10, 10, 30),
+                        summary = "10.10 午餐",
+                    )
+                    val dinner = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.DINNER,
+                        openAt = millis(2025, 10, 10, 17, 30), cutoffAt = millis(2025, 10, 10, 19, 0),
+                        summary = "10.10 晚餐",
+                    )
+                    listOf(lunch, dinner)
+                },
+            ),
+            CountdownCase(
+                name = "人工锁定场次倒计时不覆盖，落静默线索",
+                title = "波波福利群",
+                body = "波波团餐：还有 10 分钟截单",
+                clockMillis = millis(2025, 10, 10, 10, 20),
+                expectation = CountdownExpectation.LEAD_CREATED,
+                expectedCutoff = null,
+                expectedReschedules = 0,
+                expectedAlerts = 0,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    val manual = groupBuys.upsert(
+                        GroupBuyActivityDraft(
+                            merchantId = merchant.merchant.id,
+                            openAtEpochMillis = millis(2025, 10, 10, 10, 0),
+                            cutoffAtEpochMillis = millis(2025, 10, 10, 10, 30),
+                            summary = "人工确认场次",
+                            mealDateEpochDay = LocalDate.of(2025, 10, 10).toEpochDay(),
+                            mealSlot = CampusMealSlot.LUNCH,
+                        ),
+                    )
+                    listOf(manual)
+                },
+            ),
+            CountdownCase(
+                name = "未绑定来源倒计时只落静默线索，不建活动也不提醒",
+                title = "未收录群",
+                body = "栗子泥面包团：还有 10 分钟截单",
+                clockMillis = millis(2025, 10, 10, 10, 20),
+                expectation = CountdownExpectation.LEAD_CREATED,
+                expectedCutoff = null,
+                expectedReschedules = 0,
+                expectedAlerts = 0,
+                seed = { emptyList() },
+            ),
+        )
+
+        cases.forEachIndexed { index, case ->
+            clock.setMillis(case.clockMillis)
+            val repos = newRepos()
+            try {
+                val seeded = case.seed(repos)
+                val dismissal = RecordingDismissalPort()
+                val savePort = RecordingSavePort()
+                val alertPort = RecordingAlertPort()
+                val service = repos.buildService(dismissal, savePort, alertPort)
+                val subject = NotificationCaptureOrchestrator(
+                    sink = service,
+                    auditRepository = auditRepository,
+                    preferences = preferences,
+                )
+
+                val beforeCutoffs = seeded.associate { it.id to it.cutoffAtEpochMillis }
+                val result = subject.handle(snap(title = case.title, text = case.body, id = 300 + index))
+                val activities = repos.groupBuys.observeActivities().first()
+
+                // 外部可观察行为：活动数量不因倒计时消息新增或复制出估算 / 已停接的重复活动。
+                assertThat(activities).hasSize(seeded.size)
+
+                when (case.expectation) {
+                    CountdownExpectation.CUTOFF_UPDATED -> {
+                        val cutoff = result.outcome as GroupBuyCaptureOutcome.CutoffUpdated
+                        val target = repos.groupBuys.getActivity(cutoff.activity.id)!!
+                        assertThat(target.isClosed).isFalse()
+                        assertThat(target.isAccepting).isTrue()
+                        assertThat(target.bookingState).isEqualTo(BookingState.ACCEPTING)
+                        assertThat(target.cutoffAtEpochMillis).isEqualTo(case.expectedCutoff)
+                        assertThat(target.cutoffIsEstimated).isFalse()
+                        assertThat(target.timeSource).isEqualTo(TimeSource.LOCAL_RULE)
+                        assertThat(savePort.saved).hasSize(case.expectedReschedules)
+                        assertThat(savePort.saved).containsExactly(target.id)
+                        assertThat(alertPort.alerts).hasSize(case.expectedAlerts)
+                        assertThat(dismissal.dismissed).isEmpty()
+                        // 未被定位的其他场次：停接状态与截单时刻原样保留。
+                        seeded.filterNot { it.id == target.id }.forEach { other ->
+                            val reloaded = repos.groupBuys.getActivity(other.id)!!
+                            assertThat(reloaded.isClosed).isFalse()
+                            assertThat(reloaded.cutoffAtEpochMillis).isEqualTo(beforeCutoffs[other.id])
+                        }
+                    }
+                    CountdownExpectation.LEAD_CREATED -> {
+                        val lead = result.outcome as GroupBuyCaptureOutcome.LeadCreated
+                        assertThat(savePort.saved).isEmpty()
+                        assertThat(alertPort.alerts).hasSize(case.expectedAlerts)
+                        assertThat(dismissal.dismissed).isEmpty()
+                        seeded.forEach { activity ->
+                            val reloaded = repos.groupBuys.getActivity(activity.id)!!
+                            assertThat(reloaded.isClosed).isFalse()
+                            assertThat(reloaded.cutoffAtEpochMillis).isEqualTo(beforeCutoffs[activity.id])
+                        }
+                        assertThat(repos.leads.observePendingLeads().first()).isNotEmpty()
+                        if (case.name.startsWith("人工锁定") || case.name.startsWith("未绑定来源")) {
+                            assertThat(lead.silent).isTrue()
+                        }
+                    }
+                }
+            } finally {
+                repos.database.close()
+            }
+        }
+    }
+
+    private class RecordingSavePort : GroupBuyActivitySavePort {
+        val saved = mutableListOf<String>()
+        override suspend fun onActivitySaved(activityId: String) { saved += activityId }
+    }
+
+    private class RecordingAlertPort : CaptureAlertPort {
+        val alerts = mutableListOf<CaptureAlert>()
+        override fun show(alert: CaptureAlert) { alerts += alert }
     }
 
     //endregion
