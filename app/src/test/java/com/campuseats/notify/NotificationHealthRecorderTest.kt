@@ -1,9 +1,8 @@
 package com.campuseats.notify
 
-import androidx.datastore.core.DataStoreFactory
-import androidx.datastore.core.okio.OkioStorage
-import androidx.datastore.preferences.core.PreferencesSerializer
 import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.TestFixtures
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,14 +10,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
-import okio.FileSystem
-import okio.Path.Companion.toOkioPath
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
 
 /**
  * 通知健康元数据记录：只抽取时间、来源 App、正文长度与存在性标志；标题文本、正文文本、群名不落盘。
@@ -30,22 +26,17 @@ class NotificationHealthRecorderTest {
     val tempFolder = TemporaryFolder()
 
     private lateinit var prefsScope: CoroutineScope
+    private lateinit var clock: FakeClock
     private lateinit var preferences: UserPreferencesRepository
     private lateinit var recorder: NotificationHealthRecorder
 
     @Before
     fun setUp() {
         prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        clock = FakeClock(1_760_000_000_000L)
         val prefsDir = tempFolder.newFolder("health_recorder_prefs")
-        val dataStore = DataStoreFactory.create(
-            storage = OkioStorage(
-                fileSystem = FileSystem.SYSTEM,
-                serializer = PreferencesSerializer,
-                producePath = { File(prefsDir, "prefs.preferences_pb").toOkioPath() },
-            ),
-            scope = prefsScope,
-        )
-        preferences = UserPreferencesRepository(dataStore)
+        val dataStore = TestFixtures.newTestDataStore(prefsDir, prefsScope)
+        preferences = UserPreferencesRepository(dataStore, clock)
         recorder = NotificationHealthRecorder(preferences)
     }
 
@@ -87,19 +78,20 @@ class NotificationHealthRecorderTest {
             )
         )
 
-        val status = preferences.observePreferences().first().toNotificationHealthStatus()
-        assertThat(status.lastNotifiedEpochMillis).isEqualTo(1_760_000_060_000L)
-        assertThat(status.sourceAppPackage).isEqualTo("com.tencent.mm")
-        assertThat(status.titlePresent).isTrue()
-        assertThat(status.bodyPresent).isTrue()
-        assertThat(status.bodyLength).isEqualTo(expandedBody.trim().length)
+        val status = preferences.observeNotificationHealth().first()
+        val record = status.latestOrNull!!
+        assertThat(record.epochMillis).isEqualTo(1_760_000_060_000L)
+        assertThat(record.sourceAppPackage).isEqualTo("com.tencent.mm")
+        assertThat(record.titlePresent).isTrue()
+        assertThat(record.bodyPresent).isTrue()
+        assertThat(record.bodyLength).isEqualTo(expandedBody.trim().length)
 
-        // 白名单证明：持久化结构（NotificationHealthStatus 构造参数）只声明时间戳 / 来源 App /
+        // 白名单证明：持久化结构（NotificationHealthRecord 构造参数）只声明时间戳 / 来源 App /
         // 正文长度 / 标题存在标志 / 正文存在标志，不声明标题 / 正文 / 群名字段；群名与正文文本都不进入持久化数据。
-        val persisted = preferences.observePreferences().first()
-        assertThat(persisted.toString()).doesNotContain(groupTitle)
-        assertThat(persisted.toString()).doesNotContain(body)
-        assertThat(persisted.toString()).doesNotContain(expandedBody)
+        val raw = preferences.readNotificationHealthJson()
+        assertThat(raw).doesNotContain(groupTitle)
+        assertThat(raw).doesNotContain(body)
+        assertThat(raw).doesNotContain(expandedBody)
     }
 
     @Test
@@ -113,7 +105,7 @@ class NotificationHealthRecorderTest {
 
         cases.forEachIndexed { index, case ->
             recorder.record(snap(title = case.title, text = case.text, id = index + 1))
-            val status = preferences.observePreferences().first().toNotificationHealthStatus()
+            val status = preferences.observeNotificationHealth().first()
             assertThat(status.needsVisibilityHint)
                 .isEqualTo(case.expectedWarning)
         }
@@ -123,10 +115,11 @@ class NotificationHealthRecorderTest {
     fun record_withBlankTitleAndBody_reportsMissingContentAndZeroLength() = runTest {
         recorder.record(snap(title = null, text = ""))
 
-        val status = preferences.observePreferences().first().toNotificationHealthStatus()
-        assertThat(status.titlePresent).isFalse()
-        assertThat(status.bodyPresent).isFalse()
-        assertThat(status.bodyLength).isEqualTo(0)
+        val status = preferences.observeNotificationHealth().first()
+        val record = status.latestOrNull!!
+        assertThat(record.titlePresent).isFalse()
+        assertThat(record.bodyPresent).isFalse()
+        assertThat(record.bodyLength).isEqualTo(0)
         assertThat(status.needsVisibilityHint).isTrue()
     }
 
@@ -136,30 +129,29 @@ class NotificationHealthRecorderTest {
         val body = "群接龙: 下单成功"
         recorder.record(snap(title = groupTitle, text = body))
 
-        val status = preferences.observePreferences().first().toNotificationHealthStatus()
+        val status = preferences.observeNotificationHealth().first()
+        val record = status.latestOrNull!!
         // 噪声通知在健康卡只留下元数据：时间 / 来源 App 包名 / 正文长度 / 存在性标志。
-        assertThat(status.lastNotifiedEpochMillis).isEqualTo(1_760_000_060_000L)
-        assertThat(status.sourceAppPackage).isEqualTo("com.tencent.mm")
-        assertThat(status.titlePresent).isTrue()
-        assertThat(status.bodyPresent).isTrue()
-        assertThat(status.bodyLength).isEqualTo(body.trim().length)
+        assertThat(record.epochMillis).isEqualTo(1_760_000_060_000L)
+        assertThat(record.sourceAppPackage).isEqualTo("com.tencent.mm")
+        assertThat(record.titlePresent).isTrue()
+        assertThat(record.bodyPresent).isTrue()
+        assertThat(record.bodyLength).isEqualTo(body.trim().length)
 
-        val persisted = preferences.observePreferences().first()
-        assertThat(persisted.toString()).doesNotContain("下单成功")
-        assertThat(persisted.toString()).doesNotContain(groupTitle)
+        val raw = preferences.readNotificationHealthJson()
+        assertThat(raw).doesNotContain("下单成功")
+        assertThat(raw).doesNotContain(groupTitle)
     }
 
     @Test
-    fun clearHealth_removesLastRecordedMetadata() = runTest {
+    fun clearHealth_removesRecordedMetadata() = runTest {
         recorder.record(snap(title = "夜宵拼团群", text = "明天 11:40 开团"))
         recorder.clear()
 
-        val status = preferences.observePreferences().first().toNotificationHealthStatus()
+        val status = preferences.observeNotificationHealth().first()
         assertThat(status.isEmpty).isTrue()
-        assertThat(status.sourceAppPackage).isNull()
-        assertThat(status.bodyLength).isEqualTo(0)
-        assertThat(status.titlePresent).isFalse()
-        assertThat(status.bodyPresent).isFalse()
+        assertThat(status.records).isEmpty()
+        assertThat(status.latestOrNull).isNull()
     }
 
     private data class WarningCase(

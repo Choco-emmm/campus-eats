@@ -8,15 +8,6 @@ fun UserPreferences.toNotificationPolicy(): NotificationPolicy = NotificationPol
     ignoredSources = ignoredSources,
 )
 
-/** DataStore 偏好 → 通知健康卡展示的元数据快照。 */
-fun UserPreferences.toNotificationHealthStatus(): NotificationHealthStatus = NotificationHealthStatus(
-    lastNotifiedEpochMillis = lastNotifyHealthEpochMillis,
-    sourceAppPackage = lastNotifyHealthSourceApp,
-    bodyLength = lastNotifyHealthBodyLength,
-    titlePresent = lastNotifyHealthTitlePresent,
-    bodyPresent = lastNotifyHealthBodyPresent,
-)
-
 /** DataStore 偏好 → 本地规则识别使用的词表（三类词的自定义增删 + 内置词停用）。 */
 fun UserPreferences.toLocalCaptureRules(): LocalCaptureRules = LocalCaptureRules(
     extraOpenKeywords = customOpenKeywords,

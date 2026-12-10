@@ -336,25 +336,31 @@ private fun NotificationHealthCard(
     val semanticColors = LocalSemanticColors.current
     SettingsCard(title = "通知健康卡") {
         Text(
-            "只记录最近一条通知的元数据：时间、来源 App、正文长度、是否有正文；不保存标题、正文和群名。",
+            "只记录最近 20 条或 7 天内通知的元数据：时间、来源 App、正文长度、是否有正文；不保存标题、正文和群名。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (health.isEmpty) {
             Text(
-                "尚未收到通知；消息到达后这里会显示最近一条通知的元数据。",
+                "尚未收到通知；消息到达后这里会显示最近通知的元数据。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            Text(
-                "${formatTime(health.lastNotifiedEpochMillis!!, zoneId)} · 来源：${sourceAppDisplayName(health.sourceAppPackage)}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "正文长度：${health.bodyLength} 字 · ${if (health.bodyPresent) "有正文" else "无正文"}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                health.records.forEach { record ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "${formatTime(record.epochMillis, zoneId)} · 来源：${sourceAppDisplayName(record.sourceAppPackage)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            "正文长度：${record.bodyLength} 字 · ${if (record.bodyPresent) "有正文" else "无正文"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
             if (health.needsVisibilityHint) {
                 Column(
                     modifier = Modifier

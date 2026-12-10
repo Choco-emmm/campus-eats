@@ -137,8 +137,8 @@ import com.campuseats.ui.taste.TasteProfileEntryCard
 import com.campuseats.ui.taste.TasteProfileScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
+import com.campuseats.notify.NotificationHealthStatus
 import com.campuseats.notify.toLocalCaptureRules
-import com.campuseats.notify.toNotificationHealthStatus
 import com.campuseats.ui.share.ShareImageChooserSheet
 import com.campuseats.ui.share.ShareImageIntent
 import com.campuseats.ui.share.ShareImportScreen
@@ -255,6 +255,9 @@ fun CampusEatsApp(
         val preferences by remember {
             container.preferencesRepository.observePreferences()
         }.collectAsState(initial = UserPreferences())
+        val notificationHealth by remember {
+            container.preferencesRepository.observeNotificationHealth()
+        }.collectAsState(initial = NotificationHealthStatus.EMPTY)
         val visionDecision by produceState<VisionDecision?>(initialValue = null, preferences.visionMode) {
             value = runCatching { container.visionEnvironmentResolver.current() }
                 .map { VisionRecognitionPolicy.decide(it.mode, it.configured, it.support, it.isOnline) }
@@ -2075,7 +2078,7 @@ fun CampusEatsApp(
                                     container.keepAlivePort.setKeepAliveNotification(enabled)
                                 }
                             },
-                            notificationHealth = preferences.toNotificationHealthStatus(),
+                            notificationHealth = notificationHealth,
                             onClearNotificationHealth = {
                                 scope.launch { container.preferencesRepository.clearNotificationHealth() }
                             },

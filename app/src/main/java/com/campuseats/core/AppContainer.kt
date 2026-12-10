@@ -552,7 +552,7 @@ open class AppContainer(
             return AppContainer(
                 clock = clock,
                 database = CampusEatsDatabase.create(appContext),
-                preferencesRepository = UserPreferencesRepository.create(appContext),
+                preferencesRepository = UserPreferencesRepository.create(appContext, clock),
                 externalLaunchPort = AndroidExternalLaunchPort(appContext),
                 mealPhotoPort = AndroidMealPhotoPort(appContext),
                 mealPhotoFilePort = com.campuseats.capture.LocalMealPhotoFileStore(
