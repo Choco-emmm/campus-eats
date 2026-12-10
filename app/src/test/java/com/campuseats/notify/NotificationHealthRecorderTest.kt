@@ -131,6 +131,25 @@ class NotificationHealthRecorderTest {
     }
 
     @Test
+    fun record_orderStatusNoise_persistsMetadataOnly() = runTest {
+        val groupTitle = "群接龙"
+        val body = "群接龙: 下单成功"
+        recorder.record(snap(title = groupTitle, text = body))
+
+        val status = preferences.observePreferences().first().toNotificationHealthStatus()
+        // 噪声通知在健康卡只留下元数据：时间 / 来源 App 包名 / 正文长度 / 存在性标志。
+        assertThat(status.lastNotifiedEpochMillis).isEqualTo(1_760_000_060_000L)
+        assertThat(status.sourceAppPackage).isEqualTo("com.tencent.mm")
+        assertThat(status.titlePresent).isTrue()
+        assertThat(status.bodyPresent).isTrue()
+        assertThat(status.bodyLength).isEqualTo(body.trim().length)
+
+        val persisted = preferences.observePreferences().first()
+        assertThat(persisted.toString()).doesNotContain("下单成功")
+        assertThat(persisted.toString()).doesNotContain(groupTitle)
+    }
+
+    @Test
     fun clearHealth_removesLastRecordedMetadata() = runTest {
         recorder.record(snap(title = "夜宵拼团群", text = "明天 11:40 开团"))
         recorder.clear()

@@ -60,6 +60,11 @@ class MessageAggregator(
         return fresh
     }
 
+    /** 丢弃某来源挂起的载荷：被判定为噪声的消息不得把正文并入窗口内后续开团消息。 */
+    fun evict(groupKey: String) {
+        pending.remove(groupKey)
+    }
+
     /** 清理窗口外仍挂起的载荷（后台轮询 / 服务重启兜底用）。 */
     fun drainExpired(now: Long): List<AggregatedPayload> {
         val expired = pending.entries

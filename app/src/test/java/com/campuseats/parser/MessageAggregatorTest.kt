@@ -66,4 +66,18 @@ class MessageAggregatorTest {
         assertThat(expired).hasSize(1)
         assertThat(aggregator.drainExpired(base + 90_001L)).isEmpty()
     }
+
+    @Test
+    fun evict_dropsPendingPayloadSoNextMessageStartsFresh() {
+        aggregator.ingest(MessageAggregator.IncomingMessage("g", "m1", "噪声回执", base))
+        aggregator.evict("g")
+
+        val next = aggregator.ingest(
+            MessageAggregator.IncomingMessage("g", "m2", "开团正文", base + 5_000L),
+        )
+
+        assertThat(next.merged).isFalse()
+        assertThat(next.messageIds).containsExactly("m2")
+        assertThat(next.text).isEqualTo("开团正文")
+    }
 }

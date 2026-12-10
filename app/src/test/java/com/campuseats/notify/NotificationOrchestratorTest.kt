@@ -498,5 +498,57 @@ class NotificationOrchestratorTest {
         assertThat(lead.reason).isNotEmpty()
         assertThat(groupBuys.observeActivities().first()).isEmpty()
     }
+
+    @Test
+    fun orderStatusNotice_countsBySource_withoutLeadActivityOrAuditLog() = runTest {
+        val cases = listOf("群接龙: 下单成功", "快团团: 订单已提交")
+        cases.forEachIndexed { index, body ->
+            val result = orchestrator.handle(
+                snap(title = "服务通知", text = body, id = 60 + index),
+            )
+            assertThat(result.outcome).isNull()
+            assertThat((result.decision as ChannelDecision.Rejected).reason)
+                .isEqualTo(RejectReason.ORDER_STATUS_NOTICE)
+        }
+
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+        // 来源级计数按来源 App 包名归集；健康卡只留元数据，不落标题 / 正文 / 群名。
+        assertThat(orchestrator.filteredNoiseCounts()).containsEntry("com.tencent.mm", 2)
+        val health = preferences.observePreferences().first().toNotificationHealthStatus()
+        assertThat(health.sourceAppPackage).isEqualTo("com.tencent.mm")
+        assertThat(health.bodyPresent).isTrue()
+        assertThat(preferences.observePreferences().first().toString()).doesNotContain("下单成功")
+    }
+
+    @Test
+    fun mixedBatch_onlyOrderStatusTemplateIsFiltered() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(merchant.merchant.id, "甜品福利群", WatchSourceType.GROUP_CHAT)
+
+        val boundGroupOpen = orchestrator.handle(
+            snap(title = "甜品福利群", text = "@所有人 明天 11:30 开团，栗子泥奶酪球", id = 70),
+        )
+        assertThat(boundGroupOpen.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+
+        val plainOpen = orchestrator.handle(
+            snap(title = "面包群", text = "面包商家B：明天 12:00 开团", id = 71),
+        )
+        assertThat(plainOpen.outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
+
+        val noise = orchestrator.handle(
+            snap(title = "服务通知", text = "群接龙: 下单成功", id = 72),
+        )
+        assertThat((noise.decision as ChannelDecision.Rejected).reason)
+            .isEqualTo(RejectReason.ORDER_STATUS_NOTICE)
+
+        val leads = leads.observePendingLeads().first()
+        val activities = groupBuys.observeActivities().first()
+        assertThat(leads.all { it.rawText?.contains("下单成功") != true }).isTrue()
+        assertThat(activities.all { it.summary?.contains("下单成功") != true }).isTrue()
+        // 并列样本里只有订单状态模板被过滤；计数按来源 App 包名归集为 1。
+        assertThat(orchestrator.filteredNoiseCounts()).containsEntry("com.tencent.mm", 1)
+    }
 }
 
