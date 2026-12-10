@@ -178,7 +178,7 @@ object AppRoutes {
     const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
-        "merchant/new?supplyMode=${supplyMode.name}"
+        "merchant/new?supplyMode=${supplyMode.code}"
 
     fun merchantDetail(merchantId: String): String = "merchant/$merchantId"
     fun merchantEdit(merchantId: String): String = "merchant/$merchantId/edit"
@@ -1393,13 +1393,12 @@ fun CampusEatsApp(
                         arguments = listOf(
                             navArgument("supplyMode") {
                                 type = NavType.StringType
-                                defaultValue = SupplyMode.DELIVERY.name
+                                defaultValue = SupplyMode.DELIVERY.code
                             }
                         ),
                     ) { backStackEntry ->
                         val initialModeName = backStackEntry.arguments?.getString("supplyMode")
-                        val initialMode = SupplyMode.all.firstOrNull { it.name == initialModeName }
-                            ?: SupplyMode.DELIVERY
+                        val initialMode = SupplyMode.fromCode(initialModeName ?: SupplyMode.DELIVERY.code)
 
                         MerchantEditorScreen(
                             existingProfile = null,

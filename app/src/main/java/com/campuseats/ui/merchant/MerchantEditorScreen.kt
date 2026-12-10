@@ -248,7 +248,7 @@ fun MerchantEditorScreen(
                         selected = supplyMode == mode,
                         onClick = { supplyMode = mode },
                         label = { Text(mode.displayName) },
-                        modifier = Modifier.testTag("supply_mode_${mode.name}"),
+                        modifier = Modifier.testTag("supply_mode_${mode.code}"),
                     )
                 }
             }

@@ -3,61 +3,85 @@ package com.campuseats.storage
 import com.campuseats.core.PlatformPackages
 
 /**
- * 供给形态（GLOSSARY.md「供给形态」）：四个形态各自声明能力边界。
+ * 供给形态（GLOSSARY.md「供给形态」，ADR-0015）：四个形态各自声明能力边界。
  *
- * 池子归属与默认行为只在本枚举内定义一次，其余代码读取属性，不再散落等值白名单。
- * 持久化编码沿用枚举名（DELIVERY / CAMPUS_GROUP_MEAL / ONLINE_BAKERY / RETAIL_BRAND），不随属性调整。
+ * 池子归属与默认行为只在本模型内定义一次，其余代码读取属性，不再散落等值白名单。
+ * 持久化编码沿用固定常量（DELIVERY / CAMPUS_GROUP_MEAL / ONLINE_BAKERY / RETAIL_BRAND），
+ * 与历史枚举名一一对应；未知编码经 [fromCode] 直接失败，不回退到任何已知形态。
  */
-enum class SupplyMode(
-    val displayName: String,
+sealed interface SupplyMode {
+    /** 持久化 / 备份 / 模板导入使用的稳定编码，本次重构保持不变。 */
+    val code: String
+
+    val displayName: String
+
     /** 是否进入每日推荐池。 */
-    val feedsDailyRecommendation: Boolean,
+    val feedsDailyRecommendation: Boolean
+
     /** 是否进入采购建议池。 */
-    val feedsPurchaseAdvice: Boolean,
+    val feedsPurchaseAdvice: Boolean
+
     /** 新建开团活动时的默认活动形态。 */
-    val defaultActivityMode: GroupBuyActivityMode,
+    val defaultActivityMode: GroupBuyActivityMode
+
     /** 是否具备餐段（午 / 晚）概念。 */
-    val supportsMealSlot: Boolean,
+    val supportsMealSlot: Boolean
+
     /** 该形态新建活动时的默认履约标签。 */
-    val defaultFulfillmentLabel: String,
-) {
-    DELIVERY(
-        "常驻外卖",
-        feedsDailyRecommendation = true,
-        feedsPurchaseAdvice = false,
-        defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
-        supportsMealSlot = false,
-        defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel,
-    ),
-    CAMPUS_GROUP_MEAL(
-        "校园团餐",
-        feedsDailyRecommendation = true,
-        feedsPurchaseAdvice = false,
-        defaultActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
-        supportsMealSlot = true,
-        defaultFulfillmentLabel = GroupBuyActivityMode.CAMPUS_GROUP_MEAL.fulfillmentLabel,
-    ),
-    ONLINE_BAKERY(
-        "线上团购",
-        feedsDailyRecommendation = false,
-        feedsPurchaseAdvice = true,
-        defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
-        supportsMealSlot = false,
-        defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel,
-    ),
-    RETAIL_BRAND(
-        "零售品牌",
-        feedsDailyRecommendation = false,
-        feedsPurchaseAdvice = true,
-        defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
-        supportsMealSlot = false,
-        defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel,
-    ),
-    ;
+    val defaultFulfillmentLabel: String
+
+    data object DELIVERY : SupplyMode {
+        override val code = "DELIVERY"
+        override val displayName = "常驻外卖"
+        override val feedsDailyRecommendation = true
+        override val feedsPurchaseAdvice = false
+        override val defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY
+        override val supportsMealSlot = false
+        override val defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel
+    }
+
+    data object CAMPUS_GROUP_MEAL : SupplyMode {
+        override val code = "CAMPUS_GROUP_MEAL"
+        override val displayName = "校园团餐"
+        override val feedsDailyRecommendation = true
+        override val feedsPurchaseAdvice = false
+        override val defaultActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL
+        override val supportsMealSlot = true
+        override val defaultFulfillmentLabel = GroupBuyActivityMode.CAMPUS_GROUP_MEAL.fulfillmentLabel
+    }
+
+    data object ONLINE_BAKERY : SupplyMode {
+        override val code = "ONLINE_BAKERY"
+        override val displayName = "线上团购"
+        override val feedsDailyRecommendation = false
+        override val feedsPurchaseAdvice = true
+        override val defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY
+        override val supportsMealSlot = false
+        override val defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel
+    }
+
+    data object RETAIL_BRAND : SupplyMode {
+        override val code = "RETAIL_BRAND"
+        override val displayName = "零售品牌"
+        override val feedsDailyRecommendation = false
+        override val feedsPurchaseAdvice = true
+        override val defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY
+        override val supportsMealSlot = false
+        override val defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel
+    }
 
     companion object {
         /** 固定顺序的形态列表，供商家编辑 / 列表筛选 / 选择器 / 分享回填统一遍历。 */
-        val all: List<SupplyMode> = entries
+        val all: List<SupplyMode> =
+            listOf(DELIVERY, CAMPUS_GROUP_MEAL, ONLINE_BAKERY, RETAIL_BRAND)
+
+        /**
+         * 按持久化编码反序列化；编码未知时抛出 [IllegalArgumentException]，
+         * 不回退到某个已知形态，避免静默掩盖数据问题。
+         */
+        fun fromCode(raw: String): SupplyMode =
+            all.firstOrNull { it.code == raw }
+                ?: throw IllegalArgumentException("未知供给形态编码: $raw")
     }
 }
 
