@@ -98,6 +98,7 @@ fun MerchantDetailScreen(
     trackedSlot: @Composable (String) -> Unit = {},
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showArchiveConfirm by remember { mutableStateOf(false) }
     var showAddSource by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<WatchSource?>(null) }
     // 空来源区块默认收起；已有来源时默认展开。数量变化（新增 / 解绑）时按当前是否有内容重置默认态。
@@ -128,6 +129,24 @@ fun MerchantDetailScreen(
                 },
                 actions = {
                     if (profile != null) {
+                        // 归档入口固定在顶栏：不随用餐记录 / 囤货条目多少被推走。
+                        // 归档方向先弹二次确认；已归档时直接恢复，无需确认。
+                        val archived = profile.merchant.isArchived
+                        IconButton(
+                            onClick = {
+                                if (archived) {
+                                    onToggleArchive(false)
+                                } else {
+                                    showArchiveConfirm = true
+                                }
+                            },
+                            modifier = Modifier.testTag("detail_archive_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (archived) Icons.Default.Unarchive else Icons.Default.Archive,
+                                contentDescription = if (archived) "取消归档" else "归档商家",
+                            )
+                        }
                         IconButton(onClick = onEdit, modifier = Modifier.testTag("detail_edit_button")) {
                             Icon(Icons.Default.Edit, contentDescription = "编辑商家")
                         }
@@ -442,24 +461,11 @@ fun MerchantDetailScreen(
 
             recordsSlot(profile.merchant.id)
 
-            // Archive & Delete actions
+            // 删除动作留在滚动列底部：归档入口已上移到顶栏，这里不再重复归档。
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedButton(
-                    onClick = { onToggleArchive(!profile.merchant.isArchived) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = if (profile.merchant.isArchived) Icons.Default.Unarchive else Icons.Default.Archive,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (profile.merchant.isArchived) "取消归档" else "归档商家")
-                }
-
                 OutlinedButton(
                     onClick = { showDeleteConfirm = true },
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -477,6 +483,17 @@ fun MerchantDetailScreen(
 
             Spacer(Modifier.height(72.dp))
         }
+    }
+
+    if (showArchiveConfirm) {
+        MerchantArchiveConfirmDialog(
+            merchantName = profile?.merchant?.name.orEmpty(),
+            onDismiss = { showArchiveConfirm = false },
+            onConfirm = {
+                showArchiveConfirm = false
+                onToggleArchive(true)
+            },
+        )
     }
 
     if (showDeleteConfirm) {

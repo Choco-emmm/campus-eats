@@ -40,6 +40,17 @@ class MerchantRepository(
         }
     }
 
+    /**
+     * 历史回看用的商家名称索引：包含已归档商家（历史开团活动 / 跟团订单 / 用餐记录 /
+     * 囤货条目仍需按原商家展示），但排除已删除商家。业务候选池请继续用 [observeMerchants]
+     * 的默认筛选，不要把这个索引当成可选商家来源。
+     */
+    fun observeMerchantNameIndex(): Flow<Map<String, String>> {
+        return merchantDao.observeAllActiveMerchants().map { rows ->
+            rows.associate { it.merchant.id to it.merchant.name }
+        }
+    }
+
     fun observeGroups(): Flow<List<CustomGroup>> {
         return groupDao.observeAllGroups().map { list -> list.map { it.toDomain() } }
     }
