@@ -145,6 +145,40 @@ class ReplenishmentListProviderTest {
     }
 
     @Test
+    fun aggregate_archivedMerchant_droppedFromRestockList() {
+        val active = TestFixtures.merchantProfile(id = "m-active", channels = emptyList())
+        val archived = TestFixtures.merchantProfile(id = "m-archived", channels = emptyList(), isArchived = true)
+        val items = listOf(
+            trackedItem("t-1", "m-active", "在营店的常回购", TrackedItemTag.STAPLE),
+            trackedItem("t-2", "m-archived", "归档店的常回购", TrackedItemTag.STAPLE),
+            trackedItem("t-3", "m-archived", "归档店的想买", TrackedItemTag.WANT_TO_TRY),
+        )
+
+        val entries = provider.aggregate(items, emptyList(), listOf(active, archived))
+
+        assertThat(entries.map { it.tracked.itemName }).containsExactly("在营店的常回购")
+    }
+
+    @Test
+    fun observeReplenishmentList_dropsItemsOfMerchantsArchivedInRepository() = runTest {
+        val profile = merchants.createMerchant(
+            MerchantDraft(
+                name = "待归档品牌",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                channels = emptyList(),
+            )
+        )
+        val mid = profile.merchant.id
+        tracked.upsert(TrackedItemDraft(merchantId = mid, itemName = "常回购面", tag = TrackedItemTag.STAPLE))
+        assertThat(provider.observeReplenishmentList().first().map { it.tracked.itemName })
+            .containsExactly("常回购面")
+
+        merchants.setArchived(mid, archived = true)
+
+        assertThat(provider.observeReplenishmentList().first()).isEmpty()
+    }
+
+    @Test
     fun observeReplenishmentList_combinesTrackedStockAndMerchants() = runTest {
         val profile = merchants.createMerchant(
             MerchantDraft(
