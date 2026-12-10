@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -51,9 +53,9 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.core.Money
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
-import com.campuseats.parser.ParsedSlot
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
+import com.campuseats.storage.ActivitySummary
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
@@ -62,8 +64,11 @@ import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
+import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
+import com.campuseats.storage.PickupPoint
+import com.campuseats.storage.TimeSource
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantPickerSheet
@@ -111,7 +116,7 @@ fun GroupBuysAndLeadsSection(
     orderPhotoPort: com.campuseats.capture.MealPhotoPort? = null,
     orderRecognition: com.campuseats.order.OrderRecognitionService? = null,
     orderAiConfigured: Boolean = false,
-    orderVisionDirectEnabled: Boolean = false,
+    visionDecision: com.campuseats.core.VisionDecision? = null,
     onOpenAiSettings: () -> Unit = {},
     onSaveOrder: (GroupBuyOrderDraft) -> Unit = {},
     /** 顶栏直录：未绑定既有活动，按所选商家保存并由后台补建已跟团活动。 */
@@ -121,6 +126,10 @@ fun GroupBuysAndLeadsSection(
     todayEpochDay: Int = 0,
     importedOrderIds: Set<String> = emptySet(),
     onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit = { _, _, _ -> },
+    pickupPointsForMerchant: (String?) -> List<PickupPoint> = { emptyList() },
+    rememberedPickupPointIdForMerchant: (String?) -> String? = { null },
+    onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
+    pickupPointName: (String?) -> String? = { null },
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -195,23 +204,13 @@ fun GroupBuysAndLeadsSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionHeader(title = "开团活动时间线", subtitle = "共 ${activities.size} 场")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { quickChooserOpen = true },
-                    modifier = Modifier.testTag("quick_record_order"),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("＋ 记跟团")
-                }
-                FilledTonalButton(
-                    onClick = onCreateActivity,
-                    modifier = Modifier.testTag("create_group_activity_button"),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("新建")
-                }
+            Button(
+                onClick = { quickChooserOpen = true },
+                modifier = Modifier.testTag("quick_record_order"),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("记跟团")
             }
         }
 
@@ -242,7 +241,7 @@ fun GroupBuysAndLeadsSection(
                 orderPhotoPort = orderPhotoPort,
                 orderRecognition = orderRecognition,
                 orderAiConfigured = orderAiConfigured,
-                orderVisionDirectEnabled = orderVisionDirectEnabled,
+                visionDecision = visionDecision,
                 onOpenAiSettings = onOpenAiSettings,
                 onSaveOrder = onSaveOrder,
                 onDeleteOrder = onDeleteOrder,
@@ -250,6 +249,10 @@ fun GroupBuysAndLeadsSection(
                 todayEpochDay = todayEpochDay,
                 importedOrderIds = importedOrderIds,
                 onImportOrder = onImportOrder,
+                pickupPointsForMerchant = pickupPointsForMerchant,
+                rememberedPickupPointIdForMerchant = rememberedPickupPointIdForMerchant,
+                onAddPickupFavorite = onAddPickupFavorite,
+                pickupPointName = pickupPointName,
             )
         }
     }
@@ -276,13 +279,15 @@ fun GroupBuysAndLeadsSection(
             selectedMerchantId = bindTarget.merchantId,
             onSelect = { merchantId ->
                 bindingLead = null
-                onConvertLead(
-                    bindTarget,
-                    merchantId,
-                    bindTarget.slots.firstOrNull()?.let { LeadSlotSelection.single(it) } ?: emptyList(),
-                    null,
-                    rebindBindAsSource,
-                )
+                val l2Draft = leadL2Outcomes[bindTarget.id]?.draft
+                val selections = when {
+                    l2Draft != null && l2Draft.slots.isNotEmpty() ->
+                        l2Draft.slots.map { LeadSlotSelection(it.toLeadSlot()) }
+                    bindTarget.slots.isNotEmpty() ->
+                        LeadSlotSelection.single(bindTarget.slots.first())
+                    else -> emptyList()
+                }
+                onConvertLead(bindTarget, merchantId, selections, null, rebindBindAsSource)
             },
             onDismiss = { bindingLead = null },
             quickCreate = onQuickCreateMerchant,
@@ -347,7 +352,7 @@ fun GroupBuysAndLeadsSection(
             photoPort = orderPhotoPort,
             recognition = orderRecognition,
             aiConfigured = orderAiConfigured,
-            visionDirectEnabled = orderVisionDirectEnabled,
+            visionDecision = visionDecision,
             onOpenAiSettings = onOpenAiSettings,
             onDismiss = { quickEditor = null },
             onSave = { draft ->
@@ -519,7 +524,7 @@ private fun LeadCard(
                     onClick = onOpenSettings,
                     modifier = Modifier.testTag("lead_l2_settings_$index"),
                 ) {
-                    Text("前往配置 AI 辅助解析")
+                    Text("前往配置 AI 模型")
                 }
             }
 
@@ -587,13 +592,6 @@ private fun LeadCard(
     }
 }
 
-private fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
-    dateEpochDay = dateEpochDay,
-    openMinuteOfDay = openMinuteOfDay,
-    cutoffMinuteOfDay = cutoffMinuteOfDay,
-    pickupMinuteOfDay = pickupMinuteOfDay,
-)
-
 @Composable
 private fun L2LeadDraftCard(index: Int, outcome: L2AssistOutcome, zoneId: ZoneId) {
     val draft = outcome.draft
@@ -643,10 +641,12 @@ private fun slotLabel(slot: LeadSlot, zoneId: ZoneId): String {
     val date = LocalDate.ofEpochDay(slot.dateEpochDay)
     val open = slot.openMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     val cutoff = slot.cutoffMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
+    val pickup = slot.pickupMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     return buildString {
         append(date.format(DateTimeFormatter.ofPattern("M/d")))
         open?.let { append(" 开团 $it") }
         cutoff?.let { append(" 截单 $it") }
+        pickup?.let { append(" 取餐 $it") }
     }
 }
 
@@ -664,7 +664,7 @@ private fun ActivityTimeline(
     orderPhotoPort: com.campuseats.capture.MealPhotoPort?,
     orderRecognition: com.campuseats.order.OrderRecognitionService?,
     orderAiConfigured: Boolean,
-    orderVisionDirectEnabled: Boolean,
+    visionDecision: com.campuseats.core.VisionDecision?,
     onOpenAiSettings: () -> Unit,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
@@ -672,6 +672,10 @@ private fun ActivityTimeline(
     todayEpochDay: Int,
     importedOrderIds: Set<String>,
     onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit,
+    pickupPointsForMerchant: (String?) -> List<PickupPoint>,
+    rememberedPickupPointIdForMerchant: (String?) -> String?,
+    onAddPickupFavorite: suspend (String) -> PickupPoint?,
+    pickupPointName: (String?) -> String?,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
     val grouped = activities
@@ -709,7 +713,7 @@ private fun ActivityTimeline(
                     orderPhotoPort = orderPhotoPort,
                     orderRecognition = orderRecognition,
                     orderAiConfigured = orderAiConfigured,
-                    orderVisionDirectEnabled = orderVisionDirectEnabled,
+                    visionDecision = visionDecision,
                     onOpenAiSettings = onOpenAiSettings,
                     onSaveOrder = onSaveOrder,
                     onDeleteOrder = onDeleteOrder,
@@ -717,6 +721,10 @@ private fun ActivityTimeline(
                     todayEpochDay = todayEpochDay,
                     importedOrderIds = importedOrderIds,
                     onImportOrder = { targetOrder, drafts -> onImportOrder(activity, targetOrder, drafts) },
+                    pickupPointsForMerchant = pickupPointsForMerchant,
+                    rememberedPickupPointIdForMerchant = rememberedPickupPointIdForMerchant,
+                    onAddPickupFavorite = onAddPickupFavorite,
+                    pickupPointName = pickupPointName,
                 )
                 flatIndex += 1
             }
@@ -740,7 +748,7 @@ private fun ActivityCard(
     orderPhotoPort: com.campuseats.capture.MealPhotoPort?,
     orderRecognition: com.campuseats.order.OrderRecognitionService?,
     orderAiConfigured: Boolean,
-    orderVisionDirectEnabled: Boolean,
+    visionDecision: com.campuseats.core.VisionDecision?,
     onOpenAiSettings: () -> Unit,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
@@ -748,6 +756,10 @@ private fun ActivityCard(
     todayEpochDay: Int,
     importedOrderIds: Set<String>,
     onImportOrder: (GroupBuyOrder, List<PantryItemDraft>) -> Unit,
+    pickupPointsForMerchant: (String?) -> List<PickupPoint>,
+    rememberedPickupPointIdForMerchant: (String?) -> String?,
+    onAddPickupFavorite: suspend (String) -> PickupPoint?,
+    pickupPointName: (String?) -> String?,
 ) {
     var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
     var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
@@ -780,7 +792,7 @@ private fun ActivityCard(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     StatusPill(
-                        text = activity.activityMode.title,
+                        text = activity.title(orders),
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
@@ -802,10 +814,14 @@ private fun ActivityCard(
             Text(
                 text = buildString {
                     activity.openAtEpochMillis?.let { append("开团 ${GroupBuyTimes.instantText(it, zoneId)}") }
-                    activity.cutoffAtEpochMillis?.let {
+                    val cutoff = activity.cutoffAtEpochMillis
+                    if (cutoff != null) {
                         if (isNotEmpty()) append(" · ")
-                        append("截单 ${GroupBuyTimes.instantText(it, zoneId)}")
+                        append("截单 ${GroupBuyTimes.instantText(cutoff, zoneId)}")
                         if (activity.cutoffIsEstimated) append("（推算）")
+                    } else {
+                        if (isNotEmpty()) append(" · ")
+                        append(GroupBuyTimes.CUTOFF_UNKNOWN_LABEL)
                     }
                     activity.pickupAtEpochMillis?.let {
                         if (isNotEmpty()) append(" · ")
@@ -819,6 +835,13 @@ private fun ActivityCard(
                 },
                 style = MaterialTheme.typography.bodySmall.tabularNumerals(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            StatusPill(
+                text = activity.timeSource.displayName,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                textModifier = Modifier.testTag("activity_time_source_${activity.id}"),
             )
 
             if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders &&
@@ -835,6 +858,22 @@ private fun ActivityCard(
                 Text(
                     text = activity.summary,
                     style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            pickupPointName(activity.pickupPointId)?.let { name ->
+                Text(
+                    text = "取餐点：$name",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("activity_pickup_label_${activity.id}"),
+                )
+            } ?: activity.pickupPointRaw?.takeIf { it.isNotBlank() }?.let { raw ->
+                Text(
+                    text = "未匹配：$raw",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("activity_pickup_unmatched_${activity.id}"),
                 )
             }
 
@@ -899,6 +938,14 @@ private fun ActivityCard(
                             ) {
                                 Text(if (order.id in importedOrderIds) "补录入库" else "一键入库")
                             }
+                        }
+                        pickupPointName(order.pickupPointId)?.let { name ->
+                            Text(
+                                text = "取餐点：$name",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("order_pickup_label_${order.id}"),
+                            )
                         }
                         if (order.id in importedOrderIds) {
                             StatusPill(
@@ -968,12 +1015,15 @@ private fun ActivityCard(
             photoPort = orderPhotoPort,
             recognition = orderRecognition,
             aiConfigured = orderAiConfigured,
-            visionDirectEnabled = orderVisionDirectEnabled,
+            visionDecision = visionDecision,
             onOpenAiSettings = onOpenAiSettings,
             onDismiss = {
                 orderDialogOpen = false
                 editingOrder = null
             },
+            pickupSupportedPoints = pickupPointsForMerchant(activity.merchantId),
+            rememberedPickupPointId = rememberedPickupPointIdForMerchant(activity.merchantId),
+            onAddPickupFavorite = onAddPickupFavorite,
             onSave = { draft ->
                 orderDialogOpen = false
                 editingOrder = null
@@ -1058,7 +1108,7 @@ private fun LeadBatchConvertDialog(
         LeadSlotSelection.defaultsOf(draftSlots ?: lead.slots).toMutableStateList()
     }
     var summary by remember(lead.id, l2Draft?.summary) {
-        mutableStateOf(l2Draft?.summary ?: lead.rawText?.lineSequence()?.firstOrNull()?.take(40).orEmpty())
+        mutableStateOf(l2Draft?.summary ?: lead.rawText?.lineSequence()?.firstOrNull().orEmpty())
     }
     var bindAsSource by remember(lead.id) { mutableStateOf(true) }
 
@@ -1066,7 +1116,12 @@ private fun LeadBatchConvertDialog(
         onDismissRequest = onDismiss,
         title = { Text("批量转为开团活动") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 Text(
                     text = "勾选要生成的场次，时间可用 HH:mm 微调。",
                     style = MaterialTheme.typography.bodySmall,
@@ -1107,6 +1162,15 @@ private fun LeadBatchConvertDialog(
                                         slot = selections[index].slot.copy(cutoffMinuteOfDay = minute)
                                     )
                                 }
+                                SlotTimeField(
+                                    label = "取餐",
+                                    initialMinuteOfDay = slot.pickupMinuteOfDay,
+                                    tag = "lead_slot_pickup_$index",
+                                ) { minute ->
+                                    selections[index] = selections[index].copy(
+                                        slot = selections[index].slot.copy(pickupMinuteOfDay = minute)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1114,8 +1178,18 @@ private fun LeadBatchConvertDialog(
                 OutlinedTextField(
                     value = summary,
                     onValueChange = { summary = it },
-                    label = { Text("活动摘要") },
-                    singleLine = true,
+                    label = { Text("活动摘要 / 备注") },
+                    minLines = 2,
+                    maxLines = 5,
+                    supportingText = {
+                        Text(
+                            if (ActivitySummary.isTooLong(summary)) {
+                                "已填 ${summary.trim().length}/${ActivitySummary.MAX_LENGTH}，超长请精简"
+                            } else {
+                                "${summary.trim().length}/${ActivitySummary.MAX_LENGTH}"
+                            }
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("lead_batch_summary"),
@@ -1266,7 +1340,7 @@ private fun ActivityPickerSheet(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${activity.activityMode.title} · ${activity.disposition.displayName}",
+                                text = "${activity.title()} · ${activity.disposition.displayName}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

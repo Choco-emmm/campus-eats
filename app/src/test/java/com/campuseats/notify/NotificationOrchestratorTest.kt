@@ -396,5 +396,49 @@ class NotificationOrchestratorTest {
         assertThat(leads.observePendingLeads().first()).isEmpty()
         assertThat(auditRepository.observeLogs().first()).isEmpty()
     }
+
+    @Test
+    fun groupBuyPlatformOrderStatusNotice_isDroppedWithoutLeadOrAuditLog() = runTest {
+        val cases = listOf(
+            "群接龙: 下单成功",
+            "快团团: 订单已提交",
+            "群接龙: 接龙成功",
+            "快团团: 支付成功",
+            "群接龙: 已付款",
+            "快团团: 发货",
+        )
+        cases.forEachIndexed { index, body ->
+            val result = orchestrator.handle(
+                snap(title = "服务通知", text = body, id = 30 + index),
+            )
+            assertThat((result.decision as ChannelDecision.Rejected).reason)
+                .isEqualTo(RejectReason.ORDER_STATUS_NOTICE)
+            assertThat(result.outcome).isNull()
+        }
+
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+    }
+
+    @Test
+    fun openGroupBuyCopy_fromGroupChat_isStillCaptured() = runTest {
+        createMerchant()
+
+        val result = orchestrator.handle(
+            snap(text = "甜品商家A：明天 11:40 快来接龙", id = 41),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+    }
+
+    @Test
+    fun plainChatOrderPhrase_isNotBlockedByOrderStatusRule() = runTest {
+        val result = orchestrator.handle(
+            snap(title = "闲聊群", text = "我刚才下单成功了", id = 42),
+        )
+
+        assertThat(result.decision).isInstanceOf(ChannelDecision.Accepted::class.java)
+    }
 }
 

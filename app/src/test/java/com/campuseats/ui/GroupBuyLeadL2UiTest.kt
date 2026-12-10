@@ -6,8 +6,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.campuseats.parser.L2AssistOutcome
@@ -17,6 +19,9 @@ import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.storage.LeadSlot
+import com.campuseats.storage.LeadSlotSelection
+import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.TestFixtures
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -111,6 +116,117 @@ class GroupBuyLeadL2UiTest {
         composeRule.onNodeWithTag("lead_l2_draft_0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("候选商家：甜品商家A").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("周二下午团").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun leadSlotPill_showsPickupTimeInPreview() {
+        val slotLead = lead("l-1").copy(
+            slots = listOf(LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 11 * 60 + 45)),
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(slotLead),
+                    merchants = emptyList(),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("取餐 11:45", substring = true)
+            .onFirst()
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun batchConvertDialog_showsPickupTimeField() {
+        val multiSlotLead = lead("l-1").copy(
+            slots = listOf(
+                LeadSlot(today.toEpochDay(), openMinuteOfDay = 9 * 60, pickupMinuteOfDay = 11 * 60 + 45),
+                LeadSlot(today.plusDays(1).toEpochDay(), pickupMinuteOfDay = 12 * 60),
+            ),
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(multiSlotLead),
+                    merchants = emptyList(),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_slot_pickup_0").assertIsDisplayed()
+    }
+
+    @Test
+    fun bindingConversion_keepsL2DraftSlots() {
+        val merchants = listOf(
+            TestFixtures.merchantProfile(id = "m-2", name = "商家2", supplyMode = SupplyMode.CAMPUS_GROUP_MEAL),
+        )
+        val outcome = L2AssistOutcome(
+            draft = L2Draft(
+                merchantName = "甜品商家A",
+                paidPriceCents = null,
+                couponNote = null,
+                itemNames = emptyList(),
+                slots = listOf(ParsedSlot(dateEpochDay = today.toEpochDay(), pickupMinuteOfDay = 12 * 60)),
+                summary = null,
+            ),
+            redactedPreview = "甜品商家A",
+            redactedFieldCount = 0,
+        )
+        var convertedMerchantId: String? = null
+        var convertedSelections: List<LeadSlotSelection> = emptyList()
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(lead("l-1").copy(slots = emptyList())),
+                    merchants = merchants,
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, merchantId, selections, _, _ ->
+                        convertedMerchantId = merchantId
+                        convertedSelections = selections
+                    },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    leadL2Outcomes = mapOf("l-1" to outcome),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lead_merchant_picker_row_m-2").performClick()
+
+        assertThat(convertedMerchantId).isEqualTo("m-2")
+        assertThat(convertedSelections).hasSize(1)
+        assertThat(convertedSelections.first().slot.pickupMinuteOfDay).isEqualTo(12 * 60)
     }
 
     @Test

@@ -25,14 +25,17 @@ import com.campuseats.storage.ChannelPlatform
         TasteProfileEntity::class,
         PantryItemEntity::class,
         TrackedItemEntity::class,
+        PickupPointEntity::class,
+        SourcePickupPointEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
-    // #93 口味画像单行表 + 用餐记录排除标记升到 16。
+    // #93 饮食偏好单行表 + 用餐记录排除标记升到 16。
     // 批次级囤货条目表升到 17。
     // 跨全形态轻量关注单品表升到 18。
     // 囤货条目允许无商家私人来源并新增可选来源说明列，升到 19。
-    version = 19,
+    // 新增用户级常用取餐点表，升到 20。
+    version = 20,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -49,6 +52,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun tasteProfileDao(): TasteProfileDao
     abstract fun pantryItemDao(): PantryItemDao
     abstract fun trackedItemDao(): TrackedItemDao
+    abstract fun pickupPointDao(): PickupPointDao
+    abstract fun sourcePickupPointDao(): SourcePickupPointDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -234,7 +239,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
         }
 
         /**
-         * 15 → 16：用餐记录新增默认关闭的画像排除标记；新建口味画像单行表。
+         * 15 → 16：用餐记录新增默认关闭的偏好排除标记；新建饮食偏好单行表。
          * 既有记录的排除标记默认 false，不回填历史用餐偏好。
          */
         internal val MIGRATION_15_16 = object : Migration(15, 16) {
@@ -387,6 +392,185 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 19 → 20：新增用户级常用取餐点表（名称、别名、排序序号与时间戳）及排序索引；
+         * 同时新建发团来源 ↔ 取餐点多对多关联表，两侧父行删除时关联行级联清理。
+         * 活动与订单各挂一个可空取餐点外键（删除常用点时置空），发团来源记录上次选择的
+         * 取餐点作为记忆。SQLite 无法用 ALTER 追加外键，活动 / 订单按整表重建后回迁既有行。
+         * 旧库无取餐点相关表，建表后为空；既有商家、活动、订单、发团来源等数据原样保留。
+         */
+        internal val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pickup_points` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `aliases` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pickup_points_sortOrder` " +
+                        "ON `pickup_points` (`sortOrder`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `source_pickup_points` (
+                        `watchSourceId` TEXT NOT NULL,
+                        `pickupPointId` TEXT NOT NULL,
+                        PRIMARY KEY(`watchSourceId`, `pickupPointId`),
+                        FOREIGN KEY(`watchSourceId`) REFERENCES `watch_sources`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_source_pickup_points_pickupPointId` " +
+                        "ON `source_pickup_points` (`pickupPointId`)"
+                )
+
+                // 发团来源上次选择的取餐点：纯记忆列，预选时校验仍在支持集合内才采用。
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `lastPickupPointId` TEXT"
+                )
+
+                // 活动整表重建：追加可空取餐点外键与索引，旧行回迁、取餐点默认 null。
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `group_buy_activities_new` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `activityMode` TEXT NOT NULL,
+                        `channelEntryId` TEXT,
+                        `openAtEpochMillis` INTEGER,
+                        `cutoffAtEpochMillis` INTEGER,
+                        `cutoffIsEstimated` INTEGER NOT NULL,
+                        `pickupAtEpochMillis` INTEGER,
+                        `summary` TEXT NOT NULL,
+                        `isClosed` INTEGER NOT NULL,
+                        `disposition` TEXT NOT NULL,
+                        `manuallyEdited` INTEGER NOT NULL,
+                        `openLeadMinutesOverride` INTEGER,
+                        `cutoffLeadMinutesOverride` INTEGER,
+                        `calendarEventId` TEXT,
+                        `pickupPointId` TEXT,
+                        `pickupPointRaw` TEXT,
+                        `timeSource` TEXT NOT NULL DEFAULT 'MANUAL',
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`)
+                            ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `group_buy_activities_new`
+                        (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, cutoffAtEpochMillis,
+                         cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, manuallyEdited,
+                         openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, pickupPointId,
+                         pickupPointRaw, timeSource, createdAtEpochMillis, updatedAtEpochMillis)
+                    SELECT id, merchantId, activityMode, channelEntryId, openAtEpochMillis, cutoffAtEpochMillis,
+                        cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, manuallyEdited,
+                        openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, NULL,
+                        NULL, 'MANUAL', createdAtEpochMillis, updatedAtEpochMillis
+                    FROM `group_buy_activities`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `group_buy_activities`")
+                db.execSQL("ALTER TABLE `group_buy_activities_new` RENAME TO `group_buy_activities`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_merchantId` " +
+                        "ON `group_buy_activities` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_cutoffAtEpochMillis` " +
+                        "ON `group_buy_activities` (`cutoffAtEpochMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_openAtEpochMillis` " +
+                        "ON `group_buy_activities` (`openAtEpochMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_activities_pickupPointId` " +
+                        "ON `group_buy_activities` (`pickupPointId`)"
+                )
+
+                // 订单整表重建：同上，追加可空取餐点外键与索引。
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `group_buy_orders_new` (
+                        `id` TEXT NOT NULL,
+                        `activityId` TEXT NOT NULL,
+                        `items` TEXT NOT NULL,
+                        `totalPaidCents` INTEGER,
+                        `totalManuallyOverridden` INTEGER NOT NULL,
+                        `shipDateEpochDay` INTEGER,
+                        `courier` TEXT,
+                        `origin` TEXT,
+                        `destinationProvince` TEXT,
+                        `distanceTierOverride` TEXT,
+                        `etaStartEpochDay` INTEGER,
+                        `etaEndEpochDay` INTEGER,
+                        `etaManuallyOverridden` INTEGER NOT NULL,
+                        `calendarEventId` TEXT,
+                        `calendarSyncEnabled` INTEGER NOT NULL,
+                        `notes` TEXT,
+                        `orderImagePaths` TEXT NOT NULL,
+                        `pickupPointId` TEXT,
+                        `pickupPointRaw` TEXT,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`activityId`) REFERENCES `group_buy_activities`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`)
+                            ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `group_buy_orders_new`
+                        (id, activityId, items, totalPaidCents, totalManuallyOverridden, shipDateEpochDay,
+                         courier, origin, destinationProvince, distanceTierOverride, etaStartEpochDay,
+                         etaEndEpochDay, etaManuallyOverridden, calendarEventId, calendarSyncEnabled,
+                         notes, orderImagePaths, pickupPointId, pickupPointRaw,
+                         createdAtEpochMillis, updatedAtEpochMillis)
+                    SELECT id, activityId, items, totalPaidCents, totalManuallyOverridden, shipDateEpochDay,
+                        courier, origin, destinationProvince, distanceTierOverride, etaStartEpochDay,
+                        etaEndEpochDay, etaManuallyOverridden, calendarEventId, calendarSyncEnabled,
+                        notes, orderImagePaths, NULL, NULL, createdAtEpochMillis, updatedAtEpochMillis
+                    FROM `group_buy_orders`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `group_buy_orders`")
+                db.execSQL("ALTER TABLE `group_buy_orders_new` RENAME TO `group_buy_orders`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_activityId` " +
+                        "ON `group_buy_orders` (`activityId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_shipDateEpochDay` " +
+                        "ON `group_buy_orders` (`shipDateEpochDay`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_group_buy_orders_pickupPointId` " +
+                        "ON `group_buy_orders` (`pickupPointId`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -406,6 +590,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_16_17,
                     MIGRATION_17_18,
                     MIGRATION_18_19,
+                    MIGRATION_19_20,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

@@ -7,6 +7,7 @@ import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.orderedTimedThenUntimed
 
 /**
@@ -23,6 +24,8 @@ class CandidateRecall(
         val daysSinceLastEaten: Long?,
         val recentGood: Int,
         val recentBad: Int,
+        val recordCount: Int,
+        val goodCount: Int,
         val slotHits: Int,
         val referencePriceCents: Long?,
         val likedItems: List<String>,
@@ -37,8 +40,10 @@ class CandidateRecall(
         oneShotDemand: String?,
         slot: MealSlot?,
         now: Long,
+        budget: TasteBudget? = null,
     ): List<RecalledCandidate> {
         val byMerchant = records.groupBy { it.merchantId }
+        val effectiveBudget = budget?.effectiveFor(slot)
         val eligible = profiles.mapNotNull { profile ->
             if (!passesHardFilter(profile, excludedMerchantIds)) return@mapNotNull null
             val stats = stats(profile.merchant.id, byMerchant[profile.merchant.id].orEmpty(), slot, now)
@@ -47,6 +52,9 @@ class CandidateRecall(
             val cutoff = urgentCutoffs[profile.merchant.id]
             // 72h 防重复豁免：今日仍在开团的校园团餐即使刚吃过也保留，避免错过截单。
             if (recentlyEaten && cutoff == null) return@mapNotNull null
+            // 预算软参考：超出容忍上限的候选排除；略超预算保留并在结果上标注。
+            val verdict = BudgetPolicy.verdict(effectiveBudget, stats.referencePriceCents)
+            if (verdict == BudgetVerdict.OVER_BUDGET) return@mapNotNull null
             RecalledCandidate(
                 profile = profile,
                 bucket = classify(profile, stats, cutoff),
@@ -60,6 +68,9 @@ class CandidateRecall(
                 likedItems = stats.likedItems,
                 dislikedItems = stats.dislikedItems,
                 oneShotMatched = false,
+                historyRecordCount = stats.recordCount,
+                historyGoodCount = stats.goodCount,
+                budgetVerdict = verdict,
             )
         }
 
@@ -120,7 +131,7 @@ class CandidateRecall(
         slot: MealSlot?,
         now: Long,
     ): Stats {
-        // 不计入口味画像的记录不进入偏好统计，但仍参与最近吃过时间判断（见上）。
+        // 不计入饮食偏好的记录不进入偏好统计，但仍参与最近吃过时间判断（见上）。
         val mine = records.filter { !it.excludeFromTasteProfile }
         val timed = mine.filter { it.eatenAtEpochMillis != null }
         val lastEatenAt = timed.mapNotNull { it.eatenAtEpochMillis }.maxOrNull()
@@ -132,6 +143,8 @@ class CandidateRecall(
             it.sentiment == MealSentiment.BAD && it.eatenAtEpochMillis!! >= recentFrom
         }
         val slotHits = mine.count { it.mealSlot == slot }
+        val recordCount = mine.size
+        val goodCount = mine.count { it.sentiment == MealSentiment.GOOD }
         val daysSinceLastEaten = lastEatenAt?.let {
             ((now - it).coerceAtLeast(0L) / DAY_MILLIS)
         }
@@ -152,6 +165,8 @@ class CandidateRecall(
             daysSinceLastEaten = daysSinceLastEaten,
             recentGood = recentGood,
             recentBad = recentBad,
+            recordCount = recordCount,
+            goodCount = goodCount,
             slotHits = slotHits,
             referencePriceCents = referencePriceCents,
             likedItems = liked.toList(),

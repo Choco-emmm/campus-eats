@@ -1,8 +1,11 @@
 package com.campuseats.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,15 +47,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.notify.NotificationHealthStatus
+import com.campuseats.notify.sourceAppDisplayName
 import com.campuseats.parser.LocalCaptureRules
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.parseWatchKeywords
+import com.campuseats.ui.theme.LocalSemanticColors
 import java.time.Instant
 import java.time.ZoneId
 
@@ -68,12 +76,14 @@ fun NotifyCaptureSettingsScreen(
     ignoredSources: List<String>,
     watchSources: List<WatchSource> = emptyList(),
     merchants: List<MerchantProfile> = emptyList(),
+    pickupPoints: List<PickupPoint> = emptyList(),
     captureAlertsEnabled: Boolean = true,
     onToggleCaptureAlerts: (Boolean) -> Unit = {},
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>) -> Unit = { _, _, _, _ -> },
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
     onRemoveWatchSource: (String) -> Unit = {},
     onToggleWatchSource: (String, Boolean) -> Unit = { _, _ -> },
     onUpdateWatchKeywords: (String, List<String>) -> Unit = { _, _ -> },
+    onUpdateWatchSupportedPoints: (String, List<String>) -> Unit = { _, _ -> },
     captureRules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
@@ -82,6 +92,12 @@ fun NotifyCaptureSettingsScreen(
     expirySummaryMinute: Int = 0,
     onToggleExpirySummary: (Boolean) -> Unit = {},
     onSetExpirySummaryTime: (hour: Int, minute: Int) -> Unit = { _, _ -> },
+    notifyGuideSeen: Boolean = false,
+    onGuideDismissed: () -> Unit = {},
+    keepAliveNotificationEnabled: Boolean = false,
+    onToggleKeepAlive: (Boolean) -> Unit = {},
+    notificationHealth: NotificationHealthStatus = NotificationHealthStatus.EMPTY,
+    onClearNotificationHealth: () -> Unit = {},
     adviceAutoGenerateEnabled: Boolean = false,
     adviceDailyHour: Int = 20,
     adviceDailyMinute: Int = 0,
@@ -133,6 +149,10 @@ fun NotifyCaptureSettingsScreen(
                 onOpenSettings = onOpenPermissionSettings,
             )
 
+            if (!notifyGuideSeen) {
+                NotifyGuideCard(onDismiss = onGuideDismissed)
+            }
+
             BatteryKeepAliveCard(
                 ignoredBatteryOptimizations = batteryOptimizationIgnored,
                 onRequestBatteryOptimization = onRequestBatteryOptimization,
@@ -148,6 +168,17 @@ fun NotifyCaptureSettingsScreen(
                 onSetTime = onSetExpirySummaryTime,
             )
 
+            KeepAliveNotificationCard(
+                enabled = keepAliveNotificationEnabled,
+                onToggle = onToggleKeepAlive,
+            )
+
+            NotificationHealthCard(
+                health = notificationHealth,
+                zoneId = zoneId,
+                onClear = onClearNotificationHealth,
+            )
+
             AdviceAutoGenerateCard(
                 enabled = adviceAutoGenerateEnabled,
                 hour = adviceDailyHour,
@@ -161,12 +192,14 @@ fun NotifyCaptureSettingsScreen(
             WatchSourceCard(
                 watchSources = watchSources,
                 merchants = merchants,
+                points = pickupPoints,
                 captureAlertsEnabled = captureAlertsEnabled,
                 onToggleCaptureAlerts = onToggleCaptureAlerts,
                 onAddWatchSource = onAddWatchSource,
                 onRemoveWatchSource = onRemoveWatchSource,
                 onToggleWatchSource = onToggleWatchSource,
                 onUpdateWatchKeywords = onUpdateWatchKeywords,
+                onUpdateWatchSupportedPoints = onUpdateWatchSupportedPoints,
             )
 
             KeywordLexiconEntryCard(
@@ -236,6 +269,124 @@ private fun PermissionCard(
             modifier = Modifier.testTag("notify_permission_button"),
         ) {
             Text(if (granted) "重新检查通知使用权" else "打开系统通知使用权设置")
+        }
+    }
+}
+
+@Composable
+private fun NotifyGuideCard(onDismiss: () -> Unit) {
+    SettingsCard(title = "通知监听三步引导") {
+        Text(
+            "按下面三步设置，锁屏和后台才能正常收到微信群消息：",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "① 微信通知显示消息详情：在微信「我 → 设置 → 新消息通知」打开「通知显示消息详情」，锁屏也能看到群消息正文。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "② 系统锁屏显示通知内容：在系统通知设置里允许在锁屏上显示通知内容。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "③ 电池与后台：允许后台运行、不受电池优化限制，消息才不会被系统清掉。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        FilledTonalButton(
+            onClick = onDismiss,
+            modifier = Modifier.testTag("notify_guide_dismiss"),
+        ) {
+            Text("我知道了")
+        }
+    }
+}
+
+@Composable
+private fun KeepAliveNotificationCard(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    SettingsCard(title = "后台常驻保活通知") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "开启后显示一条常驻通知，保持后台监听微信群消息；不想被通知打扰时可以随时关闭。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag("keep_alive_switch"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotificationHealthCard(
+    health: NotificationHealthStatus,
+    zoneId: ZoneId,
+    onClear: () -> Unit,
+) {
+    val semanticColors = LocalSemanticColors.current
+    SettingsCard(title = "通知健康卡") {
+        Text(
+            "只记录最近一条通知的元数据：时间、来源 App、正文长度、是否有正文；不保存标题、正文和群名。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (health.isEmpty) {
+            Text(
+                "尚未收到通知；消息到达后这里会显示最近一条通知的元数据。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                "${formatTime(health.lastNotifiedEpochMillis!!, zoneId)} · 来源：${sourceAppDisplayName(health.sourceAppPackage)}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "正文长度：${health.bodyLength} 字 · ${if (health.bodyPresent) "有正文" else "无正文"}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (health.needsVisibilityHint) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(semanticColors.amberContainer)
+                        .padding(12.dp)
+                        .testTag("notify_health_warning"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        "标题或正文为空：通知详情可能被隐藏。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = semanticColors.amber,
+                    )
+                    Text(
+                        "请到微信「我 → 设置 → 新消息通知」打开「通知显示消息详情」，并在系统通知设置里允许锁屏显示通知内容。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                FilledTonalButton(
+                    onClick = onClear,
+                    modifier = Modifier.testTag("notify_health_clear_button"),
+                ) {
+                    Text("清空健康卡")
+                }
+            }
         }
     }
 }
@@ -435,22 +586,27 @@ private fun AdviceAutoGenerateCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun WatchSourceCard(
     watchSources: List<WatchSource>,
     merchants: List<MerchantProfile>,
+    points: List<PickupPoint>,
     captureAlertsEnabled: Boolean,
     onToggleCaptureAlerts: (Boolean) -> Unit,
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>) -> Unit,
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit,
     onRemoveWatchSource: (String) -> Unit,
     onToggleWatchSource: (String, Boolean) -> Unit,
     onUpdateWatchKeywords: (String, List<String>) -> Unit,
+    onUpdateWatchSupportedPoints: (String, List<String>) -> Unit,
 ) {
     var sourceName by remember { mutableStateOf("") }
     var merchantId by remember { mutableStateOf<String?>(null) }
     var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
     var ignoredKeywordsText by remember { mutableStateOf("") }
+    var selectedPointIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var editingKeywordsFor by remember { mutableStateOf<WatchSource?>(null) }
+    var editingPointsFor by remember { mutableStateOf<WatchSource?>(null) }
 
     SettingsCard(title = "发团来源") {
         Text(
@@ -491,12 +647,23 @@ private fun WatchSourceCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        source.pickupPointSummary(points),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 TextButton(
                     onClick = { editingKeywordsFor = source },
                     modifier = Modifier.testTag("watch_keywords_${source.id.hashCode()}"),
                 ) {
                     Text("屏蔽词")
+                }
+                TextButton(
+                    onClick = { editingPointsFor = source },
+                    modifier = Modifier.testTag("watch_points_${source.id.hashCode()}"),
+                ) {
+                    Text("取餐点")
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Checkbox(
@@ -572,14 +739,45 @@ private fun WatchSourceCard(
                 )
             }
         }
+        Text(
+            "支持的取餐点（可多选，不选表示未指定）",
+            style = MaterialTheme.typography.labelMedium,
+        )
+        if (points.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                points.forEach { point ->
+                    FilterChip(
+                        selected = point.id in selectedPointIds,
+                        onClick = {
+                            selectedPointIds = if (point.id in selectedPointIds) {
+                                selectedPointIds - point.id
+                            } else {
+                                selectedPointIds + point.id
+                            }
+                        },
+                        label = { Text(point.name) },
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .testTag("watch_add_point_${point.id.hashCode()}"),
+                    )
+                }
+            }
+        } else {
+            Text(
+                "还没有常用取餐点；可先在「常用取餐点」里新增。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         FilledTonalButton(
             onClick = {
                 val name = sourceName.trim()
                 val target = merchantId
                 if (name.isNotEmpty() && target != null) {
-                    onAddWatchSource(target, name, type, parseKeywordText(ignoredKeywordsText))
+                    onAddWatchSource(target, name, type, parseKeywordText(ignoredKeywordsText), selectedPointIds.toList())
                     sourceName = ""
                     ignoredKeywordsText = ""
+                    selectedPointIds = emptySet()
                 }
             },
             modifier = Modifier.testTag("watch_add"),
@@ -628,10 +826,56 @@ private fun WatchSourceCard(
             },
         )
     }
+
+    editingPointsFor?.let { source ->
+        var draft by remember(source.id) { mutableStateOf(source.pickupPointIds.toSet()) }
+        AlertDialog(
+            onDismissRequest = { editingPointsFor = null },
+            title = { Text("「${source.sourceName}」的取餐点") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "勾选该来源支持的取餐点；不选表示未指定。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        points.forEach { point ->
+                            FilterChip(
+                                selected = point.id in draft,
+                                onClick = {
+                                    draft = if (point.id in draft) draft - point.id else draft + point.id
+                                },
+                                label = { Text(point.name) },
+                                modifier = Modifier.testTag("watch_point_edit_${point.id.hashCode()}"),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateWatchSupportedPoints(source.id, draft.toList())
+                        editingPointsFor = null
+                    },
+                    modifier = Modifier.testTag("watch_points_save"),
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingPointsFor = null }) { Text("取消") }
+            },
+        )
+    }
 }
 
 /** 把「甲,乙 丙、丁」这类输入切成去重词表。 */
 private fun parseKeywordText(raw: String): List<String> = parseWatchKeywords(raw)
+
+private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
+    val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
+    return if (names.isEmpty()) "取餐点：未指定" else "取餐点：${names.joinToString("、")}"
+}
 
 @Composable
 private fun KeywordLexiconEntryCard(

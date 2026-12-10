@@ -62,6 +62,7 @@ import com.campuseats.ui.components.MerchantSelectorField
 sealed interface MealCaptureUiState {
     data object Loading : MealCaptureUiState
     data class Failed(val message: String) : MealCaptureUiState
+    data class Disabled(val message: String) : MealCaptureUiState
     data class Ready(val result: MealCaptureResult) : MealCaptureUiState
 }
 
@@ -165,6 +166,30 @@ fun MealCaptureScreen(
                     }
                 }
 
+                is MealCaptureUiState.Disabled -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("当前档位下 AI 识图不可用", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("capture_disabled_hint"),
+                            )
+                            FilledTonalButton(
+                                onClick = onOpenByokSettings,
+                                modifier = Modifier.testTag("capture_open_ai_settings"),
+                            ) { Text("去「AI 模型设置」配置") }
+                        }
+                    }
+                }
+
                 is MealCaptureUiState.Ready -> {
                     BillCaptureContent(
                         result = state.result,
@@ -216,6 +241,14 @@ private fun BillCaptureContent(
             text = "· $warning",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.error,
+        )
+    }
+    result.fallbackHint?.let { hint ->
+        Text(
+            text = hint,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("capture_fallback_hint"),
         )
     }
 

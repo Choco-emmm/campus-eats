@@ -1,5 +1,11 @@
 package com.campuseats.capture
 
+import com.campuseats.core.VisionDecision
+import com.campuseats.core.VisionEntryDisabledException
+import com.campuseats.core.VisionEnvironment
+import com.campuseats.core.VisionMode
+import com.campuseats.core.VisionRecognitionPolicy
+import com.campuseats.core.VisionSupport
 import com.campuseats.parser.ByokConfig
 import com.campuseats.parser.L2NotConfiguredException
 import com.campuseats.parser.L2ParserClient
@@ -10,7 +16,6 @@ import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
-import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferencesRepository
 import kotlinx.coroutines.flow.first
@@ -20,7 +25,8 @@ import java.util.UUID
  * 美团 / 淘宝闪购收藏页截图的批量导入编排（ADR-0007）。
  *
  * 职责边界：OCR 只经 [OcrEngine]，AI 兜底只经 [L2ParserClient] 且必须先脱敏；
- * 默认批量入库为「常驻外卖 + 收藏」并挂载对应平台渠道入口，命中同名商家时补充入口而不是新建。
+ * 默认按「待探」批量入库并挂载对应平台渠道入口，命中同名商家时补充入口而不是新建，
+ * 且保留库内商家原印象，不被导入决定覆盖。
  */
 class FavoritesImportService(
     private val ocrEngine: OcrEngine,
@@ -28,12 +34,33 @@ class FavoritesImportService(
     private val preferences: UserPreferencesRepository,
     private val secretStore: SecretStore,
     private val l2Client: L2ParserClient,
+    private val resolveVision: (suspend () -> VisionEnvironment)? = null,
+    private val imageDataUrlProvider: suspend (String) -> String? = { null },
 ) {
 
     suspend fun analyze(imageUris: List<String>): Result<FavoritesImportAnalysis> {
         if (imageUris.isEmpty()) {
             return Result.failure(IllegalArgumentException("请先选择收藏页截图"))
         }
+        val env = resolveVision?.invoke()
+            ?: VisionEnvironment(VisionMode.OFFLINE_ONLY, configured = false, VisionSupport.UNKNOWN, isOnline = false)
+        val decision = VisionRecognitionPolicy.decide(env.mode, env.configured, env.support, env.isOnline)
+        return when (decision) {
+            is VisionDecision.EntryDisabled ->
+                Result.failure(VisionEntryDisabledException(decision.reason))
+
+            VisionDecision.OfflineOcr -> runOcr(imageUris)
+
+            is VisionDecision.DirectUpload -> {
+                val ai = parseImage(imageUris)
+                if (ai.isSuccess) return ai
+                if (!decision.fallbackToOffline) return ai
+                runOcr(imageUris).map { it.copy(fallbackHint = AI_FALLBACK_HINT) }
+            }
+        }
+    }
+
+    private suspend fun runOcr(imageUris: List<String>): Result<FavoritesImportAnalysis> {
         val texts = mutableListOf<String>()
         val warnings = mutableListOf<String>()
         imageUris.forEachIndexed { index, uri ->
@@ -48,6 +75,17 @@ class FavoritesImportService(
         }
         val parsed = FavoritesImportParser.parse(texts)
         return Result.success(parsed.copy(warnings = warnings + parsed.warnings))
+    }
+
+    private suspend fun parseImage(imageUris: List<String>): Result<FavoritesImportAnalysis> {
+        // 多图直传取首张作为主图；其余截图由离线 OCR 兜底路径覆盖。
+        val dataUrl = imageDataUrlProvider(imageUris.first())
+            ?: return Result.failure(IllegalStateException("图片读取失败"))
+        val parsed = runCatching {
+            val result = l2Client.parse(ParseInput(systemPrompt = FAVORITES_SYSTEM_PROMPT, imageUri = dataUrl, text = ""))
+            FavoritesImportParser.parse(listOf(result.getOrThrow()))
+        }.getOrElse { return Result.failure(it) }
+        return Result.success(parsed)
     }
 
     /** 用库内商家名称与别名给出「合并补充平台入口」建议。 */
@@ -67,6 +105,7 @@ class FavoritesImportService(
                 platform = candidate.platform,
                 existingMerchantId = match?.merchant?.id,
                 existingMerchantName = match?.merchant?.name,
+                existingStance = match?.merchant?.stance,
             )
         }
     }
@@ -127,7 +166,7 @@ class FavoritesImportService(
             MerchantDraft(
                 name = name,
                 supplyMode = SupplyMode.DELIVERY,
-                stance = MerchantStance.FAVORITE,
+                stance = decision.stance,
                 channels = listOf(
                     ChannelEntryDraft(
                         platform = decision.item.platform.channelPlatform,
@@ -191,6 +230,8 @@ class FavoritesImportService(
     }
 
     companion object {
+        const val AI_FALLBACK_HINT = "AI 不可用，已回退离线识别"
+
         val FAVORITES_SYSTEM_PROMPT = """
             你是美团 / 淘宝闪购店铺收藏清单的解析器。输入是已经本地脱敏的 OCR 文本。
             请只输出店铺名称，每行一个，不要编号、不要解释、不要输出评分/销量/距离。

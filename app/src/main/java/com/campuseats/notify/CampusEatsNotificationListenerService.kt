@@ -1,6 +1,7 @@
 package com.campuseats.notify
 
 import android.app.Notification
+import android.content.ComponentName
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -19,24 +20,27 @@ class CampusEatsNotificationListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** 读取 MessagingStyle 折叠消息列表的文本；解析异常时返回 null，不影响基础摘要链路。 */
-    private fun readMessagingStyleText(extras: Bundle?): String? = runCatching {
-        extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
-            ?.filterIsInstance<Notification.MessagingStyle.Message>()
-            ?.mapNotNull { it.text?.toString()?.trim() }
-            ?.filter { it.isNotEmpty() }
-            ?.joinToString("\n")
-    }.getOrNull()
+    /**
+     * 读取 MessagingStyle 消息列表与多行文本。
+     * 消息原始值兼容数组 / 列表 / 单条对象 / 纯文本；类型不符的元素跳过，
+     * 单条类型异常不会丢掉整条通知。
+     */
+    private fun readExpandedText(extras: Bundle?): String? {
+        extras ?: return null
+        val messages = NotificationMessageReader.readMessageTexts(
+            runCatching { extras.get(Notification.EXTRA_MESSAGES) }.getOrNull(),
+        )
+        val textLines = NotificationMessageReader.readMessageTexts(
+            runCatching { extras.get(Notification.EXTRA_TEXT_LINES) }.getOrNull(),
+        )
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        return NotificationMessageReader.mergeExpandedText(bigText, messages, textLines)
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
         val extras = notification.extras
-        val bigText = extras?.getString(Notification.EXTRA_BIG_TEXT)
-        val messagingText = readMessagingStyleText(extras)
-        val expandedText = listOfNotNull(
-            bigText?.takeIf { it.isNotBlank() },
-            messagingText?.takeIf { it.isNotBlank() },
-        ).joinToString("\n").ifBlank { null }
+        val expandedText = readExpandedText(extras)
         val snapshot = NotificationSnapshot(
             packageName = sbn.packageName,
             channelId = notification.channelId,
@@ -52,6 +56,19 @@ class CampusEatsNotificationListenerService : NotificationListenerService() {
         scope.launch {
             val container = (application as? CampusEatsApplication)?.container ?: return@launch
             container.notificationOrchestrator.handle(snapshot)
+        }
+    }
+
+    override fun onListenerConnected() {
+        val container = (application as? CampusEatsApplication)?.container ?: return
+        container.notificationListenerConnectionController.onConnected()
+    }
+
+    override fun onListenerDisconnected() {
+        val container = (application as? CampusEatsApplication)?.container ?: return
+        val component = ComponentName(packageName, javaClass.name)
+        scope.launch {
+            container.notificationListenerConnectionController.onDisconnected(component)
         }
     }
 }

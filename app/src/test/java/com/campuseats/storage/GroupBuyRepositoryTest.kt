@@ -24,6 +24,7 @@ class GroupBuyRepositoryTest {
     private lateinit var clock: FakeClock
     private lateinit var merchants: MerchantRepository
     private lateinit var repository: GroupBuyRepository
+    private lateinit var pickupPoints: PickupPointRepository
 
     private val now: Long get() = clock.nowEpochMillis()
 
@@ -36,6 +37,7 @@ class GroupBuyRepositoryTest {
         clock = FakeClock(1_760_000_000_000L) // 2025-10-09 14:13 CST
         merchants = MerchantRepository(database, clock)
         repository = GroupBuyRepository(database, clock)
+        pickupPoints = PickupPointRepository(database, clock)
     }
 
     @After
@@ -228,6 +230,25 @@ class GroupBuyRepositoryTest {
 
         assertThat(urgent.map { it.id }).containsExactly(campusSoon.id)
         assertThat(urgent.map { it.id }).doesNotContain(onlineSoon.id)
+    }
+
+    @Test
+    fun upsert_persistsSelectedPickupPointAndAllowsUnknownNullToSave() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+
+        val withPoint = repository.upsert(
+            GroupBuyActivityDraft(merchantId = merchant.merchant.id, pickupPointId = "pp-1"),
+        )
+        assertThat(withPoint.pickupPointId).isEqualTo("pp-1")
+        assertThat(repository.getActivity(withPoint.id)?.pickupPointId).isEqualTo("pp-1")
+
+        // 未知取餐点（未匹配）：pickupPointId 为空也能保存成功并落库，不抛错。
+        val unmatched = repository.upsert(
+            GroupBuyActivityDraft(merchantId = merchant.merchant.id, pickupPointId = null),
+        )
+        assertThat(unmatched.pickupPointId).isNull()
+        assertThat(repository.getActivity(unmatched.id)?.pickupPointId).isNull()
     }
 
     @Test

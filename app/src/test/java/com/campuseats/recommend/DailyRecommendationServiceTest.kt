@@ -25,6 +25,7 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TrackedItemDraft
 import com.campuseats.storage.TrackedItemRepository
 import com.campuseats.storage.TrackedItemTag
+import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.UserLockedProfile
 import com.campuseats.storage.UserPreferencesRepository
@@ -340,8 +341,8 @@ class DailyRecommendationServiceTest {
     @Test
     fun refreshBatchExcludesRecentPicksAndGraduallyReleases() = runTest {
         configureByok()
-        val a = merchant("一号店")
-        val b = merchant("二号店")
+        val a = merchant("一号店", stance = MerchantStance.FAVORITE)
+        val b = merchant("二号店", stance = MerchantStance.FAVORITE)
         val c = merchant("三号店")
         transport.response = aiResponse("M1", "SAFE", "回购", "M2", "FIT", "贴合")
 
@@ -415,9 +416,9 @@ class DailyRecommendationServiceTest {
     }
 
     @Test
-    fun balancedLevelCapsSafeFitAndDowngradesOverflowToExplore() = runTest {
+    fun balancedLevelDropsOverflowSafePicksInsteadOfRewritingToExplore() = runTest {
         configureByok()
-        repeat(3) { merchant("稳妥店$it") }
+        repeat(3) { merchant("稳妥店$it", stance = MerchantStance.FAVORITE) }
         taste.updateUserLocked(UserLockedProfile(explorationLevel = ExplorationLevel.BALANCED))
         transport.response = aiResponse(
             "M1", "SAFE", "回购",
@@ -427,14 +428,16 @@ class DailyRecommendationServiceTest {
 
         val result = svc.recommend(slot = null, oneShotDemand = null)
 
+        // 稳妥配额满后第三个收藏候选被丢弃，不被改写为待探尝鲜。
         assertThat(result.items.count { it.slot == RecommendSlot.SAFE }).isEqualTo(2)
-        assertThat(result.items.count { it.slot == RecommendSlot.EXPLORE }).isEqualTo(1)
+        assertThat(result.items.count { it.slot == RecommendSlot.EXPLORE }).isEqualTo(0)
+        assertThat(result.items).hasSize(2)
     }
 
     @Test
     fun cautiousLevelKeepsAllPicksSafe() = runTest {
         configureByok()
-        repeat(3) { merchant("稳妥店$it") }
+        repeat(3) { merchant("稳妥店$it", stance = MerchantStance.FAVORITE) }
         taste.updateUserLocked(UserLockedProfile(explorationLevel = ExplorationLevel.CAUTIOUS))
         transport.response = aiResponse(
             "M1", "SAFE", "回购",
@@ -446,5 +449,53 @@ class DailyRecommendationServiceTest {
 
         assertThat(result.items).hasSize(3)
         assertThat(result.items.none { it.slot == RecommendSlot.EXPLORE }).isTrue()
+    }
+
+    @Test
+    fun recommendationBudgetContextOnlyCarriesEffectiveSlotValue() = runTest {
+        configureByok()
+        merchant("麻辣香锅")
+        taste.updateUserLocked(
+            UserLockedProfile(
+                budget = TasteBudget(
+                    globalMaxCents = 3000L,
+                    slotOverrides = mapOf(MealSlot.LUNCH to 2500L, MealSlot.DINNER to 4000L),
+                ),
+            ),
+        )
+        transport.response = aiResponse("M1", "SAFE", "回购")
+
+        svc.recommend(slot = MealSlot.LUNCH, oneShotDemand = null)
+
+        val userText = transport.requests.single().userText
+        assertThat(userText).contains("¥25.00")
+        assertThat(userText).doesNotContain("¥30.00")
+        assertThat(userText).doesNotContain("¥40.00")
+    }
+
+    @Test
+    fun trackedItemPriceIsNotDeductedByBudget() = runTest {
+        configureByok()
+        val m = merchant("泡面店")
+        tracked.upsert(
+            TrackedItemDraft(
+                merchantId = m.merchant.id,
+                itemName = "卤蛋",
+                tag = TrackedItemTag.WANT_TO_TRY,
+                targetPriceNote = "2 元以内",
+            ),
+        )
+        transport.response = aiResponse("M1", "SAFE", "回购")
+
+        taste.updateUserLocked(UserLockedProfile(budget = TasteBudget(globalMaxCents = 3000L)))
+        svc.recommend(slot = MealSlot.LUNCH, oneShotDemand = null, forceRefresh = true)
+        val lowLines = transport.requests.last().userText.lines().filter { it.startsWith("- 关注：") }
+
+        taste.updateUserLocked(UserLockedProfile(budget = TasteBudget(globalMaxCents = 8000L)))
+        svc.recommend(slot = MealSlot.LUNCH, oneShotDemand = null, forceRefresh = true)
+        val highLines = transport.requests.last().userText.lines().filter { it.startsWith("- 关注：") }
+
+        assertThat(highLines).isEqualTo(lowLines)
+        assertThat(lowLines).contains("- 关注：[泡面店] 卤蛋（想买），备注：2 元以内")
     }
 }

@@ -88,6 +88,7 @@ class MealCaptureUiTest {
         state: MealCaptureUiState,
         merchants: List<MerchantProfile> = emptyList(),
         onRetry: () -> Unit = {},
+        onOpenSettings: () -> Unit = {},
         onUse: (ParsedBillOrder, String, Boolean) -> Unit = { _, _, _ -> },
         onCreate: (ParsedBillOrder, String, Boolean) -> Unit = { _, _, _ -> },
     ) {
@@ -97,6 +98,7 @@ class MealCaptureUiTest {
                 merchants = merchants,
                 onBack = {},
                 onRetry = onRetry,
+                onOpenByokSettings = onOpenSettings,
                 onUseOrder = onUse,
                 onCreateMerchant = onCreate,
             )
@@ -112,6 +114,35 @@ class MealCaptureUiTest {
         composeRule.onNodeWithTag("capture_error").assertIsDisplayed()
         composeRule.onNodeWithTag("capture_retry").performScrollTo().performClick()
         assertThat(retried).isEqualTo(1)
+    }
+
+    @Test
+    fun disabledEntry_showsHintAndOpensSettings() {
+        var opened = false
+        render(
+            MealCaptureUiState.Disabled("尚未配置 AI 模型：当前档位不能直传，可去配置或切回离线识别。"),
+            onOpenSettings = { opened = true },
+        )
+
+        composeRule.onNodeWithTag("capture_disabled_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("capture_open_ai_settings").performClick()
+        assertThat(opened).isTrue()
+    }
+
+    @Test
+    fun fallbackHint_isShownWhenAiUnavailable() {
+        val result = MealCaptureResult(
+            rawText = "raw",
+            candidates = listOf(
+                MealCaptureCandidate(order = order("甜品商家A"), matchedMerchant = null),
+            ),
+            warnings = emptyList(),
+            fallbackHint = "AI 不可用，已回退离线识别",
+        )
+
+        render(MealCaptureUiState.Ready(result))
+
+        composeRule.onNodeWithTag("capture_fallback_hint").assertIsDisplayed()
     }
 
     @Test

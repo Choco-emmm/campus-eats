@@ -1,9 +1,13 @@
 package com.campuseats.ui.meal
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +18,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -24,6 +32,8 @@ import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.orderedTimedThenUntimed
+import com.campuseats.ui.components.MealPhotoPreviewDialog
+import com.campuseats.ui.components.MealPhotoThumbnail
 import com.campuseats.ui.components.StatusPill
 import java.time.Instant
 import java.time.ZoneId
@@ -46,6 +56,7 @@ fun MealLedgerSection(
     contentPadding: PaddingValues = PaddingValues(16.dp),
     emptyHint: String = "还没有用餐记录，点「记一餐」把今天吃过的店记下来。",
 ) {
+    var previewPaths by remember { mutableStateOf<List<String>?>(null) }
     if (records.isEmpty()) {
         Column(
             modifier = modifier
@@ -70,8 +81,9 @@ fun MealLedgerSection(
         .toSortedMap(compareByDescending { it })
     val untimed = ordered.filter { it.eatenAtEpochMillis == null }
 
+    Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -104,6 +116,7 @@ fun MealLedgerSection(
                     merchantName = merchantNames[record.merchantId] ?: "商家已删除",
                     zoneId = zoneId,
                     onClick = { onEditRecord(record) },
+                    onPreviewPhotos = { previewPaths = it },
                 )
             }
         }
@@ -136,18 +149,26 @@ fun MealLedgerSection(
                     merchantName = merchantNames[record.merchantId] ?: "商家已删除",
                     zoneId = zoneId,
                     onClick = { onEditRecord(record) },
+                    onPreviewPhotos = { previewPaths = it },
                 )
             }
         }
     }
+
+    previewPaths?.let { paths ->
+        MealPhotoPreviewDialog(paths = paths, onDismiss = { previewPaths = null })
+    }
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MealLedgerRow(
     record: MealRecord,
     merchantName: String,
     zoneId: ZoneId,
     onClick: () -> Unit,
+    onPreviewPhotos: (List<String>) -> Unit,
 ) {
     Card(
         onClick = onClick,
@@ -195,6 +216,18 @@ private fun MealLedgerRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (record.photoPaths.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        record.photoPaths.forEachIndexed { index, path ->
+                            MealPhotoThumbnail(
+                                path = path,
+                                index = index,
+                                tagPrefix = "ledger_photo_${record.id}",
+                                onClick = { onPreviewPhotos(record.photoPaths) },
+                            )
+                        }
+                    }
                 }
             }
             Column(horizontalAlignment = Alignment.End) {

@@ -116,6 +116,9 @@ class GroupBuyRepository(
             openLeadMinutesOverride = draft.openLeadMinutesOverride?.coerceIn(0, 120),
             cutoffLeadMinutesOverride = draft.cutoffLeadMinutesOverride?.coerceIn(0, 120),
             calendarEventId = existing?.calendarEventId,
+            pickupPointId = draft.pickupPointId?.takeIf { it.isNotBlank() },
+            pickupPointRaw = draft.pickupPointRaw?.trim()?.takeIf { it.isNotEmpty() },
+            timeSource = draft.timeSource,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
         )
@@ -242,6 +245,8 @@ class GroupBuyRepository(
     }
 
     private suspend fun mergeCaptured(existing: GroupBuyActivity, draft: GroupBuyActivityDraft): GroupBuyActivity {
+        // 锁定以用户显式编辑（manuallyEdited）或已结束处置为准；缺省 / 旧数据默认 MANUAL
+        // 不代表人工手改，不能据此拦截后续精确时刻的合并升级。
         val protectedByUser = existing.manuallyEdited ||
             existing.disposition == GroupBuyDisposition.JOINED ||
             existing.disposition == GroupBuyDisposition.SKIPPED
@@ -263,6 +268,8 @@ class GroupBuyRepository(
             },
             pickupAtEpochMillis = existing.pickupAtEpochMillis ?: draft.pickupAtEpochMillis,
             summary = existing.summary.ifBlank { draft.summary },
+            pickupPointRaw = existing.pickupPointRaw ?: draft.pickupPointRaw,
+            timeSource = mergeTimeSource(existing.timeSource, draft.timeSource),
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         upsertActivity(entityOf(merged))
@@ -344,6 +351,9 @@ class GroupBuyRepository(
         openLeadMinutesOverride = activity.openLeadMinutesOverride,
         cutoffLeadMinutesOverride = activity.cutoffLeadMinutesOverride,
         calendarEventId = activity.calendarEventId,
+        pickupPointId = activity.pickupPointId,
+        pickupPointRaw = activity.pickupPointRaw,
+        timeSource = activity.timeSource,
         createdAtEpochMillis = activity.createdAtEpochMillis,
         updatedAtEpochMillis = activity.updatedAtEpochMillis,
     )
@@ -563,7 +573,7 @@ class CaptureLeadRepository(
 
         val zone = clock.zoneId()
         val summary = summaryOverride?.trim()?.takeIf { it.isNotEmpty() }
-            ?: lead.rawText?.lineSequence()?.firstOrNull()?.take(40)
+            ?: lead.rawText?.lineSequence()?.firstOrNull()
             ?: lead.candidateMerchantName.orEmpty()
 
         val created = chosen.map { selection ->

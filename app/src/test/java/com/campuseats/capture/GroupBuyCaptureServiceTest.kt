@@ -16,8 +16,13 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.core.VisionEnvironment
+import com.campuseats.core.VisionEntryDisabledException
+import com.campuseats.core.VisionMode
+import com.campuseats.core.VisionSupport
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.parser.OrderStatusTemplate
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.reminder.GroupBuyReminderPlanner
 import com.campuseats.reminder.GroupBuyReminderScheduler
@@ -25,6 +30,7 @@ import com.campuseats.reminder.GroupBuyReminderSlot
 import com.campuseats.testutil.FakeCalendarPort
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeGroupBuyReminderPort
+import com.campuseats.testutil.FakeL2ParserClient
 import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
@@ -97,6 +103,82 @@ class GroupBuyCaptureServiceTest {
             ),
         )
     )
+
+    private fun visionEnv(
+        mode: VisionMode,
+        configured: Boolean = true,
+        support: VisionSupport = VisionSupport.SUPPORTED,
+        online: Boolean = true,
+    ) = VisionEnvironment(mode, configured, support, online)
+
+    private fun visionService(env: VisionEnvironment, l2: FakeL2ParserClient) =
+        GroupBuyCaptureService(
+            ocrEngine = ocrEngine,
+            merchants = merchants,
+            leadRepository = leadRepository,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            resolveVision = { env },
+            l2Client = l2,
+            imageDataUrlProvider = { "data:image/jpeg;base64,TEST" },
+        )
+
+    private val aiGroupText = "甜品商家A：明天 12:00 开团下单"
+
+    @Test
+    fun autoSupportedOnline_groupBuyDirectUploadSkipsOcr() = runTest {
+        createMerchant("甜品商家A")
+        val l2 = FakeL2ParserClient(Result.success(aiGroupText))
+        val subject = visionService(visionEnv(VisionMode.AUTO), l2)
+
+        val result = subject.analyzeScreenshot("content://gb/shot")
+
+        assertThat(result.isSuccess).isTrue()
+        assertThat(ocrEngine.requestedUris).isEmpty()
+        assertThat(l2.callCount).isEqualTo(1)
+        assertThat(result.getOrThrow().fallbackHint).isNull()
+    }
+
+    @Test
+    fun autoOffline_groupBuyFallsBackToOcrWithoutAiCall() = runTest {
+        createMerchant("甜品商家A")
+        ocrEngine.text = aiGroupText
+        val l2 = FakeL2ParserClient(Result.success(aiGroupText))
+        val subject = visionService(visionEnv(VisionMode.AUTO, online = false), l2)
+
+        val result = subject.analyzeScreenshot("content://gb/offline")
+
+        assertThat(l2.callCount).isEqualTo(0)
+        assertThat(ocrEngine.requestedUris).containsExactly("content://gb/offline")
+        assertThat(result.isSuccess).isTrue()
+    }
+
+    @Test
+    fun autoAiFailure_groupBuyFallsBackToOcrWithVisibleHint() = runTest {
+        createMerchant("甜品商家A")
+        ocrEngine.text = aiGroupText
+        val l2 = FakeL2ParserClient(Result.failure(java.net.SocketTimeoutException("read timed out")))
+        val subject = visionService(visionEnv(VisionMode.AUTO), l2)
+
+        val result = subject.analyzeScreenshot("content://gb/fallback")
+
+        assertThat(l2.callCount).isEqualTo(1)
+        assertThat(ocrEngine.requestedUris).containsExactly("content://gb/fallback")
+        assertThat(result.getOrThrow().fallbackHint).isEqualTo("AI 不可用，已回退离线识别")
+    }
+
+    @Test
+    fun aiOnlyNotConfigured_groupBuyDisablesEntryWithoutOcr() = runTest {
+        val l2 = FakeL2ParserClient(Result.success(aiGroupText))
+        val subject = visionService(visionEnv(VisionMode.AI_ONLY, configured = false), l2)
+
+        val result = subject.analyzeScreenshot("content://gb/disabled")
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()).isInstanceOf(VisionEntryDisabledException::class.java)
+        assertThat(ocrEngine.requestedUris).isEmpty()
+        assertThat(l2.callCount).isEqualTo(0)
+    }
 
     @Test
     fun autoPromotes_whenTierTwoMatch_withOpenAction_explicitDateAndSpecificTime() = runTest {
@@ -412,7 +494,7 @@ class GroupBuyCaptureServiceTest {
         val result = service.analyzeScreenshot("content://fake/uri")
 
         assertThat(result.isSuccess).isTrue()
-        val outcome = result.getOrThrow()
+        val outcome = result.getOrThrow().outcome
         assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
         val lead = leadRepository.observePendingLeads().first()
         assertThat(lead).isEmpty()
@@ -534,5 +616,35 @@ class GroupBuyCaptureServiceTest {
 
         val updated = merchants.observeMerchant(merchant.merchant.id).first()
         assertThat(updated?.merchant?.aliases).contains("栗子泥面包团")
+    }
+
+    @Test
+    fun platformOrderStatusNotification_isIgnoredWithoutLeadOrActivity() = runTest {
+        val cases = listOf(
+            "群接龙: 下单成功",
+            "快团团: 订单已提交",
+            "群接龙: 接龙成功",
+            "快团团: 支付成功",
+            "群接龙: 已付款",
+            "快团团: 发货",
+        )
+        for (body in cases) {
+            val sourceKey = body.substringBefore(":")
+            val outcome = service.ingestNotification(sourceKey, "m-$sourceKey", body, now)
+            assertThat(outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        }
+
+        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun orderStatusPhraseInPlainGroup_isNotDroppedByTemplateRule() = runTest {
+        assertThat(OrderStatusTemplate.isOrderStatusNotification("甜品福利群", "我刚才下单成功了")).isFalse()
+
+        val outcome = service.ingestNotification("甜品福利群", "m-plain", "我刚才下单成功了", now)
+
+        // 不走订单模板闸门；是否落线索仍由既有开团词 / 商家匹配门槛决定。
+        assertThat(outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
     }
 }

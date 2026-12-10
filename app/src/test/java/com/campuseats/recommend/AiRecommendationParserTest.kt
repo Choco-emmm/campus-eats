@@ -23,6 +23,8 @@ class AiRecommendationParserTest {
             likedItems = emptyList(),
             dislikedItems = emptyList(),
             oneShotMatched = false,
+            historyRecordCount = 2,
+            historyGoodCount = 0,
         )
 
     @Test

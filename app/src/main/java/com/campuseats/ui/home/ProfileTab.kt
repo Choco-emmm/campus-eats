@@ -35,6 +35,7 @@ fun ProfileTabBody(
     onOpenBackup: () -> Unit,
     onOpenNotifySettings: () -> Unit,
     onOpenByokSettings: () -> Unit,
+    onOpenPickupPoints: () -> Unit = {},
     updateEntry: (@Composable () -> Unit)? = null,
     tasteProfileEntry: @Composable () -> Unit = {},
     copyGuideDirectJump: Boolean = false,
@@ -68,6 +69,12 @@ fun ProfileTabBody(
             tag = "profile_province",
             onClick = onOpenProvince,
         )
+        ProfileEntryCard(
+            title = "常用取餐点",
+            description = "宿舍、工位、三饭、南门等自提点与匹配别名，仅记自提点不记外卖地址。",
+            tag = "profile_pickup_points",
+            onClick = onOpenPickupPoints,
+        )
         Text(
             "自动捕获与解析",
             style = MaterialTheme.typography.labelLarge,
@@ -82,8 +89,8 @@ fun ProfileTabBody(
             onClick = onOpenNotifySettings,
         )
         ProfileEntryCard(
-            title = "AI 辅助解析",
-            description = "自填大模型 API Key，仅手动点击时调用，不填也可离线使用。",
+            title = "AI 模型设置",
+            description = "配置接口地址、模型与 Key，仅手动点击时调用，不填也可离线使用。",
             tag = "profile_byok",
             onClick = onOpenByokSettings,
         )

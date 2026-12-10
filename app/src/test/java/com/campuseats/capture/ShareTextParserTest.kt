@@ -10,6 +10,24 @@ import org.junit.Test
  */
 class ShareTextParserTest {
 
+    /** 真实淘宝整段分享文本：口令符号、短链、尾码与中文文案必须整段保留。 */
+    private val taobaoSample =
+        "67💲ulUK6kUQ4Oi£ https://m.tb.cn/h.jtYJsYz  HU591 我分享给你了一个超赞的内容，快来看看吧"
+
+    @Test
+    fun taobaoShareText_preservesWholeSegmentInsteadOfExtractingOnlyUrl() {
+        val candidates = ShareTextParser.parse(taobaoSample)
+
+        assertThat(candidates).hasSize(1)
+        val candidate = candidates.first()
+        assertThat(candidate.platform).isEqualTo(ChannelPlatform.TAOBAO_SHANGOU)
+        assertThat(candidate.rawTarget).isEqualTo(taobaoSample)
+        assertThat(candidate.rawTarget).contains("💲")
+        assertThat(candidate.rawTarget).contains("£")
+        assertThat(candidate.rawTarget).contains("HU591")
+        assertThat(candidate.rawTarget).contains("我分享给你了一个超赞的内容，快来看看吧")
+    }
+
     @Test
     fun meituanShare_extractsLinkAndCandidateName() {
         val text = """
@@ -43,14 +61,16 @@ class ShareTextParserTest {
     }
 
     @Test
-    fun taobaoCode_withPlatformKeywordFallsBackToCodeCandidate() {
+    fun taobaoCode_withPlatformKeyword_preservesWholeShareSegment() {
         val text = "【淘宝闪购】甜品商家A 双拼套餐 ¥AbC123xY¥ 复制口令打开手机淘宝"
 
         val candidates = ShareTextParser.parse(text)
 
         assertThat(candidates).hasSize(1)
         assertThat(candidates.first().platform).isEqualTo(ChannelPlatform.TAOBAO_SHANGOU)
-        assertThat(candidates.first().rawTarget).isEqualTo("¥AbC123xY¥")
+        assertThat(candidates.first().rawTarget).isEqualTo(text)
+        assertThat(candidates.first().rawTarget).contains("¥AbC123xY¥")
+        assertThat(candidates.first().rawTarget).contains("甜品商家A")
         assertThat(candidates.first().isCode).isTrue()
         assertThat(candidates.first().candidateMerchantName).isNull()
     }

@@ -188,4 +188,8 @@ data class OrderRecognition(
     val redactedText: String,
     val redactedFieldCount: Int,
     val offline: OrderPrefill,
+    /** 直传 AI 成功解析出的预填；为空表示结果来自离线 OCR。 */
+    val aiPrefill: OrderPrefill? = null,
+    /** AI 不可用后回退离线识别的用户可见提示；直传成功时为空。 */
+    val fallbackHint: String? = null,
 )

@@ -96,7 +96,8 @@ object LaunchCopy {
     const val MEITUAN_STORE_LABEL = "美团商家店名"
     const val TAOBAO_APP_NAME = "淘宝"
     const val TAOBAO_CODE_LABEL = "淘宝闪购口令"
-    const val TAOBAO_LINK_LABEL = "淘宝链接"
+    /** 复制整段淘宝分享文本后拉起 App 的一次性粘贴提示（非阻塞轻提示）。 */
+    const val TAOBAO_PASTE_HINT = "已复制，若没反应请粘贴到淘宝"
     const val WEIDIAN_ENTRY_LABEL = "微店入口"
     const val JD_APP_NAME = "京东"
     const val PDD_APP_NAME = "拼多多"
@@ -119,8 +120,6 @@ object LaunchCopy {
     fun awaitingConfirm(appName: String): String = "已复制，确认后前往$appName"
     fun copiedWechatSearchHint(name: String): String = "已复制「$name」，请在微信顶部搜索粘贴"
     fun copiedMeituanStoreHint(name: String): String = "已复制店名「$name」，正在打开美团，粘贴搜索即可直达"
-    fun copiedTaobaoStoreHint(name: String): String = "已复制店名「$name」，正在打开淘宝，粘贴搜索即可直达"
-    fun copiedTaobaoShareHint(label: String): String = "已复制$label，正在打开淘宝；未自动弹出时请粘贴到搜索框"
     fun copiedEcommerceStoreHint(name: String, appName: String): String =
         "已复制「$name」，正在打开$appName，粘贴搜索即可直达"
 }

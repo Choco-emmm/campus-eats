@@ -3,6 +3,7 @@ package com.campuseats.ui
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -47,14 +48,16 @@ class KeepAliveUiTest {
             )
         }
 
+        assertThat(composeRule.onAllNodesWithText("后台常驻保活通知").fetchSemanticsNodes()).hasSize(1)
         composeRule.onNodeWithTag("battery_step_one_status")
+            .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithText("① 不限制电池：待设置").assertIsDisplayed()
         composeRule.onNodeWithText("② 允许自启动：厂商系统（MIUI / ColorOS / EMUI 等）需在应用详情里手动打开自启动与后台运行。")
             .assertExists()
 
-        composeRule.onNodeWithTag("battery_opt_button").performClick()
-        composeRule.onNodeWithTag("battery_opt_refresh").performClick()
+        composeRule.onNodeWithTag("battery_opt_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("battery_opt_refresh").performScrollTo().performClick()
         assertThat(requested).isTrue()
         assertThat(refreshed).isTrue()
     }

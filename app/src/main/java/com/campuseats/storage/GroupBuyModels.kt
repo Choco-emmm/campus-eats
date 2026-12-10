@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import com.campuseats.delivery.DistanceTier
+import com.campuseats.parser.ParsedSlot
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
@@ -54,6 +55,10 @@ data class GroupBuyOrder(
     val notes: String? = null,
     /** 最多 6 张本地私有回看附图（下单截图 / 排单表），仅存应用私有目录引用。 */
     val orderImagePaths: List<String> = emptyList(),
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -78,6 +83,10 @@ data class GroupBuyOrderDraft(
     val calendarSyncEnabled: Boolean = true,
     val notes: String? = null,
     val orderImagePaths: List<String> = emptyList(),
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
 )
 
 /** 每笔跟团订单最多保留的本地回看附图数。 */
@@ -101,7 +110,7 @@ enum class GroupBuyActivityMode(
     val fulfillmentLabel: String,
 ) {
     CAMPUS_GROUP_MEAL("校园团餐", "到点自提"),
-    ONLINE_GROUP_BUY("线上团购", "派送到寝"),
+    ONLINE_GROUP_BUY("线上团购", "其他"),
     ;
 
     /** 卡片 / 详情页标题用的组合文案，例如「校园团餐·到点自提」。 */
@@ -112,6 +121,17 @@ enum class GroupBuyActivityMode(
         fun fromSupplyMode(supplyMode: SupplyMode): GroupBuyActivityMode =
             if (supplyMode == SupplyMode.CAMPUS_GROUP_MEAL) CAMPUS_GROUP_MEAL else ONLINE_GROUP_BUY
     }
+}
+
+/**
+ * 活动摘要 / 备注：合并为单字段后的长度约束。超长只在界面提示，不在保存路径静默截断。
+ */
+object ActivitySummary {
+    const val MAX_LENGTH = 240
+
+    fun fits(text: String): Boolean = text.trim().length <= MAX_LENGTH
+
+    fun isTooLong(text: String): Boolean = !fits(text)
 }
 
 /**
@@ -137,12 +157,33 @@ data class GroupBuyActivity(
     val cutoffLeadMinutesOverride: Int? = null,
     /** 已写入系统日历的事件 id；未同步或已删除时为 null。 */
     val calendarEventId: String? = null,
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
+    /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
+    val timeSource: TimeSource = TimeSource.MANUAL,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
     /** 未停接且未被「已跟团 / 本期跳过」处置的活动才允许继续打扰用户。 */
     val acceptsReminders: Boolean
         get() = !isClosed && disposition != GroupBuyDisposition.JOINED && disposition != GroupBuyDisposition.SKIPPED
+
+    /**
+     * 履约文案：校园团餐固定「到点自提」；线上团购按物流 / 取餐证据判定
+     * 「快递派送 / 自提 / 其他」，不再默认写成「派送到寝」。
+     */
+    fun fulfillmentLabel(orders: List<GroupBuyOrder>): String {
+        if (activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return GroupBuyActivityMode.CAMPUS_GROUP_MEAL.fulfillmentLabel
+        if (orders.any { it.courier != null }) return "快递派送"
+        if (pickupAtEpochMillis != null) return "自提"
+        return "其他"
+    }
+
+    /** 卡片 / 详情页标题组合文案，履约部分按实际物流 / 取餐证据计算。 */
+    fun title(orders: List<GroupBuyOrder> = emptyList()): String =
+        "${activityMode.displayName}·${fulfillmentLabel(orders)}"
 }
 
 data class GroupBuyActivityDraft(
@@ -162,6 +203,12 @@ data class GroupBuyActivityDraft(
     val cutoffLeadMinutesOverride: Int? = null,
     /** 自动捕获写入标记：人工编辑 / 既有处置不被自动捕获覆盖。 */
     val autoCaptured: Boolean = false,
+    /** 选定的常用取餐点 id；null 表示未选择（含原文未匹配）。 */
+    val pickupPointId: String? = null,
+    /** 取餐点描述原文；未匹配时原样保留供卡片回显「未匹配」。 */
+    val pickupPointRaw: String? = null,
+    /** 开团 / 截单 / 取餐时刻的可信度来源；人工锁定后不被自动来源覆盖。 */
+    val timeSource: TimeSource = TimeSource.MANUAL,
 )
 
 /**
@@ -240,8 +287,19 @@ data class LeadSlotSelection(
     }
 }
 
+/** 解析候选场次转换为线索场次；开团 / 截单 / 取餐三字段逐一保留。 */
+internal fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
+    dateEpochDay = dateEpochDay,
+    openMinuteOfDay = openMinuteOfDay,
+    cutoffMinuteOfDay = cutoffMinuteOfDay,
+    pickupMinuteOfDay = pickupMinuteOfDay,
+)
+
 internal object GroupBuyTimes {
     const val ESTIMATED_CUTOFF_LEAD_MINUTES = 30L
+
+    /** 未解析到截单时间时的兜底文案：以群通知为准，界面不编造默认时间。 */
+    const val CUTOFF_UNKNOWN_LABEL = "截单以群通知为准"
 
     fun instantText(epochMillis: Long?, zoneId: ZoneId): String {
         if (epochMillis == null) return "—"

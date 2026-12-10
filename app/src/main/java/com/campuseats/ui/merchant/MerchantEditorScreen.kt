@@ -59,7 +59,9 @@ import com.campuseats.storage.CustomGroup
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.NoteKind
 import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.components.NoteVisibilityTag
 
 private data class EditableChannelRow(
     val id: String? = null,
@@ -353,7 +355,15 @@ fun MerchantEditorScreen(
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                label = { Text("商家备注（选填）") },
+                label = {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("商家备注（选填）")
+                        NoteVisibilityTag(NoteKind.MERCHANT_PRIVATE)
+                    }
+                },
                 placeholder = { Text("如：微辣就很辣 / 顺丰冷链满 88 包邮 / 周五不上新") },
                 minLines = 2,
                 modifier = Modifier
@@ -476,7 +486,7 @@ fun MerchantEditorScreen(
                             },
                             label = { Text("链接 / 口令 / 群名 *") },
                             placeholder = { Text(channelHint(row.platform)) },
-                            singleLine = true,
+                            minLines = 2,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("channel_${index}_target_input"),
@@ -576,8 +586,8 @@ private fun SectionHeader(title: String) {
 
 private fun channelHint(platform: ChannelPlatform): String = when (platform) {
     ChannelPlatform.MEITUAN -> "https://dpurl.cn/... 或美团口令"
-    ChannelPlatform.TAOBAO_SHANGOU -> "淘宝闪购口令或分享链接"
-    ChannelPlatform.TAOBAO_TMALL -> "淘宝/天猫商品链接、口令或品牌店名"
+    ChannelPlatform.TAOBAO_SHANGOU -> "整段淘宝闪购分享文本 / 口令 / 链接，原样粘贴保留"
+    ChannelPlatform.TAOBAO_TMALL -> "整段淘宝/天猫分享文本、链接、口令或品牌店名"
     ChannelPlatform.JD -> "京东商品链接或品牌店名"
     ChannelPlatform.PDD -> "拼多多商品链接或品牌店名"
     ChannelPlatform.OFFLINE_MARKET -> "商超名称、门店位置等备注（不跳转外部 App）"

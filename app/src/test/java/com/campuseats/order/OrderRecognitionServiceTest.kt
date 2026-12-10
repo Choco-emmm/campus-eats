@@ -1,11 +1,16 @@
 package com.campuseats.order
 
+import com.campuseats.core.VisionEntryDisabledException
+import com.campuseats.core.VisionEnvironment
+import com.campuseats.core.VisionMode
+import com.campuseats.core.VisionSupport
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeL2ParserClient
 import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import java.net.SocketTimeoutException
 
 class OrderRecognitionServiceTest {
 
@@ -23,16 +28,17 @@ class OrderRecognitionServiceTest {
     private fun service(
         ocr: FakeOcrEngine = FakeOcrEngine(ocrText),
         l2: FakeL2ParserClient = FakeL2ParserClient(Result.success(aiJson)),
+        mode: VisionMode = VisionMode.OFFLINE_ONLY,
         configured: Boolean = true,
-        vision: Boolean = false,
+        support: VisionSupport = VisionSupport.SUPPORTED,
+        isOnline: Boolean = true,
         provider: suspend (String) -> String? = { "data:image/jpeg;base64,TEST" },
     ) = Triple(
         OrderRecognitionService(
             ocrEngine = ocr,
             l2Client = l2,
             clock = FakeClock(1_760_000_000_000L),
-            aiConfigured = { configured },
-            visionDirectEnabled = { vision },
+            resolveVision = { VisionEnvironment(mode, configured, support, isOnline) },
             imageDataUrlProvider = provider,
         ),
         ocr,
@@ -40,7 +46,7 @@ class OrderRecognitionServiceTest {
     )
 
     @Test
-    fun recognizeReturnsOfflinePrefillAndNeverCallsAi() = runTest {
+    fun offlineOnly_runsOcrAndNeverCallsAi() = runTest {
         val (subject, ocr, l2) = service()
 
         val result = subject.recognize("/images/order.jpg").getOrThrow()
@@ -49,9 +55,107 @@ class OrderRecognitionServiceTest {
         assertThat(l2.callCount).isEqualTo(0)
         assertThat(result.offline.items.single().name).isEqualTo("吐司")
         assertThat(result.offline.items.single().quantity).isEqualTo(2)
+        assertThat(result.aiPrefill).isNull()
         assertThat(result.redactedFieldCount).isAtLeast(1)
         assertThat(result.redactedText).doesNotContain("13800138000")
         assertThat(result.rawText).contains("13800138000")
+    }
+
+    @Test
+    fun autoSupportedOnline_directUploadSkipsOcr() = runTest {
+        val (subject, ocr, l2) = service(
+            mode = VisionMode.AUTO,
+            support = VisionSupport.SUPPORTED,
+            isOnline = true,
+        )
+
+        val result = subject.recognize("/images/order.jpg").getOrThrow()
+
+        // 直传成功：FakeOcrEngine 从未被调用。
+        assertThat(ocr.requestedUris).isEmpty()
+        assertThat(l2.callCount).isEqualTo(1)
+        assertThat(l2.calls.single().imageUri).isEqualTo("data:image/jpeg;base64,TEST")
+        assertThat(result.aiPrefill).isNotNull()
+        assertThat(result.aiPrefill!!.items.single().name).isEqualTo("吐司")
+        assertThat(result.aiPrefill!!.totalPaidCents).isEqualTo(2760L)
+        assertThat(result.fallbackHint).isNull()
+    }
+
+    @Test
+    fun autoOffline_fallsBackToOcrWithoutAiCall() = runTest {
+        val (subject, ocr, l2) = service(
+            mode = VisionMode.AUTO,
+            support = VisionSupport.SUPPORTED,
+            isOnline = false,
+        )
+
+        val result = subject.recognize("/images/order.jpg").getOrThrow()
+
+        assertThat(l2.callCount).isEqualTo(0)
+        assertThat(ocr.requestedUris).containsExactly("/images/order.jpg")
+        assertThat(result.offline.items.single().name).isEqualTo("吐司")
+        assertThat(result.aiPrefill).isNull()
+    }
+
+    @Test
+    fun autoNotSupported_fallsBackToOcrWithoutAiCall() = runTest {
+        val (subject, ocr, l2) = service(
+            mode = VisionMode.AUTO,
+            support = VisionSupport.NOT_SUPPORTED,
+            isOnline = true,
+        )
+
+        val result = subject.recognize("/images/order.jpg").getOrThrow()
+
+        assertThat(l2.callCount).isEqualTo(0)
+        assertThat(ocr.requestedUris).containsExactly("/images/order.jpg")
+        assertThat(result.offline.items.single().name).isEqualTo("吐司")
+    }
+
+    @Test
+    fun autoAiFailure_fallsBackToOcrWithVisibleHint() = runTest {
+        val (subject, ocr, l2) = service(
+            mode = VisionMode.AUTO,
+            l2 = FakeL2ParserClient(Result.failure(SocketTimeoutException("read timed out"))),
+        )
+
+        val result = subject.recognize("/images/order.jpg").getOrThrow()
+
+        assertThat(l2.callCount).isEqualTo(1)
+        assertThat(ocr.requestedUris).containsExactly("/images/order.jpg")
+        assertThat(result.offline.items.single().name).isEqualTo("吐司")
+        assertThat(result.aiPrefill).isNull()
+        assertThat(result.fallbackHint).isEqualTo("AI 不可用，已回退离线识别")
+    }
+
+    @Test
+    fun aiOnlyNotConfigured_disablesEntryWithoutOcr() = runTest {
+        val (subject, ocr, l2) = service(
+            mode = VisionMode.AI_ONLY,
+            configured = false,
+        )
+
+        val result = subject.recognize("/images/order.jpg")
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()).isInstanceOf(VisionEntryDisabledException::class.java)
+        assertThat(ocr.requestedUris).isEmpty()
+        assertThat(l2.callCount).isEqualTo(0)
+    }
+
+    @Test
+    fun aiOnlyNotSupported_disablesEntryWithoutOcr() = runTest {
+        val (subject, ocr, l2) = service(
+            mode = VisionMode.AI_ONLY,
+            configured = true,
+            support = VisionSupport.NOT_SUPPORTED,
+        )
+
+        val result = subject.recognize("/images/order.jpg")
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(ocr.requestedUris).isEmpty()
+        assertThat(l2.callCount).isEqualTo(0)
     }
 
     @Test
@@ -77,35 +181,6 @@ class OrderRecognitionServiceTest {
 
         assertThat(result.isFailure).isTrue()
         assertThat(l2.callCount).isEqualTo(0)
-    }
-
-    @Test
-    fun parseWithImageRequiresExplicitVisionOptIn() = runTest {
-        val (subject, _, l2) = service(vision = false)
-
-        val result = subject.parseWithImage("/images/order.jpg")
-
-        assertThat(result.isFailure).isTrue()
-        assertThat(l2.callCount).isEqualTo(0)
-    }
-
-    @Test
-    fun parseWithImageSendsCompressedDataUrlWhenOptedIn() = runTest {
-        var providerArg: String? = null
-        val (subject, _, l2) = service(
-            vision = true,
-            provider = { path ->
-                providerArg = path
-                "data:image/jpeg;base64,COMPRESSED"
-            },
-        )
-
-        val prefill = subject.parseWithImage("/images/order.jpg").getOrThrow()
-
-        assertThat(providerArg).isEqualTo("/images/order.jpg")
-        assertThat(prefill.items.single().name).isEqualTo("吐司")
-        assertThat(l2.calls.single().imageUri).isEqualTo("data:image/jpeg;base64,COMPRESSED")
-        assertThat(l2.calls.single().text).isEqualTo(OrderRecognitionService.VISION_PROMPT)
     }
 
     @Test

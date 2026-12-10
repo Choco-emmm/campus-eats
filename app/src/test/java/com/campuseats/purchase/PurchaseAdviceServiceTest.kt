@@ -295,7 +295,7 @@ class PurchaseAdviceServiceTest {
         assertThat(body).contains("辣")
         assertThat(body).contains("爱尝鲜")
 
-        // 常驻外卖与校园团餐严格排除；画像单餐预算不进入采购上下文。
+        // 常驻外卖与校园团餐严格排除；单餐参考预算不进入采购上下文。
         assertThat(body).doesNotContain("常驻外卖店")
         assertThat(body).doesNotContain("校园团餐店")
         assertThat(body).doesNotContain("3800")

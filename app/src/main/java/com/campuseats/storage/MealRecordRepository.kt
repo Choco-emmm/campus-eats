@@ -1,5 +1,6 @@
 package com.campuseats.storage
 
+import com.campuseats.capture.MealPhotoFilePort
 import com.campuseats.core.Clock
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.MealRecordEntity
@@ -10,10 +11,12 @@ import java.util.UUID
 
 /**
  * 用餐记录仓库：写入前强制校验商家归属，杜绝孤儿记录（ADR-0003）。
+ * 回看图文件按引用计数清理：仅删除不再被任何记录引用的本地文件，不误删共享图。
  */
 class MealRecordRepository(
     private val database: CampusEatsDatabase,
     private val clock: Clock,
+    private val photoFilePort: MealPhotoFilePort? = null,
 ) {
     private val mealDao = database.mealRecordDao()
     private val merchantDao = database.merchantDao()
@@ -68,6 +71,7 @@ class MealRecordRepository(
         require(photos.size <= MealInsights.MAX_PHOTOS) {
             "最多保留 ${MealInsights.MAX_PHOTOS} 张回看图"
         }
+        val oldPhotos = existing?.photoPaths.orEmpty()
 
         val entity = MealRecordEntity(
             id = existing?.id ?: draft.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
@@ -86,6 +90,7 @@ class MealRecordRepository(
             updatedAtEpochMillis = now,
         )
         mealDao.upsert(entity)
+        sweepUnreferenced(oldPhotos - photos.toSet())
         return entity.toDomain()
     }
 
@@ -100,7 +105,20 @@ class MealRecordRepository(
     }
 
     suspend fun delete(recordId: String) {
+        val existing = mealDao.getById(recordId)
         mealDao.delete(recordId)
+        if (existing != null) sweepUnreferenced(existing.photoPaths)
+    }
+
+    /** 删除不再被任何记录引用的本地回看图；仍被其它记录引用的文件一律保留。 */
+    private suspend fun sweepUnreferenced(removed: List<String>) {
+        val port = photoFilePort ?: return
+        val candidates = removed.map { it.trim() }.filter { it.isNotEmpty() }
+        if (candidates.isEmpty()) return
+        val referenced = mealDao.getAllRecords().flatMap { it.photoPaths }.toSet()
+        candidates.forEach { path ->
+            if (path !in referenced) port.deleteLocalPhoto(path)
+        }
     }
 
     private fun normalizeItems(items: List<String>): List<String> {

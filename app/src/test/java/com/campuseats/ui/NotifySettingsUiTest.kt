@@ -3,6 +3,7 @@ package com.campuseats.ui
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -287,5 +288,82 @@ class NotifySettingsUiTest {
         composeRule.onNodeWithTag("notify_permission_button").performClick()
 
         assertThat(gateway.settingsOpened).isTrue()
+    }
+
+    @Test
+    fun notifyGuide_shownAndDismissed_whenUnseen() = runBlocking {
+        val repo = container.preferencesRepository
+        val guideSeen = repo.observePreferences().first().notifyGuideSeen
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = false,
+                ignoredSources = emptyList(),
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                notifyGuideSeen = guideSeen,
+                onGuideDismissed = { runBlocking { repo.markNotifyGuideSeen() } },
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        assertThat(composeRule.onAllNodesWithText("通知监听三步引导").fetchSemanticsNodes()).hasSize(1)
+        composeRule.onNodeWithText("通知显示消息详情", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("系统锁屏显示通知内容", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("电池与后台", substring = true).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("notify_guide_dismiss").performScrollTo().performClick()
+        assertThat(repo.observePreferences().first().notifyGuideSeen).isTrue()
+    }
+
+    @Test
+    fun notifyGuide_hidden_whenAlreadySeen() = runBlocking {
+        val repo = container.preferencesRepository
+        repo.markNotifyGuideSeen()
+        val guideSeen = repo.observePreferences().first().notifyGuideSeen
+
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = false,
+                ignoredSources = emptyList(),
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                notifyGuideSeen = guideSeen,
+                onGuideDismissed = {},
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        composeRule.onNodeWithText("通知监听三步引导").assertDoesNotExist()
+    }
+
+    @Test
+    fun keepAliveSwitch_defaultOff_invokesToggleCallback() {
+        var toggled: Boolean? = null
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = false,
+                ignoredSources = emptyList(),
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                keepAliveNotificationEnabled = false,
+                onToggleKeepAlive = { toggled = it },
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("keep_alive_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("keep_alive_switch").performClick()
+        assertThat(toggled).isTrue()
     }
 }

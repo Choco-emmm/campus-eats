@@ -147,6 +147,21 @@ class GroupBuyTimeParserTest {
     }
 
     @Test
+    fun extractsAllTimeCandidatesWithinOneLine() {
+        val slots = GroupBuyTimeParser.parse(
+            "今晚 21:00 截单，明天中午 12:00 取餐，13:30 送达",
+            clock,
+        )
+
+        assertThat(slots).hasSize(3)
+        assertThat(slots[0].dateEpochDay).isEqualTo(today.toEpochDay())
+        assertThat(slots[0].cutoffMinuteOfDay).isEqualTo(21 * 60)
+        assertThat(slots[1].dateEpochDay).isEqualTo(today.plusDays(1).toEpochDay())
+        assertThat(slots[1].pickupMinuteOfDay).isEqualTo(12 * 60)
+        assertThat(slots[2].pickupMinuteOfDay).isEqualTo(13 * 60 + 30)
+    }
+
+    @Test
     fun parseNumericHandlesArabicChineseAndTens() {
         assertThat(GroupBuyTimeParser.parseNumeric("7")).isEqualTo(7)
         assertThat(GroupBuyTimeParser.parseNumeric("九")).isEqualTo(9)

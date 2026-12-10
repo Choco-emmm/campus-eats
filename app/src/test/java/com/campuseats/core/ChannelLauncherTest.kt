@@ -9,6 +9,10 @@ import org.junit.Test
 
 class ChannelLauncherTest {
 
+    /** 真实淘宝整段分享文本：口令符号、短链、尾码与中文文案必须整段复制。 */
+    private val taobaoSample =
+        "67💲ulUK6kUQ4Oi£ https://m.tb.cn/h.jtYJsYz  HU591 我分享给你了一个超赞的内容，快来看看吧"
+
     private lateinit var port: FakeExternalLaunchPort
     private lateinit var launcher: ChannelLauncher
 
@@ -99,21 +103,42 @@ class ChannelLauncherTest {
         val outcome = launcher.launch(entry, merchantName = "甜品商家A")
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
-        assertThat(outcome.message).isEqualTo("已复制淘宝链接，正在打开淘宝；未自动弹出时请粘贴到搜索框")
+        assertThat(outcome.message).isEqualTo(LaunchCopy.TAOBAO_PASTE_HINT)
+        assertThat(outcome.taobaoShareHint).isTrue()
         assertThat(port.clipboardCopies.map { it.text }).containsExactly("https://m.tb.cn/h.demo1")
         assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
         assertThat(port.openedUris).isEmpty()
     }
 
     @Test
-    fun taobaoNameOnly_copiesStoreNameAndLaunchesTaobao() {
+    fun taobaoWholeShareText_copiesSegmentVerbatimAndLaunchesTaobao() {
+        val entry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, taobaoSample)
+
+        val outcome = launcher.launch(entry, merchantName = "甜品商家A")
+
+        assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo(LaunchCopy.TAOBAO_PASTE_HINT)
+        assertThat(outcome.taobaoShareHint).isTrue()
+        assertThat(port.clipboardCopies.map { it.text }).containsExactly(taobaoSample)
+        assertThat(port.clipboardCopies.single().text).contains("💲")
+        assertThat(port.clipboardCopies.single().text).contains("£")
+        assertThat(port.clipboardCopies.single().text).contains("HU591")
+        assertThat(port.clipboardCopies.single().text)
+            .contains("我分享给你了一个超赞的内容，快来看看吧")
+        assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
+        assertThat(port.openedUris).isEmpty()
+    }
+
+    @Test
+    fun taobaoPlainTarget_keepsRawTargetInsteadOfSubstitutingMerchantName() {
         val entry = sampleEntry(ChannelPlatform.TAOBAO_SHANGOU, "美团甜品店")
 
         val outcome = launcher.launch(entry, merchantName = "甜品商家A")
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
-        assertThat(outcome.message).isEqualTo("已复制店名「甜品商家A」，正在打开淘宝，粘贴搜索即可直达")
-        assertThat(port.clipboardCopies.single().text).isEqualTo("甜品商家A")
+        assertThat(outcome.message).isEqualTo(LaunchCopy.TAOBAO_PASTE_HINT)
+        assertThat(port.clipboardCopies.single().text).isEqualTo("美团甜品店")
+        assertThat(port.clipboardCopies.single().text).isNotEqualTo("甜品商家A")
         assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
     }
 
@@ -136,6 +161,8 @@ class ChannelLauncherTest {
         val outcome = launcher.launch(entry)
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo(LaunchCopy.TAOBAO_PASTE_HINT)
+        assertThat(outcome.taobaoShareHint).isTrue()
         assertThat(port.clipboardCopies.first().text).isEqualTo("￥DEMO_TB_CODE￥")
         assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
     }
@@ -291,6 +318,7 @@ class ChannelLauncherTest {
         val outcome = launcher.launch(entry, merchantName = "农心旗舰店")
 
         assertThat(outcome.status).isEqualTo(ChannelLaunchStatus.COPIED_AND_LAUNCHED_APP)
+        assertThat(outcome.message).isEqualTo(LaunchCopy.TAOBAO_PASTE_HINT)
         assertThat(port.clipboardCopies.map { it.text }).containsExactly("https://detail.tmall.com/item.htm?id=1")
         assertThat(port.launchedPackages).containsExactly(PlatformPackages.TAOBAO)
         assertThat(port.openedUris).isEmpty()

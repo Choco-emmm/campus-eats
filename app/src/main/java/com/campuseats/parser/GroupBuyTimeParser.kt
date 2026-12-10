@@ -38,6 +38,7 @@ object GroupBuyTimeParser {
     private val SINGLE_TIME = Regex(
         """([0-9]{1,2}|[零一二两三四五六七八九十]{1,3})\s*[:：点时]\s*(半|[0-9]{1,2}|[零一二三四五六七八九十]{1,2})?\s*分?"""
     )
+    private val CLAUSE_DELIMITERS = Regex("[，,；;、。!?！？]")
 
     private val CN_DIGITS = mapOf(
         '零' to 0,
@@ -64,50 +65,76 @@ object GroupBuyTimeParser {
         "天" to DayOfWeek.SUNDAY,
     )
 
-    /** 解析整段文本，按行拆出候选场次；无任何时间线索时返回空列表。 */
+    /** 解析整段文本，按行再按分句拆出全部候选场次；无任何时间线索时返回空列表。 */
     fun parse(text: String, clock: Clock): List<ParsedSlot> {
         val today = clock.today()
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }
         val slots = mutableListOf<ParsedSlot>()
         for (line in lines) {
-            parseLine(line, today)?.let { slots += it }
+            slots += parseLine(line, today)
         }
         return slots.distinct()
     }
 
-    private fun parseLine(line: String, today: LocalDate): ParsedSlot? {
-        val dateResult = resolveDate(line, today)
+    /** 一行内可能出现多个时间（如「21:00 截单，12:00 取餐」），逐分句抽出全部候选，不静默只取第一个。 */
+    private fun parseLine(line: String, today: LocalDate): List<ParsedSlot> {
+        val clauses = line.split(CLAUSE_DELIMITERS)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        return clauses.flatMap { clause -> parseClause(clause, today) }
+    }
+
+    private fun parseClause(clause: String, today: LocalDate): List<ParsedSlot> {
+        val dateResult = resolveDate(clause, today)
         val date = dateResult?.date ?: today
         val explicitDate = dateResult?.explicit == true
 
-        val range = RANGE_TIME.find(line)
-        var openMinute: Int? = null
-        var cutoffMinute: Int? = null
-        var pickupMinute: Int? = null
-        var specificTime = false
-
+        val range = RANGE_TIME.find(clause)
         if (range != null) {
-            val first = minuteOf(range.groupValues[1], range.groupValues[2], line)
-            val second = minuteOf(range.groupValues[3], range.groupValues[4], line)
+            val first = minuteOf(range.groupValues[1], range.groupValues[2], clause)
+            val second = minuteOf(range.groupValues[3], range.groupValues[4], clause)
             if (first != null && second != null) {
                 // `11:30—11:45` 这类区间：前段记为开团时刻，后段记为取餐时刻。
-                openMinute = first
-                pickupMinute = second
-                specificTime = true
-            }
-        } else {
-            val match = SINGLE_TIME.find(line) ?: return nullIfNoClue(line, date, explicitDate)
-            val minute = minuteOf(match.groupValues[1], match.groupValues[2], line) ?: return null
-            specificTime = true
-            when {
-                containsAny(line, "截单", "截止", "停接", "截团") -> cutoffMinute = minute
-                containsAny(line, "取餐", "自取", "自提", "拿餐", "取货") -> pickupMinute = minute
-                containsAny(line, "开团", "开啦", "下单", "报名", "参团", "开售") -> openMinute = minute
-                else -> pickupMinute = minute
+                val bucket = resolveBucket(clause, first)
+                return listOf(
+                    ParsedSlot(
+                        dateEpochDay = date.toEpochDay(),
+                        openMinuteOfDay = first,
+                        pickupMinuteOfDay = second,
+                        bucket = bucket,
+                        hasExplicitDate = explicitDate,
+                        hasSpecificTime = true,
+                    ),
+                )
             }
         }
 
-        val bucket = resolveBucket(line, openMinute ?: cutoffMinute ?: pickupMinute)
+        val matches = SINGLE_TIME.findAll(clause).toList()
+        if (matches.isEmpty()) {
+            return listOfNotNull(nullIfNoClue(clause, date, explicitDate))
+        }
+        return matches.mapNotNull { match ->
+            buildSingleSlot(match, clause, date, explicitDate)
+        }
+    }
+
+    private fun buildSingleSlot(
+        match: MatchResult,
+        clause: String,
+        date: LocalDate,
+        explicitDate: Boolean,
+    ): ParsedSlot? {
+        val minute = minuteOf(match.groupValues[1], match.groupValues[2], clause) ?: return null
+        var openMinute: Int? = null
+        var cutoffMinute: Int? = null
+        var pickupMinute: Int? = null
+        when {
+            containsAny(clause, "截单", "截止", "停接", "截团") -> cutoffMinute = minute
+            containsAny(clause, "取餐", "自取", "自提", "拿餐", "取货") -> pickupMinute = minute
+            containsAny(clause, "开团", "开啦", "下单", "报名", "参团", "开售") -> openMinute = minute
+            else -> pickupMinute = minute
+        }
+        val bucket = resolveBucket(clause, openMinute ?: cutoffMinute ?: pickupMinute)
         return ParsedSlot(
             dateEpochDay = date.toEpochDay(),
             openMinuteOfDay = openMinute,
@@ -115,7 +142,7 @@ object GroupBuyTimeParser {
             pickupMinuteOfDay = pickupMinute,
             bucket = bucket,
             hasExplicitDate = explicitDate,
-            hasSpecificTime = specificTime,
+            hasSpecificTime = true,
         )
     }
 

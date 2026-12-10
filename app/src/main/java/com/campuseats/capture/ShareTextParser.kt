@@ -55,7 +55,7 @@ object ShareTextParser {
             val platform = platformOfUrl(url) ?: return@forEach
             candidates += SharedChannelCandidate(
                 platform = platform,
-                rawTarget = url,
+                rawTarget = if (isTaobao(platform)) normalized else url,
                 label = platform.displayName,
                 candidateMerchantName = fallbackName,
                 isCode = false,
@@ -79,7 +79,7 @@ object ShareTextParser {
             if (platform != null && code != null) {
                 candidates += SharedChannelCandidate(
                     platform = platform,
-                    rawTarget = code,
+                    rawTarget = if (isTaobao(platform)) normalized else code,
                     label = "${platform.displayName}口令",
                     candidateMerchantName = fallbackName,
                     isCode = true,
@@ -89,6 +89,9 @@ object ShareTextParser {
 
         return candidates.distinctBy { it.platform to it.rawTarget }
     }
+
+    private fun isTaobao(platform: ChannelPlatform): Boolean =
+        platform == ChannelPlatform.TAOBAO_SHANGOU || platform == ChannelPlatform.TAOBAO_TMALL
 
     fun platformOfUrl(url: String): ChannelPlatform? {
         val lower = url.lowercase()

@@ -41,6 +41,7 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.TimeSource
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
@@ -141,8 +142,7 @@ class GroupBuyUiTest {
     )
 
     @Test
-    fun section_showsEmptyStatesAndOpensManualCreation() {
-        var created = 0
+    fun section_showsEmptyStatesAndSingleRecordAction() {
         composeRule.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 GroupBuysAndLeadsSection(
@@ -154,7 +154,7 @@ class GroupBuyUiTest {
                     onConvertLead = { _, _, _, _, _ -> },
                     onDiscardLead = {},
                     onOpenActivity = {},
-                    onCreateActivity = { created += 1 },
+                    onCreateActivity = {},
                     onSetDisposition = { _, _ -> },
                     onDeleteActivity = {},
                 )
@@ -167,8 +167,8 @@ class GroupBuyUiTest {
             .onFirst()
             .assertIsDisplayed()
 
-        composeRule.onNodeWithTag("create_group_activity_button").performScrollTo().performClick()
-        assertThat(created).isEqualTo(1)
+        composeRule.onNodeWithTag("quick_record_order").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("create_group_activity_button").assertCountEquals(0)
     }
 
     @Test
@@ -352,7 +352,7 @@ class GroupBuyUiTest {
         composeRule.onNodeWithTag("activity_advanced_toggle_card").performScrollTo().performClick()
         composeRule.onNodeWithTag("activity_open_lead_default").assertExists()
 
-        composeRule.onNodeWithTag("activity_pickup_time").performClick()
+        composeRule.onNodeWithTag("activity_pickup_time").performScrollTo().performClick()
         composeRule.onNodeWithTag("activity_time_quick_1800").performClick()
         composeRule.onNodeWithTag("activity_summary").performTextInput("双拼 13.8 元")
         composeRule.onNodeWithTag("save_activity_button").performClick()
@@ -364,6 +364,96 @@ class GroupBuyUiTest {
         val expectedPickup = today.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
         assertThat(draft.pickupAtEpochMillis).isEqualTo(expectedPickup)
         assertThat(draft.cutoffAtEpochMillis).isEqualTo(expectedPickup - 30 * 60_000L)
+    }
+
+    @Test
+    fun activityCardShowsTimeSourceBadgeAndUnmatchedPickupRaw() {
+        val merchant = profile("m-a", "甜品商家A")
+        val target = GroupBuyActivity(
+            activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+            id = "a-raw",
+            merchantId = merchant.merchant.id,
+            channelEntryId = null,
+            openAtEpochMillis = now - 3_600_000L,
+            cutoffAtEpochMillis = now + 3_600_000L,
+            cutoffIsEstimated = false,
+            pickupAtEpochMillis = now + 5_400_000L,
+            summary = "双拼 13.8 元",
+            isClosed = false,
+            disposition = GroupBuyDisposition.PENDING,
+            manuallyEdited = false,
+            pickupPointId = null,
+            pickupPointRaw = "七饭天台",
+            timeSource = TimeSource.AI,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(target),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("AI 识别").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("未匹配：七饭天台").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun editorManualTimeEditLocksSourceToManual() {
+        val merchant = profile("m-a", "甜品商家A")
+        val existing = GroupBuyActivity(
+            activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+            id = "a-manual",
+            merchantId = merchant.merchant.id,
+            channelEntryId = null,
+            openAtEpochMillis = now - 3_600_000L,
+            cutoffAtEpochMillis = now + 3_600_000L,
+            cutoffIsEstimated = false,
+            pickupAtEpochMillis = now + 5_400_000L,
+            summary = "AI 预填团",
+            isClosed = false,
+            disposition = GroupBuyDisposition.PENDING,
+            manuallyEdited = false,
+            pickupPointId = null,
+            pickupPointRaw = "三饭",
+            timeSource = TimeSource.AI,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        var saved: GroupBuyActivityDraft? = null
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = existing,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        composeRule.onNodeWithTag("activity_pickup_time").performScrollTo().performClick()
+        composeRule.onNodeWithTag("activity_time_quick_1800").performClick()
+        composeRule.onNodeWithTag("save_activity_button").performClick()
+
+        val draft = requireNotNull(saved)
+        // 人工点选时刻后，来源记为人工锁定；识别原文保留。
+        assertThat(draft.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(draft.pickupPointRaw).isEqualTo("三饭")
     }
 
     @Test
@@ -394,7 +484,7 @@ class GroupBuyUiTest {
             }
         }
 
-        composeRule.onNodeWithText("线上团购·派送到寝").assertIsDisplayed()
+        composeRule.onNodeWithText("线上团购·自提").performScrollTo().assertIsDisplayed()
         assertThat(
             composeRule.onAllNodesWithText("分钟后截单", substring = true).fetchSemanticsNodes()
         ).isEmpty()
@@ -469,7 +559,7 @@ class GroupBuyUiTest {
         }
 
         composeRule.onAllNodesWithTag("activity_pickup_time").assertCountEquals(0)
-        composeRule.onNodeWithText("派送到寝：不设取餐时刻，也不会进入首页校园团餐临期提醒。")
+        composeRule.onNodeWithText("线上团购不设取餐时刻，也不会进入首页校园团餐临期提醒。")
             .performScrollTo()
             .assertIsDisplayed()
 

@@ -33,7 +33,7 @@ sealed interface DistillOutcome {
 }
 
 /**
- * 口味画像编排：本地统计、冷启动 / 水位线判断、前台触发的增量提炼与三区合并。
+ * 饮食偏好编排：本地统计、冷启动 / 水位线判断、前台触发的增量提炼与三区合并。
  * 不发起任何后台静默调用；提炼只在用户手动确认或点击「立即更新」时发生。
  */
 class TasteProfileService(
@@ -138,9 +138,9 @@ class TasteProfileService(
         sections += "餐段习惯：${ai.slotHabits.entries.joinToString("、") { "${it.key.displayName} ${it.value}" }.ifEmpty { "无" }}"
         sections += "摘要：${ai.summary.ifEmpty { "无" }}"
 
-        sections += "\n【用户锁定区（只读，禁止修改或新增）】"
+        sections += "\n【我的固定偏好（只读，禁止修改或新增）】"
         sections += "硬性忌口：${locked.hardTaboos.joinToString("、").ifEmpty { "无" }}"
-        sections += "锁定偏好：${locked.lockedLikes.joinToString("、").ifEmpty { "无" }}"
+        sections += "手动偏好：${locked.lockedLikes.joinToString("、").ifEmpty { "无" }}"
         sections += "阶段性状态：${locked.temporaryStatuses.joinToString("、") { it.label }.ifEmpty { "无" }}"
         sections += "备注：${locked.note.ifEmpty { "无" }}"
 
@@ -184,9 +184,9 @@ class TasteProfileService(
         const val MAX_UNDISTILLED_RECORDS = 30
 
         val SYSTEM_PROMPT = """
-            你是端侧口味画像提炼助手。基于下列本地用餐记录、本地统计与既有画像，输出结构化 JSON。
+            你是端侧饮食偏好推测助手。基于下列本地用餐记录、本地统计与既有偏好，输出结构化 JSON。
             规则：
-            1. 「用户锁定区」只读参考，不要新增、修改或复述其中的忌口与偏好。
+            1. 「我的固定偏好」只读参考，不要新增、修改或复述其中的忌口与偏好。
             2. 推测偏好与软避雷必须有跨记录佐证，证据不足不要写入。
             3. 餐段习惯仅在确实存在稳定差异时填写；午晚餐等吃法接近时 slotHabits 留空，不要编造差异。
             4. 单店单次踩雷只归属于该商家，不得外推为全局忌口或长期避雷。
