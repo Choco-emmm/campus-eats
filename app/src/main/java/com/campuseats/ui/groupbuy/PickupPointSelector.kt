@@ -11,6 +11,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +47,8 @@ fun PickupPointSelector(
     recognizedText: String?,
     onSelect: (String?) -> Unit,
     onAddFavorite: suspend (String) -> PickupPoint?,
+    /** 候选为空时的「去配置来源支持点」跳转；为 null 时只展示引导文案。 */
+    onConfigurePickupPoints: (() -> Unit)? = null,
     tagPrefix: String = "pickup_point",
 ) {
     val scope = rememberCoroutineScope()
@@ -77,15 +80,6 @@ fun PickupPointSelector(
         Spacer(Modifier.height(8.dp))
 
         when {
-            candidates.isEmpty() -> {
-                Text(
-                    "未指定",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("${tagPrefix}_unspecified"),
-                )
-            }
-
             unmatched -> {
                 Text(
                     "未匹配",
@@ -113,6 +107,31 @@ fun PickupPointSelector(
                     modifier = Modifier.testTag("${tagPrefix}_add_favorite"),
                 ) {
                     Text("加入常用点")
+                }
+            }
+
+            candidates.isEmpty() -> {
+                Text(
+                    "未指定",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("${tagPrefix}_unspecified"),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "尚未为该商家的发团来源配置支持取餐点，配置后可在此直接选取。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("${tagPrefix}_configure_guide"),
+                )
+                if (onConfigurePickupPoints != null) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = onConfigurePickupPoints,
+                        modifier = Modifier.testTag("${tagPrefix}_configure_action"),
+                    ) {
+                        Text("去配置来源支持点")
+                    }
                 }
             }
 
@@ -147,6 +166,8 @@ fun ActivityPickupPointMultiSelector(
     recognizedText: String?,
     onToggle: (String) -> Unit,
     onAddFavorite: suspend (String) -> PickupPoint?,
+    /** 候选为空时的「去配置来源支持点」跳转；为 null 时只展示引导文案。 */
+    onConfigurePickupPoints: (() -> Unit)? = null,
     tagPrefix: String = "activity_pickup",
 ) {
     val scope = rememberCoroutineScope()
@@ -163,15 +184,6 @@ fun ActivityPickupPointMultiSelector(
         Spacer(Modifier.height(8.dp))
 
         when {
-            candidates.isEmpty() -> {
-                Text(
-                    "未指定",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("${tagPrefix}_unspecified"),
-                )
-            }
-
             unmatched -> {
                 Text(
                     "未匹配",
@@ -196,6 +208,31 @@ fun ActivityPickupPointMultiSelector(
                     modifier = Modifier.testTag("${tagPrefix}_add_favorite"),
                 ) {
                     Text("加入常用点")
+                }
+            }
+
+            candidates.isEmpty() -> {
+                Text(
+                    "未指定",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("${tagPrefix}_unspecified"),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "尚未为该商家的发团来源配置支持取餐点，配置后可在此多选。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("${tagPrefix}_configure_guide"),
+                )
+                if (onConfigurePickupPoints != null) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = onConfigurePickupPoints,
+                        modifier = Modifier.testTag("${tagPrefix}_configure_action"),
+                    ) {
+                        Text("去配置来源支持点")
+                    }
                 }
             }
 

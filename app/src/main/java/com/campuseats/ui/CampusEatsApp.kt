@@ -82,6 +82,7 @@ import com.campuseats.ui.groupbuy.GroupBuyOrderEditorDialog
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
+import com.campuseats.ui.groupbuy.supportedPickupPointsFor
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
 import com.campuseats.ui.home.PendingPickupEntry
@@ -262,14 +263,8 @@ fun CampusEatsApp(
             container.pickupPointRepository.observeAll()
         }.collectAsState(initial = emptyList())
 
-        fun supportedPickupPoints(merchantId: String?): List<PickupPoint> {
-            if (merchantId.isNullOrBlank()) return emptyList()
-            val supportedIds = watchSources
-                .filter { it.merchantId == merchantId }
-                .flatMap { it.pickupPointIds }
-                .distinct()
-            return pickupPoints.filter { it.id in supportedIds }
-        }
+        fun supportedPickupPoints(merchantId: String?): List<PickupPoint> =
+            supportedPickupPointsFor(watchSources, pickupPoints, merchantId)
 
         fun rememberedPickupPointId(merchantId: String?): String? =
             watchSources.firstOrNull { it.merchantId == merchantId }?.lastPickupPointId
@@ -1448,6 +1443,7 @@ fun CampusEatsApp(
                                         .onFailure { showMessage(it.message ?: "解绑发团来源失败") }
                                 }
                             },
+                            onAddPickupPoint = { name -> addPickupFavorite(name) },
                             recordsSlot = merchantRecordsSlot ?: defaultRecordsSlot,
                             pantrySlot = { mid ->
                                 PantryMerchantSectionHost(
@@ -2248,6 +2244,12 @@ fun CampusEatsApp(
                             pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
                             rememberedPickupPointIdForMerchant = { mid -> rememberedPickupPointId(mid) },
                             onAddPickupFavorite = { name -> addPickupFavorite(name) },
+                            onConfigurePickupPoints = { mid ->
+                                navController.navigate(
+                                    mid?.let { AppRoutes.merchantDetail(it) }
+                                        ?: AppRoutes.SETTINGS_PICKUP_POINTS,
+                                )
+                            },
                             onBack = { navController.popBackStack() },
                             onSave = { draft ->
                                 scope.launch {
@@ -2295,6 +2297,12 @@ fun CampusEatsApp(
                                 pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
                                 rememberedPickupPointIdForMerchant = { mid -> rememberedPickupPointId(mid) },
                                 onAddPickupFavorite = { name -> addPickupFavorite(name) },
+                                onConfigurePickupPoints = { mid ->
+                                    navController.navigate(
+                                        mid?.let { AppRoutes.merchantDetail(it) }
+                                            ?: AppRoutes.SETTINGS_PICKUP_POINTS,
+                                    )
+                                },
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
