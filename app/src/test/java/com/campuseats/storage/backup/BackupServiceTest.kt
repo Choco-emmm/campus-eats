@@ -20,6 +20,7 @@ import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryItemDraft
@@ -2302,5 +2303,281 @@ class BackupServiceTest {
         val restoredSource = WatchSourceRepository(database, clock).observeAll().first().single()
         assertThat(restoredSource.lastPickupPointId).isNull()
         assertThat(database.sourcePickupPointDao().listPointIdsForSource("ws-dangle")).isEmpty()
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收：归档商家随全量备份往返后仍是归档状态，不会回到默认列表
+    // ---------------------------------------------------------------------
+
+    private suspend fun seedArchivedAndActiveMerchants() {
+        merchants.createMerchant(
+            MerchantDraft(id = "m-archived", name = "误建小店", supplyMode = SupplyMode.DELIVERY, channels = emptyList()),
+        )
+        merchants.createMerchant(
+            MerchantDraft(id = "m-active", name = "常吃小店", supplyMode = SupplyMode.DELIVERY, channels = emptyList()),
+        )
+        merchants.setArchived("m-archived", archived = true)
+    }
+
+    @Test
+    fun archivedMerchant_staysArchivedAfterFullRestoreRoundTrip() = runTest {
+        seedArchivedAndActiveMerchants()
+        val text = service.encode(service.exportFull())
+
+        val targetDb = newInMemoryDb()
+        val targetMerchants = MerchantRepository(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, targetMerchants)
+        targetService.importFull(targetService.decode(text), FullImportMode.RESTORE, store)
+
+        assertThat(targetMerchants.observeMerchants().first().map { it.merchant.name })
+            .containsExactly("常吃小店")
+        val all = targetMerchants.observeMerchants(MerchantFilter(includeArchived = true)).first()
+        assertThat(all.associate { it.merchant.name to it.merchant.isArchived })
+            .containsExactly("误建小店", true, "常吃小店", false)
+        targetDb.close()
+    }
+
+    @Test
+    fun archivedMerchant_staysArchivedAfterMergeIntoEmptyDevice() = runTest {
+        seedArchivedAndActiveMerchants()
+        val text = service.encode(service.exportFull())
+
+        val targetDb = newInMemoryDb()
+        val targetMerchants = MerchantRepository(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, targetMerchants)
+        targetService.importFull(targetService.decode(text), FullImportMode.MERGE, store)
+
+        assertThat(targetMerchants.observeMerchants().first().map { it.merchant.name })
+            .containsExactly("常吃小店")
+        targetDb.close()
+    }
+
+    @Test
+    fun exportTemplate_doesNotCarryPersonalArchiveFlag() = runTest {
+        seedArchivedAndActiveMerchants()
+
+        val text = service.encode(service.exportTemplate())
+
+        // 同校清单模板面向他人分享，不携带本机个人归档标记：DTO 该字段省略（null 不写键），
+        // 导入方按未归档处理；归档状态只随个人全量备份往返。
+        assertThat(text).doesNotContain("isArchived")
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收：导出概览条数、增量合并跳过 / 冲突计数、快照列表与回滚往返
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun exportFull_buildsOverviewCounts() = runTest {
+        seedSampleData()
+        seedPantryAndTracked("merchant-shared-1")
+
+        val file = service.exportFull()
+        val summary = ExportSummary.from(file)
+
+        assertThat(summary.merchants).isEqualTo(1)
+        assertThat(summary.channels).isEqualTo(1)
+        assertThat(summary.groups).isEqualTo(1)
+        assertThat(summary.meals).isEqualTo(1)
+        assertThat(summary.plans).isEqualTo(1)
+        assertThat(summary.activities).isEqualTo(1)
+        assertThat(summary.orders).isEqualTo(0)
+        assertThat(summary.pickupPoints).isEqualTo(0)
+        assertThat(summary.watchSources).isEqualTo(0)
+    }
+
+    @Test
+    fun mergeFull_countsSkippedForExistingAndConflictsForMissingParent() = runTest {
+        merchants.createMerchant(
+            MerchantDraft(id = "m-shared", name = "同校甜品店", supplyMode = SupplyMode.DELIVERY, channels = emptyList()),
+        )
+
+        val file = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-shared",
+                    name = "同校甜品店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.DELIVERY.name,
+                ),
+            ),
+            meals = listOf(
+                MealDto(id = "meal-1", merchantId = "m-shared", itemNames = listOf("招牌菜A")),
+                MealDto(id = "meal-2", merchantId = "m-ghost", itemNames = listOf("悬空餐")),
+            ),
+            groupBuyActivities = listOf(
+                GroupBuyActivityDto(
+                    id = "act-1",
+                    merchantId = "m-ghost",
+                    summary = "悬空团",
+                    isClosed = false,
+                    disposition = GroupBuyDisposition.PENDING.name,
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+            ),
+            watchSources = listOf(
+                WatchSourceDto(
+                    id = "ws-1",
+                    merchantId = "m-ghost",
+                    sourceName = "悬空群",
+                    sourceType = WatchSourceType.GROUP_CHAT.name,
+                    enabled = true,
+                    createdAtEpochMillis = 1,
+                ),
+            ),
+        )
+
+        val summary = service.importFull(file, FullImportMode.MERGE, store)
+
+        // 本机已存在的商家记为跳过；父商家缺失的用餐记录 / 活动 / 来源记为冲突并放弃，避免外键悬空。
+        assertThat(summary.merchantsAdded).isEqualTo(0)
+        assertThat(summary.skipped).isEqualTo(1)
+        assertThat(summary.conflicts).isEqualTo(3)
+        assertThat(summary.mealsAdded).isEqualTo(1)
+        assertThat(summary.activitiesAdded).isEqualTo(0)
+    }
+
+    @Test
+    fun listSnapshots_returnsLocalSnapshotNamesLatestLast() = runTest {
+        seedSampleData()
+        val backup = service.encode(service.exportFull())
+
+        val summary = service.importFull(service.decode(backup), FullImportMode.RESTORE, store)
+
+        val snapshots = service.listSnapshots(store)
+        assertThat(snapshots).containsExactly(summary.snapshotName)
+        assertThat(store.listSnapshots()).isEqualTo(snapshots)
+    }
+
+    @Test
+    fun restoreSnapshot_roundtripsActivityOrderPickupPointSourceAndBookingKey() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(name = "吐司店", supplyMode = SupplyMode.CAMPUS_GROUP_MEAL, channels = emptyList()),
+        )
+        pickup.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickup.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        val source = watchSources.save(
+            merchantId = merchant.merchant.id,
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("pp-1"),
+        )
+        watchSources.setLastPickupPointId(source.id, "pp-1")
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "周五团",
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+                bookingKey = "link-1",
+                timeSource = TimeSource.MANUAL,
+                mealDateEpochDay = 20_000,
+                mealSlot = CampusMealSlot.LUNCH,
+            ),
+        )
+        GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointId = "pp-2",
+            ),
+        )
+
+        val snapshotText = service.encode(service.exportFull())
+        val seedSnapshot = store.writeSnapshot("rollback-seed.json", snapshotText)
+
+        // 回滚前库内再改动一份「当前状态」
+        merchants.createMerchant(
+            MerchantDraft(name = "回滚前新增店", supplyMode = SupplyMode.DELIVERY, channels = emptyList()),
+        )
+
+        val summary = service.restoreSnapshot(seedSnapshot, store)
+        assertThat(summary.snapshotName).isNotNull()
+
+        val restoredActivity = GroupBuyRepository(database, clock).observeActivities().first().single()
+        val restoredOrder = GroupBuyOrderRepository(database, clock).observeOrders().first().single()
+        val restoredSource = WatchSourceRepository(database, clock).observeAll().first().single()
+        assertThat(restoredActivity.bookingKey).isEqualTo("link-1")
+        assertThat(restoredActivity.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(restoredActivity.providedPickupPointIds).containsExactly("pp-1", "pp-2")
+        assertThat(restoredActivity.pickupPointId).isEqualTo("pp-1")
+        assertThat(restoredOrder.pickupPointId).isEqualTo("pp-2")
+        assertThat(restoredSource.lastPickupPointId).isEqualTo("pp-1")
+        assertThat(database.sourcePickupPointDao().listPointIdsForSource(source.id)).containsExactly("pp-1")
+        // 快照之后新增的店已被快照内容替换掉。
+        assertThat(merchants.observeMerchants().first().map { it.merchant.name }).containsExactly("吐司店")
+    }
+
+    @Test
+    fun restoreSnapshot_keepsExtraSafetySnapshotBeforeReplacingDatabase() = runTest {
+        seedSampleData()
+        val backupText = service.encode(service.exportFull())
+        val seedSnapshot = store.writeSnapshot("rollback-seed.json", backupText)
+        merchants.createMerchant(
+            MerchantDraft(name = "回滚前新增店", supplyMode = SupplyMode.DELIVERY, channels = emptyList()),
+        )
+
+        assertThat(service.listSnapshots(store)).containsExactly(seedSnapshot)
+
+        val summary = service.restoreSnapshot(seedSnapshot, store)
+
+        // 回滚前自动再留一份当前状态快照：快照数 +1，且返回名是这份新退路快照。
+        val after = service.listSnapshots(store)
+        assertThat(after).hasSize(2)
+        assertThat(summary.snapshotName).isNotNull()
+        assertThat(summary.snapshotName).isNotEqualTo(seedSnapshot)
+        assertThat(after).contains(seedSnapshot)
+        assertThat(after).contains(summary.snapshotName)
+
+        val safetyFile = service.decode(store.readSnapshot(summary.snapshotName!!)!!)
+        assertThat(safetyFile.merchants.map { it.name }).contains("回滚前新增店")
+
+        // 库内容已回到种子快照。
+        assertThat(merchants.observeMerchants().first().map { it.merchant.name }).contains("同校甜品店")
+    }
+
+    @Test
+    fun restoreSnapshot_abortsWithoutChangingDatabaseWhenSnapshotCorrupt() = runTest {
+        seedSampleData()
+        val corruptStore = object : BackupFileStore {
+            override suspend fun writeSnapshot(name: String, content: String): String = name
+            override suspend fun readSnapshot(name: String): String? = "{{not-json"
+            override suspend fun listSnapshots(): List<String> = emptyList()
+        }
+
+        assertThrows(Exception::class.java) {
+            kotlinx.coroutines.runBlocking {
+                service.restoreSnapshot("rollback-seed.json", corruptStore)
+            }
+        }
+
+        // 损坏快照解码失败：不留退路快照、不清库，本地数据原样保留。
+        assertThat(database.merchantDao().getAllMerchants().map { it.name }).contains("同校甜品店")
+    }
+
+    @Test
+    fun legacyBackupWithoutArchivedField_restoresAsUnarchivedWithoutCrash() = runTest {
+        val legacy = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_MIN_SUPPORTED,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-old",
+                    name = "旧版小店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.DELIVERY.name,
+                ),
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val profile = requireNotNull(merchants.observeMerchant("m-old").first())
+        assertThat(profile.merchant.isArchived).isFalse()
     }
 }

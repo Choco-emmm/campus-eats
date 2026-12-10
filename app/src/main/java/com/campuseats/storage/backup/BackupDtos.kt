@@ -100,6 +100,11 @@ data class MerchantDto(
     /** 仅全量备份携带；晚餐预订窗口的 JSON 编码串，未配置为 null。 */
     val dinnerBookingWindow: String? = null,
     val groupIds: List<String> = emptyList(),
+    /**
+     * 商家归档标记；旧备份 / 同校模板缺该字段（键省略）时按未归档恢复，
+     * 全量备份往返后归档状态保持一致。
+     */
+    val isArchived: Boolean? = null,
 )
 
 @Serializable
