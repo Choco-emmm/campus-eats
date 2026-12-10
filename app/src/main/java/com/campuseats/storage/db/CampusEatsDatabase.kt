@@ -40,7 +40,8 @@ import com.campuseats.storage.ChannelPlatform
     // 活动↔取餐点多对多关联表，一场团餐可提供多个取餐点，旧主点回填为关联点，升到 22。
     // 商家表补午餐 / 晚餐常用预订窗口两列，辅助通知归属场次，升到 23。
     // 活动补关注标记与绝对提醒时刻列，预告待开团与关注提醒沿用，升到 24。
-    version = 24,
+    // 用餐记录放宽商家引用并补商家名快照（未归属餐）+ 商家出摊节奏与当日出摊标记，合并升到 25。
+    version = 25,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -674,6 +675,71 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 24 → 25：两处结构变更合并为一次升版。
+         * - `meal_records`：放宽商家引用（`merchantId` 可空）并新增可空的商家名快照列，
+         *   用于「未归属餐」；旧行按原商家绑定原样保留，快照列留空。SQLite 无法在线改写列约束，
+         *   故整表重建后回迁数据并重建索引。
+         * - `merchants`：追加出摊节奏与当日出摊标记。存量商家一律回填为常驻（`PERMANENT`），
+         *   当日标记留空即「今天未标记」。
+         */
+        internal val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `meal_records_new` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT,
+                        `channelEntryId` TEXT,
+                        `eatenAtEpochMillis` INTEGER,
+                        `mealSlot` TEXT,
+                        `itemNames` TEXT NOT NULL,
+                        `paidPriceCents` INTEGER,
+                        `couponNote` TEXT,
+                        `sentiment` TEXT,
+                        `reviewNote` TEXT,
+                        `photoPaths` TEXT NOT NULL,
+                        `excludeFromTasteProfile` INTEGER NOT NULL,
+                        `merchantNameSnapshot` TEXT,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `meal_records_new`
+                        (id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, itemNames,
+                         paidPriceCents, couponNote, sentiment, reviewNote, photoPaths,
+                         excludeFromTasteProfile, merchantNameSnapshot, createdAtEpochMillis,
+                         updatedAtEpochMillis)
+                    SELECT id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, itemNames,
+                         paidPriceCents, couponNote, sentiment, reviewNote, photoPaths,
+                         excludeFromTasteProfile, NULL, createdAtEpochMillis,
+                         updatedAtEpochMillis
+                    FROM `meal_records`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `meal_records`")
+                db.execSQL("ALTER TABLE `meal_records_new` RENAME TO `meal_records`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_meal_records_merchantId` " +
+                        "ON `meal_records` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_meal_records_eatenAtEpochMillis` " +
+                        "ON `meal_records` (`eatenAtEpochMillis`)"
+                )
+                db.execSQL(
+                    "ALTER TABLE `merchants` ADD COLUMN `schedule` TEXT NOT NULL DEFAULT 'PERMANENT'"
+                )
+                db.execSQL("ALTER TABLE `merchants` ADD COLUMN `openOnEpochDay` INTEGER")
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -698,6 +764,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_21_22,
                     MIGRATION_22_23,
                     MIGRATION_23_24,
+                    MIGRATION_24_25,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

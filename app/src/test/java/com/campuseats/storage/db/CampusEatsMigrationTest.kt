@@ -972,6 +972,100 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration24To25_allowsUnassignedMealAndAddsMerchantSchedule() {
+        val db = helper.createDatabase(DB_NAME_24_25, 24)
+        db.execSQL(
+            "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, isArchived, " +
+                "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('m-1', '旧黄焖鸡', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, 0, NULL, 1, 1)"
+        )
+        db.execSQL(
+            "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, " +
+                "itemNames, paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, " +
+                "excludeFromTasteProfile, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('r-1', 'm-1', NULL, 1760000000000, 'LUNCH', '[]', 1800, NULL, NULL, NULL, " +
+                "'[]', 0, 1, 1)"
+        )
+
+        CampusEatsDatabase.MIGRATION_24_25.migrate(db)
+
+        // 旧行按原绑定原样保留，商家名快照留空。
+        db.query(
+            "SELECT merchantId, merchantNameSnapshot, eatenAtEpochMillis, paidPriceCents " +
+                "FROM meal_records WHERE id = 'r-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("m-1")
+            assertThat(cursor.isNull(1)).isTrue()
+            assertThat(cursor.getLong(2)).isEqualTo(1760000000000L)
+            assertThat(cursor.getLong(3)).isEqualTo(1800L)
+        }
+        // 迁移后可写入未归属餐（商家为空 + 纯文本快照）。
+        db.execSQL(
+            "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, " +
+                "itemNames, paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, " +
+                "excludeFromTasteProfile, merchantNameSnapshot, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('r-2', NULL, NULL, 1760000001000, NULL, '[]', NULL, NULL, NULL, NULL, '[]', 0, " +
+                "'楼下小摊', 2, 2)"
+        )
+        db.query("SELECT merchantId, merchantNameSnapshot FROM meal_records WHERE id = 'r-2'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.isNull(0)).isTrue()
+            assertThat(cursor.getString(1)).isEqualTo("楼下小摊")
+        }
+        // 商家补出摊节奏（存量常驻回填）与当日出摊标记（默认未标记）。
+        db.query("SELECT name, schedule, openOnEpochDay FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧黄焖鸡")
+            assertThat(cursor.getString(1)).isEqualTo("PERMANENT")
+            assertThat(cursor.isNull(2)).isTrue()
+        }
+        db.close()
+    }
+
+    @Test
+    fun migration21To25_runsChainedMigrationsAndValidatesSchema() {
+        // 串联校验：21→22→23→24→25 必须能一次性升到当前版本，且结果与 25.json 一致。
+        helper.createDatabase(DB_NAME_21_25_CHAIN, 21).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO meal_records (id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, " +
+                    "itemNames, paidPriceCents, couponNote, sentiment, reviewNote, photoPaths, " +
+                    "excludeFromTasteProfile, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('r-1', 'm-1', NULL, 1760000000000, 'LUNCH', '[]', 1800, NULL, NULL, NULL, " +
+                    "'[]', 0, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_21_25_CHAIN,
+            25,
+            true,
+            CampusEatsDatabase.MIGRATION_21_22,
+            CampusEatsDatabase.MIGRATION_22_23,
+            CampusEatsDatabase.MIGRATION_23_24,
+            CampusEatsDatabase.MIGRATION_24_25,
+        )
+
+        db.query("SELECT merchantId, merchantNameSnapshot FROM meal_records WHERE id = 'r-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("m-1")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.query("SELECT schedule, openOnEpochDay FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("PERMANENT")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -992,5 +1086,7 @@ class CampusEatsMigrationTest {
         const val DB_NAME_21_23 = "migration-21-23-test"
         const val DB_NAME_21_24_CHAIN = "migration-21-24-chain-test"
         const val DB_NAME_23_24 = "migration-23-24-test"
+        const val DB_NAME_24_25 = "migration-24-25-test"
+        const val DB_NAME_21_25_CHAIN = "migration-21-25-chain-test"
     }
 }
