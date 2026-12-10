@@ -141,7 +141,10 @@ class MerchantArchiveListFullShellUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithTag("merchant_card_$targetId").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("merchant_card_$targetId").performScrollTo().assertIsDisplayed()
+        // 不允许再用 performScrollTo() 兜底：只切 Chip 之后，被筛选进来的归档商家必须已经在视口内。
+        // LazyColumn 会以「当前首个可见项」为锚点保持滚动位置，若筛选变化不回顶，归档项会插到
+        // 视口上方，用户看到的就是「点了 Chip 但列表没变」（#178）。
+        composeRule.onNodeWithTag("merchant_card_$targetId").assertIsDisplayed()
         composeRule.onAllNodesWithText("已归档").onFirst().assertExists()
         composeRule.onNodeWithTag("merchant_restore_$targetId").assertExists()
     }
