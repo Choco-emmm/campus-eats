@@ -137,7 +137,8 @@ data class TasteProfileDto(
 @Serializable
 data class MealDto(
     val id: String,
-    val merchantId: String,
+    /** 未归属餐为 null；商家线索只带 [merchantNameSnapshot] 纯文本快照。 */
+    val merchantId: String? = null,
     val channelEntryId: String? = null,
     /** 用餐时间可选：null 表示「不记时间」；旧备份非空时间戳原样保留。 */
     val eatenAtEpochMillis: Long? = null,
@@ -150,6 +151,8 @@ data class MealDto(
     val reviewNote: String? = null,
     /** 是否不计入饮食偏好；旧备份缺该字段时按 false 处理。 */
     val excludeFromTasteProfile: Boolean = false,
+    /** 未归属餐的商家名纯文本快照；旧备份或缺字段按 null 处理。 */
+    val merchantNameSnapshot: String? = null,
     // 注意：photoPaths 故意不出现在契约里 —— 本机回看配图绝不进入 JSON（ADR-0003）。
 )
 

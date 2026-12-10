@@ -75,11 +75,19 @@ fun MealLedgerSection(
     }
 
     val ordered = records.orderedTimedThenUntimed()
-    val timed = ordered.filter { it.eatenAtEpochMillis != null }
+    // 未归属餐单独归到「未归属」分组，不按商家日段聚合（#208）。
+    val unassigned = ordered.filter { !it.isAssigned }
+    val assigned = ordered.filter { it.isAssigned }
+    val timed = assigned.filter { it.eatenAtEpochMillis != null }
     val timedGroups = timed
         .groupBy { Instant.ofEpochMilli(it.eatenAtEpochMillis!!).atZone(zoneId).toLocalDate() }
         .toSortedMap(compareByDescending { it })
-    val untimed = ordered.filter { it.eatenAtEpochMillis == null }
+    val untimed = assigned.filter { it.eatenAtEpochMillis == null }
+
+    fun displayName(record: MealRecord): String = when {
+        record.isAssigned -> merchantNames[record.merchantId] ?: "商家已删除"
+        else -> record.merchantNameSnapshot?.takeIf { it.isNotBlank() } ?: "未归属"
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
@@ -113,7 +121,40 @@ fun MealLedgerSection(
             items(dayRecords, key = { it.id }) { record ->
                 MealLedgerRow(
                     record = record,
-                    merchantName = merchantNames[record.merchantId] ?: "商家已删除",
+                    merchantName = displayName(record),
+                    zoneId = zoneId,
+                    onClick = { onEditRecord(record) },
+                    onPreviewPhotos = { previewPaths = it },
+                )
+            }
+        }
+        if (unassigned.isNotEmpty()) {
+            item(key = "unassigned") {
+                val priced = unassigned.mapNotNull { it.paidPriceCents }
+                val totalText = if (priced.isEmpty()) "—" else Money.formatYuan(priced.sum())
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ledger_day_unassigned"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "未归属",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "${unassigned.size} 餐 · $totalText",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(unassigned, key = { it.id }) { record ->
+                MealLedgerRow(
+                    record = record,
+                    merchantName = displayName(record),
                     zoneId = zoneId,
                     onClick = { onEditRecord(record) },
                     onPreviewPhotos = { previewPaths = it },
@@ -146,7 +187,7 @@ fun MealLedgerSection(
             items(untimed, key = { it.id }) { record ->
                 MealLedgerRow(
                     record = record,
-                    merchantName = merchantNames[record.merchantId] ?: "商家已删除",
+                    merchantName = displayName(record),
                     zoneId = zoneId,
                     onClick = { onEditRecord(record) },
                     onPreviewPhotos = { previewPaths = it },

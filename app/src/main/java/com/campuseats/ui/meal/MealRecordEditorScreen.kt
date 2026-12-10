@@ -70,6 +70,7 @@ import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.ui.components.MerchantSelectorField
 import com.campuseats.ui.components.MealPhotoPreviewDialog
 import com.campuseats.ui.components.MealPhotoThumbnail
 import com.campuseats.ui.components.StatusPill
@@ -84,7 +85,7 @@ private val MEAL_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MealRecordEditorScreen(
-    merchant: MerchantProfile,
+    merchant: MerchantProfile? = null,
     existing: MealRecord?,
     nowEpochMillis: Long,
     zoneId: ZoneId,
@@ -94,8 +95,17 @@ fun MealRecordEditorScreen(
     photoPort: MealPhotoPort? = null,
     prefill: MealRecordDraft? = null,
     suggestions: List<String> = emptyList(),
+    availableMerchants: List<MerchantProfile> = emptyList(),
 ) {
     val baseKey = existing?.id ?: prefill?.id ?: "new"
+    // 已绑定商家 id；null 表示未归属餐，商家线索只保留文本快照（#208）。
+    var boundMerchantId by remember(baseKey) {
+        mutableStateOf<String?>(existing?.merchantId ?: prefill?.merchantId ?: merchant?.merchant?.id)
+    }
+    var snapshotText by remember(baseKey) {
+        mutableStateOf(existing?.merchantNameSnapshot ?: prefill?.merchantNameSnapshot.orEmpty())
+    }
+    val selectedProfile = availableMerchants.firstOrNull { it.merchant.id == boundMerchantId } ?: merchant
     val baseEatenAt = existing?.eatenAtEpochMillis ?: prefill?.eatenAtEpochMillis
     val baseSlot = existing?.mealSlot ?: prefill?.mealSlot
     val baseItems = existing?.itemNames ?: prefill?.itemNames
@@ -135,7 +145,7 @@ fun MealRecordEditorScreen(
     var couponText by remember(baseKey) { mutableStateOf(baseCoupon.orEmpty()) }
     var reviewText by remember(baseKey) { mutableStateOf(baseReview.orEmpty()) }
     var sentiment by remember(baseKey) { mutableStateOf(baseSentiment) }
-    var channelId by remember(baseKey) { mutableStateOf(baseChannelId) }
+    var channelId by remember(baseKey) { mutableStateOf<String?>(baseChannelId) }
     val photoPaths = remember(baseKey) { mutableStateListOf<String>().apply { addAll(basePhotos) } }
     var photoHint by remember { mutableStateOf<String?>(null) }
     var priceError by remember { mutableStateOf<String?>(null) }
@@ -187,7 +197,11 @@ fun MealRecordEditorScreen(
                 },
                 title = {
                     Text(
-                        text = if (existing == null) "记一餐 · ${merchant.merchant.name}" else "编辑用餐记录",
+                        text = when {
+                            existing != null -> "编辑用餐记录"
+                            selectedProfile != null -> "记一餐 · ${selectedProfile.merchant.name}"
+                            else -> "记一餐"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -203,6 +217,46 @@ fun MealRecordEditorScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MerchantSelectorField(
+                        merchants = availableMerchants,
+                        selectedMerchantId = boundMerchantId,
+                        label = "商家（可暂不绑定）",
+                        onSelect = { boundMerchantId = it; channelId = null },
+                        tagPrefix = "meal_merchant",
+                    )
+                    if (boundMerchantId == null) {
+                        OutlinedTextField(
+                            value = snapshotText,
+                            onValueChange = { snapshotText = it },
+                            label = { Text("商家名（可选，先随手记一下，之后可补绑）") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("meal_merchant_snapshot"),
+                        )
+                        Text(
+                            "暂不绑定商家时只记名称快照：不创建商家、不参与商家匹配。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        OutlinedButton(
+                            onClick = { boundMerchantId = null; channelId = null },
+                            modifier = Modifier.testTag("meal_merchant_unbind"),
+                        ) { Text("暂不绑定商家") }
+                    }
+                }
+            }
+
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -267,7 +321,8 @@ fun MealRecordEditorScreen(
                 }
             }
 
-            if (merchant.channels.isNotEmpty()) {
+            val boundChannels = selectedProfile?.channels.orEmpty()
+            if (boundChannels.isNotEmpty()) {
                 Text("渠道入口（可选）", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -275,7 +330,7 @@ fun MealRecordEditorScreen(
                         onClick = { channelId = null },
                         label = { Text("不指定") },
                     )
-                    merchant.channels.forEachIndexed { index, entry ->
+                    boundChannels.forEachIndexed { index, entry ->
                         FilterChip(
                             selected = channelId == entry.id,
                             onClick = { channelId = if (channelId == entry.id) null else entry.id },
@@ -526,7 +581,8 @@ fun MealRecordEditorScreen(
                         onSave(
                             MealRecordDraft(
                                 id = existing?.id,
-                                merchantId = merchant.merchant.id,
+                                merchantId = boundMerchantId,
+                                merchantNameSnapshot = snapshotText.trim().takeIf { it.isNotEmpty() },
                                 channelEntryId = channelId,
                                 eatenAtEpochMillis = eatenAt,
                                 mealSlot = mealSlot,

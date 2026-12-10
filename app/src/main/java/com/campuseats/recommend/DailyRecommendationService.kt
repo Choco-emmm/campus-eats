@@ -9,6 +9,7 @@ import com.campuseats.parser.L2Transport
 import com.campuseats.parser.ModelResponseCleaner
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordRepository
+import com.campuseats.storage.assignedOnly
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
@@ -251,7 +252,7 @@ class DailyRecommendationService(
     ): DailyRecommendationResult {
         val ranked = engine.rank(
             candidates = profiles,
-            recordsByMerchant = records.groupBy { it.merchantId },
+            recordsByMerchant = records.assignedOnly().groupBy { it.merchantId!! },
             urgentCutoffs = urgent,
             filters = RecommendationFilters(),
             nowEpochMillis = clock.nowEpochMillis(),
@@ -308,7 +309,7 @@ class DailyRecommendationService(
     }
 
     private fun recentRecords(records: List<MealRecord>): List<MealRecord> {
-        val valid = records.filter { !it.excludeFromTasteProfile }
+        val valid = records.filter { !it.excludeFromTasteProfile && it.isAssigned }
         if (valid.size <= RecommendationPromptBuilder.COLD_START_INLINE_MAX) return valid
         val windowFrom = clock.nowEpochMillis() - CandidateRecall.RECENT_WINDOW_DAYS * DAY_MILLIS
         return valid.filter { it.eatenAtEpochMillis != null && it.eatenAtEpochMillis!! >= windowFrom }

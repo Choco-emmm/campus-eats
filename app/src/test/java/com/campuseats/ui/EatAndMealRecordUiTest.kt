@@ -283,6 +283,31 @@ class EatAndMealRecordUiTest {
     }
 
     @Test
+    fun mealForm_unboundRecordSavesSnapshotWithoutBoundMerchant() {
+        var saved: MealRecordDraft? = null
+
+        composeRule.setContent {
+            MealRecordEditorScreen(
+                merchant = null,
+                existing = null,
+                nowEpochMillis = now,
+                zoneId = zone,
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        composeRule.onNodeWithTag("meal_merchant_snapshot").performScrollTo().performTextInput("校门口糖水铺")
+        composeRule.onNodeWithTag("meal_items_input").performScrollTo().performTextInput("绿豆沙")
+        composeRule.onNodeWithTag("save_meal_button").performScrollTo().performClick()
+
+        assertThat(saved).isNotNull()
+        assertThat(saved!!.merchantId).isNull()
+        assertThat(saved!!.merchantNameSnapshot).isEqualTo("校门口糖水铺")
+        assertThat(saved!!.itemNames).containsExactly("绿豆沙")
+    }
+
+    @Test
     fun mealForm_keepsEditablePrefillAndAllowsPostMealSentimentUpdate() {
         val merchant = profile(id = "m-e", name = "打卡商家E")
         val existing = MealRecord(
@@ -314,7 +339,7 @@ class EatAndMealRecordUiTest {
             )
         }
 
-        composeRule.onNodeWithText("18.00").assertIsDisplayed()
+        composeRule.onNodeWithText("18.00").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("meal_items_input").performScrollTo()
         composeRule.onAllNodesWithText("招牌菜A").onFirst().assertIsDisplayed()
         composeRule.onNodeWithTag("meal_sentiment_NEUTRAL").performScrollTo().performClick()

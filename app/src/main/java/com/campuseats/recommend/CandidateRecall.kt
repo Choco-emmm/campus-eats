@@ -7,6 +7,7 @@ import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.TasteBudget
+import com.campuseats.storage.assignedOnly
 import com.campuseats.storage.orderedTimedThenUntimed
 
 /**
@@ -41,7 +42,8 @@ class CandidateRecall(
         now: Long,
         budget: TasteBudget? = null,
     ): List<RecalledCandidate> {
-        val byMerchant = records.groupBy { it.merchantId }
+        // 未归属餐不参与复购召回（#208）。
+        val byMerchant = records.assignedOnly().groupBy { it.merchantId!! }
         val effectiveBudget = budget?.effectiveFor(slot)
         val eligible = profiles.mapNotNull { profile ->
             if (!passesHardFilter(profile, excludedMerchantIds)) return@mapNotNull null

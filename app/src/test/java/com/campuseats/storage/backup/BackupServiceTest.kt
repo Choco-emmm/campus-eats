@@ -597,6 +597,34 @@ class BackupServiceTest {
         assertThat(text).contains("DINNER")
     }
 
+    @Test
+    fun unassignedMeal_roundTripsSnapshotThroughFullBackup() = runTest {
+        meals.upsert(
+            MealRecordDraft(
+                merchantId = null,
+                merchantNameSnapshot = "校门口糖水铺",
+                itemNames = listOf("绿豆沙"),
+                paidPriceCents = 800,
+            ),
+        )
+
+        val file = service.exportFull()
+        val dto = file.meals.single()
+        assertThat(dto.merchantId).isNull()
+        assertThat(dto.merchantNameSnapshot).isEqualTo("校门口糖水铺")
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        val targetMeals = MealRecordRepository(targetDb, clock)
+        targetService.importFull(service.decode(service.encode(file)), FullImportMode.RESTORE, store)
+
+        val restored = targetMeals.allRecords().single()
+        assertThat(restored.merchantId).isNull()
+        assertThat(restored.merchantNameSnapshot).isEqualTo("校门口糖水铺")
+        assertThat(restored.itemNames).containsExactly("绿豆沙")
+        targetDb.close()
+    }
+
     // ---------------------------------------------------------------------
     // 验收 2：模板增量合并去重幂等、保留本地编辑
     // ---------------------------------------------------------------------

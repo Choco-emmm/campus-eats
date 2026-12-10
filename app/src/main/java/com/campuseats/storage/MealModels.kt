@@ -43,12 +43,14 @@ enum class MealSlot(val displayName: String) {
 }
 
 /**
- * 用餐记录 — 强制归属某个商家的单次吃过或下单打卡（GLOSSARY.md）。
+ * 用餐记录 — 单次吃过或下单打卡（GLOSSARY.md）。
+ * 可绑定某个**商家**，也可暂不绑定成为**未归属餐**：此时商家线索只保留一段
+ * [merchantNameSnapshot] 纯文本快照，不建商家、不参与商家匹配。
  * 用餐时间可选：留空表示「不记时间」，餐段仍可单独保留。
  */
 data class MealRecord(
     val id: String,
-    val merchantId: String,
+    val merchantId: String?,
     val channelEntryId: String?,
     val eatenAtEpochMillis: Long?,
     val mealSlot: MealSlot?,
@@ -59,15 +61,23 @@ data class MealRecord(
     val reviewNote: String?,
     val photoPaths: List<String>,
     val excludeFromTasteProfile: Boolean = false,
+    /**
+     * 未归属餐的商家名纯文本快照：仅用于回显与补绑建议，不反查商家表、不建商家。
+     * 已绑定商家的记录该字段为 null（商家名取自身份关联的商家）。
+     */
+    val merchantNameSnapshot: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
     val paidPriceText: String get() = Money.formatYuan(paidPriceCents)
+
+    /** 是否已绑定商家；未归属餐不进入口味画像、商家统计与复购建议。 */
+    val isAssigned: Boolean get() = merchantId != null
 }
 
 data class MealRecordDraft(
     val id: String? = null,
-    val merchantId: String,
+    val merchantId: String? = null,
     val channelEntryId: String? = null,
     val eatenAtEpochMillis: Long? = null,
     val mealSlot: MealSlot? = null,
@@ -78,9 +88,14 @@ data class MealRecordDraft(
     val reviewNote: String? = null,
     val photoPaths: List<String> = emptyList(),
     val excludeFromTasteProfile: Boolean = false,
+    /** 未归属餐的商家名纯文本快照，语义同 [MealRecord.merchantNameSnapshot]。 */
+    val merchantNameSnapshot: String? = null,
     /** 从截屏记一餐时带入的源截图内容 URI；仅在编辑器内暂存，保存时按需压缩，不落库。 */
     val sourcePhotoUri: String? = null,
 )
+
+/** 只保留已绑定商家的记录；未归属餐不进入画像、统计与推荐召回。 */
+fun List<MealRecord>.assignedOnly(): List<MealRecord> = filter { it.isAssigned }
 
 /**
  * 商家详情页自动汇总：好评/踩雷品名、历史参考价与最近一餐体感。
@@ -139,16 +154,16 @@ data class StanceSuggestion(
 ) {
     companion object {
         fun from(merchantStance: MerchantStance, latest: MealRecord?): StanceSuggestion? {
-            if (latest == null) return null
+            if (latest == null || !latest.isAssigned) return null
             return when (latest.sentiment) {
                 MealSentiment.GOOD -> if (merchantStance == MerchantStance.FAVORITE) null else StanceSuggestion(
-                    merchantId = latest.merchantId,
+                    merchantId = latest.merchantId!!,
                     suggestedStance = MerchantStance.FAVORITE,
                     reason = "最近一餐给了好评，要把这家流转为「收藏」吗？",
                     sourceRecordId = latest.id,
                 )
                 MealSentiment.BAD -> if (merchantStance == MerchantStance.AVOID) null else StanceSuggestion(
-                    merchantId = latest.merchantId,
+                    merchantId = latest.merchantId!!,
                     suggestedStance = MerchantStance.AVOID,
                     reason = "最近一餐踩雷了，要把这家流转为「避雷」吗？",
                     sourceRecordId = latest.id,

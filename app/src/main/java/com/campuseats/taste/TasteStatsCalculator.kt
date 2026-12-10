@@ -15,7 +15,8 @@ class TasteStatsCalculator(private val clock: Clock) {
         records: List<MealRecord>,
         merchantName: (String) -> String?,
     ): TasteStatsSnapshot {
-        val valid = records.filterNot { it.excludeFromTasteProfile }
+        // 未归属餐不进入口味画像与商家统计（#208）。
+        val valid = records.filter { !it.excludeFromTasteProfile && it.isAssigned }
         val now = clock.nowEpochMillis()
         val recentCutoff = now - RECENT_WINDOW_DAYS * DAY_MILLIS
 
@@ -31,7 +32,7 @@ class TasteStatsCalculator(private val clock: Clock) {
 
         val goodByMerchant = recent
             .filter { it.sentiment == MealSentiment.GOOD }
-            .groupBy { it.merchantId }
+            .groupBy { it.merchantId!! }
         val favoriteMerchants = goodByMerchant.entries.map { (id, list) ->
             val items = LinkedHashSet<String>()
             list.forEach { items.addAll(it.itemNames) }
@@ -55,7 +56,7 @@ class TasteStatsCalculator(private val clock: Clock) {
 
         val avoidByMerchant = recent
             .filter { it.sentiment == MealSentiment.BAD }
-            .groupBy { it.merchantId }
+            .groupBy { it.merchantId!! }
             .mapValues { (_, list) ->
                 val items = LinkedHashSet<String>()
                 list.forEach { items.addAll(it.itemNames) }

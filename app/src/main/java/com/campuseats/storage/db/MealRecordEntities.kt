@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.Flow
 )
 data class MealRecordEntity(
     @PrimaryKey val id: String,
-    val merchantId: String,
+    val merchantId: String?,
     val channelEntryId: String?,
     val eatenAtEpochMillis: Long?,
     val mealSlot: MealSlot?,
@@ -41,6 +41,7 @@ data class MealRecordEntity(
     val reviewNote: String?,
     val photoPaths: List<String>,
     val excludeFromTasteProfile: Boolean = false,
+    val merchantNameSnapshot: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -57,6 +58,7 @@ data class MealRecordEntity(
         reviewNote = reviewNote,
         photoPaths = photoPaths,
         excludeFromTasteProfile = excludeFromTasteProfile,
+        merchantNameSnapshot = merchantNameSnapshot,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

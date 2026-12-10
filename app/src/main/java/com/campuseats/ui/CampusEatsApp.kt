@@ -146,6 +146,7 @@ import com.campuseats.ui.share.ShareOrderPickScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -156,6 +157,7 @@ object AppRoutes {
     const val MERCHANT_DETAIL = "merchant/{merchantId}"
     const val MERCHANT_EDIT = "merchant/{merchantId}/edit"
     const val MEAL_NEW = "meal/new?merchantId={merchantId}"
+    const val MEAL_NEW_UNBOUND = "meal/new/unbound"
     const val MEAL_EDIT = "meal/{recordId}/edit?merchantId={merchantId}"
     const val GROUP_ACTIVITY_NEW = "groupbuy/new"
     const val GROUP_ACTIVITY_EDIT = "groupbuy/{activityId}/edit"
@@ -181,7 +183,9 @@ object AppRoutes {
     fun merchantDetail(merchantId: String): String = "merchant/$merchantId"
     fun merchantEdit(merchantId: String): String = "merchant/$merchantId/edit"
     fun newMealRecord(merchantId: String): String = "meal/new?merchantId=$merchantId"
-    fun editMealRecord(recordId: String, merchantId: String): String = "meal/$recordId/edit?merchantId=$merchantId"
+    fun newUnboundMealRecord(): String = MEAL_NEW_UNBOUND
+    fun editMealRecord(recordId: String, merchantId: String?): String =
+        if (merchantId.isNullOrBlank()) "meal/$recordId/edit" else "meal/$recordId/edit?merchantId=$merchantId"
     fun newGroupActivity(): String = "groupbuy/new"
     fun editGroupActivity(activityId: String): String = "groupbuy/$activityId/edit"
     fun priceCheckEdit(planId: String): String = "pricecheck/$planId/edit"
@@ -1613,6 +1617,7 @@ fun CampusEatsApp(
                                 photoPort = container.mealPhotoPort,
                                 prefill = mealPrefill?.takeIf { it.merchantId == merchantId },
                                 suggestions = mealSuggestions,
+                                availableMerchants = activeMerchants,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
@@ -1633,37 +1638,77 @@ fun CampusEatsApp(
                     }
 
                     composable(
+                        route = AppRoutes.MEAL_NEW_UNBOUND,
+                    ) {
+                        MealRecordEditorScreen(
+                            merchant = null,
+                            existing = null,
+                            nowEpochMillis = container.clock.nowEpochMillis(),
+                            zoneId = container.clock.zoneId(),
+                            photoPort = container.mealPhotoPort,
+                            prefill = mealPrefill?.takeIf { it.merchantId.isNullOrBlank() },
+                            suggestions = emptyList(),
+                            availableMerchants = activeMerchants,
+                            onBack = { navController.popBackStack() },
+                            onSave = { draft ->
+                                scope.launch {
+                                    runCatching { container.mealRecordRepository.upsert(draft) }
+                                        .onSuccess {
+                                            mealPrefill = null
+                                            dailyHost.markDirty()
+                                            withContext(Dispatchers.Main.immediate) {
+                                                navController.popBackStack()
+                                            }
+                                            showMessage("已记录这一餐")
+                                        }
+                                        .onFailure { showMessage(it.message ?: "保存失败") }
+                                }
+                            },
+                        )
+                    }
+
+                    composable(
                         route = AppRoutes.MEAL_EDIT,
                         arguments = listOf(
                             navArgument("recordId") { type = NavType.StringType },
-                            navArgument("merchantId") { type = NavType.StringType },
+                            navArgument("merchantId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
                         ),
                     ) { backStackEntry ->
-                        val merchantId = backStackEntry.arguments?.getString("merchantId").orEmpty()
+                        val merchantIdArg = backStackEntry.arguments?.getString("merchantId")
                         val recordId = backStackEntry.arguments?.getString("recordId").orEmpty()
-                        val profile by remember(merchantId) {
-                            container.merchantRepository.observeMerchant(merchantId)
-                        }.collectAsState(initial = null)
                         val record by remember(recordId) {
                             container.mealRecordRepository.observeRecord(recordId)
                         }.collectAsState(initial = null)
-                        val mealSuggestions by remember(merchantId) {
-                            combine(
-                                container.trackedItemRepository.observeForMerchant(merchantId),
-                                container.mealRecordRepository.observeRecords(merchantId),
-                            ) { tracked, records ->
-                                MealSuggestions.from(tracked, records, container.clock.nowEpochMillis())
+                        val boundMerchantId = record?.merchantId ?: merchantIdArg
+                        val profile by remember(boundMerchantId) {
+                            container.merchantRepository.observeMerchant(boundMerchantId ?: "")
+                        }.collectAsState(initial = null)
+                        val mealSuggestions by remember(boundMerchantId) {
+                            if (boundMerchantId == null) {
+                                flowOf(emptyList())
+                            } else {
+                                combine(
+                                    container.trackedItemRepository.observeForMerchant(boundMerchantId),
+                                    container.mealRecordRepository.observeRecords(boundMerchantId),
+                                ) { tracked, records ->
+                                    MealSuggestions.from(tracked, records, container.clock.nowEpochMillis())
+                                }
                             }
                         }.collectAsState(initial = emptyList())
 
-                        if (profile != null && record != null) {
+                        if (record != null && (boundMerchantId == null || profile != null)) {
                             MealRecordEditorScreen(
-                                merchant = profile!!,
+                                merchant = profile,
                                 existing = record,
                                 nowEpochMillis = container.clock.nowEpochMillis(),
                                 zoneId = container.clock.zoneId(),
                                 photoPort = container.mealPhotoPort,
                                 suggestions = mealSuggestions,
+                                availableMerchants = activeMerchants,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
@@ -2428,6 +2473,10 @@ fun CampusEatsApp(
                         quickCreate = quickCreateMerchant,
                         tagPrefix = "meal_merchant_picker",
                         title = "这餐吃的是哪家？",
+                        onSkip = {
+                            mealMerchantPickerVisible = false
+                            navController.navigate(AppRoutes.newUnboundMealRecord())
+                        },
                     )
                 }
 

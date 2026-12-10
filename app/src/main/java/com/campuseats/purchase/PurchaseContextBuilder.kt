@@ -1,6 +1,7 @@
 package com.campuseats.purchase
 
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.assignedOnly
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
@@ -85,7 +86,7 @@ class PurchaseContextBuilder {
         if (context.eligibleMerchants.isEmpty()) {
             appendLine("（无候选商家）")
         } else {
-            val recordsByMerchant = context.records.groupBy { it.merchantId }
+            val recordsByMerchant = context.records.assignedOnly().groupBy { it.merchantId!! }
             context.eligibleMerchants.forEach { profile ->
                 val records = recordsByMerchant[profile.merchant.id].orEmpty()
                 val good = records.count { it.sentiment == MealSentiment.GOOD }
