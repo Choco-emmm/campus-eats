@@ -106,6 +106,23 @@ class RecommendationServiceTest {
     }
 
     @Test
+    fun pool_excludesArchivedMerchantUntilItIsRestored() = runTest {
+        val kept = merchant("在营商家J")
+        val archived = merchant("误建商家K")
+
+        merchants.setArchived(archived.merchant.id, archived = true)
+
+        val archivedPool = service.observeRecommendations().first()
+        assertThat(archivedPool.map { it.profile.merchant.id }).contains(kept.merchant.id)
+        assertThat(archivedPool.map { it.profile.merchant.id }).doesNotContain(archived.merchant.id)
+
+        merchants.setArchived(archived.merchant.id, archived = false)
+
+        val restoredPool = service.observeRecommendations().first()
+        assertThat(restoredPool.map { it.profile.merchant.id }).contains(archived.merchant.id)
+    }
+
+    @Test
     fun antiRepeat_excludesSameMerchantWithin3DaysAcrossAllChannels() = runTest {
         val multiChannel = merchants.createMerchant(
             MerchantDraft(
