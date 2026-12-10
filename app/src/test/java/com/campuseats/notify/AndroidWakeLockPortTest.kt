@@ -35,6 +35,16 @@ class AndroidWakeLockPortTest {
     }
 
     @Test
+    fun manifest_requestsWakeLockPermission() {
+        val info = context.packageManager.getPackageInfo(
+            context.packageName,
+            android.content.pm.PackageManager.GET_PERMISSIONS,
+        )
+        assertThat(info.requestedPermissions?.toList())
+            .contains(android.Manifest.permission.WAKE_LOCK)
+    }
+
+    @Test
     fun releaseAfterAcquire_isIdempotentWithoutDoubleReleaseCrash() {
         port.acquire(10_000L)
         port.release()
