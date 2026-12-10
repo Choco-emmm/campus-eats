@@ -138,6 +138,10 @@ fun GroupBuysAndLeadsSection(
     onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit = { _, _, _ -> },
     pickupPointsForMerchant: (String?) -> List<PickupPoint> = { emptyList() },
     rememberedPickupPointIdForMerchant: (String?) -> String? = { null },
+    /** 按活动定位其归属来源的「上次选点」；未注入时退回按商家取。 */
+    rememberedPickupPointIdForActivity: (GroupBuyActivity) -> String? = {
+        rememberedPickupPointIdForMerchant(it.merchantId)
+    },
     onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
     pickupPointName: (String?) -> String? = { null },
 ) {
@@ -291,7 +295,7 @@ fun GroupBuysAndLeadsSection(
                 importedOrderIds = importedOrderIds,
                 onImportOrder = onImportOrder,
                 pickupPointsForMerchant = pickupPointsForMerchant,
-                rememberedPickupPointIdForMerchant = rememberedPickupPointIdForMerchant,
+                rememberedPickupPointIdForActivity = rememberedPickupPointIdForActivity,
                 onAddPickupFavorite = onAddPickupFavorite,
                 pickupPointName = pickupPointName,
             )
@@ -769,7 +773,7 @@ private fun ActivityTimeline(
     importedOrderIds: Set<String>,
     onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit,
     pickupPointsForMerchant: (String?) -> List<PickupPoint>,
-    rememberedPickupPointIdForMerchant: (String?) -> String?,
+    rememberedPickupPointIdForActivity: (GroupBuyActivity) -> String?,
     onAddPickupFavorite: suspend (String) -> PickupPoint?,
     pickupPointName: (String?) -> String?,
 ) {
@@ -825,7 +829,7 @@ private fun ActivityTimeline(
                     importedOrderIds = importedOrderIds,
                     onImportOrder = { targetOrder, drafts -> onImportOrder(activity, targetOrder, drafts) },
                     pickupPointsForMerchant = pickupPointsForMerchant,
-                    rememberedPickupPointIdForMerchant = rememberedPickupPointIdForMerchant,
+                    rememberedPickupPointIdForActivity = rememberedPickupPointIdForActivity,
                     onAddPickupFavorite = onAddPickupFavorite,
                     pickupPointName = pickupPointName,
                 )
@@ -864,7 +868,7 @@ private fun ActivityCard(
     importedOrderIds: Set<String>,
     onImportOrder: (GroupBuyOrder, List<PantryItemDraft>) -> Unit,
     pickupPointsForMerchant: (String?) -> List<PickupPoint>,
-    rememberedPickupPointIdForMerchant: (String?) -> String?,
+    rememberedPickupPointIdForActivity: (GroupBuyActivity) -> String?,
     onAddPickupFavorite: suspend (String) -> PickupPoint?,
     pickupPointName: (String?) -> String?,
 ) {
@@ -1206,12 +1210,11 @@ private fun ActivityCard(
                 orderDialogOpen = false
                 editingOrder = null
             },
-            pickupSupportedPoints = run {
-                val sourceCandidates = pickupPointsForMerchant(activity.merchantId)
-                val offered = sourceCandidates.filter { it.id in activity.offeredPickupPointIds }
-                offered.ifEmpty { sourceCandidates }
-            },
-            rememberedPickupPointId = rememberedPickupPointIdForMerchant(activity.merchantId),
+            pickupSupportedPoints = offeredPickupPointsFor(
+                activity,
+                pickupPointsForMerchant(activity.merchantId),
+            ),
+            rememberedPickupPointId = rememberedPickupPointIdForActivity(activity),
             onAddPickupFavorite = onAddPickupFavorite,
             onSave = { draft ->
                 orderDialogOpen = false
