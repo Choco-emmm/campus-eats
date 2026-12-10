@@ -519,4 +519,41 @@ class GroupBuyRepositoryTest {
             }
         }
     }
+
+    @Test
+    fun twoSessions_keepBookableAndClosedStateIndependent() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val today = java.time.LocalDate.ofInstant(
+            java.time.Instant.ofEpochMilli(now),
+            java.time.ZoneId.of("Asia/Shanghai"),
+        ).toEpochDay()
+        fun draft(summary: String, openAt: Long) = GroupBuyActivityDraft(
+            merchantId = merchant.merchant.id,
+            summary = summary,
+            openAtEpochMillis = openAt,
+            mealDateEpochDay = today,
+            mealSlot = CampusMealSlot.LUNCH,
+            bookingState = BookingState.ACCEPTING,
+        )
+        val lunch = repository.upsert(draft("午餐团", now - 60_000L))
+        val dinner = repository.upsert(draft("晚餐团", now - 30_000L))
+
+        repository.setClosed(lunch.id, true)
+
+        val closed = repository.getActivity(lunch.id)!!
+        val intact = repository.getActivity(dinner.id)!!
+        assertThat(closed.isClosed).isTrue()
+        assertThat(closed.bookingState).isEqualTo(BookingState.CLOSED)
+        assertThat(closed.isAccepting).isFalse()
+        assertThat(HomeGroupSummary.isHomeBookable(closed, today, now)).isFalse()
+
+        // 另一场活动的可订状态与首页准入不受影响：两场各自维护停接。
+        assertThat(intact.isClosed).isFalse()
+        assertThat(intact.isAccepting).isTrue()
+        assertThat(HomeGroupSummary.isHomeBookable(intact, today, now)).isTrue()
+
+        repository.setClosed(lunch.id, false)
+        assertThat(repository.getActivity(lunch.id)!!.isAccepting).isTrue()
+        assertThat(repository.getActivity(dinner.id)!!.isAccepting).isTrue()
+    }
 }
