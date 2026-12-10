@@ -8,19 +8,26 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.capture.GroupBuyCaptureOutcome
 import com.campuseats.capture.GroupBuyCaptureService
+import com.campuseats.capture.GroupBuyDismissalPort
+import com.campuseats.capture.StopClosureLocatability
 import com.campuseats.parser.LocalKeywordCategory
+import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.BookingState
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.CaptureAuditLogRepository
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyRepository
+import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.WatchSourceRepository
-import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeOcrEngine
@@ -44,6 +51,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * 端到端捕获闭环：薄通知端口 Fake + 真实 Room 内存库 + FakeClock。
@@ -599,5 +607,371 @@ class NotificationOrchestratorTest {
         // 并列样本里只有订单状态模板被过滤；计数按来源 App 包名归集为 1。
         assertThat(orchestrator.filteredNoiseCounts()).containsEntry("com.tencent.mm", 1)
     }
+
+    //region 明确停接：唯一场次关闭、不可唯一定位留线索、倒计时不停接
+
+    private val zone: ZoneId = ZoneId.of("Asia/Shanghai")
+
+    private fun millis(y: Int, m: Int, d: Int, h: Int, minute: Int): Long =
+        LocalDate.of(y, m, d).atTime(h, minute).atZone(zone).toInstant().toEpochMilli()
+
+    /** 停接表驱动用例的独立内存仓库，避免用例间活动 / 线索互相污染定位。 */
+    private class StopRepos(
+        val merchants: MerchantRepository,
+        val groupBuys: GroupBuyRepository,
+        val leads: CaptureLeadRepository,
+        val watchSources: WatchSourceRepository,
+        val database: CampusEatsDatabase,
+    )
+
+    private fun newRepos(): StopRepos {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, CampusEatsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val merchants = MerchantRepository(db, clock)
+        val groupBuys = GroupBuyRepository(db, clock)
+        val leads = CaptureLeadRepository(db, clock, groupBuys)
+        val watchSources = WatchSourceRepository(db, clock)
+        return StopRepos(merchants, groupBuys, leads, watchSources, db)
+    }
+
+    private suspend fun StopRepos.createBoundMerchant(name: String): MerchantProfile = merchants.createMerchant(
+        MerchantDraft(
+            name = name,
+            supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+            stance = MerchantStance.TO_EXPLORE,
+            channels = listOf(
+                ChannelEntryDraft(
+                    platform = com.campuseats.storage.ChannelPlatform.WECHAT_GROUP,
+                    label = "群接龙",
+                    rawTarget = "campus-eats://group/$name",
+                    isPreferred = true,
+                ),
+            ),
+        )
+    )
+
+    private suspend fun StopRepos.boboWindows(merchantId: String) {
+        merchants.updateBookingWindow(
+            merchantId, CampusMealSlot.LUNCH,
+            MealBookingWindow(openMinuteOfDay = 19 * 60, cutoffMinuteOfDay = 10 * 60 + 30, openDayOffset = 1),
+        )
+        merchants.updateBookingWindow(
+            merchantId, CampusMealSlot.DINNER,
+            MealBookingWindow(openMinuteOfDay = 12 * 60 + 30, cutoffMinuteOfDay = 14 * 60 + 30),
+        )
+    }
+
+    private suspend fun StopRepos.seedActivity(
+        merchantId: String,
+        date: LocalDate,
+        slot: CampusMealSlot,
+        openAt: Long?,
+        cutoffAt: Long?,
+        pickupAt: Long? = null,
+        summary: String,
+    ): GroupBuyActivity = groupBuys.upsertAutoCaptured(
+        GroupBuyActivityDraft(
+            merchantId = merchantId,
+            openAtEpochMillis = openAt,
+            cutoffAtEpochMillis = cutoffAt,
+            pickupAtEpochMillis = pickupAt,
+            summary = summary,
+            mealDateEpochDay = date.toEpochDay(),
+            mealSlot = slot,
+        )
+    )!!
+
+    private fun StopRepos.buildService(
+        dismissal: RecordingDismissalPort,
+    ): GroupBuyCaptureService = GroupBuyCaptureService(
+        ocrEngine = FakeOcrEngine(),
+        merchants = merchants,
+        leadRepository = leads,
+        groupBuyRepository = groupBuys,
+        clock = clock,
+        rulesProvider = { preferences.observePreferences().first().toLocalCaptureRules() },
+        watchSources = watchSources,
+        dismissalPort = dismissal,
+    )
+
+    private enum class ExpectedOutcome { CLOSED_EXISTING, LEAD_CREATED, CUTOFF_UPDATED }
+
+    private class StopClosureCase(
+        val name: String,
+        val title: String,
+        val body: String,
+        val clockMillis: Long,
+        val expectation: ExpectedOutcome,
+        val expectedReason: StopClosureLocatability? = null,
+        val seed: suspend StopRepos.() -> List<GroupBuyActivity>,
+    )
+
+    @Test
+    fun stopClosure_tableDriven_assertsActivityLeadAndReminderSync() = runTest {
+        val cases = listOf(
+            StopClosureCase(
+                name = "唯一午餐场次停接，同商家晚餐保持可订",
+                title = "波波福利群",
+                body = "波波团餐：10.10 午餐已截单，停止接龙",
+                clockMillis = millis(2025, 10, 10, 10, 20),
+                expectation = ExpectedOutcome.CLOSED_EXISTING,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    val lunch = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.LUNCH,
+                        openAt = millis(2025, 10, 10, 10, 0), cutoffAt = millis(2025, 10, 10, 10, 30),
+                        summary = "10.10 午餐",
+                    )
+                    val dinner = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.DINNER,
+                        openAt = millis(2025, 10, 10, 17, 30), cutoffAt = millis(2025, 10, 10, 19, 0),
+                        summary = "10.10 晚餐",
+                    )
+                    listOf(lunch, dinner)
+                },
+            ),
+            StopClosureCase(
+                name = "多场并存只留线索，不静默选一场关闭",
+                title = "波波福利群",
+                body = "波波团餐：现在停接",
+                clockMillis = millis(2025, 10, 10, 13, 0),
+                expectation = ExpectedOutcome.LEAD_CREATED,
+                expectedReason = StopClosureLocatability.MULTIPLE_MATCHING_ACTIVITIES,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    val lunch = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.LUNCH,
+                        openAt = millis(2025, 10, 10, 10, 0), cutoffAt = millis(2025, 10, 10, 10, 30),
+                        summary = "10.10 午餐",
+                    )
+                    val dinner = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.DINNER,
+                        openAt = millis(2025, 10, 10, 17, 30), cutoffAt = millis(2025, 10, 10, 19, 0),
+                        summary = "10.10 晚餐",
+                    )
+                    listOf(lunch, dinner)
+                },
+            ),
+            StopClosureCase(
+                name = "只有日期无午晚餐，落待确认线索",
+                title = "波波福利群",
+                body = "波波团餐：10.10 已截单，停止接龙",
+                clockMillis = millis(2025, 10, 10, 10, 20),
+                expectation = ExpectedOutcome.LEAD_CREATED,
+                expectedReason = StopClosureLocatability.DATE_ONLY_NO_MEAL_SLOT,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    listOf(
+                        seedActivity(
+                            merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.LUNCH,
+                            openAt = millis(2025, 10, 10, 10, 0), cutoffAt = millis(2025, 10, 10, 10, 30),
+                            summary = "10.10 午餐",
+                        ),
+                    )
+                },
+            ),
+            StopClosureCase(
+                name = "只有午晚餐无明确日期，落待确认线索",
+                title = "波波福利群",
+                body = "波波团餐：午餐接龙已停接",
+                clockMillis = millis(2025, 10, 10, 10, 20),
+                expectation = ExpectedOutcome.LEAD_CREATED,
+                expectedReason = StopClosureLocatability.MEAL_SLOT_ONLY_NO_DATE,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    listOf(
+                        seedActivity(
+                            merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.LUNCH,
+                            openAt = millis(2025, 10, 10, 10, 0), cutoffAt = millis(2025, 10, 10, 10, 30),
+                            summary = "10.10 午餐",
+                        ),
+                    )
+                },
+            ),
+            StopClosureCase(
+                name = "未绑定来源只落静默线索",
+                title = "未收录群",
+                body = "栗子泥面包团：现在停接",
+                clockMillis = millis(2025, 10, 10, 13, 0),
+                expectation = ExpectedOutcome.LEAD_CREATED,
+                expectedReason = StopClosureLocatability.SOURCE_NOT_BOUND,
+                seed = { emptyList() },
+            ),
+            StopClosureCase(
+                name = "倒计时只更新截单时间，不触发停接",
+                title = "波波福利群",
+                body = "波波团餐：还有 10 分钟截单",
+                clockMillis = millis(2025, 10, 10, 10, 20),
+                expectation = ExpectedOutcome.CUTOFF_UPDATED,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    listOf(
+                        seedActivity(
+                            merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.LUNCH,
+                            openAt = millis(2025, 10, 10, 10, 0), cutoffAt = millis(2025, 10, 10, 10, 30),
+                            summary = "10.10 午餐",
+                        ),
+                    )
+                },
+            ),
+            StopClosureCase(
+                name = "跨午夜窗口内的明天午餐唯一定位停接",
+                title = "波波福利群",
+                body = "波波团餐：明天午餐接龙已停接",
+                clockMillis = millis(2025, 10, 9, 20, 0),
+                expectation = ExpectedOutcome.CLOSED_EXISTING,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    boboWindows(merchant.merchant.id)
+                    listOf(
+                        seedActivity(
+                            merchant.merchant.id, LocalDate.of(2025, 10, 10), CampusMealSlot.LUNCH,
+                            openAt = millis(2025, 10, 10, 10, 0), cutoffAt = millis(2025, 10, 10, 10, 30),
+                            summary = "10.10 午餐",
+                        ),
+                    )
+                },
+            ),
+            StopClosureCase(
+                name = "跨日未来日期只关闭对应场次",
+                title = "波波福利群",
+                body = "波波团餐：12.11 午餐已截单，停止接龙",
+                clockMillis = millis(2025, 10, 10, 10, 20),
+                expectation = ExpectedOutcome.CLOSED_EXISTING,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    val target = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 12, 11), CampusMealSlot.LUNCH,
+                        openAt = millis(2025, 12, 11, 10, 0), cutoffAt = millis(2025, 12, 11, 10, 30),
+                        summary = "12.11 午餐",
+                    )
+                    val other = seedActivity(
+                        merchant.merchant.id, LocalDate.of(2025, 12, 12), CampusMealSlot.LUNCH,
+                        openAt = millis(2025, 12, 12, 10, 0), cutoffAt = millis(2025, 12, 12, 10, 30),
+                        summary = "12.12 午餐",
+                    )
+                    listOf(target, other)
+                },
+            ),
+            StopClosureCase(
+                name = "预订窗口边界外无定位，落待确认线索",
+                title = "波波福利群",
+                body = "波波团餐：现在停接",
+                clockMillis = millis(2025, 10, 10, 11, 0),
+                expectation = ExpectedOutcome.LEAD_CREATED,
+                expectedReason = StopClosureLocatability.NO_SLOT_IDENTITY,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    boboWindows(merchant.merchant.id)
+                    emptyList()
+                },
+            ),
+            StopClosureCase(
+                name = "身份完整但作用域内无可关闭活动，落待确认线索",
+                title = "波波福利群",
+                body = "波波团餐：10.10 午餐已截单，停止接龙",
+                clockMillis = millis(2025, 10, 10, 10, 20),
+                expectation = ExpectedOutcome.LEAD_CREATED,
+                expectedReason = StopClosureLocatability.NO_MATCHING_ACTIVITY,
+                seed = {
+                    val merchant = createBoundMerchant("波波团餐")
+                    watchSources.save(merchant.merchant.id, "波波福利群", WatchSourceType.GROUP_CHAT)
+                    listOf(
+                        seedActivity(
+                            merchant.merchant.id, LocalDate.of(2025, 10, 11), CampusMealSlot.LUNCH,
+                            openAt = millis(2025, 10, 11, 10, 0), cutoffAt = millis(2025, 10, 11, 10, 30),
+                            summary = "10.11 午餐",
+                        ),
+                    )
+                },
+            ),
+        )
+
+        cases.forEachIndexed { index, case ->
+            clock.setMillis(case.clockMillis)
+            val repos = newRepos()
+            try {
+                val seeded = case.seed(repos)
+                val dismissal = RecordingDismissalPort()
+                val service = repos.buildService(dismissal)
+                val subject = NotificationCaptureOrchestrator(
+                    sink = service,
+                    auditRepository = auditRepository,
+                    preferences = preferences,
+                )
+
+                val beforeTimes = seeded.associate {
+                    it.id to Triple(it.openAtEpochMillis, it.cutoffAtEpochMillis, it.pickupAtEpochMillis)
+                }
+
+                val result = subject.handle(snap(title = case.title, text = case.body, id = 200 + index))
+
+                when (case.expectation) {
+                    ExpectedOutcome.CLOSED_EXISTING -> {
+                        val closed = result.outcome as GroupBuyCaptureOutcome.ClosedExisting
+                        assertThat(closed.activities).hasSize(1)
+                        val target = repos.groupBuys.getActivity(closed.activities.first().id)!!
+                        assertThat(target.isClosed).isTrue()
+                        assertThat(target.bookingState).isEqualTo(BookingState.CLOSED)
+                        // 人工开团 / 截单 / 取餐时间不被停接联动改写。
+                        val before = beforeTimes[target.id]!!
+                        assertThat(target.openAtEpochMillis).isEqualTo(before.first)
+                        assertThat(target.cutoffAtEpochMillis).isEqualTo(before.second)
+                        assertThat(target.pickupAtEpochMillis).isEqualTo(before.third)
+                        assertThat(dismissal.dismissed).containsExactly(target.id)
+                        assertThat(repos.leads.observePendingLeads().first()).isEmpty()
+                        // 同商家其他场次状态与可订性不变。
+                        seeded.filterNot { it.id == target.id }.forEach { other ->
+                            val reloaded = repos.groupBuys.getActivity(other.id)!!
+                            assertThat(reloaded.isClosed).isFalse()
+                            assertThat(reloaded.bookingState).isEqualTo(other.bookingState)
+                            val otherBefore = beforeTimes[other.id]!!
+                            assertThat(reloaded.openAtEpochMillis).isEqualTo(otherBefore.first)
+                            assertThat(reloaded.cutoffAtEpochMillis).isEqualTo(otherBefore.second)
+                            assertThat(reloaded.pickupAtEpochMillis).isEqualTo(otherBefore.third)
+                        }
+                    }
+                    ExpectedOutcome.LEAD_CREATED -> {
+                        val lead = result.outcome as GroupBuyCaptureOutcome.LeadCreated
+                        assertThat(lead.reasonCode).isEqualTo(case.expectedReason)
+                        assertWithMessage("线索必须保留停接正文片段")
+                            .that(lead.lead.rawText).isNotNull()
+                        assertThat(lead.lead.rawText).contains(case.body.lineSequence().first())
+                        assertThat(dismissal.dismissed).isEmpty()
+                        seeded.forEach { activity ->
+                            val reloaded = repos.groupBuys.getActivity(activity.id)!!
+                            assertThat(reloaded.isClosed).isFalse()
+                        }
+                    }
+                    ExpectedOutcome.CUTOFF_UPDATED -> {
+                        val cutoff = result.outcome as GroupBuyCaptureOutcome.CutoffUpdated
+                        val activity = repos.groupBuys.getActivity(cutoff.activity.id)!!
+                        assertThat(activity.isClosed).isFalse()
+                        assertThat(activity.isAccepting).isTrue()
+                        assertThat(dismissal.dismissed).isEmpty()
+                    }
+                }
+            } finally {
+                repos.database.close()
+            }
+        }
+    }
+
+    private class RecordingDismissalPort : GroupBuyDismissalPort {
+        val dismissed = mutableListOf<String>()
+        override suspend fun dismissActivity(activityId: String) { dismissed += activityId }
+    }
+
+    //endregion
 }
 
