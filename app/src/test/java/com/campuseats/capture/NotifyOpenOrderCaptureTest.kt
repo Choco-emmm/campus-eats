@@ -154,6 +154,54 @@ class NotifyOpenOrderCaptureTest {
     }
 
     @Test
+    fun boundDm_serviceHandleOnly_openOrderAttributesToBoundMerchant_noAlias() = runTest {
+        val target = merchant("甜品商家A")
+        bindDm(target.merchant.id, "客服小王")
+
+        // 正文只写客服名、不写店名：归属仍落到已绑定会话的商家；客服名不被写成别名。
+        val outcome = service.ingestNotification(
+            groupKey = "客服小王",
+            messageId = "dm-handle-1",
+            text = "客服小王：明天 12:00 开团下单",
+            epochMillis = now,
+        )
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.merchantId).isEqualTo(target.merchant.id)
+        // 正文没有明确截单：截单 / 取餐字段留空，由 UI 兜底，不反推时间。
+        assertThat(activity.cutoffAtEpochMillis).isNull()
+        assertThat(activity.pickupAtEpochMillis).isNull()
+        val stored = merchants.observeMerchant(target.merchant.id).first()
+        assertThat(stored?.merchant?.aliases).isEmpty()
+    }
+
+    @Test
+    fun boundDm_serviceHandleOnly_stopClosureLeadKeepsExplicitCutoff_noAlias() = runTest {
+        val target = merchant("甜品商家A")
+        bindDm(target.merchant.id, "客服小王")
+
+        // 停接线索：绑定会话归属到已知商家；正文明确截单时刻保留在线索候选里，
+        // 客服名不作为候选店名写入，也不自动落别名。
+        val outcome = service.ingestNotification(
+            groupKey = "客服小王",
+            messageId = "dm-handle-2",
+            text = "客服小王：明天 11:30 截单",
+            epochMillis = now,
+        )
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        val lead = (outcome as GroupBuyCaptureOutcome.LeadCreated).lead
+        assertThat(lead.merchantId).isEqualTo(target.merchant.id)
+        assertThat(lead.candidateMerchantName).isEqualTo("甜品商家A")
+        assertThat(lead.slots.single().cutoffMinuteOfDay).isEqualTo(11 * 60 + 30)
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        val stored = merchants.observeMerchant(target.merchant.id).first()
+        assertThat(stored?.merchant?.aliases).isEmpty()
+    }
+
+    @Test
     fun boundGroupMissingSpeaker_clearOpenStillReminds() = runTest {
         val target = merchant("甜品商家A")
         bindGroup(target.merchant.id, "甜品福利群")

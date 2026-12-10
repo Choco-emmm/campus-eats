@@ -457,6 +457,47 @@ class NotificationOrchestratorTest {
     }
 
     @Test
+    fun boundDmServiceHandleOnly_openOrder_promotesToBoundMerchant_noAlias() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(merchant.merchant.id, "客服小王", WatchSourceType.MERCHANT_DM)
+
+        // AC1：私聊只写客服名、不写店名；绑定会话后归属到已知商家，客服名不被自动写成别名。
+        val result = orchestrator.handle(
+            snap(title = "客服小王", text = "客服小王：明天 12:00 开团下单", id = 70),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.merchantId).isEqualTo(merchant.merchant.id)
+        // AC3：没有明确截单时截单字段留空，由 UI 兜底，不反推时间。
+        assertThat(activity.cutoffAtEpochMillis).isNull()
+        assertThat(activity.pickupAtEpochMillis).isNull()
+        val stored = merchants.observeMerchant(merchant.merchant.id).first()
+        assertThat(stored?.merchant?.aliases).isEmpty()
+    }
+
+    @Test
+    fun boundDmServiceHandleOnly_stopClosureLeadKeepsExplicitCutoff_noAlias() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(merchant.merchant.id, "客服小王", WatchSourceType.MERCHANT_DM)
+
+        // AC3：停接线索保留正文明确截单时刻；客服名不作为候选店名，也不自动落别名。
+        val result = orchestrator.handle(
+            snap(title = "客服小王", text = "客服小王：明天 11:30 截单", id = 71),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        val lead = (result.outcome as GroupBuyCaptureOutcome.LeadCreated).lead
+        assertThat(lead.merchantId).isEqualTo(merchant.merchant.id)
+        assertThat(lead.candidateMerchantName).isEqualTo("甜品商家A")
+        assertThat(lead.slots.single().cutoffMinuteOfDay).isEqualTo(11 * 60 + 30)
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        val stored = merchants.observeMerchant(merchant.merchant.id).first()
+        assertThat(stored?.merchant?.aliases).isEmpty()
+    }
+
+    @Test
     fun boundGroupMissingSpeaker_viaOrchestrator_promotesWithEvidenceReason() = runTest {
         val merchant = createMerchant()
         watchSources.save(merchant.merchant.id, "甜品福利群", WatchSourceType.GROUP_CHAT)
