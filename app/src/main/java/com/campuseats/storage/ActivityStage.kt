@@ -87,6 +87,13 @@ object ActivityStageRules {
     }
 
     /**
+     * 是否在该行展示「已收到货」：仅当派生阶段为已截单，且收货时刻为空；
+     * 可订中 / 待开订 / 已结束 / 待核实及其余情形均不展示。
+     */
+    fun shouldShowReceiptConfirm(activity: GroupBuyActivity, nowMillis: Long): Boolean =
+        derive(activity, nowMillis) == ActivityStage.CUTOFF && activity.pickupAtEpochMillis == null
+
+    /**
      * 是否进入历史分区：已结束的活动直接归历史；校园团餐满足归档规则的沉入历史；
      * 线上团购不按时长自动归档。
      */

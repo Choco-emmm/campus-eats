@@ -113,6 +113,7 @@ fun GroupBuysAndLeadsSection(
     onOpenActivity: (GroupBuyActivity) -> Unit,
     onCreateActivity: () -> Unit,
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
+    onConfirmReceipt: (GroupBuyActivity) -> Unit = { },
     onDeleteActivity: (GroupBuyActivity) -> Unit,
     onFollow: (GroupBuyActivity, Boolean) -> Unit = { _, _ -> },
     onSetReminder: (GroupBuyActivity, Int?, Long?) -> Unit = { _, _, _ -> },
@@ -332,6 +333,7 @@ fun GroupBuysAndLeadsSection(
                 nowEpochMillis = nowEpochMillis,
                 onOpenActivity = onOpenActivity,
                 onSetDisposition = onSetDisposition,
+                onConfirmReceipt = onConfirmReceipt,
                 onDeleteActivity = onDeleteActivity,
                 onFollow = onFollow,
                 onSetReminder = onSetReminder,
@@ -1004,6 +1006,7 @@ private fun ActivityTimeline(
     nowEpochMillis: Long,
     onOpenActivity: (GroupBuyActivity) -> Unit,
     onSetDisposition: (GroupBuyActivity, GroupBuyDisposition) -> Unit,
+    onConfirmReceipt: (GroupBuyActivity) -> Unit = { },
     onDeleteActivity: (GroupBuyActivity) -> Unit,
     onFollow: (GroupBuyActivity, Boolean) -> Unit,
     onSetReminder: (GroupBuyActivity, Int?, Long?) -> Unit,
@@ -1059,6 +1062,7 @@ private fun ActivityTimeline(
                     nowEpochMillis = nowEpochMillis,
                     onClick = { onOpenActivity(activity) },
                     onSetDisposition = { onSetDisposition(activity, it) },
+                    onConfirmReceipt = { onConfirmReceipt(activity) },
                     onDelete = { onDeleteActivity(activity) },
                     onFollow = { followed -> onFollow(activity, followed) },
                     onSetReminder = { lead, absolute -> onSetReminder(activity, lead, absolute) },
@@ -1098,6 +1102,7 @@ private fun ActivityCard(
     nowEpochMillis: Long,
     onClick: () -> Unit,
     onSetDisposition: (GroupBuyDisposition) -> Unit,
+    onConfirmReceipt: () -> Unit,
     onDelete: () -> Unit,
     onFollow: (Boolean) -> Unit,
     onSetReminder: (Int?, Long?) -> Unit,
@@ -1323,6 +1328,17 @@ private fun ActivityCard(
                     ) {
                         Text("查看订单 / 取餐")
                     }
+                }
+            }
+
+            if (ActivityStageRules.shouldShowReceiptConfirm(activity, nowEpochMillis)) {
+                FilledTonalButton(
+                    onClick = onConfirmReceipt,
+                    modifier = Modifier.testTag("confirm_receipt_${activity.id}"),
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("已收到货")
                 }
             }
 
