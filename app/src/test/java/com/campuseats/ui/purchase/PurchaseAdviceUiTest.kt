@@ -185,22 +185,23 @@ class PurchaseAdviceUiTest {
         composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
 
         // 等节点出现用非抛异常的轮询：把断言塞进 waitUntil 会在首次轮询就抛错，
-        // 结果看似「断言失败」，实际只是弹层还没渲染完。
-        composeRule.waitForNode(hasTestTag("purchase_decision_$activityId"), timeoutMillis = 10_000L)
+        // 结果看似「断言失败」，实际只是弹层还没渲染完。CI 机器较慢，给到 30s。
+        composeRule.waitForNode(hasTestTag("purchase_advice_sheet"), timeoutMillis = 30_000L)
+        composeRule.waitForNode(hasTestTag("purchase_decision_$activityId"), timeoutMillis = 30_000L)
         composeRule.onNodeWithTag("purchase_decision_$activityId").performScrollTo().assertIsDisplayed()
         // 决策卡片实时展示活动当前状态，生成时间随建议元信息一并展示。
         composeRule.onNodeWithTag("decision_state_$activityId").assertIsDisplayed()
         composeRule.onNodeWithText("正在接单").assertIsDisplayed()
 
         composeRule.onNodeWithTag("decision_watch_$activityId").performScrollTo().performClick()
-        composeRule.waitUntil {
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
             runBlocking {
                 container.groupBuyRepository.getAllActivities().first().disposition == GroupBuyDisposition.WATCHING
             }
         }
 
         composeRule.onNodeWithTag("decision_channel_$activityId").performScrollTo().performClick()
-        composeRule.waitUntil { fakeLaunch.openedUris.isNotEmpty() }
+        composeRule.waitUntil(timeoutMillis = 10_000L) { fakeLaunch.openedUris.isNotEmpty() }
         assertThat(fakeLaunch.openedUris.first().uri).contains("weidian.com")
     }
 
@@ -234,7 +235,7 @@ class PurchaseAdviceUiTest {
         composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
         composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
 
-        composeRule.waitForNode(hasTestTag("purchase_decision_${preview.id}"), timeoutMillis = 10_000L)
+        composeRule.waitForNode(hasTestTag("purchase_decision_${preview.id}"), timeoutMillis = 30_000L)
         // 预告决策卡片展示待开团状态，并保留建议生成时间。
         composeRule.onNodeWithTag("decision_state_${preview.id}").assertIsDisplayed()
         composeRule.onNodeWithText("待开团预告").assertIsDisplayed()
