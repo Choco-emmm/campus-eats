@@ -791,6 +791,8 @@ class CaptureLeadRepository(
             openMinuteOfDay = a.openMinuteOfDay ?: b.openMinuteOfDay,
             cutoffMinuteOfDay = a.cutoffMinuteOfDay ?: b.cutoffMinuteOfDay,
             pickupMinuteOfDay = a.pickupMinuteOfDay ?: b.pickupMinuteOfDay,
+            mealSlot = a.mealSlot ?: b.mealSlot,
+            rawText = a.rawText ?: b.rawText,
         )
     }
 

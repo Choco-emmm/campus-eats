@@ -627,11 +627,7 @@ private fun LeadCard(
             if (lead.slots.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     lead.slots.forEach { slot ->
-                        StatusPill(
-                            text = slotLabel(slot, zoneId),
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
+                        SlotCandidatePill(slot = slot, zoneId = zoneId)
                     }
                 }
             }
@@ -714,11 +710,7 @@ private fun L2LeadDraftCard(index: Int, outcome: L2AssistOutcome, zoneId: ZoneId
             if (draft.slots.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     draft.slots.forEach { slot ->
-                        StatusPill(
-                            text = slotLabel(slot.toLeadSlot(), zoneId),
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
+                        SlotCandidatePill(slot = slot.toLeadSlot(), zoneId = zoneId)
                     }
                 }
             }
@@ -729,6 +721,25 @@ private fun L2LeadDraftCard(index: Int, outcome: L2AssistOutcome, zoneId: ZoneId
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+    }
+}
+
+/** 候选场次 Chip：归一化日期 / 餐段 / 时刻为主标签，原文片段附在下方便于回溯来源。 */
+@Composable
+private fun SlotCandidatePill(slot: LeadSlot, zoneId: ZoneId) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        StatusPill(
+            text = slotLabel(slot, zoneId),
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        slot.rawText?.takeIf { it.isNotBlank() }?.let { raw ->
+            Text(
+                text = raw,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
