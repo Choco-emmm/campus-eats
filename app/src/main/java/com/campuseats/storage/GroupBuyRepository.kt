@@ -822,6 +822,22 @@ class CaptureLeadRepository(
     }
 
     /**
+     * 人工确认停接归属：只关闭所选场次，同商家其他场次与独立接龙保持原状态；
+     * 线索记为已处理离开收件箱。所选场次已跟团 / 跳过 / 已停接时拒绝关闭并返回 null。
+     */
+    suspend fun confirmStopClosure(leadId: String, activityId: String): GroupBuyActivity? {
+        val lead = requireNotNull(leadDao.getById(leadId)) { "捕获线索不存在" }
+        val closed = groupBuyRepository.autoCloseActivity(activityId) ?: return null
+        leadDao.upsert(
+            lead.copy(
+                status = CaptureLeadStatus.CONVERTED,
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            )
+        )
+        return closed
+    }
+
+    /**
      * 1 键补全转化：仅当线索已能确定归属商家时直接生成一场正式开团活动。
      */
     suspend fun convertSingle(leadId: String, merchantId: String? = null): GroupBuyActivity {

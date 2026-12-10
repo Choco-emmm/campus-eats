@@ -915,6 +915,20 @@ fun CampusEatsApp(
                                 .onFailure { showMessage(it.message ?: "转化失败") }
                         }
                     },
+                    onConfirmStopClosure = { lead, activity ->
+                        scope.launch {
+                            runCatching {
+                                container.captureLeadRepository.confirmStopClosure(lead.id, activity.id)
+                            }.onSuccess { closed ->
+                                if (closed != null) {
+                                    container.groupBuyReminderScheduler.onActivityDismissed(activity.id)
+                                    showMessage("已停接所选场次")
+                                } else {
+                                    showMessage("所选场次不可停接")
+                                }
+                            }.onFailure { showMessage(it.message ?: "停接失败") }
+                        }
+                    },
                     onDiscardLead = { lead ->
                         scope.launch {
                             container.captureLeadRepository.discard(lead.id)

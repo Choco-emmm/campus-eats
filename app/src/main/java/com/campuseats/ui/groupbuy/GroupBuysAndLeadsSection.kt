@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.capture.StopClosureLeadClassifier
 import com.campuseats.core.Money
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
@@ -72,6 +73,7 @@ import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.LeadTimeField
+import com.campuseats.storage.MealIdentity
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
@@ -100,6 +102,7 @@ fun GroupBuysAndLeadsSection(
     zoneId: ZoneId,
     nowEpochMillis: Long,
     onConvertLead: (CaptureLead, String?, List<LeadSlotSelection>, String?, Boolean, Boolean) -> Unit,
+    onConfirmStopClosure: (CaptureLead, GroupBuyActivity) -> Unit = { _, _ -> },
     onDiscardLead: (CaptureLead) -> Unit,
     onOpenActivity: (GroupBuyActivity) -> Unit,
     onCreateActivity: () -> Unit,
@@ -148,6 +151,7 @@ fun GroupBuysAndLeadsSection(
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
+    var stopClosureLead by remember { mutableStateOf<CaptureLead?>(null) }
     var rebindBindAsSource by remember { mutableStateOf(true) }
     var rebindRememberAlias by remember { mutableStateOf(false) }
     var quickChooserOpen by remember { mutableStateOf(false) }
@@ -203,6 +207,11 @@ fun GroupBuysAndLeadsSection(
             leads.forEachIndexed { index, lead ->
                 val outcome = leadL2Outcomes[lead.id]
                 val sourceName = leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }
+                val stopCandidates = if (StopClosureLeadClassifier.isStopClosureLead(lead)) {
+                    StopClosureLeadClassifier.candidates(lead, activities, zoneId)
+                } else {
+                    emptyList()
+                }
                 LeadCard(
                     index = index,
                     lead = lead,
@@ -213,6 +222,7 @@ fun GroupBuysAndLeadsSection(
                     l2Outcome = outcome,
                     l2Error = leadL2Errors[lead.id],
                     l2NeedsConfig = lead.id in leadL2NeedsConfig,
+                    stopCandidates = stopCandidates,
                     onAssist = { onAssistLead(lead) },
                     onOpenSettings = onOpenByokSettings,
                     onConvert = { convertingLead = lead },
@@ -222,6 +232,7 @@ fun GroupBuysAndLeadsSection(
                         rebindRememberAlias = false
                         bindingLead = lead
                     },
+                    onStopClosurePick = { stopClosureLead = lead },
                     onDiscard = { onDiscardLead(lead) },
                     onIgnoreSource = sourceName?.let { source -> { onIgnoreSource(source) } },
                 )
@@ -346,6 +357,23 @@ fun GroupBuysAndLeadsSection(
             onBindAsSourceChange = { rebindBindAsSource = it },
             rememberAlias = rebindRememberAlias,
             onRememberAliasChange = { rebindRememberAlias = it },
+        )
+    }
+
+    val stopTarget = stopClosureLead
+    if (stopTarget != null) {
+        val stopCandidates = StopClosureLeadClassifier.candidates(stopTarget, activities, zoneId)
+        ActivityPickerSheet(
+            activities = activities,
+            merchants = merchants,
+            title = "确认停接归属 · 选择要关闭的场次",
+            filter = { activity -> stopCandidates.any { it.id == activity.id } },
+            emptyHint = "暂无匹配的未结束场次，可保留线索待回群核对",
+            onDismiss = { stopClosureLead = null },
+            onSelect = { activity ->
+                stopClosureLead = null
+                onConfirmStopClosure(stopTarget, activity)
+            },
         )
     }
 
@@ -539,14 +567,25 @@ private fun LeadCard(
     l2Outcome: L2AssistOutcome?,
     l2Error: String?,
     l2NeedsConfig: Boolean,
+    stopCandidates: List<GroupBuyActivity>,
     onAssist: () -> Unit,
     onOpenSettings: () -> Unit,
     onConvert: () -> Unit,
     onBatchConvert: () -> Unit,
     onBindMerchant: () -> Unit,
+    onStopClosurePick: () -> Unit,
     onDiscard: () -> Unit,
     onIgnoreSource: (() -> Unit)?,
 ) {
+    val stopClosure = StopClosureLeadClassifier.isStopClosureLead(lead)
+    val stopKeyword = StopClosureLeadClassifier.hitStopKeyword(lead)
+    val stopReason = StopClosureLeadClassifier.locatability(lead, stopCandidates)
+    val stopBasis = buildList {
+        stopKeyword?.let { add("停接词「$it」") }
+        merchantName?.takeIf { it.isNotBlank() }?.let { add("归属商家：$it") }
+        lead.slots.firstOrNull()?.let { slot -> add(slotLabel(slot, zoneId)) }
+    }.joinToString("；")
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -565,12 +604,24 @@ private fun LeadCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StatusPill(
-                    text = lead.source.displayName,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = if (stopClosure) "停接线索" else lead.source.displayName,
+                    containerColor = if (stopClosure) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    contentColor = if (stopClosure) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
                 Text(
-                    text = lead.slots.size.let { if (it > 1) "$it 个候选场次" else "待补全" },
+                    text = when {
+                        stopClosure -> "${stopCandidates.size} 场候选活动"
+                        lead.slots.size > 1 -> "${lead.slots.size} 个候选场次"
+                        else -> "待补全"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -598,12 +649,27 @@ private fun LeadCard(
                 )
             }
 
-            Text(
-                text = lead.confirmationHint(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("lead_hint_$index"),
-            )
+            if (stopClosure) {
+                Text(
+                    text = "触发依据：$stopBasis",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("lead_stop_basis_$index"),
+                )
+                Text(
+                    text = stopReason.confirmationHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("lead_stop_reason_$index"),
+                )
+            } else {
+                Text(
+                    text = lead.confirmationHint(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("lead_hint_$index"),
+                )
+            }
 
             l2Outcome?.let { outcome ->
                 L2LeadDraftCard(index = index, outcome = outcome, zoneId = zoneId)
@@ -628,9 +694,29 @@ private fun LeadCard(
             }
 
             if (lead.slots.isNotEmpty()) {
+                if (stopClosure) {
+                    Text(
+                        text = "消息候选场次",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     lead.slots.forEach { slot ->
                         SlotCandidatePill(slot = slot, zoneId = zoneId)
+                    }
+                }
+            }
+
+            if (stopClosure && stopCandidates.isNotEmpty()) {
+                Text(
+                    text = "在册候选活动",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    stopCandidates.forEach { activity ->
+                        SlotCandidatePill(slot = activity.toCandidateSlot(zoneId), zoneId = zoneId)
                     }
                 }
             }
@@ -644,28 +730,56 @@ private fun LeadCard(
                     Spacer(Modifier.width(4.dp))
                     Text("AI 辅助解析")
                 }
-                Button(
-                    onClick = if (lead.merchantId == null) onBindMerchant else onConvert,
-                    modifier = Modifier.testTag("lead_convert_$index"),
-                ) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (lead.merchantId == null) "绑定商家" else "转为开团活动")
-                }
-                if (lead.merchantId != null) {
-                    OutlinedButton(
-                        onClick = onBindMerchant,
-                        modifier = Modifier.testTag("lead_rebind_$index"),
-                    ) {
-                        Text("改绑商家")
+                if (stopClosure) {
+                    if (lead.merchantId == null) {
+                        Button(
+                            onClick = onBindMerchant,
+                            modifier = Modifier.testTag("lead_stop_confirm_$index"),
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("绑定商家后确认停接")
+                        }
+                    } else {
+                        Button(
+                            onClick = onStopClosurePick,
+                            modifier = Modifier.testTag("lead_stop_confirm_$index"),
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("确认停接归属")
+                        }
+                        OutlinedButton(
+                            onClick = onBindMerchant,
+                            modifier = Modifier.testTag("lead_rebind_$index"),
+                        ) {
+                            Text("改绑商家")
+                        }
                     }
-                }
-                if (lead.slots.size > 1) {
-                    OutlinedButton(
-                        onClick = onBatchConvert,
-                        modifier = Modifier.testTag("lead_batch_$index"),
+                } else {
+                    Button(
+                        onClick = if (lead.merchantId == null) onBindMerchant else onConvert,
+                        modifier = Modifier.testTag("lead_convert_$index"),
                     ) {
-                        Text("批量勾选")
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (lead.merchantId == null) "绑定商家" else "转为开团活动")
+                    }
+                    if (lead.merchantId != null) {
+                        OutlinedButton(
+                            onClick = onBindMerchant,
+                            modifier = Modifier.testTag("lead_rebind_$index"),
+                        ) {
+                            Text("改绑商家")
+                        }
+                    }
+                    if (lead.slots.size > 1) {
+                        OutlinedButton(
+                            onClick = onBatchConvert,
+                            modifier = Modifier.testTag("lead_batch_$index"),
+                        ) {
+                            Text("批量勾选")
+                        }
                     }
                 }
                 if (onIgnoreSource != null) {
@@ -759,6 +873,25 @@ private fun slotLabel(slot: LeadSlot, zoneId: ZoneId): String {
         cutoff?.let { append(" 截单 $it") }
         pickup?.let { append(" 取餐 $it") }
     }
+}
+
+/** 在册活动映射为候选场次 Chip 展示；时刻与餐段缺省时由锚点时刻推演，与仓储归场口径一致。 */
+private fun GroupBuyActivity.toCandidateSlot(zoneId: ZoneId): LeadSlot {
+    val date = mealDateEpochDay
+        ?: MealIdentity.mealDateEpochDay(openAtEpochMillis, cutoffAtEpochMillis, pickupAtEpochMillis, zoneId)
+        ?: 0L
+    fun minuteOf(millis: Long?): Int? = millis?.let {
+        java.time.Instant.ofEpochMilli(it).atZone(zoneId).toLocalTime()
+            .let { time -> time.hour * 60 + time.minute }
+    }
+    return LeadSlot(
+        dateEpochDay = date,
+        openMinuteOfDay = minuteOf(openAtEpochMillis),
+        cutoffMinuteOfDay = minuteOf(cutoffAtEpochMillis),
+        pickupMinuteOfDay = minuteOf(pickupAtEpochMillis),
+        mealSlot = mealSlot,
+        rawText = summary.takeIf { it.isNotBlank() },
+    )
 }
 
 @Composable
@@ -1614,10 +1747,15 @@ private fun ActivityPickerSheet(
     merchants: List<MerchantProfile>,
     onDismiss: () -> Unit,
     onSelect: (GroupBuyActivity) -> Unit,
+    title: String = "选择已有开团活动",
+    filter: (GroupBuyActivity) -> Boolean = { true },
+    emptyHint: String = "暂无可选活动",
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
     // 只能挂到进行中的开团活动：已跳过 / 已关闭的场次不进入选择列表。
-    val selectable = activities.filter { !it.isClosed && it.disposition != GroupBuyDisposition.SKIPPED }
+    val selectable = activities.filter {
+        !it.isClosed && it.disposition != GroupBuyDisposition.SKIPPED && filter(it)
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("quick_activity_sheet"),
@@ -1630,43 +1768,52 @@ private fun ActivityPickerSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "选择已有开团活动",
+                text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items(selectable, key = { it.id }) { activity ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(activity) }
-                            .padding(horizontal = 10.dp, vertical = 10.dp)
-                            .testTag("quick_activity_row_${activity.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = nameById[activity.merchantId] ?: "未知商家",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "${activity.title()} · ${activity.disposition.displayName}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (selectable.isEmpty()) {
+                Text(
+                    text = emptyHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("activity_picker_empty"),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(selectable, key = { it.id }) { activity ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(activity) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp)
+                                .testTag("quick_activity_row_${activity.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = nameById[activity.merchantId] ?: "未知商家",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "${activity.title()} · ${activity.disposition.displayName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            StatusPill(
+                                text = activity.disposition.displayName,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                             )
                         }
-                        StatusPill(
-                            text = activity.disposition.displayName,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        )
                     }
                 }
             }

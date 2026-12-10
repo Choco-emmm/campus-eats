@@ -56,7 +56,12 @@ object GroupBuyKeywords {
         .firstOrNull { it.isNotEmpty() && text.contains(it) }
 
     fun hasStopAction(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
-        effectiveKeywords(LocalKeywordCategory.STOP, rules).any { it.isNotEmpty() && text.contains(it) }
+        firstStopActionHit(text, rules) != null
+
+    /** 返回正文命中的第一个生效停接词；未命中返回 null。供停接触发依据文案回显。 */
+    fun firstStopActionHit(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): String? =
+        effectiveKeywords(LocalKeywordCategory.STOP, rules)
+            .firstOrNull { it.isNotEmpty() && text.contains(it) }
 
     /** 生效屏蔽词命中：整条消息按噪声丢弃。 */
     fun isNoise(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
