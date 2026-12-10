@@ -121,6 +121,8 @@ class ActivityCardActionUiTest {
             ),
         )
 
+        // 待开订预告不在默认可订段，切到「全部」再核对卡片主操作与溢出菜单。
+        rule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
         shown("card_main_preview_follow_a-preview")
         shown("activity_channel_a-preview")
         shown("skip_activity_a-preview")
@@ -136,8 +138,9 @@ class ActivityCardActionUiTest {
     @Test
     fun bookableCard_mainActionRecordOrder() {
         mount(
+            // 可订中场：开订时刻已到，接单状态为 ACCEPTING，落在默认可订段。
             listOf(
-                activity("a-bookable", GroupBuyDisposition.PENDING, BookingState.ACCEPTING, now + 3_600_000L),
+                activity("a-bookable", GroupBuyDisposition.PENDING, BookingState.ACCEPTING, now - 3_600_000L),
             ),
         )
 
@@ -172,6 +175,8 @@ class ActivityCardActionUiTest {
             ),
         )
 
+        // 待开订预告不在默认可订段，切到「全部」再核对已关注预告的提醒主操作。
+        rule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
         shown("card_main_preview_reminder_a-followed")
         rule.onNodeWithTag("card_main_preview_follow_a-followed").assertDoesNotExist()
     }

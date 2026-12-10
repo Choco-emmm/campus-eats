@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
@@ -101,6 +102,8 @@ class OrderPantryImportUiTest {
                     merchantId = merchantId,
                     summary = "冷冻贝果团",
                     disposition = GroupBuyDisposition.JOINED,
+                    // 跟团即结束：与 setDisposition(JOINED) 落库口径一致，归入历史分区。
+                    isClosed = true,
                 )
             )
             activityId = activity.id
@@ -138,6 +141,7 @@ class OrderPantryImportUiTest {
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("segment_HISTORY").performScrollTo().performClick()
         composeRule.onNodeWithText("已入库").assertIsDisplayed()
 
         val imported = allPantryItems().single { it.sourceOrderId == orderId }
