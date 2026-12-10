@@ -92,6 +92,34 @@ class CaptureLeadRepositoryTest {
     }
 
     @Test
+    fun createLead_mergingSlotsKeepsMealSlotAndRawSourceFragment() = runTest {
+        val first = repository.createLead(
+            source = CaptureLeadSource.MANUAL,
+            candidateMerchantName = "甜品商家B",
+            slots = listOf(
+                LeadSlot(
+                    dateEpochDay = today,
+                    pickupMinuteOfDay = 18 * 60,
+                    mealSlot = CampusMealSlot.LUNCH,
+                    rawText = "11:10-11:50 取餐",
+                ),
+            ),
+        )
+        val merged = repository.createLead(
+            source = CaptureLeadSource.MANUAL,
+            candidateMerchantName = "甜品商家B",
+            slots = listOf(
+                LeadSlot(dateEpochDay = today, cutoffMinuteOfDay = 17 * 60),
+            ),
+        )
+
+        assertThat(merged.id).isEqualTo(first.id)
+        val slot = repository.observePendingLeads().first().single().slots.single()
+        assertThat(slot.mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+        assertThat(slot.rawText).isEqualTo("11:10-11:50 取餐")
+    }
+
+    @Test
     fun createLead_keepsSeparateLeadsForDifferentDays() = runTest {
         val merchant = createMerchant("甜品商家A")
         val first = repository.createLead(

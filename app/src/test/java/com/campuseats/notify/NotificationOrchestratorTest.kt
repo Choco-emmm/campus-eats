@@ -25,6 +25,7 @@ import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +43,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.LocalDate
 
 /**
  * 端到端捕获闭环：薄通知端口 Fake + 真实 Room 内存库 + FakeClock。
@@ -482,6 +484,53 @@ class NotificationOrchestratorTest {
 
         assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
         assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun crossDayNotice_leadSlotsAnchorMealDateAndKeepRawSourceText() = runTest {
+        // AC2 + AC4：跨日通知经编排落线索后，截单候选落在正文明确用餐日，且每条候选保留原文片段。
+        val result = orchestrator.handle(
+            snap(
+                title = "未收录群",
+                text = "12.11 周五午餐接龙开始啦，11:10-11:50 取餐，10:30 截单",
+                id = 61,
+            ),
+        )
+
+        val lead = (result.outcome as GroupBuyCaptureOutcome.LeadCreated).lead
+        val slots = lead.slots
+        assertThat(slots).isNotEmpty()
+        val cutoff = slots.first { it.cutoffMinuteOfDay == 10 * 60 + 30 }
+        assertThat(cutoff.dateEpochDay).isEqualTo(LocalDate.of(2025, 12, 11).toEpochDay())
+        assertThat(cutoff.dateEpochDay).isNotEqualTo(clock.today().toEpochDay())
+        slots.forEach { slot ->
+            assertWithMessage("线索候选必须能追溯到来源原文片段")
+                .that(slot.rawText?.isNotBlank())
+                .isTrue()
+        }
+    }
+
+    @Test
+    fun ambiguousSessions_viaOrchestrator_keepsLeadCandidatesWithoutAutoPromote() = runTest {
+        // AC5：多场并存无法唯一定位时，保留全部候选线索，不静默选第一场，也不自动建活动。
+        val result = orchestrator.handle(
+            snap(
+                title = "未收录群",
+                text = "12.11 午餐接龙 11:10-11:50 取餐，10:30 截单；12.12 午餐接龙 11:10-11:50 取餐",
+                id = 62,
+            ),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        val lead = (result.outcome as GroupBuyCaptureOutcome.LeadCreated).lead
+        assertThat(lead.slots.size).isGreaterThan(1)
+        // 两场分属不同用餐日，全部候选保留在线索上，不静默取第一场归场。
+        assertThat(lead.slots.map { it.dateEpochDay }.distinct())
+            .containsExactly(
+                LocalDate.of(2025, 12, 11).toEpochDay(),
+                LocalDate.of(2025, 12, 12).toEpochDay(),
+            )
         assertThat(groupBuys.observeActivities().first()).isEmpty()
     }
 

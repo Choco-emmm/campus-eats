@@ -19,6 +19,8 @@ data class ParsedSlot(
     val bucket: TimeBucket = TimeBucket.ALL_DAY,
     val hasExplicitDate: Boolean = false,
     val hasSpecificTime: Boolean = false,
+    /** 产出该候选的原文分句片段，便于 Chip 回溯来源。 */
+    val rawText: String = "",
 )
 
 /**
@@ -39,6 +41,9 @@ object GroupBuyTimeParser {
         """([0-9]{1,2}|[零一二两三四五六七八九十]{1,3})\s*[:：点时]\s*(半|[0-9]{1,2}|[零一二三四五六七八九十]{1,2})?\s*分?"""
     )
     private val CLAUSE_DELIMITERS = Regex("[，,；;、。!?！？]")
+
+    /** 紧邻这些单位的数字是金额 / 份数 / 人数 / 倒计时，不构成月日候选。 */
+    private val NON_DATE_UNIT_PREFIX = Regex("""^(?:元|块|¥|￥|份|人|个|盒|斤|两|分钟|秒)""")
 
     private val CN_DIGITS = mapOf(
         '零' to 0,
@@ -68,25 +73,27 @@ object GroupBuyTimeParser {
     /** 解析整段文本，按行再按分句拆出全部候选场次；无任何时间线索时返回空列表。 */
     fun parse(text: String, clock: Clock): List<ParsedSlot> {
         val today = clock.today()
-        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }
-        val slots = mutableListOf<ParsedSlot>()
-        for (line in lines) {
-            slots += parseLine(line, today)
-        }
+        val clauses = text.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .flatMap { line ->
+                line.split(CLAUSE_DELIMITERS).map { it.trim() }.filter { it.isNotEmpty() }
+            }
+            .toList()
+        // 整条通知里出现的第一个明确日期作为缺日期分句的归属锚点；
+        // 分句自身带明确日期时优先用自身，锚点只补缺，不静默落到通知当天。
+        val anchor = clauses.firstNotNullOfOrNull { resolveDate(it, today)?.date }
+        val slots = clauses.flatMap { clause -> parseClause(clause, today, anchor) }
         return slots.distinct()
     }
 
-    /** 一行内可能出现多个时间（如「21:00 截单，12:00 取餐」），逐分句抽出全部候选，不静默只取第一个。 */
-    private fun parseLine(line: String, today: LocalDate): List<ParsedSlot> {
-        val clauses = line.split(CLAUSE_DELIMITERS)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-        return clauses.flatMap { clause -> parseClause(clause, today) }
-    }
-
-    private fun parseClause(clause: String, today: LocalDate): List<ParsedSlot> {
+    private fun parseClause(
+        clause: String,
+        today: LocalDate,
+        anchor: LocalDate?,
+    ): List<ParsedSlot> {
         val dateResult = resolveDate(clause, today)
-        val date = dateResult?.date ?: today
+        val date = dateResult?.date ?: anchor ?: today
         val explicitDate = dateResult?.explicit == true
 
         val range = RANGE_TIME.find(clause)
@@ -104,6 +111,7 @@ object GroupBuyTimeParser {
                         bucket = bucket,
                         hasExplicitDate = explicitDate,
                         hasSpecificTime = true,
+                        rawText = clause,
                     ),
                 )
             }
@@ -143,6 +151,7 @@ object GroupBuyTimeParser {
             bucket = bucket,
             hasExplicitDate = explicitDate,
             hasSpecificTime = true,
+            rawText = clause,
         )
     }
 
@@ -159,6 +168,7 @@ object GroupBuyTimeParser {
             bucket = bucket,
             hasExplicitDate = explicitDate,
             hasSpecificTime = false,
+            rawText = line,
         )
     }
 
@@ -174,10 +184,14 @@ object GroupBuyTimeParser {
             if (date.isBefore(today)) date = LocalDate.of(year + 1, month, day)
             return DateResolution(date, explicit = true)
         }
-        DOT_DAY.find(line)?.let { m ->
+        // 点 / 斜杠 / 连字符月日：先剔除时段区间（如「11:10-11:50」），避免区间连字符被当成月日；
+        // 紧邻金额、份数、人数、倒计时等单位的数字属于价量信息，不参与月日推断。
+        DOT_DAY.find(stripClockRanges(line))?.let { m ->
             val month = m.groupValues[1].toIntOrNull() ?: return null
             val day = m.groupValues[2].toIntOrNull() ?: return null
             if (month !in 1..12 || day !in 1..31) return null
+            if (followsNonDateUnit(line, m.value)) return null
+            if (line.substringBefore(m.value).trimEnd().lastOrNull() in listOf('¥', '￥')) return null
             var year = today.year
             var date = LocalDate.of(year, month, day)
             if (date.isBefore(today)) date = LocalDate.of(year + 1, month, day)
@@ -244,6 +258,15 @@ object GroupBuyTimeParser {
         }
         if (text.length == 1) return CN_DIGITS[text.first()]
         return null
+    }
+
+    /** 剔除时段区间片段，避免区间内的连字符被月日正则二次命中。 */
+    private fun stripClockRanges(text: String): String = RANGE_TIME.replace(text, " ")
+
+    /** 月日候选的后随字符是价量 / 人数 / 倒计时单位时，该数字不是日期。 */
+    private fun followsNonDateUnit(text: String, match: String): Boolean {
+        val following = text.substringAfter(match).trimStart()
+        return NON_DATE_UNIT_PREFIX.containsMatchIn(following)
     }
 
     private fun containsAny(text: String, vararg keywords: String): Boolean =

@@ -36,7 +36,7 @@ import com.campuseats.storage.TimeSource
 import com.campuseats.storage.BookingWindowResolver
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.GroupBuyRepository
-import com.campuseats.storage.LeadSlot
+import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.toMealSlot
 import com.campuseats.storage.MealSession
 import com.campuseats.storage.MerchantMatchTier
@@ -742,13 +742,6 @@ class GroupBuyCaptureService(
             )
         )
     }
-
-    private fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
-        dateEpochDay = dateEpochDay,
-        openMinuteOfDay = openMinuteOfDay,
-        cutoffMinuteOfDay = cutoffMinuteOfDay,
-        pickupMinuteOfDay = pickupMinuteOfDay,
-    )
 
     private companion object {
         const val AI_FALLBACK_HINT = "AI 不可用，已回退离线识别"

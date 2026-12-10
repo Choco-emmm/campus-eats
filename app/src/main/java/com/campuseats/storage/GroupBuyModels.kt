@@ -329,6 +329,8 @@ data class LeadSlot(
     val pickupMinuteOfDay: Int? = null,
     /** 用餐段候选；null 表示线索未明确午 / 晚，确认时可人工核实补录。 */
     val mealSlot: CampusMealSlot? = null,
+    /** 产出该候选的原文分句片段，供 Chip 回溯来源文本。 */
+    val rawText: String? = null,
 ) {
     fun openMillis(zoneId: ZoneId): Long? = openMinuteOfDay?.let { at(zoneId, it) }
     fun cutoffMillis(zoneId: ZoneId): Long? = cutoffMinuteOfDay?.let { at(zoneId, it) }
@@ -405,6 +407,7 @@ internal fun ParsedSlot.toLeadSlot(): LeadSlot = LeadSlot(
     cutoffMinuteOfDay = cutoffMinuteOfDay,
     pickupMinuteOfDay = pickupMinuteOfDay,
     mealSlot = bucket.toMealSlot(),
+    rawText = rawText.ifBlank { null },
 )
 
 internal fun com.campuseats.parser.TimeBucket.toMealSlot(): CampusMealSlot? = when (this) {
