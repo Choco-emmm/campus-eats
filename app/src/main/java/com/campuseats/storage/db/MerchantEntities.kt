@@ -13,6 +13,7 @@ import com.campuseats.storage.CustomGroup
 import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 
@@ -27,6 +28,8 @@ data class MerchantEntity(
     val notes: String?,
     val lunchBookingWindow: MealBookingWindow?,
     val dinnerBookingWindow: MealBookingWindow?,
+    val schedule: MerchantSchedule,
+    val openOnEpochDay: Int?,
     val isArchived: Boolean,
     val deletedAtEpochMillis: Long?,
     val createdAtEpochMillis: Long,
@@ -42,6 +45,8 @@ data class MerchantEntity(
         notes = notes,
         lunchBookingWindow = lunchBookingWindow ?: MealBookingWindow(),
         dinnerBookingWindow = dinnerBookingWindow ?: MealBookingWindow(),
+        schedule = schedule,
+        openOnEpochDay = openOnEpochDay,
         isArchived = isArchived,
         deletedAtEpochMillis = deletedAtEpochMillis,
         createdAtEpochMillis = createdAtEpochMillis,

@@ -127,6 +127,7 @@ class MerchantRepository(
             aliases = cleanedAliases,
             supplyMode = draft.supplyMode,
             stance = draft.stance,
+            schedule = draft.schedule ?: existing.merchant.schedule,
             noteUrl = cleanedNoteUrl,
             notes = cleanedNotes,
             lunchBookingWindow = draft.lunchBookingWindow.takeIf { it.isConfigured }
@@ -168,6 +169,21 @@ class MerchantRepository(
         merchantDao.updateMerchant(
             existing.merchant.copy(
                 stance = stance,
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            )
+        )
+    }
+
+    /**
+     * 「今天出摊了」：把临时出摊商家的在场标记写入今天的 epochDay；纯函数按天比较，
+     * 次日标记日早于今天即自动失效，无需清理任务。常驻商家调用本方法不改变在场结果。
+     */
+    suspend fun markOpenToday(merchantId: String) {
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+        val todayEpochDay = clock.today().toEpochDay().toInt()
+        merchantDao.updateMerchant(
+            existing.merchant.copy(
+                openOnEpochDay = todayEpochDay,
                 updatedAtEpochMillis = clock.nowEpochMillis(),
             )
         )
@@ -249,6 +265,8 @@ class MerchantRepository(
             notes = cleanedNotes,
             lunchBookingWindow = draft.lunchBookingWindow.takeIf { it.isConfigured },
             dinnerBookingWindow = draft.dinnerBookingWindow.takeIf { it.isConfigured },
+            schedule = draft.schedule ?: MerchantSchedule.PERMANENT,
+            openOnEpochDay = null,
             isArchived = false,
             deletedAtEpochMillis = null,
             createdAtEpochMillis = now,
@@ -305,6 +323,8 @@ class MerchantRepository(
             notes = null,
             lunchBookingWindow = null,
             dinnerBookingWindow = null,
+            schedule = MerchantSchedule.PERMANENT,
+            openOnEpochDay = null,
             isArchived = false,
             deletedAtEpochMillis = null,
             createdAtEpochMillis = now,

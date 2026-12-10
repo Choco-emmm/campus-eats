@@ -22,6 +22,7 @@ import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryRepository
@@ -2381,6 +2382,32 @@ class BackupServiceTest {
         val all = targetMerchants.observeMerchants(MerchantFilter(includeArchived = true)).first()
         assertThat(all.associate { it.merchant.name to it.merchant.isArchived })
             .containsExactly("误建小店", true, "常吃小店", false)
+        targetDb.close()
+    }
+
+    @Test
+    fun scheduleAndOpenMarkRoundTripThroughFullBackup() = runTest {
+        val created = merchants.createMerchant(
+            MerchantDraft(
+                id = "m-schedule",
+                name = "临时出摊点",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                schedule = MerchantSchedule.TEMPORARY,
+                channels = emptyList(),
+            )
+        )
+        merchants.markOpenToday(created.merchant.id)
+        val todayEpochDay = clock.today().toEpochDay().toInt()
+
+        val text = service.encode(service.exportFull())
+        val targetDb = newInMemoryDb()
+        val targetMerchants = MerchantRepository(targetDb, clock)
+        val targetService = BackupService(targetDb, clock, targetMerchants)
+        targetService.importFull(targetService.decode(text), FullImportMode.RESTORE, store)
+
+        val restored = targetMerchants.observeMerchant("m-schedule").first()!!
+        assertThat(restored.merchant.schedule).isEqualTo(MerchantSchedule.TEMPORARY)
+        assertThat(restored.merchant.openOnEpochDay).isEqualTo(todayEpochDay)
         targetDb.close()
     }
 

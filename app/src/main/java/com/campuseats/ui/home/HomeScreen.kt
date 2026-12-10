@@ -59,6 +59,7 @@ import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.isEligibleForDailyPool
 import com.campuseats.ui.components.AddChannelEntryButton
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.SupplyModePill
@@ -142,7 +143,8 @@ fun HomeScreen(
     var groupSubtab by rememberSaveable { mutableStateOf(GroupSubtab.GROUP) }
 
     val dailyMerchants = merchants.filter {
-        it.merchant.supplyMode.feedsDailyRecommendation
+        it.merchant.supplyMode.feedsDailyRecommendation &&
+            it.merchant.isEligibleForDailyPool(todayEpochDay)
     }
     val groupBuyMerchants = merchants.filter {
         it.merchant.supplyMode == SupplyMode.ONLINE_BAKERY ||

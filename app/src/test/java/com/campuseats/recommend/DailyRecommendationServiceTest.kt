@@ -17,6 +17,7 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryRepository
@@ -142,11 +143,13 @@ class DailyRecommendationServiceTest {
         name: String,
         stance: MerchantStance = MerchantStance.TO_EXPLORE,
         mode: SupplyMode = SupplyMode.DELIVERY,
+        schedule: MerchantSchedule = MerchantSchedule.PERMANENT,
     ): MerchantProfile = merchants.createMerchant(
         MerchantDraft(
             name = name,
             supplyMode = mode,
             stance = stance,
+            schedule = schedule,
             channels = listOf(
                 ChannelEntryDraft(
                     platform = ChannelPlatform.MEITUAN,
@@ -567,5 +570,29 @@ class DailyRecommendationServiceTest {
         assertThat(flipped.source).isEqualTo(RecommendationSource.LOCAL_FALLBACK)
         assertThat(flipped.items.map { it.profile.merchant.id }).contains(a.merchant.id)
         assertThat(lastAiStore.recall()).isNull()
+    }
+
+    @Test
+    fun temporaryMerchantExcludedFromFallbackUntilMarkedTodayAndExpiresNextDay() = runTest {
+        val temp = merchant("临时摊", schedule = MerchantSchedule.TEMPORARY)
+        val permanent = merchant("常驻店", stance = MerchantStance.FAVORITE)
+
+        // 未标记：临时出摊不进当日推荐候选，常驻店照常入选。
+        var result = svc.recommend(slot = null, oneShotDemand = null)
+        var ids = result.items.map { it.profile.merchant.id }
+        assertThat(ids).contains(permanent.merchant.id)
+        assertThat(ids).doesNotContain(temp.merchant.id)
+
+        // 当日点「今天出摊了」：进入当天候选。
+        merchants.markOpenToday(temp.merchant.id)
+        result = svc.recommend(slot = null, oneShotDemand = null, forceRefresh = true)
+        ids = result.items.map { it.profile.merchant.id }
+        assertThat(ids).contains(temp.merchant.id)
+
+        // 跨日：标记日早于今天，自动退出候选。
+        clock.advanceByMillis(25L * 60 * 60 * 1000)
+        result = svc.recommend(slot = null, oneShotDemand = null, forceRefresh = true)
+        ids = result.items.map { it.profile.merchant.id }
+        assertThat(ids).doesNotContain(temp.merchant.id)
     }
 }

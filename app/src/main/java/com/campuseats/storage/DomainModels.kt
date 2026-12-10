@@ -86,6 +86,62 @@ sealed interface SupplyMode {
 }
 
 /**
+ * 出摊节奏（GLOSSARY.md「出摊节奏」，ADR-0015）：与供给形态正交，回答「今天在不在场」。
+ * 常驻（默认）始终在场；临时出摊默认不进当日推荐候选，需当日点「今天出摊了」才进入当天。
+ */
+enum class MerchantSchedule(val code: String, val displayName: String) {
+    PERMANENT("PERMANENT", "常驻"),
+    TEMPORARY("TEMPORARY", "临时出摊");
+
+    companion object {
+        /** 按持久化编码反序列化；未知编码抛 [IllegalArgumentException]，不静默回退默认节奏。 */
+        fun fromCode(raw: String): MerchantSchedule =
+            entries.firstOrNull { it.code == raw }
+                ?: throw IllegalArgumentException("未知出摊节奏编码: $raw")
+    }
+}
+
+/** 当日在场派生状态；常驻不进入「未出摊 / 已收摊」三态。 */
+enum class OnSiteState {
+    /** 常驻：始终在场。 */
+    PERMANENT,
+    /** 临时出摊、今日已点「今天出摊了」。 */
+    ON_SITE,
+    /** 临时出摊、今日尚未标记。 */
+    NOT_ON_SITE,
+    /** 临时出摊、标记日已过（已收摊）。 */
+    CLOSED,
+}
+
+/**
+ * 由节奏与标记日推导当日在场状态。纯函数：今天日期由调用方注入 [todayEpochDay]，
+ * 不读取系统时钟；跨日比较按 epochDay 严格相等，标记日早于今天即视为已收摊。
+ */
+fun resolveOnSiteState(
+    schedule: MerchantSchedule,
+    markedEpochDay: Int?,
+    todayEpochDay: Int,
+): OnSiteState = when (schedule) {
+    MerchantSchedule.PERMANENT -> OnSiteState.PERMANENT
+    MerchantSchedule.TEMPORARY -> when {
+        markedEpochDay == null -> OnSiteState.NOT_ON_SITE
+        markedEpochDay == todayEpochDay -> OnSiteState.ON_SITE
+        markedEpochDay < todayEpochDay -> OnSiteState.CLOSED
+        else -> OnSiteState.NOT_ON_SITE
+    }
+}
+
+/** 是否进入当日推荐候选池：常驻始终入选；临时出摊仅当日显式标记后入选。 */
+fun OnSiteState.isEligibleForDailyPool(): Boolean =
+    this == OnSiteState.PERMANENT || this == OnSiteState.ON_SITE
+
+fun Merchant.onSiteState(todayEpochDay: Int): OnSiteState =
+    resolveOnSiteState(schedule, openOnEpochDay, todayEpochDay)
+
+fun Merchant.isEligibleForDailyPool(todayEpochDay: Int): Boolean =
+    onSiteState(todayEpochDay).isEligibleForDailyPool()
+
+/**
  * 商家印象（GLOSSARY.md「商家印象」）：互斥四档，仅「避雷」排除出日常推荐，「收藏」加权。
  */
 enum class MerchantStance(val displayName: String) {
@@ -148,6 +204,10 @@ data class Merchant(
     val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
     /** 晚餐常用预订窗口；未配置时为空窗口，不参与场次推断。 */
     val dinnerBookingWindow: MealBookingWindow = MealBookingWindow(),
+    /** 出摊节奏：常驻 / 临时出摊，默认常驻。 */
+    val schedule: MerchantSchedule = MerchantSchedule.PERMANENT,
+    /** 临时出摊「今天出摊了」标记日（epochDay）；为空表示今日未标记，跨日自动失效。 */
+    val openOnEpochDay: Int? = null,
     val isArchived: Boolean,
     val deletedAtEpochMillis: Long?,
     val createdAtEpochMillis: Long,
@@ -218,6 +278,8 @@ data class MerchantDraft(
     val aliases: List<String> = emptyList(),
     val supplyMode: SupplyMode,
     val stance: MerchantStance = MerchantStance.TO_EXPLORE,
+    /** 出摊节奏；为空表示沿用既有值（捕获链路只改其他字段时不清空节奏）。 */
+    val schedule: MerchantSchedule? = null,
     val noteUrl: String? = null,
     val notes: String? = null,
     val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
