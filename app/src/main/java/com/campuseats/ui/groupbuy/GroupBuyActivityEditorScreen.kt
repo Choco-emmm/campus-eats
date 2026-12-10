@@ -109,6 +109,8 @@ fun GroupBuyActivityEditorScreen(
     rememberedPickupPointIdForMerchant: (String?) -> String? = { null },
     /** 把未匹配的原文加入常用取餐点；返回新建的点，选择器自动选中。 */
     onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
+    /** 归属商家尚未配置来源支持取餐点时跳去配置；参数为当前归属商家 id。 */
+    onConfigurePickupPoints: (String?) -> Unit = {},
 ) {
     val nowZoned = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
     val today = nowZoned.toLocalDate()
@@ -338,6 +340,7 @@ fun GroupBuyActivityEditorScreen(
                     }
                 },
                 onAddFavorite = onAddPickupFavorite,
+                onConfigurePickupPoints = { onConfigurePickupPoints(merchantId) },
                 tagPrefix = "activity_pickup_point",
             )
 

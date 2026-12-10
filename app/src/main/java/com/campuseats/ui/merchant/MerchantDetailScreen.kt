@@ -91,6 +91,8 @@ fun MerchantDetailScreen(
     onUpdateWatchSource: (id: String, name: String, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _ -> },
     onToggleWatchSource: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
     onDeleteWatchSource: (id: String) -> Unit = {},
+    /** 来源编辑里就地新增常用取餐点；返回新建的点，选择器自动勾选。 */
+    onAddPickupPoint: suspend (String) -> PickupPoint? = { null },
     recordsSlot: @Composable (String) -> Unit = {},
     pantrySlot: @Composable (String) -> Unit = {},
     trackedSlot: @Composable (String) -> Unit = {},
@@ -507,6 +509,7 @@ fun MerchantDetailScreen(
             prefills = plainGroupChannels.map { it.rawTarget },
             points = pickupPoints,
             onDismiss = { showAddSource = false },
+            onAddPickupPoint = onAddPickupPoint,
             onConfirm = { name, type, keywords, pointIds ->
                 profile?.let { onAddWatchSource(it.merchant.id, name, type, keywords, pointIds) }
                 showAddSource = false
@@ -519,6 +522,7 @@ fun MerchantDetailScreen(
             source = source,
             points = pickupPoints,
             onDismiss = { editingSource = null },
+            onAddPickupPoint = onAddPickupPoint,
             onSave = { name, keywords, pointIds ->
                 onUpdateWatchSource(source.id, name, keywords, pointIds)
                 editingSource = null
@@ -635,6 +639,7 @@ private fun WatchSourceAddDialog(
     prefills: List<String>,
     points: List<PickupPoint>,
     onDismiss: () -> Unit,
+    onAddPickupPoint: suspend (String) -> PickupPoint?,
     onConfirm: (name: String, type: WatchSourceType, keywords: List<String>, pointIds: List<String>) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
@@ -681,13 +686,14 @@ private fun WatchSourceAddDialog(
                         .fillMaxWidth()
                         .testTag("detail_source_keywords_input"),
                 )
-                SourcePickupPointChips(
+                SourcePickupPointPicker(
                     points = points,
                     selectedIds = selectedPointIds,
                     onToggle = { id ->
                         selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
                     },
-                    tagPrefix = "detail_source_add_point_",
+                    onAddPickupPoint = onAddPickupPoint,
+                    tagPrefix = "detail_source_add",
                 )
             }
         },
@@ -715,6 +721,7 @@ private fun WatchSourceEditDialog(
     source: WatchSource,
     points: List<PickupPoint>,
     onDismiss: () -> Unit,
+    onAddPickupPoint: suspend (String) -> PickupPoint?,
     onSave: (name: String, keywords: List<String>, pointIds: List<String>) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -745,13 +752,14 @@ private fun WatchSourceEditDialog(
                         .fillMaxWidth()
                         .testTag("detail_source_edit_keywords_input"),
                 )
-                SourcePickupPointChips(
+                SourcePickupPointPicker(
                     points = points,
                     selectedIds = selectedPointIds,
                     onToggle = { id ->
                         selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
                     },
-                    tagPrefix = "detail_source_edit_point_",
+                    onAddPickupPoint = onAddPickupPoint,
+                    tagPrefix = "detail_source_edit",
                 )
             }
         },
@@ -780,43 +788,8 @@ private fun WatchSourceEditDialog(
     )
 }
 
-/** 来源支持取餐点多选 Chip 组；不选表示该来源未指定取餐点。 */
-@Composable
-private fun SourcePickupPointChips(
-    points: List<PickupPoint>,
-    selectedIds: Set<String>,
-    onToggle: (String) -> Unit,
-    tagPrefix: String,
-) {
-    if (points.isEmpty()) {
-        Text(
-            "暂无可选取餐点；不选表示该来源未指定取餐点。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            "支持的取餐点（可多选，不选表示未指定）",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            points.forEach { point ->
-                FilterChip(
-                    selected = point.id in selectedIds,
-                    onClick = { onToggle(point.id) },
-                    label = { Text(point.name) },
-                    modifier = Modifier.testTag("$tagPrefix${point.id}"),
-                )
-            }
-        }
-    }
-}
-
 private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
     val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
-    return if (names.isEmpty()) "取餐点：未指定" else "取餐点：${names.joinToString("、")}"
+    return if (names.isEmpty()) "取餐点：未配置（点开来源可添加）" else "取餐点：${names.joinToString("、")}"
 }
 
