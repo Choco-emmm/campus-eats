@@ -2,8 +2,16 @@ package com.campuseats.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.campuseats.storage.backup.BackupMode
+import com.campuseats.storage.backup.ExportSummary
+import com.campuseats.storage.backup.ImportSummary
+import com.campuseats.testutil.setThemedContent
 import com.campuseats.ui.settings.DataBackupScreen
+import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,7 +27,7 @@ class DataBackupScreenUiTest {
 
     @Test
     fun fullBackupDescriptionCoversPantrySpaceAndAutoGenerate() {
-        composeRule.setContent {
+        composeRule.setThemedContent {
             DataBackupScreen(
                 onBack = {},
                 onExportTemplate = {},
@@ -34,5 +42,93 @@ class DataBackupScreenUiTest {
         composeRule.onNodeWithText("囤货条目", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("温区空间配置", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("自动生成偏好", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun snapshotNameIsDisplayedAndRollbackRequiresConfirmation() {
+        val rollbackCalls = mutableListOf<String>()
+        composeRule.setThemedContent {
+            DataBackupScreen(
+                onBack = {},
+                onExportTemplate = {},
+                onImportTemplate = {},
+                onExportFull = {},
+                onImportFull = {},
+                snapshots = listOf("rollback-1760000000000.json"),
+                onRollback = { rollbackCalls += it },
+            )
+        }
+
+        composeRule.onNodeWithText("rollback-1760000000000.json", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // 点回滚先弹二次确认；取消不触发回滚。
+        composeRule.onNodeWithTag("snapshot_rollback_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("snapshot_rollback_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("snapshot_rollback_cancel_button").performClick()
+        composeRule.onNodeWithTag("snapshot_rollback_confirm_dialog").assertDoesNotExist()
+        assertThat(rollbackCalls).isEmpty()
+
+        // 再次确认后才把快照名交给接线层执行回滚。
+        composeRule.onNodeWithTag("snapshot_rollback_button").performClick()
+        composeRule.onNodeWithTag("snapshot_rollback_confirm_button").performClick()
+        assertThat(rollbackCalls).containsExactly("rollback-1760000000000.json")
+    }
+
+    @Test
+    fun importSummaryShowsAddedSkippedAndConflicts() {
+        composeRule.setThemedContent {
+            DataBackupScreen(
+                onBack = {},
+                onExportTemplate = {},
+                onImportTemplate = {},
+                onExportFull = {},
+                onImportFull = {},
+                lastImportSummary = ImportSummary(
+                    merchantsAdded = 2,
+                    channelsAdded = 1,
+                    groupsAdded = 1,
+                    mealsAdded = 1,
+                    plansAdded = 1,
+                    activitiesAdded = 1,
+                    ordersAdded = 1,
+                    skipped = 3,
+                    conflicts = 1,
+                ),
+            )
+        }
+
+        composeRule.onNodeWithText("新增：商家 2", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("跳过 3 条；冲突 1 条", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun exportSummaryShowsOverviewCounts() {
+        composeRule.setThemedContent {
+            DataBackupScreen(
+                onBack = {},
+                onExportTemplate = {},
+                onImportTemplate = {},
+                onExportFull = {},
+                onImportFull = {},
+                exportSummary = ExportSummary(
+                    mode = BackupMode.FULL,
+                    merchants = 2,
+                    channels = 1,
+                    groups = 1,
+                    meals = 1,
+                    plans = 1,
+                    activities = 1,
+                    orders = 1,
+                    pickupPoints = 1,
+                    watchSources = 1,
+                ),
+            )
+        }
+
+        composeRule.onNodeWithText("商家 2", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("取餐点 1", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("来源 1", substring = true).performScrollTo().assertIsDisplayed()
     }
 }
