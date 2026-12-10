@@ -25,6 +25,7 @@ fun MerchantManagementTab(
     onCreateMerchant: () -> Unit,
     onCreateGroup: (String) -> Unit,
     onDeleteGroup: (String) -> Unit,
+    onRestoreMerchant: (String) -> Unit = {},
     onImportFavorites: () -> Unit,
     onBack: (() -> Unit)? = null,
 ) {
@@ -44,6 +45,7 @@ fun MerchantManagementTab(
         onEditMerchant = onEditMerchant,
         onCreateGroup = onCreateGroup,
         onDeleteGroup = onDeleteGroup,
+        onRestoreMerchant = onRestoreMerchant,
         onImportFavorites = onImportFavorites,
         onBack = onBack,
         showTopBar = onBack != null,

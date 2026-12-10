@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -79,6 +80,7 @@ fun MerchantListScreen(
     onEditMerchant: (String) -> Unit,
     onCreateGroup: (String) -> Unit,
     onDeleteGroup: (String) -> Unit,
+    onRestoreMerchant: (String) -> Unit = {},
     onImportFavorites: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     showTopBar: Boolean = true,
@@ -225,6 +227,7 @@ fun MerchantListScreen(
                     selected = filter.includeArchived,
                     onClick = { onFilterChange(filter.copy(includeArchived = !filter.includeArchived)) },
                     label = { Text("含已归档") },
+                    modifier = Modifier.testTag("merchant_filter_include_archived"),
                 )
             }
 
@@ -264,6 +267,7 @@ fun MerchantListScreen(
                             onClick = { onOpenDetail(profile.merchant.id) },
                             onLaunchPreferred = { onLaunchPreferred(profile) },
                             onEdit = { onEditMerchant(profile.merchant.id) },
+                            onRestore = { onRestoreMerchant(profile.merchant.id) },
                         )
                     }
                     item { Spacer(Modifier.height(72.dp)) }
@@ -289,6 +293,7 @@ private fun MerchantListCard(
     onClick: () -> Unit,
     onLaunchPreferred: () -> Unit,
     onEdit: () -> Unit,
+    onRestore: () -> Unit,
 ) {
     Card(
         onClick = onClick,
@@ -334,7 +339,20 @@ private fun MerchantListCard(
                         )
                     }
                 }
-                if (profile.channels.isEmpty()) {
+                if (profile.merchant.isArchived) {
+                    FilledTonalButton(
+                        onClick = onRestore,
+                        modifier = Modifier.testTag("merchant_restore_${profile.merchant.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Unarchive,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("恢复")
+                    }
+                } else if (profile.channels.isEmpty()) {
                     AddChannelEntryButton(onEdit = onEdit)
                 } else {
                     FilledTonalButton(

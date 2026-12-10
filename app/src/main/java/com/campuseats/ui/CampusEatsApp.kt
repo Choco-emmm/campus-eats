@@ -103,6 +103,8 @@ import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
 import com.campuseats.ui.merchant.MerchantManagementTab
+import com.campuseats.ui.merchant.MerchantQuickCreateRetractionHost
+import com.campuseats.ui.merchant.rememberMerchantQuickCreateRetractionState
 import com.campuseats.ui.merchant.FavoritesAiUi
 import com.campuseats.ui.merchant.FavoritesImportScreen
 import com.campuseats.ui.merchant.FavoritesImportUiState
@@ -377,7 +379,10 @@ fun CampusEatsApp(
             }
         }
 
-        val merchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name }
+        // 历史回看用名称索引：包含已归档商家，避免历史活动 / 订单 / 用餐记录显示「商家已删除」。
+        val merchantNames by remember {
+            container.merchantRepository.observeMerchantNameIndex()
+        }.collectAsState(initial = emptyMap())
 
         // 首页「当日校园团餐」联动：只挑今天有开团 / 截单 / 取餐时刻的校园团餐活动。
         val todayCampusMeals = remember(groupBuyActivities) {
@@ -426,11 +431,25 @@ fun CampusEatsApp(
         }
 
         // 统一「面板内极简新建商家」：创建成功返回新 id，供选择器自动选中回填。
+        val quickCreateRetraction = rememberMerchantQuickCreateRetractionState()
         val quickCreateMerchant: suspend (String, SupplyMode) -> String? = { name, mode ->
-            runCatching {
-                container.merchantRepository.createQuickMerchant(name, mode).merchant.id
-            }.onFailure { showMessage(it.message ?: "新建商家失败") }.getOrNull()
+            runCatching { container.merchantRepository.createQuickMerchant(name, mode) }
+                .onSuccess { quickCreateRetraction.onCreated(it) }
+                .onFailure { showMessage(it.message ?: "新建商家失败") }
+                .getOrNull()?.merchant?.id
         }
+        // 归档 / 恢复只改可见性标记：历史开团活动、跟团订单、用餐记录与囤货条目保持原商家归属。
+        val archiveMerchant: (String, Boolean) -> Unit = { merchantId, archived ->
+            scope.launch {
+                runCatching { container.merchantRepository.setArchived(merchantId, archived) }
+                    .onSuccess {
+                        dailyHost.markDirty()
+                        showMessage(if (archived) "已归档该商家" else "已恢复该商家")
+                    }
+                    .onFailure { showMessage(it.message ?: "更新商家归档状态失败") }
+            }
+        }
+        val restoreArchivedMerchant: (String) -> Unit = { merchantId -> archiveMerchant(merchantId, false) }
         val recentMerchantIds = remember(groupBuyActivities) {
             groupBuyActivities
                 .sortedByDescending { it.updatedAtEpochMillis }
@@ -1044,6 +1063,7 @@ fun CampusEatsApp(
                     onDeleteGroup = { groupId ->
                         scope.launch { container.merchantRepository.deleteGroup(groupId) }
                     },
+                    onRestoreMerchant = restoreArchivedMerchant,
                     onImportFavorites = {
                         favoritesImportPicker.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1199,6 +1219,7 @@ fun CampusEatsApp(
                                     container.merchantRepository.deleteGroup(groupId)
                                 }
                             },
+                            onRestoreMerchant = restoreArchivedMerchant,
                             onImportFavorites = {
                                 favoritesImportPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1365,12 +1386,7 @@ fun CampusEatsApp(
                                     showMessage("已更新商家印象为「${newStance.displayName}」")
                                 }
                             },
-                            onToggleArchive = { archived ->
-                                scope.launch {
-                                    container.merchantRepository.setArchived(merchantId, archived)
-                                    showMessage(if (archived) "已归档该商家" else "已取消归档")
-                                }
-                            },
+                            onToggleArchive = { archived -> archiveMerchant(merchantId, archived) },
                             onUpdateBookingWindow = { slot, window ->
                                 scope.launch {
                                     container.merchantRepository.updateBookingWindow(merchantId, slot, window)
@@ -2328,6 +2344,11 @@ fun CampusEatsApp(
                         title = "这餐吃的是哪家？",
                     )
                 }
+
+                MerchantQuickCreateRetractionHost(
+                    state = quickCreateRetraction,
+                    onRetract = { merchantId -> archiveMerchant(merchantId, true) },
+                )
 
                 if (shareChooserUris.isNotEmpty()) {
                     ShareImageChooserSheet(

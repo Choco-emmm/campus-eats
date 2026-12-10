@@ -96,6 +96,7 @@ fun MerchantDetailScreen(
     trackedSlot: @Composable (String) -> Unit = {},
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showArchiveConfirm by remember { mutableStateOf(false) }
     var showAddSource by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<WatchSource?>(null) }
     // 空来源区块默认收起；已有来源时默认展开。数量变化（新增 / 解绑）时按当前是否有内容重置默认态。
@@ -440,14 +441,24 @@ fun MerchantDetailScreen(
 
             recordsSlot(profile.merchant.id)
 
-            // Archive & Delete actions
+            // Archive & Delete actions：归档只移出列表 / 推荐 / 采购候选，历史引用保持可回看。
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OutlinedButton(
-                    onClick = { onToggleArchive(!profile.merchant.isArchived) },
-                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (profile.merchant.isArchived) {
+                            onToggleArchive(false)
+                        } else {
+                            showArchiveConfirm = true
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag(
+                            if (profile.merchant.isArchived) "detail_unarchive_button" else "detail_archive_button"
+                        ),
                 ) {
                     Icon(
                         imageVector = if (profile.merchant.isArchived) Icons.Default.Unarchive else Icons.Default.Archive,
@@ -475,6 +486,17 @@ fun MerchantDetailScreen(
 
             Spacer(Modifier.height(72.dp))
         }
+    }
+
+    if (showArchiveConfirm) {
+        MerchantArchiveConfirmDialog(
+            merchantName = profile?.merchant?.name.orEmpty(),
+            onDismiss = { showArchiveConfirm = false },
+            onConfirm = {
+                showArchiveConfirm = false
+                onToggleArchive(true)
+            },
+        )
     }
 
     if (showDeleteConfirm) {
