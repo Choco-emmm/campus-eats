@@ -367,6 +367,25 @@ class BackupServiceTest {
         assertThat(restored.tags).isEmpty()
     }
 
+    @Test
+    fun importFull_unknownSupplyModeCode_failsWithoutSilentFallback() = runTest {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [{"id": "m-legacy", "name": "旧版小店", "aliases": [], "supplyMode": "NOT_A_REAL_MODE", "channels": []}],
+              "groupBuyActivities": []
+            }
+        """.trimIndent()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                service.importFull(service.decode(legacy), FullImportMode.MERGE, store)
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------
     // 验收：本地识别词表随个人全量备份往返，模板不导出
     // ---------------------------------------------------------------------
@@ -447,7 +466,7 @@ class BackupServiceTest {
                     id = "m-legacy-1",
                     name = "接龙面包店",
                     aliases = emptyList(),
-                    supplyMode = SupplyMode.ONLINE_BAKERY.name,
+                    supplyMode = SupplyMode.ONLINE_BAKERY.code,
                     stance = null,
                 )
             ),
@@ -504,7 +523,7 @@ class BackupServiceTest {
                     id = "m-legacy-2",
                     name = "接龙面包店",
                     aliases = emptyList(),
-                    supplyMode = SupplyMode.ONLINE_BAKERY.name,
+                    supplyMode = SupplyMode.ONLINE_BAKERY.code,
                     stance = null,
                 )
             ),
@@ -557,7 +576,7 @@ class BackupServiceTest {
                     id = "m-legacy-meal",
                     name = "旧版小馆",
                     aliases = emptyList(),
-                    supplyMode = SupplyMode.DELIVERY.name,
+                    supplyMode = SupplyMode.DELIVERY.code,
                     stance = "FAVORITE",
                 )
             ),
@@ -2080,7 +2099,7 @@ class BackupServiceTest {
                     id = "m-bad-ts",
                     name = "旧版小店",
                     aliases = emptyList(),
-                    supplyMode = SupplyMode.DELIVERY.name,
+                    supplyMode = SupplyMode.DELIVERY.code,
                 ),
             ),
             groupBuyActivities = listOf(
@@ -2114,7 +2133,7 @@ class BackupServiceTest {
                     id = "m-raw-blank",
                     name = "空原文店",
                     aliases = emptyList(),
-                    supplyMode = SupplyMode.DELIVERY.name,
+                    supplyMode = SupplyMode.DELIVERY.code,
                 ),
             ),
             groupBuyActivities = listOf(
@@ -2199,7 +2218,7 @@ class BackupServiceTest {
                     id = "m-v1",
                     name = "v1 旧版店",
                     aliases = emptyList(),
-                    supplyMode = SupplyMode.DELIVERY.name,
+                    supplyMode = SupplyMode.DELIVERY.code,
                 ),
             ),
         )
@@ -2284,7 +2303,7 @@ class BackupServiceTest {
                     id = "m-dangle",
                     name = "悬空店",
                     aliases = emptyList(),
-                    supplyMode = SupplyMode.DELIVERY.name,
+                    supplyMode = SupplyMode.DELIVERY.code,
                 ),
             ),
             watchSources = listOf(
@@ -2429,7 +2448,7 @@ class BackupServiceTest {
                     id = "m-shared",
                     name = "同校甜品店",
                     aliases = emptyList(),
-                    supplyMode = SupplyMode.DELIVERY.name,
+                    supplyMode = SupplyMode.DELIVERY.code,
                 ),
             ),
             meals = listOf(
@@ -2598,7 +2617,7 @@ class BackupServiceTest {
                     id = "m-old",
                     name = "旧版小店",
                     aliases = emptyList(),
-                    supplyMode = SupplyMode.DELIVERY.name,
+                    supplyMode = SupplyMode.DELIVERY.code,
                 ),
             ),
         )

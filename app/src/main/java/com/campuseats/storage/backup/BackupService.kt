@@ -169,7 +169,7 @@ class BackupService(
                     id = m.id,
                     name = m.name,
                     aliases = m.aliases,
-                    supplyMode = m.supplyMode.name,
+                    supplyMode = m.supplyMode.code,
                     stance = null,
                     noteUrl = null,
                     groupIds = refs.filter { it.merchantId == m.id }.map { it.groupId }.distinct(),
@@ -206,7 +206,7 @@ class BackupService(
                     id = m.id,
                     name = m.name,
                     aliases = m.aliases,
-                    supplyMode = m.supplyMode.name,
+                    supplyMode = m.supplyMode.code,
                     stance = m.stance.name,
                     noteUrl = m.noteUrl,
                     notes = m.notes,
@@ -981,8 +981,7 @@ class BackupService(
             .any { it.platform.name in dtoPlatforms }
     }
 
-    private fun parseSupplyMode(raw: String): SupplyMode =
-        runCatching { SupplyMode.valueOf(raw) }.getOrDefault(SupplyMode.DELIVERY)
+    private fun parseSupplyMode(raw: String): SupplyMode = SupplyMode.fromCode(raw)
 
     private fun parseStance(raw: String?): MerchantStance =
         raw?.let { runCatching { MerchantStance.valueOf(it) }.getOrNull() } ?: MerchantStance.TO_EXPLORE

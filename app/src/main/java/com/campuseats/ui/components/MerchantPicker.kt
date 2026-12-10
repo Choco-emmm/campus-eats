@@ -309,7 +309,7 @@ private fun QuickCreateMerchantDialog(
     onCreated: (String) -> Unit,
 ) {
     var name by remember { mutableStateOf(defaultName) }
-    var mode by remember { mutableStateOf(SupplyMode.CAMPUS_GROUP_MEAL) }
+    var mode by remember { mutableStateOf<SupplyMode>(SupplyMode.CAMPUS_GROUP_MEAL) }
     var error by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -343,7 +343,7 @@ private fun QuickCreateMerchantDialog(
                             selected = mode == item,
                             onClick = { mode = item },
                             label = { Text(item.displayName) },
-                            modifier = Modifier.testTag("${tagPrefix}_new_mode_${item.name}"),
+                            modifier = Modifier.testTag("${tagPrefix}_new_mode_${item.code}"),
                         )
                     }
                 }

@@ -25,10 +25,10 @@ class RoomConverters {
     private val json = Json { ignoreUnknownKeys = true }
 
     @TypeConverter
-    fun fromSupplyMode(value: SupplyMode): String = value.name
+    fun fromSupplyMode(value: SupplyMode): String = value.code
 
     @TypeConverter
-    fun toSupplyMode(raw: String): SupplyMode = SupplyMode.valueOf(raw)
+    fun toSupplyMode(raw: String): SupplyMode = SupplyMode.fromCode(raw)
 
     @TypeConverter
     fun fromPantryStorageType(value: PantryStorageType): String = value.name
