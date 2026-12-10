@@ -262,14 +262,16 @@ class GroupBuyCaptureService(
 
         val allMerchants = merchants.observeMerchants().first()
         val match = matcher.match(result.candidateMerchantName, channelTarget, allMerchants)
-        // 缺发言人的绑定来源：正文没提取到候选名、且动作不是纯寒暄（NEUTRAL）时，
+        // 缺发言人 / 只写客服名的绑定来源：正文没提取到候选名、且动作不是纯寒暄（NEUTRAL）时，
         // 用已绑定会话归属的商家兜底归属；纯闲聊仍按片段丢弃。
+        // 精确命中（渠道绑定 / 名称别名）优先；弱模糊候选不覆盖已知绑定，兜底也不自动把客服名写成别名。
         val watchProfile = watchMerchantId?.let { merchants.observeMerchant(it).first() }
-        val effectiveMatch: MerchantMatch? = match ?: watchProfile?.takeIf {
-            result.action != CaptureAction.NEUTRAL
-        }?.let { profile ->
-            MerchantMatch(profile, MerchantMatchTier.CHANNEL_BINDING, sourceKey ?: profile.merchant.name)
-        }
+        val preciseMatch = match?.takeIf { it.tier != MerchantMatchTier.FUZZY }
+        val effectiveMatch: MerchantMatch? = preciseMatch
+            ?: watchProfile?.takeIf { result.action != CaptureAction.NEUTRAL }?.let { profile ->
+                MerchantMatch(profile, MerchantMatchTier.CHANNEL_BINDING, sourceKey ?: profile.merchant.name)
+            }
+            ?: match
 
         // 空壳上新模板：无匹配 / 候选商家、无时间槽位且正文只剩通用模板文案时直接丢弃，
         // 不落捕获线索（ADR-0008 通知降噪）；携带商家名 / 开团词 / 时间槽位的推送不受影响。

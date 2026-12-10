@@ -368,6 +368,8 @@ class GroupSourceUiTest {
         Instant.ofEpochMilli(clock.nowEpochMillis()).atZone(ZoneId.of("Asia/Shanghai"))
             .toLocalDate().toEpochDay().toInt()
 
+    private fun tomorrowEpochDay(): Int = todayEpochDay() + 1
+
     @Test
     fun emptySourceBlockCollapsesByDefaultAndExpandsOnDemand(): Unit = runBlocking {
         seedMerchant("团餐店", "栗子泥面包团")
@@ -579,5 +581,88 @@ class GroupSourceUiTest {
             }
         }
         assertThat(merchants().single().merchant.aliases).containsExactly("候选店名")
+    }
+
+    @Test
+    fun dmLeadBoundToMerchant_persistsActivityAndSessionSource_withoutAlias(): Unit = runBlocking {
+        val merchantId = seedMerchant("团餐店", "栗子泥面包团")
+        val lead = container.captureLeadRepository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "客服小王：明天 11:30 截单，12:00 开团",
+            candidateMerchantName = "客服小王",
+            slots = listOf(
+                LeadSlot(
+                    dateEpochDay = tomorrowEpochDay().toLong(),
+                    openMinuteOfDay = 12 * 60,
+                    cutoffMinuteOfDay = 11 * 60 + 30,
+                ),
+            ),
+        )
+        // 捕获审计把线索挂回到收到通知的会话标题，绑定来源时沿用同一会话口径。
+        container.captureAuditLogRepository.record(
+            sourceName = "WECHAT_GROUP",
+            channelId = null,
+            title = "客服小王",
+            bodyPreview = "客服小王：明天 11:30 截单，12:00 开团",
+            outcome = "LeadCreated",
+            cleaned = false,
+            leadId = lead.id,
+        )
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
+
+        // 别名勾选默认关闭：绑定商家 / 来源不会把客服名写成别名。
+        composeRule.onNodeWithTag("lead_merchant_picker_bind_alias").assertIsDisplayed()
+        composeRule.onNodeWithTag("lead_merchant_picker_row_$merchantId").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking {
+                container.captureLeadRepository.getLead(lead.id)?.status !=
+                    com.campuseats.storage.CaptureLeadStatus.PENDING
+            }
+        }
+        val activities = runBlocking { container.groupBuyRepository.observeActivities().first() }
+        assertThat(activities).hasSize(1)
+        assertThat(activities.single().merchantId).isEqualTo(merchantId)
+        // 线索场次里明确写出的截单时间随活动保留。
+        assertThat(activities.single().cutoffAtEpochMillis)
+            .isEqualTo(Instant.parse("2025-10-10T03:30:00Z").toEpochMilli())
+        assertThat(sources().single().sourceName).isEqualTo("客服小王")
+        assertThat(merchants().single().merchant.aliases).isEmpty()
+    }
+
+    @Test
+    fun dmLeadAliasConfirm_writesServiceHandleAsAlias(): Unit = runBlocking {
+        val merchantId = seedMerchant("团餐店", "栗子泥面包团")
+        val lead = container.captureLeadRepository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "客服小王：明天 11:30 截单，12:00 开团",
+            candidateMerchantName = "客服小王",
+            slots = listOf(
+                LeadSlot(
+                    dateEpochDay = tomorrowEpochDay().toLong(),
+                    openMinuteOfDay = 12 * 60,
+                    cutoffMinuteOfDay = 11 * 60 + 30,
+                ),
+            ),
+        )
+
+        composeRule.setContent { CampusEatsApp(container = container) }
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
+        composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
+
+        // 显式勾选确认后，客服名才作为别名写入。
+        composeRule.onNodeWithTag("lead_merchant_picker_bind_alias").performClick()
+        composeRule.onNodeWithTag("lead_merchant_picker_row_$merchantId").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking {
+                container.captureLeadRepository.getLead(lead.id)?.status !=
+                    com.campuseats.storage.CaptureLeadStatus.PENDING
+            }
+        }
+        assertThat(merchants().single().merchant.aliases).containsExactly("客服小王")
     }
 }
