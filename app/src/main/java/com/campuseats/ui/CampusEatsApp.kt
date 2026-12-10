@@ -51,6 +51,7 @@ import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.HomeGroupSummary
 import com.campuseats.storage.LeadSlotSelection
+import com.campuseats.storage.TimeSource
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
@@ -887,7 +888,9 @@ fun CampusEatsApp(
                                 // 单条转换不能丢掉 AI 识别结果：未勾选题次时，回退采用 AI 草稿场次。
                                 val l2Draft = leadL2Outcomes[lead.id]?.draft
                                 val effectiveSelections = selections.ifEmpty {
-                                    l2Draft?.slots?.map { LeadSlotSelection(it.toLeadSlot()) } ?: emptyList()
+                                    l2Draft?.slots?.map {
+                                        LeadSlotSelection(it.toLeadSlot(), timeSource = TimeSource.AI)
+                                    } ?: emptyList()
                                 }
                                 if (effectiveSelections.isEmpty()) {
                                     container.captureLeadRepository.convertSingle(lead.id, targetId)

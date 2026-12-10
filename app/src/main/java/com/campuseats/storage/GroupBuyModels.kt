@@ -377,6 +377,15 @@ data class CaptureLead(
 }
 
 /**
+ * 线索转化弹窗中可被人工改写的时间字段；开团 / 截单 / 取餐各自独立记录人工锁定。
+ */
+enum class LeadTimeField {
+    OPEN,
+    CUTOFF,
+    PICKUP,
+}
+
+/**
  * 换算后的单场开团时间（供 1 键转化 / 一对多批量勾选使用）。
  */
 data class LeadSlotSelection(
@@ -384,6 +393,10 @@ data class LeadSlotSelection(
     val createActivity: Boolean = true,
     /** 人工核实的用餐日；null 表示归属含糊（不清楚），转化后保留 null 待补充。 */
     val mealDateEpochDay: Long? = slot.dateEpochDay,
+    /** 被人工改写过的时间字段；命中即整场来源记人工，后续规则更新与重新捕获不覆盖。 */
+    val manualTimes: Set<LeadTimeField> = emptySet(),
+    /** AI 草稿带出的来源覆盖；null 时由仓储按解析口径（本地规则 / 估算）推导。 */
+    val timeSource: TimeSource? = null,
 ) {
     companion object {
         fun defaultsOf(slots: List<LeadSlot>): List<LeadSlotSelection> =
