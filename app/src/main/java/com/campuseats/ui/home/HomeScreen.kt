@@ -299,7 +299,13 @@ fun HomeScreen(
                     }
                 }
             }
-            HomeTab.MERCHANTS -> slots.merchantManagementBody()
+            HomeTab.MERCHANTS -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                slots.merchantManagementBody()
+            }
             HomeTab.MEALS -> MealRecordsTabBody(
                 records = mealRecords,
                 merchantNames = merchantNames,
