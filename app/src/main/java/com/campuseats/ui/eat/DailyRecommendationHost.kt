@@ -39,8 +39,11 @@ fun rememberDailyRecommendationHost(
         localRunner = { s -> container.dailyRecommendationService.localFlip(s) },
         onDirty = { container.dailyRecommendationService.markCacheDirty() },
         slot = slot,
+        recallSnapshot = { container.lastAiRecommendationStore.recall() },
     )
     LaunchedEffect(Unit) {
+        val config = container.dailyRecommendationService.currentConfig()
+        coordinator.aiAvailable = config.isConfigured && container.networkAvailabilityPort.isOnline()
         coordinator.recallLastAi(container.lastAiRecommendationStore.recall())
         coordinator.load()
     }

@@ -3,6 +3,7 @@ package com.campuseats.recommend
 import com.campuseats.core.ByokConfigResolver
 import com.campuseats.core.Clock
 import com.campuseats.core.DAY_MILLIS
+import com.campuseats.parser.ByokConfig
 import com.campuseats.parser.L2ChatRequest
 import com.campuseats.parser.L2Transport
 import com.campuseats.parser.ModelResponseCleaner
@@ -150,6 +151,9 @@ class DailyRecommendationService(
 
     /** 画像 / 记录 / 避雷变更：仅把本地缓存标脏，不立即触发后台 API 请求。 */
     fun markCacheDirty() = cache.markDirty()
+
+    /** 当前 BYOK 配置快照：供装配层判断 AI 路径是否已配置，不触发外发请求。 */
+    suspend fun currentConfig(): ByokConfig = configResolver.resolve()
 
     /** 换一批后温和释放：滑动窗口保留最近两批，多次刷新后逐步放出旧排除项。 */
     private fun noteShownBatch(slot: MealSlot?, merchantIds: List<String>) {
