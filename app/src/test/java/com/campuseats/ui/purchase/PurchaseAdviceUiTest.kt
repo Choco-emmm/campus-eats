@@ -157,7 +157,10 @@ class PurchaseAdviceUiTest {
         composeRule.onNodeWithTag("purchase_entry_pantry").performClick()
 
         composeRule.onNodeWithTag("purchase_advice_sheet").assertIsDisplayed()
+        // 弹层先出现、内容随后异步渲染：先轮询节点存在，再在轮询外断言，避免把「还没画出来」误判为失败。
+        composeRule.waitForNode(hasTestTag("purchase_local_panel"), timeoutMillis = 10_000L)
         composeRule.onNodeWithTag("purchase_local_panel").assertIsDisplayed()
+        composeRule.waitForNode(hasTestTag("purchase_config_guide"), timeoutMillis = 10_000L)
         composeRule.onNodeWithTag("purchase_config_guide").assertIsDisplayed()
     }
 
