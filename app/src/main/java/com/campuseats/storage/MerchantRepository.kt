@@ -41,6 +41,28 @@ class MerchantRepository(
     }
 
     /**
+     * 未做筛选的全部在册商家（**含已归档，排除已删除**）。
+     *
+     * 给「筛选控件与列表由同一份 filter 快照推导」的 UI 用：先取全量，再在 UI 侧用
+     * [filterMerchants] 同步套用当前筛选。
+     */
+    fun observeAllMerchants(): Flow<List<MerchantProfile>> {
+        return merchantDao.observeAllActiveMerchants().map { rows -> rows.map { it.toDomain() } }
+    }
+
+    /**
+     * 把当前筛选同步应用到已加载的列表。
+     *
+     * 与 [observeMerchants] 共用同一套 [matchesFilter] 判定，供 UI 在同一帧内由
+     * 「已加载商家 + 当前筛选」推导可见列表：筛选控件与列表内容永远来自同一个 filter 快照，
+     * 不会再出现 Chip 已选中、列表仍是上一次筛选结果的竞态（#165 / #178）。
+     */
+    fun filterMerchants(
+        profiles: List<MerchantProfile>,
+        filter: MerchantFilter,
+    ): List<MerchantProfile> = profiles.filter { matchesFilter(it, filter) }
+
+    /**
      * 历史回看用的商家名称索引：包含已归档商家（历史开团活动 / 跟团订单 / 用餐记录 /
      * 囤货条目仍需按原商家展示），但排除已删除商家。业务候选池请继续用 [observeMerchants]
      * 的默认筛选，不要把这个索引当成可选商家来源。
