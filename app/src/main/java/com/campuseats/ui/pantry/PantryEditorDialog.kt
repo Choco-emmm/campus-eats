@@ -36,6 +36,10 @@ import com.campuseats.ui.components.MerchantSelectorField
 /**
  * 批次入库 / 再次入库表单：生产日期与到期日解耦，可只记生产日期，
  * 也可由「生产日期 + 保质期（天 / 月）」自动推算到期日。
+ *
+ * [existing] 是现货批次的就地编辑：保存时沿用同一批次 ID。
+ * [restockSource] 是历史耗尽批次的补货：只沿用商家 / 品名 / 单位 / 温区，
+ * 生产 / 到期日期、参考价、备注与跟团订单来源引用一律不复制，保存后生成独立新批次。
  */
 @Composable
 fun PantryEditorDialog(
@@ -46,19 +50,24 @@ fun PantryEditorDialog(
     onSave: (PantryItemDraft) -> Unit,
     initialMerchantId: String? = null,
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
+    restockSource: PantryItem? = null,
 ) {
-    var merchantId by remember { mutableStateOf(existing?.merchantId ?: initialMerchantId) }
-    var sourceLabel by remember { mutableStateOf(existing?.sourceLabel.orEmpty()) }
-    var itemName by remember { mutableStateOf(existing?.itemName.orEmpty()) }
+    val preset = existing ?: restockSource
+    val isRestock = restockSource != null && existing == null
+    var merchantId by remember { mutableStateOf(preset?.merchantId ?: initialMerchantId) }
+    var sourceLabel by remember { mutableStateOf(if (isRestock) "" else existing?.sourceLabel.orEmpty()) }
+    var itemName by remember { mutableStateOf(preset?.itemName.orEmpty()) }
     var quantityText by remember { mutableStateOf(existing?.quantity?.toString() ?: "1") }
-    var unit by remember { mutableStateOf(existing?.unit ?: "份") }
-    var storageType by remember { mutableStateOf(existing?.storageType ?: PantryStorageType.FRIDGE) }
+    var unit by remember { mutableStateOf(existing?.unit ?: restockSource?.unit ?: "份") }
+    var storageType by remember { mutableStateOf(existing?.storageType ?: restockSource?.storageType ?: PantryStorageType.FRIDGE) }
     var producedOn by remember { mutableStateOf(existing?.producedOnEpochDay) }
     var expiresOn by remember { mutableStateOf(existing?.expiresOnEpochDay) }
     var shelfLifeText by remember { mutableStateOf("") }
     var shelfLifeUnit by remember { mutableStateOf(ShelfLifeUnit.DAY) }
     var priceText by remember {
-        mutableStateOf(existing?.referencePriceCents?.let { Money.formatYuanPlain(it) }.orEmpty())
+        mutableStateOf(
+            existing?.referencePriceCents?.let { Money.formatYuanPlain(it) }.orEmpty(),
+        )
     }
     var reminderDaysText by remember {
         mutableStateOf(
@@ -134,7 +143,16 @@ fun PantryEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "囤货入库" else "再次入库") },
+        title = {
+            Text(
+                text = when {
+                    existing != null -> "再次入库"
+                    isRestock -> "补货入库"
+                    else -> "囤货入库"
+                },
+                modifier = Modifier.testTag("pantry_editor_title"),
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
