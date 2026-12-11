@@ -125,6 +125,12 @@ data class CaptureLeadEntity(
     val candidateMerchantIds: List<String>,
     val status: CaptureLeadStatus,
     val slots: List<LeadSlot>,
+    /** 命中的词（可解释线索）；未命中为 null。 */
+    val hitKeyword: String? = null,
+    /** 命中词来源词表：GLOBAL / GROUP。 */
+    val hitOrigin: String? = null,
+    /** 命中词类别：OPEN / STOP / BLOCK。 */
+    val hitCategory: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -139,6 +145,9 @@ data class CaptureLeadEntity(
         candidateMerchantIds = candidateMerchantIds,
         status = status,
         slots = slots,
+        hitKeyword = hitKeyword,
+        hitOrigin = hitOrigin,
+        hitCategory = hitCategory,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

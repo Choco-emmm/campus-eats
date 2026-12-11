@@ -9,6 +9,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Upsert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import kotlinx.coroutines.flow.Flow
 
@@ -34,8 +35,13 @@ data class WatchSourceEntity(
     val sourceName: String,
     val sourceType: WatchSourceType,
     val enabled: Boolean,
-    /** 该来源的本地屏蔽词：命中即静默丢弃，不再进入关键词识别。 */
+    /**
+     * 该来源的本地屏蔽词（历史列，25→26 之后由 [keywordList].block 取代）。
+     * 保留列与数据以免丢词：解析时并入群词表屏蔽词，待后续版本再回收该列。
+     */
     val ignoredKeywords: List<String> = emptyList(),
+    /** 该来源独立的群词表；绑定时复制自当时全局词表，此后全局改动不再跟随。 */
+    val keywordList: StoredKeywordList = StoredKeywordList(),
     /** 信号即开团：打开后该来源任何通知都走自动成场，不要求关键词 / 日期时刻；默认关。 */
     val signalCreatesActivity: Boolean = false,
     /** 该来源上次选择的取餐点 id；仅作记忆，预选时需仍在支持集合内才采用。 */

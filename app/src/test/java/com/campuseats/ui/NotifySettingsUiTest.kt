@@ -15,7 +15,7 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
-import com.campuseats.parser.LocalCaptureRules
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
@@ -128,15 +128,16 @@ class NotifySettingsUiTest {
     @Test
     fun component_collapsesKeywordLexiconIntoSummaryEntry() {
         var opened = false
-        val rules = LocalCaptureRules(
-            extraOpenKeywords = listOf("出炉"),
-            disabledBuiltInStop = listOf("满员"),
+        val global = StoredKeywordList(
+            open = listOf("开团", "参团", "出炉"),
+            stop = listOf("截单", "闭团"),
+            block = listOf("[转账]"),
         )
         composeRule.setContent {
             NotifyCaptureSettingsScreen(
                 permissionGranted = true,
                 ignoredSources = emptyList(),
-                captureRules = rules,
+                globalKeywords = global,
                 auditLogs = emptyList(),
                 zoneId = ZoneId.of("Asia/Shanghai"),
                 onBack = {},
@@ -151,7 +152,7 @@ class NotifySettingsUiTest {
         composeRule.onNodeWithTag("keyword_lexicon_entry").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("keyword_lexicon_summary", useUnmergedTree = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithText(keywordLexiconSummary(rules)).assertIsDisplayed()
+        composeRule.onNodeWithText(keywordLexiconSummary(global)).assertIsDisplayed()
         composeRule.onNodeWithText("内置开团词", substring = true).assertDoesNotExist()
 
         composeRule.onNodeWithTag("keyword_lexicon_entry").performClick()

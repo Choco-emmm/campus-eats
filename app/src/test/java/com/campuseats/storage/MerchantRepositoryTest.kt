@@ -3,6 +3,7 @@ package com.campuseats.storage
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.WatchSourceEntity
@@ -502,7 +503,7 @@ class MerchantRepositoryTest {
                 sourceName = "午团群",
                 sourceType = WatchSourceType.GROUP_CHAT,
                 enabled = true,
-                ignoredKeywords = emptyList(),
+                keywordList = StoredKeywordList(),
                 createdAtEpochMillis = clock.nowEpochMillis(),
             )
         )

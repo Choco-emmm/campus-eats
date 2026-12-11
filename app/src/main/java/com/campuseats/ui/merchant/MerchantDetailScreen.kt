@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.core.PlatformSchemes
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
@@ -93,8 +95,9 @@ fun MerchantDetailScreen(
     onLaunchNoteUrl: (String) -> Unit,
     watchSources: List<WatchSource> = emptyList(),
     pickupPoints: List<PickupPoint> = emptyList(),
-    onAddWatchSource: (merchantId: String, name: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
-    onUpdateWatchSource: (id: String, name: String, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _ -> },
+    globalKeywords: StoredKeywordList = StoredKeywordList(),
+    onAddWatchSource: (merchantId: String, name: String, type: WatchSourceType, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
+    onUpdateWatchSource: (id: String, name: String, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit = { _, _, _, _ -> },
     onToggleWatchSource: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
     onToggleSignalCreatesActivity: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
     onDeleteWatchSource: (id: String) -> Unit = {},
@@ -458,6 +461,11 @@ fun MerchantDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
+                                    source.keywordListSummary(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
                                     source.pickupPointSummary(pickupPoints),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -557,10 +565,11 @@ fun MerchantDetailScreen(
         WatchSourceAddDialog(
             prefills = plainGroupChannels.map { it.rawTarget },
             points = pickupPoints,
+            globalKeywords = globalKeywords,
             onDismiss = { showAddSource = false },
             onAddPickupPoint = onAddPickupPoint,
-            onConfirm = { name, type, keywords, pointIds ->
-                profile?.let { onAddWatchSource(it.merchant.id, name, type, keywords, pointIds) }
+            onConfirm = { name, type, keywordList, pointIds ->
+                profile?.let { onAddWatchSource(it.merchant.id, name, type, keywordList, pointIds) }
                 showAddSource = false
             },
         )
@@ -570,10 +579,11 @@ fun MerchantDetailScreen(
         WatchSourceEditDialog(
             source = source,
             points = pickupPoints,
+            globalKeywords = globalKeywords,
             onDismiss = { editingSource = null },
             onAddPickupPoint = onAddPickupPoint,
-            onSave = { name, keywords, pointIds ->
-                onUpdateWatchSource(source.id, name, keywords, pointIds)
+            onSave = { name, keywordList, pointIds ->
+                onUpdateWatchSource(source.id, name, keywordList, pointIds)
                 editingSource = null
             },
             onDelete = {
@@ -687,19 +697,25 @@ private fun BookingWindowCard(
 private fun WatchSourceAddDialog(
     prefills: List<String>,
     points: List<PickupPoint>,
+    globalKeywords: StoredKeywordList,
     onDismiss: () -> Unit,
     onAddPickupPoint: suspend (String) -> PickupPoint?,
-    onConfirm: (name: String, type: WatchSourceType, keywords: List<String>, pointIds: List<String>) -> Unit,
+    onConfirm: (name: String, type: WatchSourceType, keywordList: StoredKeywordList, pointIds: List<String>) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
-    var keywords by remember { mutableStateOf("") }
     var selectedPointIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("绑定发团来源") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     WatchSourceType.entries.forEach { option ->
                         FilterChip(
@@ -727,13 +743,10 @@ private fun WatchSourceAddDialog(
                         Text("从微信群渠道入口带入")
                     }
                 }
-                OutlinedTextField(
-                    value = keywords,
-                    onValueChange = { keywords = it },
-                    label = { Text("专属屏蔽词（选填，逗号 / 空格分隔）") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("detail_source_keywords_input"),
+                Text(
+                    "绑定即复制当前全局词表（${globalKeywords.totalCount()} 个词）；保存后全局改动不再跟随该群。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 SourcePickupPointPicker(
                     points = points,
@@ -751,7 +764,7 @@ private fun WatchSourceAddDialog(
                 onClick = {
                     val cleaned = name.trim()
                     if (cleaned.isNotEmpty()) {
-                        onConfirm(cleaned, type, parseWatchKeywords(keywords), selectedPointIds.toList())
+                        onConfirm(cleaned, type, globalKeywords, selectedPointIds.toList())
                     }
                 },
                 modifier = Modifier.testTag("detail_source_add_confirm"),
@@ -769,21 +782,25 @@ private fun WatchSourceAddDialog(
 private fun WatchSourceEditDialog(
     source: WatchSource,
     points: List<PickupPoint>,
+    globalKeywords: StoredKeywordList,
     onDismiss: () -> Unit,
     onAddPickupPoint: suspend (String) -> PickupPoint?,
-    onSave: (name: String, keywords: List<String>, pointIds: List<String>) -> Unit,
+    onSave: (name: String, keywordList: StoredKeywordList, pointIds: List<String>) -> Unit,
     onDelete: () -> Unit,
 ) {
     var name by remember(source.id) { mutableStateOf(source.sourceName) }
-    var keywords by remember(source.id) {
-        mutableStateOf(source.ignoredKeywords.joinToString("，"))
+    var blockDraft by remember(source.id) {
+        mutableStateOf(source.keywordList.block.joinToString("，"))
     }
     var selectedPointIds by remember(source.id) { mutableStateOf(source.pickupPointIds.toSet()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("编辑发团来源") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -794,12 +811,13 @@ private fun WatchSourceEditDialog(
                         .testTag("detail_source_edit_name_input"),
                 )
                 OutlinedTextField(
-                    value = keywords,
-                    onValueChange = { keywords = it },
-                    label = { Text("专属屏蔽词（选填，逗号 / 空格分隔）") },
+                    value = blockDraft,
+                    onValueChange = { blockDraft = it },
+                    label = { Text("屏蔽词（逗号 / 空格分隔）") },
+                    singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("detail_source_edit_keywords_input"),
+                        .testTag("detail_source_edit_block_input"),
                 )
                 SourcePickupPointPicker(
                     points = points,
@@ -824,7 +842,23 @@ private fun WatchSourceEditDialog(
                     Text("解绑")
                 }
                 TextButton(
-                    onClick = { onSave(name.trim(), parseWatchKeywords(keywords), selectedPointIds.toList()) },
+                    onClick = { onSave(name.trim(), globalKeywords, selectedPointIds.toList()) },
+                    modifier = Modifier.testTag("detail_source_edit_restore_global"),
+                ) {
+                    Text("恢复为当前全局词表")
+                }
+                TextButton(
+                    onClick = {
+                        onSave(
+                            name.trim(),
+                            StoredKeywordList(
+                                open = source.keywordList.open,
+                                stop = source.keywordList.stop,
+                                block = parseWatchKeywords(blockDraft),
+                            ),
+                            selectedPointIds.toList(),
+                        )
+                    },
                     modifier = Modifier.testTag("detail_source_edit_save"),
                 ) {
                     Text("保存")
@@ -840,5 +874,11 @@ private fun WatchSourceEditDialog(
 private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
     val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
     return if (names.isEmpty()) "取餐点：未配置（点开来源可添加）" else "取餐点：${names.joinToString("、")}"
+}
+
+private fun WatchSource.keywordListSummary(): String {
+    val list = keywordList
+    if (list.totalCount() == 0) return "词表：继承全局"
+    return "群词表：开团 ${list.open.size} · 停接 ${list.stop.size} · 屏蔽 ${list.block.size}"
 }
 

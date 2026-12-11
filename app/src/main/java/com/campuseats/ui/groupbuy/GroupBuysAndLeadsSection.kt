@@ -753,6 +753,16 @@ private fun LeadCard(
                 )
             }
 
+            lead.hitExplanation?.let { explanation ->
+                Text(
+                    text = explanation,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("lead_hit_$index"),
+                )
+            }
+
             if (stopClosure) {
                 Text(
                     text = "触发依据：$stopBasis",

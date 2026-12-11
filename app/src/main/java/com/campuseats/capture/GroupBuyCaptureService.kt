@@ -9,15 +9,12 @@ import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.core.VisionSupport
 import com.campuseats.notify.NotificationCaptureSink
 import com.campuseats.parser.CaptureAction
-import com.campuseats.parser.DefaultEffectiveKeywordPort
-import com.campuseats.parser.EffectiveKeywordHit
-import com.campuseats.parser.EffectiveKeywordPort
-import com.campuseats.parser.LexiconSource
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.ParseInput
 import com.campuseats.parser.GenericShellTemplates
 import com.campuseats.parser.GroupBuyL1Parser
-import com.campuseats.parser.LocalCaptureRules
+import com.campuseats.parser.KeywordHit
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.MerchantMatch
 import com.campuseats.parser.MerchantMatcher
 import com.campuseats.parser.MessageAggregator
@@ -26,11 +23,13 @@ import com.campuseats.parser.ParsedSlot
 import com.campuseats.parser.OpenEvidence
 import com.campuseats.parser.OpenIntent
 import com.campuseats.parser.OpenIntentClassifier
+import com.campuseats.parser.resolveKeywords
 import com.campuseats.parser.TimeBucket
 import com.campuseats.parser.L1ParseResult
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.BoundSourceMatch
+import com.campuseats.storage.effectiveKeywordList
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.GroupBuyActivity
@@ -59,6 +58,7 @@ sealed interface GroupBuyCaptureOutcome {
     data class AutoPromoted(
         val activities: List<GroupBuyActivity>,
         val reason: String? = null,
+        val hit: KeywordHit? = null,
     ) : GroupBuyCaptureOutcome
 
     /** 未达晋升门槛，落入捕获线索收件箱待核实；[reason] 为触发依据或待确认原因；[silent] 表示不提醒。 */
@@ -68,6 +68,7 @@ sealed interface GroupBuyCaptureOutcome {
         val silent: Boolean = false,
         /** 停接线索不可唯一定位的原因；普通开团线索为 null。供线索分类展示，不持久化。 */
         val reasonCode: StopClosureLocatability? = null,
+        val hit: KeywordHit? = null,
     ) : GroupBuyCaptureOutcome
 
     /** 停接联动：已把当日未结束活动标为已停接，未新建活动。 */
@@ -107,10 +108,8 @@ class GroupBuyCaptureService(
     private val dismissalPort: GroupBuyDismissalPort = NoOpGroupBuyDismissalPort,
     /** 活动保存后的提醒同步接缝：截单更新 / 关单后重排或撤销对应闹钟。 */
     private val activitySavedPort: GroupBuyActivitySavePort = NoOpGroupBuyActivitySavePort,
-    /** 本地规则识别的可调词表（内置默认 + 用户自定义触发 / 屏蔽词）。 */
-    private val rulesProvider: suspend () -> LocalCaptureRules = { LocalCaptureRules.DEFAULT },
-    /** 生效词表消费端口：命中词与层级可解释；群词表快照实现接入后替换默认全局实现。 */
-    private val effectiveKeywordPort: EffectiveKeywordPort? = null,
+    /** 全局词表；群词表在绑定时复制自该快照，此后全局改动不跟随。 */
+    private val globalKeywordsProvider: suspend () -> StoredKeywordList = { StoredKeywordList.seed() },
     /** 「发团来源」；为空时退化为普通通知门槛。 */
     private val watchSources: WatchSourceRepository? = null,
     /** 高优先级捕获横幅；默认关闭，测试注入 Fake。 */
@@ -216,8 +215,8 @@ class GroupBuyCaptureService(
         val bound = watchSources?.resolveBound(groupKey) ?: BoundSourceMatch.Unbound
         val watch = (bound as? BoundSourceMatch.Bound)?.source
         val ambiguous = bound is BoundSourceMatch.Ambiguous
-        // 发团来源可配置屏蔽词：命中即静默丢弃，不再进入关键词与模型识别。
-        if (watch != null && watch.ignoredKeywords.any { keyword ->
+        // 发团来源可配置屏蔽词（群词表 block + 历史 ignoredKeywords）：命中即静默丢弃，不再进入关键词与模型识别。
+        if (watch != null && watch.effectiveKeywordList().block.any { keyword ->
                 keyword.isNotBlank() && payload.text.contains(keyword, ignoreCase = true)
             }
         ) {
@@ -233,8 +232,8 @@ class GroupBuyCaptureService(
             watchMerchantId = watch?.merchantId,
             watchSignalCreates = watch?.signalCreatesActivity == true,
             watchAmbiguous = ambiguous,
-            lexiconSource = watch?.let { LexiconSource(it.id, it.sourceName) },
             sourceKey = groupKey,
+            watchKeywords = watch?.keywordList,
         )
     }
 
@@ -248,19 +247,18 @@ class GroupBuyCaptureService(
         watchMerchantId: String? = null,
         watchSignalCreates: Boolean = false,
         watchAmbiguous: Boolean = false,
-        lexiconSource: LexiconSource? = null,
         sourceKey: String? = null,
+        watchKeywords: StoredKeywordList? = null,
     ): GroupBuyCaptureOutcome {
-        val rules = rulesProvider()
-        val result = parser.parse(text, clock, rules, watchType)
+        val keywords = resolveKeywords(globalKeywordsProvider(), watchKeywords)
+        val result = parser.parse(text, clock, keywords, watchType)
         if (result.isNoise) return GroupBuyCaptureOutcome.Ignored
-        val keywordPort = effectiveKeywordPort ?: DefaultEffectiveKeywordPort(rules)
-        val openHits = keywordPort.openActionHits(text, lexiconSource)
-        val hasOpenKeyword = openHits.isNotEmpty()
+        val openHit = keywords.hitOpen(text)
+        val hasOpenKeyword = openHit != null
 
         val evidence = OpenIntentClassifier.examine(
             text = text,
-            rules = rules,
+            keywords = keywords,
             slots = result.slots,
             explicitDate = result.explicitDate,
             specificTime = result.specificTime,
@@ -344,6 +342,7 @@ class GroupBuyCaptureService(
                 return GroupBuyCaptureOutcome.AutoPromoted(
                     activities = listOf(activity),
                     reason = previewReason(target, evidence),
+                    hit = evidence.openKeywordHit ?: result.matchedHit,
                 )
             }
         }
@@ -394,7 +393,8 @@ class GroupBuyCaptureService(
                 )
                 return GroupBuyCaptureOutcome.AutoPromoted(
                     activities = listOf(activity),
-                    reason = activityReason(target, evidence, openHits),
+                    reason = activityReason(target, evidence) + hitClue(openHit),
+                    hit = evidence.openKeywordHit ?: result.matchedHit,
                 )
             }
         }
@@ -404,6 +404,7 @@ class GroupBuyCaptureService(
         val beforeLeadIds = leadRepository.observePendingLeads().first().map { it.id }.toSet()
         val lead = persistLead(
             text, result.candidateMerchantName, source, imageUri, effectiveMatch, allMerchants, result.slots,
+            result.matchedHit,
         )
         val isNewLead = lead.id !in beforeLeadIds
         val reason = when {
@@ -415,7 +416,7 @@ class GroupBuyCaptureService(
                 "未绑定到已收录商家：暂归线索收件箱，可就地绑定发团来源；商家别名需手动确认后写入"
             else -> evidence.describe()
         }
-        val reasonWithHits = if (openHits.isEmpty()) reason else "$reason；${keywordClue(openHits)}"
+        val reasonWithHits = reason + hitClue(openHit)
         // 未绑定 / 模糊命中的明确开团消息静默留线索；绑定商家的待确认线索只在新建时提示一次。
         // 归属含糊（重复登记）即使商家命中也提示一次，避免被静默取第一条。
         if ((!silent || watchAmbiguous) && isNewLead) {
@@ -427,11 +428,17 @@ class GroupBuyCaptureService(
                 activityId = null,
             )
         }
-        return GroupBuyCaptureOutcome.LeadCreated(lead, reason = reasonWithHits, silent = silent)
+        return GroupBuyCaptureOutcome.LeadCreated(
+            lead,
+            reason = reasonWithHits,
+            silent = silent,
+            hit = result.matchedHit,
+        )
     }
 
-    private fun keywordClue(hits: List<EffectiveKeywordHit>): String =
-        "命中开团词：" + hits.joinToString("、") { "「${it.keyword}」(${tierLabel(it.tier)})" }
+    /** 命中开团词的可解释线索：命中词 + 来源词表（全局 / 本群）。 */
+    private fun hitClue(hit: KeywordHit?): String =
+        if (hit == null) "" else "；命中开团词「${hit.keyword}」(${hit.origin.displayName})"
 
     private data class ResolvedScope(
         val dateEpochDay: Long?,
@@ -491,12 +498,14 @@ class GroupBuyCaptureService(
             ?: StopClosureLocatability.NO_MATCHING_ACTIVITY
         val stopLead = persistLead(
             text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+            result.matchedHit,
         )
         return GroupBuyCaptureOutcome.LeadCreated(
             lead = stopLead,
             reason = "停接线索：${reason.confirmationHint}；${evidence.describe()}",
             silent = match == null || !match.autoPromotable,
             reasonCode = reason,
+            hit = result.matchedHit,
         )
     }
 
@@ -551,11 +560,13 @@ class GroupBuyCaptureService(
         if (match == null || !match.autoPromotable) {
             val lead = persistLead(
                 text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+                result.matchedHit,
             )
             return GroupBuyCaptureOutcome.LeadCreated(
                 lead = lead,
                 reason = "截单倒计时：未绑定到可自动处理的商家",
                 silent = true,
+                hit = result.matchedHit,
             )
         }
         val merchant = match.profile.merchant
@@ -566,11 +577,13 @@ class GroupBuyCaptureService(
         if (candidates.size != 1) {
             val lead = persistLead(
                 text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+                result.matchedHit,
             )
             return GroupBuyCaptureOutcome.LeadCreated(
                 lead = lead,
                 reason = "截单倒计时：场次待确认，其他场次保留原状态",
                 silent = false,
+                hit = result.matchedHit,
             )
         }
         val target = candidates.first()
@@ -580,11 +593,13 @@ class GroupBuyCaptureService(
         if (updated == null) {
             val lead = persistLead(
                 text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+                result.matchedHit,
             )
             return GroupBuyCaptureOutcome.LeadCreated(
                 lead = lead,
                 reason = "人工确认场次：倒计时不覆盖截单时间",
                 silent = true,
+                hit = result.matchedHit,
             )
         }
         // 截单时间更新后重排该场未触发的提醒。
@@ -613,13 +628,10 @@ class GroupBuyCaptureService(
     private fun isOnlineSupply(match: MerchantMatch): Boolean =
         !match.profile.merchant.supplyMode.supportsMealSlot
 
-    private fun activityReason(match: MerchantMatch, evidence: OpenEvidence, hits: List<EffectiveKeywordHit>): String = buildString {
+    private fun activityReason(match: MerchantMatch, evidence: OpenEvidence): String = buildString {
         append("正文明确开订")
         val clues = mutableListOf<String>()
-        if (hits.isNotEmpty()) {
-            clues += hits.joinToString("、") { "开团词「${it.keyword}」(${tierLabel(it.tier)})" }
-        }
-        evidence.openKeywordHit?.let { clues += "开团词「$it」" }
+        evidence.openKeywordHit?.let { clues += "开团词「${it.keyword}」(${it.origin.displayName})" }
         if (evidence.atAll) clues += "@所有人"
         if (evidence.explicitDate) clues += "明确日期"
         if (evidence.specificTime) clues += "具体时刻"
@@ -627,11 +639,6 @@ class GroupBuyCaptureService(
         if (evidence.priceOrMenu) clues += "价格/菜单片段"
         if (clues.isNotEmpty()) append("；依据：" + clues.joinToString("、"))
         append("；归属商家：" + match.profile.merchant.name)
-    }
-
-    private fun tierLabel(tier: com.campuseats.parser.KeywordHitTier): String = when (tier) {
-        com.campuseats.parser.KeywordHitTier.GLOBAL -> "全局"
-        com.campuseats.parser.KeywordHitTier.SOURCE -> "本群"
     }
 
     private suspend fun notifyAlert(sourceKey: String?, title: String, body: String, activityId: String?) {
@@ -729,6 +736,7 @@ class GroupBuyCaptureService(
         match: MerchantMatch?,
         allMerchants: List<MerchantProfile>,
         slots: List<ParsedSlot>,
+        hit: KeywordHit?,
     ): CaptureLead {
         val boundMerchantId = match?.profile?.merchant?.id?.takeIf { match.autoPromotable }
         val fuzzyIds = buildList {
@@ -744,6 +752,9 @@ class GroupBuyCaptureService(
             matchTier = match?.tier,
             candidateMerchantIds = fuzzyIds,
             slots = slots.map { it.toLeadSlot() },
+            hitKeyword = hit?.keyword,
+            hitOrigin = hit?.origin?.name,
+            hitCategory = hit?.category?.name,
         )
     }
 

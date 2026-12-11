@@ -65,6 +65,27 @@ class CaptureAuditLogRepositoryTest {
     }
 
     @Test
+    fun record_persistsHitKeywordAndOrigin() = runTest {
+        repository.record(
+            sourceName = "WECHAT_GROUP",
+            channelId = null,
+            title = "甜品团",
+            bodyPreview = "参团接龙",
+            outcome = "LeadCreated",
+            cleaned = false,
+            hitKeyword = "接龙",
+            hitOrigin = "GLOBAL",
+        )
+
+        val logs = repository.observeLogs().first()
+        assertThat(logs).hasSize(1)
+        with(logs.first()) {
+            assertThat(hitKeyword).isEqualTo("接龙")
+            assertThat(hitOrigin).isEqualTo("GLOBAL")
+        }
+    }
+
+    @Test
     fun prunesRecordsOlderThanSevenDays_keepsRecent() = runTest {
         repository.record("WECHAT_GROUP", null, "旧群", "旧消息", "Ignored", cleaned = false)
 

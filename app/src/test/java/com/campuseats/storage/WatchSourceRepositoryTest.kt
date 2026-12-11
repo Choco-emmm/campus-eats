@@ -3,6 +3,7 @@ package com.campuseats.storage
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
@@ -71,10 +72,14 @@ class WatchSourceRepositoryTest {
         repository.setEnabled(saved.id, false)
         assertThat(repository.observeAll().first().single().enabled).isFalse()
 
-        repository.updateSource(saved.id, "午团群改名", listOf("广告"))
+        repository.updateSource(
+            saved.id,
+            "午团群改名",
+            StoredKeywordList(block = listOf("广告")),
+        )
         val updated = repository.observeAll().first().single()
         assertThat(updated.sourceName).isEqualTo("午团群改名")
-        assertThat(updated.ignoredKeywords).isEqualTo(listOf("广告"))
+        assertThat(updated.keywordList.block).isEqualTo(listOf("广告"))
 
         repository.delete(saved.id)
         assertThat(repository.observeAll().first()).isEmpty()
@@ -95,17 +100,41 @@ class WatchSourceRepositoryTest {
             "m-1",
             "栗子泥面包团",
             WatchSourceType.GROUP_CHAT,
-            ignoredKeywords = listOf("广告"),
+            keywordList = StoredKeywordList(block = listOf("广告")),
         )
         repository.setEnabled(first.id, false)
 
-        // 再次按同名保存：不带启停态与屏蔽词，不得把既有值覆盖回默认。
+        // 再次按同名保存：不带启停态与群词表，不得把既有值覆盖回默认。
         repository.save("m-1", "栗子泥面包团", WatchSourceType.MERCHANT_DM)
 
         val row = repository.observeAll().first().single()
         assertThat(row.enabled).isFalse()
-        assertThat(row.ignoredKeywords).containsExactly("广告")
+        assertThat(row.keywordList.block).containsExactly("广告")
         assertThat(row.sourceType).isEqualTo(WatchSourceType.MERCHANT_DM)
+    }
+
+    @Test
+    fun restoreGlobalKeywords_overridesGroupListWithGlobalSnapshot() = runTest {
+        seedMerchant("m-1")
+        val global = StoredKeywordList(
+            open = listOf("开团", "接龙"),
+            stop = listOf("截单"),
+            block = listOf("广告"),
+        )
+        val saved = repository.save(
+            "m-1",
+            "午团群",
+            WatchSourceType.GROUP_CHAT,
+            keywordList = StoredKeywordList(open = listOf("出炉"), stop = emptyList(), block = emptyList()),
+        )
+
+        repository.restoreGlobalKeywords(saved.id, global)
+
+        val row = repository.observeAll().first().single()
+        assertThat(row.keywordList.open).containsExactly("开团", "接龙")
+        assertThat(row.keywordList.stop).containsExactly("截单")
+        assertThat(row.keywordList.block).containsExactly("广告")
+        assertThat(row.keywordList.open).doesNotContain("出炉")
     }
 
     @Test
@@ -118,7 +147,7 @@ class WatchSourceRepositoryTest {
             merchantId = "m-1",
             sourceName = "午团群",
             sourceType = WatchSourceType.GROUP_CHAT,
-            ignoredKeywords = emptyList(),
+            keywordList = StoredKeywordList(),
             pickupPointIds = listOf("p-2", "p-1"),
         )
 

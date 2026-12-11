@@ -3,6 +3,7 @@ package com.campuseats.ui.merchant
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.WatchSourceRepository
@@ -22,7 +23,7 @@ class WatchSourceBindingCoordinator internal constructor(
         merchantId: String,
         name: String,
         type: WatchSourceType,
-        ignoredKeywords: List<String>,
+        keywordList: StoredKeywordList,
         pickupPointIds: List<String> = emptyList(),
     ) {
         scope.launch {
@@ -31,7 +32,7 @@ class WatchSourceBindingCoordinator internal constructor(
                     merchantId = merchantId,
                     sourceName = name,
                     sourceType = type,
-                    ignoredKeywords = ignoredKeywords,
+                    keywordList = keywordList,
                     pickupPointIds = pickupPointIds,
                 )
             }.onSuccess { onMessage("已绑定发团来源：$name") }

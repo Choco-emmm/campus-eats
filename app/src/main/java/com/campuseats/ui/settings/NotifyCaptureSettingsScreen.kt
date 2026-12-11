@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -53,7 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.notify.NotificationHealthStatus
 import com.campuseats.notify.sourceAppDisplayName
-import com.campuseats.parser.LocalCaptureRules
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
 import com.campuseats.storage.MerchantProfile
@@ -79,13 +80,13 @@ fun NotifyCaptureSettingsScreen(
     pickupPoints: List<PickupPoint> = emptyList(),
     captureAlertsEnabled: Boolean = true,
     onToggleCaptureAlerts: (Boolean) -> Unit = {},
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
     onRemoveWatchSource: (String) -> Unit = {},
     onToggleWatchSource: (String, Boolean) -> Unit = { _, _ -> },
-    onUpdateWatchKeywords: (String, List<String>) -> Unit = { _, _ -> },
+    onUpdateWatchKeywords: (String, StoredKeywordList) -> Unit = { _, _ -> },
     onUpdateWatchSupportedPoints: (String, List<String>) -> Unit = { _, _ -> },
     onOpenMerchant: (String) -> Unit = {},
-    captureRules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
+    globalKeywords: StoredKeywordList = StoredKeywordList(),
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
     expirySummaryEnabled: Boolean = false,
@@ -195,6 +196,7 @@ fun NotifyCaptureSettingsScreen(
                 merchants = merchants,
                 points = pickupPoints,
                 captureAlertsEnabled = captureAlertsEnabled,
+                globalKeywords = globalKeywords,
                 onToggleCaptureAlerts = onToggleCaptureAlerts,
                 onAddWatchSource = onAddWatchSource,
                 onRemoveWatchSource = onRemoveWatchSource,
@@ -205,7 +207,7 @@ fun NotifyCaptureSettingsScreen(
             )
 
             KeywordLexiconEntryCard(
-                rules = captureRules,
+                globalKeywords = globalKeywords,
                 onOpen = onOpenKeywordLexicon,
             )
 
@@ -601,25 +603,25 @@ private fun WatchSourceCard(
     merchants: List<MerchantProfile>,
     points: List<PickupPoint>,
     captureAlertsEnabled: Boolean,
+    globalKeywords: StoredKeywordList,
     onToggleCaptureAlerts: (Boolean) -> Unit,
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit,
+    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit,
     onRemoveWatchSource: (String) -> Unit,
     onToggleWatchSource: (String, Boolean) -> Unit,
-    onUpdateWatchKeywords: (String, List<String>) -> Unit,
+    onUpdateWatchKeywords: (String, StoredKeywordList) -> Unit,
     onUpdateWatchSupportedPoints: (String, List<String>) -> Unit,
     onOpenMerchant: (String) -> Unit,
 ) {
     var sourceName by remember { mutableStateOf("") }
     var merchantId by remember { mutableStateOf<String?>(null) }
     var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
-    var ignoredKeywordsText by remember { mutableStateOf("") }
     var selectedPointIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var editingKeywordsFor by remember { mutableStateOf<WatchSource?>(null) }
     var editingPointsFor by remember { mutableStateOf<WatchSource?>(null) }
 
     SettingsCard(title = "发团来源") {
         Text(
-            "绑定为发团来源的微信群收到 @所有人 / 活动等词，或商家私聊发来小程序 / 链接 / 时间，即使没写「开团」也会直接建今日活动；普通群友闲聊不误建。",
+            "绑定即复制一份全局词表到本群，此后全局改动不跟随；该群可单独增删词。商家私聊发来小程序 / 链接 / 时间表达时按信号规则处理。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -648,11 +650,7 @@ private fun WatchSourceCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        if (source.ignoredKeywords.isEmpty()) {
-                            "屏蔽词：未设置"
-                        } else {
-                            "屏蔽词：${source.ignoredKeywords.joinToString("、")}"
-                        },
+                        source.keywordListSummary(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -666,7 +664,7 @@ private fun WatchSourceCard(
                     onClick = { editingKeywordsFor = source },
                     modifier = Modifier.testTag("watch_keywords_${source.id.hashCode()}"),
                 ) {
-                    Text("屏蔽词")
+                    Text("词表")
                 }
                 TextButton(
                     onClick = { editingPointsFor = source },
@@ -716,14 +714,6 @@ private fun WatchSourceCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("watch_source_name"),
-        )
-        OutlinedTextField(
-            value = ignoredKeywordsText,
-            onValueChange = { ignoredKeywordsText = it },
-            label = { Text("该来源的屏蔽词（用逗号 / 空格分隔，可留空）") },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("watch_ignored_keywords"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WatchSourceType.entries.forEach { option ->
@@ -792,9 +782,9 @@ private fun WatchSourceCard(
                 val name = sourceName.trim()
                 val target = merchantId
                 if (name.isNotEmpty() && target != null) {
-                    onAddWatchSource(target, name, type, parseKeywordText(ignoredKeywordsText), selectedPointIds.toList())
+                    // 绑定即复制当前全局词表快照，可在该群的词表弹窗里再改。
+                    onAddWatchSource(target, name, type, globalKeywords, selectedPointIds.toList())
                     sourceName = ""
-                    ignoredKeywordsText = ""
                     selectedPointIds = emptySet()
                 }
             },
@@ -805,38 +795,87 @@ private fun WatchSourceCard(
     }
 
     editingKeywordsFor?.let { source ->
-        var draft by remember(source.id) {
-            mutableStateOf(source.ignoredKeywords.joinToString("，"))
+        var openDraft by remember(source.id) {
+            mutableStateOf(source.keywordList.open.joinToString("，"))
+        }
+        var stopDraft by remember(source.id) {
+            mutableStateOf(source.keywordList.stop.joinToString("，"))
+        }
+        var blockDraft by remember(source.id) {
+            mutableStateOf(source.keywordList.block.joinToString("，"))
         }
         AlertDialog(
             onDismissRequest = { editingKeywordsFor = null },
-            title = { Text("「${source.sourceName}」的屏蔽词") },
+            title = { Text("「${source.sourceName}」的群词表") },
             text = {
-                Column {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     Text(
-                        "命中这些词的通知直接丢弃，不再识别为线索。",
+                        "只对本群生效；保存后全局词表改动不会再跟随该群。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        label = { Text("用逗号 / 空格分隔") },
+                        value = openDraft,
+                        onValueChange = { openDraft = it },
+                        label = { Text("开团词（逗号 / 空格分隔）") },
+                        singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("watch_keywords_input"),
+                            .testTag("watch_keywords_open_input"),
+                    )
+                    OutlinedTextField(
+                        value = stopDraft,
+                        onValueChange = { stopDraft = it },
+                        label = { Text("停接词（逗号 / 空格分隔）") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("watch_keywords_stop_input"),
+                    )
+                    OutlinedTextField(
+                        value = blockDraft,
+                        onValueChange = { blockDraft = it },
+                        label = { Text("屏蔽词（逗号 / 空格分隔）") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("watch_keywords_block_input"),
                     )
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateWatchKeywords(source.id, parseKeywordText(draft))
-                        editingKeywordsFor = null
-                    },
-                    modifier = Modifier.testTag("watch_keywords_save"),
-                ) {
-                    Text("保存")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            onUpdateWatchKeywords(source.id, globalKeywords)
+                            editingKeywordsFor = null
+                        },
+                        modifier = Modifier.testTag("watch_keywords_restore_global"),
+                    ) {
+                        Text("恢复为当前全局词表")
+                    }
+                    TextButton(
+                        onClick = {
+                            onUpdateWatchKeywords(
+                                source.id,
+                                StoredKeywordList(
+                                    open = parseKeywordText(openDraft),
+                                    stop = parseKeywordText(stopDraft),
+                                    block = parseKeywordText(blockDraft),
+                                ),
+                            )
+                            editingKeywordsFor = null
+                        },
+                        modifier = Modifier.testTag("watch_keywords_save"),
+                    ) {
+                        Text("保存")
+                    }
                 }
             },
             dismissButton = {
@@ -895,9 +934,15 @@ private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
     return if (names.isEmpty()) "取餐点：未指定" else "取餐点：${names.joinToString("、")}"
 }
 
+private fun WatchSource.keywordListSummary(): String {
+    val list = keywordList
+    if (list.totalCount() == 0) return "词表：继承全局"
+    return "群词表：开团 ${list.open.size} · 停接 ${list.stop.size} · 屏蔽 ${list.block.size}"
+}
+
 @Composable
 private fun KeywordLexiconEntryCard(
-    rules: LocalCaptureRules,
+    globalKeywords: StoredKeywordList,
     onOpen: () -> Unit,
 ) {
     Card(
@@ -919,7 +964,7 @@ private fun KeywordLexiconEntryCard(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    keywordLexiconSummary(rules),
+                    keywordLexiconSummary(globalKeywords),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("keyword_lexicon_summary"),

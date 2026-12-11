@@ -92,59 +92,58 @@ class UserPreferencesRepositoryTest {
     }
 
     @Test
-    fun keywordLexicon_tracksCustomWordsAndDisabledBuiltInsSeparately() = runTest {
+    fun globalKeywords_tracksAddRemoveAndDedup() = runTest {
         val (repository, scope) = buildRepository()
 
-        repository.addCustomKeyword(LocalKeywordCategory.OPEN, " 出炉 ")
-        repository.addCustomKeyword(LocalKeywordCategory.STOP, "关团")
-        repository.addCustomKeyword(LocalKeywordCategory.BLOCK, "广告")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.OPEN, "开团")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.STOP, "截单")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.BLOCK, "[转账]")
+        repository.addGlobalKeyword(LocalKeywordCategory.OPEN, " 出炉 ")
+        repository.addGlobalKeyword(LocalKeywordCategory.STOP, "关团")
+        repository.addGlobalKeyword(LocalKeywordCategory.BLOCK, "广告")
 
         val prefs = repository.observePreferences().first()
-        assertThat(prefs.customOpenKeywords).containsExactly("出炉")
-        assertThat(prefs.customStopKeywords).containsExactly("关团")
-        assertThat(prefs.customIgnoreKeywords).containsExactly("广告")
-        assertThat(prefs.disabledBuiltInOpenKeywords).containsExactly("开团")
-        assertThat(prefs.disabledBuiltInStopKeywords).containsExactly("截单")
-        assertThat(prefs.disabledBuiltInNoiseKeywords).containsExactly("[转账]")
+        assertThat(prefs.globalKeywords.open).containsExactly(
+            *com.campuseats.parser.GroupBuyKeywords.builtInOpenActions.toTypedArray(), "出炉"
+        )
+        assertThat(prefs.globalKeywords.stop).containsExactly(
+            *com.campuseats.parser.GroupBuyKeywords.builtInStopActions.toTypedArray(), "关团"
+        )
+        assertThat(prefs.globalKeywords.block).containsExactly(
+            *com.campuseats.parser.GroupBuyKeywords.builtInNoiseActions.toTypedArray(), "广告"
+        )
 
         // 空白词与重复词不落库
-        repository.addCustomKeyword(LocalKeywordCategory.OPEN, "   ")
-        repository.addCustomKeyword(LocalKeywordCategory.OPEN, "出炉")
-        assertThat(repository.observePreferences().first().customOpenKeywords).containsExactly("出炉")
+        repository.addGlobalKeyword(LocalKeywordCategory.OPEN, "   ")
+        repository.addGlobalKeyword(LocalKeywordCategory.OPEN, "出炉")
+        assertThat(repository.observePreferences().first().globalKeywords.open).containsExactly(
+            *com.campuseats.parser.GroupBuyKeywords.builtInOpenActions.toTypedArray(), "出炉"
+        )
 
-        repository.removeCustomKeyword(LocalKeywordCategory.OPEN, "出炉")
-        repository.restoreBuiltInKeyword(LocalKeywordCategory.OPEN, "开团")
+        repository.removeGlobalKeyword(LocalKeywordCategory.OPEN, "出炉")
         val restoredOne = repository.observePreferences().first()
-        assertThat(restoredOne.customOpenKeywords).isEmpty()
-        assertThat(restoredOne.disabledBuiltInOpenKeywords).isEmpty()
-        assertThat(restoredOne.disabledBuiltInStopKeywords).containsExactly("截单")
+        assertThat(restoredOne.globalKeywords.open).isEqualTo(
+            com.campuseats.parser.GroupBuyKeywords.builtInOpenActions
+        )
+        assertThat(restoredOne.globalKeywords.stop).containsExactly(
+            *com.campuseats.parser.GroupBuyKeywords.builtInStopActions.toTypedArray(), "关团"
+        )
 
         scope.cancel()
     }
 
     @Test
-    fun restoreAllDefaultKeywords_clearsCustomWordsAndRestoresBuiltIns() = runTest {
+    fun restoreDefaultGlobalKeywords_resetsToSeed() = runTest {
         val (repository, scope) = buildRepository()
 
-        repository.addCustomKeyword(LocalKeywordCategory.OPEN, "出炉")
-        repository.addCustomKeyword(LocalKeywordCategory.STOP, "关团")
-        repository.addCustomKeyword(LocalKeywordCategory.BLOCK, "广告")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.OPEN, "开团")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.STOP, "截单")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.BLOCK, "[转账]")
+        repository.addGlobalKeyword(LocalKeywordCategory.OPEN, "出炉")
+        repository.addGlobalKeyword(LocalKeywordCategory.STOP, "关团")
+        repository.addGlobalKeyword(LocalKeywordCategory.BLOCK, "广告")
+        repository.removeGlobalKeyword(LocalKeywordCategory.OPEN, "开团")
 
-        repository.restoreAllDefaultKeywords()
+        repository.restoreDefaultGlobalKeywords()
 
         val prefs = repository.observePreferences().first()
-        assertThat(prefs.customOpenKeywords).isEmpty()
-        assertThat(prefs.customStopKeywords).isEmpty()
-        assertThat(prefs.customIgnoreKeywords).isEmpty()
-        assertThat(prefs.disabledBuiltInOpenKeywords).isEmpty()
-        assertThat(prefs.disabledBuiltInStopKeywords).isEmpty()
-        assertThat(prefs.disabledBuiltInNoiseKeywords).isEmpty()
+        assertThat(prefs.globalKeywords.open).isEqualTo(com.campuseats.parser.GroupBuyKeywords.builtInOpenActions)
+        assertThat(prefs.globalKeywords.stop).isEqualTo(com.campuseats.parser.GroupBuyKeywords.builtInStopActions)
+        assertThat(prefs.globalKeywords.block).isEqualTo(com.campuseats.parser.GroupBuyKeywords.builtInNoiseActions)
 
         scope.cancel()
     }
@@ -155,29 +154,40 @@ class UserPreferencesRepositoryTest {
 
         repository.writeKeywords(
             LocalKeywordDto(
-                customOpen = listOf("出炉", "补货"),
-                customStop = listOf("关团"),
-                customBlock = listOf("广告"),
-                disabledBuiltInOpen = listOf("开团"),
-                disabledBuiltInStop = listOf("截单"),
-                disabledBuiltInNoise = listOf("[转账]"),
+                open = listOf("出炉", "补货"),
+                stop = listOf("关团"),
+                block = listOf("广告"),
             )
         )
 
         val prefs = repository.observePreferences().first()
-        assertThat(prefs.customOpenKeywords).containsExactly("出炉", "补货")
-        assertThat(prefs.disabledBuiltInNoiseKeywords).containsExactly("[转账]")
+        assertThat(prefs.globalKeywords.open).containsExactly("出炉", "补货")
+        assertThat(prefs.globalKeywords.block).containsExactly("广告")
 
         assertThat(repository.readKeywords()).isEqualTo(
             LocalKeywordDto(
-                customOpen = listOf("出炉", "补货"),
-                customStop = listOf("关团"),
-                customBlock = listOf("广告"),
-                disabledBuiltInOpen = listOf("开团"),
-                disabledBuiltInStop = listOf("截单"),
-                disabledBuiltInNoise = listOf("[转账]"),
+                open = listOf("出炉", "补货"),
+                stop = listOf("关团"),
+                block = listOf("广告"),
             )
         )
+
+        scope.cancel()
+    }
+
+    @Test
+    fun newDefaultKeywordHint_showsOnceAndNeverWritesSeedWords() = runTest {
+        val (repository, scope) = buildRepository()
+
+        // 全新安装未记录指纹：需要提示一次。
+        assertThat(repository.shouldShowNewDefaultKeywordHint()).isTrue()
+
+        repository.markNewDefaultKeywordHintShown()
+        assertThat(repository.shouldShowNewDefaultKeywordHint()).isFalse()
+
+        // 提示标记不回写任何种子词；全局词表保持种子初始值。
+        val prefs = repository.observePreferences().first()
+        assertThat(prefs.globalKeywords.open).isEqualTo(com.campuseats.parser.GroupBuyKeywords.builtInOpenActions)
 
         scope.cancel()
     }

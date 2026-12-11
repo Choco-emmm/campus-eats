@@ -1,10 +1,8 @@
 package com.campuseats.parser
 
 /**
- * 开团动作词 / 停接状态词 / 噪声词分类（纯 Kotlin，零 Android 依赖）。
- *
- * 内置词表本身保持只读常量；用户可在 [LocalCaptureRules] 里停用任意内置词、追加自定义词，
- * 生效词表由 [effectiveKeywords] 计算：`(内置默认 - 已停用内置) ∪ 自定义新增`。
+ * 全局词表出厂种子（原内置默认词常量）。用户可在全局词表增删改；
+ * 种子只在全新安装 / 一键恢复默认时使用，升级不把新增种子静默写回既有词表。
  */
 object GroupBuyKeywords {
 
@@ -28,56 +26,18 @@ object GroupBuyKeywords {
         "好评返现", "刷单", "招募代理", "招代理", "团购达人", "抽奖", "点赞",
     ) + OrderStatusKeywords.FULFILLMENT + OrderStatusKeywords.LOGISTICS
 
-    /** 该类的内置默认词（只读常量，供管理页展示与恢复）。 */
     fun builtInKeywords(category: LocalKeywordCategory): List<String> = when (category) {
         LocalKeywordCategory.OPEN -> builtInOpenActions
         LocalKeywordCategory.STOP -> builtInStopActions
         LocalKeywordCategory.BLOCK -> builtInNoiseActions
     }
 
-    /** 该类当前生效词表：内置默认去掉已停用项，再拼上自定义新增词（去空白、保序去重）。 */
-    fun effectiveKeywords(
-        category: LocalKeywordCategory,
-        rules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
-    ): List<String> = mergeKeywords(
-        builtIn = builtInKeywords(category),
-        disabledBuiltIn = rules.disabledBuiltInKeywords(category),
-        extra = rules.extraKeywords(category),
-    )
+    /** 种子级兜底判定；正式判定走 [resolveKeywords] 产出的 [KeywordList]。 */
+    fun hasOpenAction(text: String): Boolean = builtInOpenActions.any { text.contains(it) }
 
-    fun hasOpenAction(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
-        firstOpenActionHit(text, rules) != null
+    fun hasStopAction(text: String): Boolean = builtInStopActions.any { text.contains(it) }
 
-    /** 返回正文命中的第一个生效开团词；未命中返回 null。供证据文案与意图分类复用。 */
-    fun firstOpenActionHit(
-        text: String,
-        rules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
-    ): String? = effectiveKeywords(LocalKeywordCategory.OPEN, rules)
-        .firstOrNull { it.isNotEmpty() && text.contains(it) }
+    fun firstStopActionHit(text: String): String? = builtInStopActions.firstOrNull { text.contains(it) }
 
-    fun hasStopAction(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
-        firstStopActionHit(text, rules) != null
-
-    /** 返回正文命中的第一个生效停接词；未命中返回 null。供停接触发依据文案回显。 */
-    fun firstStopActionHit(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): String? =
-        effectiveKeywords(LocalKeywordCategory.STOP, rules)
-            .firstOrNull { it.isNotEmpty() && text.contains(it) }
-
-    /** 生效屏蔽词命中：整条消息按噪声丢弃。 */
-    fun isNoise(text: String, rules: LocalCaptureRules = LocalCaptureRules.DEFAULT): Boolean =
-        effectiveKeywords(LocalKeywordCategory.BLOCK, rules).any { it.isNotEmpty() && text.contains(it) }
-
-    private fun mergeKeywords(
-        builtIn: List<String>,
-        disabledBuiltIn: List<String>,
-        extra: List<String>,
-    ): List<String> {
-        val disabled = disabledBuiltIn.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        // 停用只作用于内置词；用户显式加回同名自定义词时仍然生效。
-        val keptBuiltIn = builtIn
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && it !in disabled }
-        val custom = extra.map { it.trim() }.filter { it.isNotEmpty() }
-        return (keptBuiltIn + custom).distinct()
-    }
+    fun isNoise(text: String): Boolean = builtInNoiseActions.any { text.contains(it) }
 }

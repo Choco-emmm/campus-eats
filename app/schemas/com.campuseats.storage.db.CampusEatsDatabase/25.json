@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 25,
-    "identityHash": "99a201e0b700eac34a72b7009a0ab876",
+    "identityHash": "6980f4dc9294caf26b96ab4d07b3d567",
     "entities": [
       {
         "tableName": "merchants",
@@ -835,7 +835,7 @@
       },
       {
         "tableName": "capture_leads",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `source` TEXT NOT NULL, `rawText` TEXT, `imageUri` TEXT, `merchantId` TEXT, `candidateMerchantName` TEXT, `matchTier` TEXT, `candidateMerchantIds` TEXT NOT NULL, `status` TEXT NOT NULL, `slots` TEXT NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `source` TEXT NOT NULL, `rawText` TEXT, `imageUri` TEXT, `merchantId` TEXT, `candidateMerchantName` TEXT, `matchTier` TEXT, `candidateMerchantIds` TEXT NOT NULL, `status` TEXT NOT NULL, `slots` TEXT NOT NULL, `hitKeyword` TEXT, `hitOrigin` TEXT, `hitCategory` TEXT, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -891,6 +891,21 @@
             "columnName": "slots",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "hitKeyword",
+            "columnName": "hitKeyword",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "hitOrigin",
+            "columnName": "hitOrigin",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "hitCategory",
+            "columnName": "hitCategory",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "createdAtEpochMillis",
@@ -1030,7 +1045,7 @@
       },
       {
         "tableName": "capture_audit_logs",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sourceName` TEXT, `channelId` TEXT, `title` TEXT, `bodyPreview` TEXT, `outcome` TEXT NOT NULL, `cleaned` INTEGER NOT NULL, `leadId` TEXT, `activityId` TEXT, `rejectReason` TEXT, `createdAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sourceName` TEXT, `channelId` TEXT, `title` TEXT, `bodyPreview` TEXT, `outcome` TEXT NOT NULL, `cleaned` INTEGER NOT NULL, `leadId` TEXT, `activityId` TEXT, `rejectReason` TEXT, `hitKeyword` TEXT, `hitOrigin` TEXT, `createdAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -1086,6 +1101,16 @@
             "affinity": "TEXT"
           },
           {
+            "fieldPath": "hitKeyword",
+            "columnName": "hitKeyword",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "hitOrigin",
+            "columnName": "hitOrigin",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "createdAtEpochMillis",
             "columnName": "createdAtEpochMillis",
             "affinity": "INTEGER",
@@ -1112,7 +1137,7 @@
       },
       {
         "tableName": "watch_sources",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `merchantId` TEXT NOT NULL, `sourceName` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `ignoredKeywords` TEXT NOT NULL, `lastPickupPointId` TEXT, `createdAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `merchantId` TEXT NOT NULL, `sourceName` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `ignoredKeywords` TEXT NOT NULL, `keywordList` TEXT NOT NULL, `signalCreatesActivity` INTEGER NOT NULL, `lastPickupPointId` TEXT, `createdAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -1148,6 +1173,18 @@
             "fieldPath": "ignoredKeywords",
             "columnName": "ignoredKeywords",
             "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keywordList",
+            "columnName": "keywordList",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "signalCreatesActivity",
+            "columnName": "signalCreatesActivity",
+            "affinity": "INTEGER",
             "notNull": true
           },
           {
@@ -1638,7 +1675,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '99a201e0b700eac34a72b7009a0ab876')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6980f4dc9294caf26b96ab4d07b3d567')"
     ]
   }
 }

@@ -3,9 +3,7 @@ package com.campuseats.capture
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.campuseats.parser.EffectiveKeywordHit
-import com.campuseats.parser.EffectiveKeywordPort
-import com.campuseats.parser.LexiconSource
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.ChannelEntryDraft
@@ -560,24 +558,26 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun boundGroupPromotionConsumesKeywordPort_notBuiltInConstants() = runTest {
+    fun boundGroupPromotionConsumesResolvedKeywordList_notBuiltInConstants() = runTest {
         val target = merchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
-        watchSources.save(target.merchant.id, "线上吐司客服", WatchSourceType.MERCHANT_DM)
-        val emptyPort = object : EffectiveKeywordPort {
-            override fun resolveOpenKeywords(source: LexiconSource?): List<EffectiveKeywordHit> = emptyList()
-            override fun openActionHits(text: String, source: LexiconSource?): List<EffectiveKeywordHit> = emptyList()
-        }
-        val portService = GroupBuyCaptureService(
+        // 群词表只留一个不含「开团」的词：判定必须按群词表走，不能退回内置常量。
+        watchSources.save(
+            target.merchant.id,
+            "线上吐司客服",
+            WatchSourceType.MERCHANT_DM,
+            keywordList = StoredKeywordList(open = listOf("补单")),
+        )
+        val serviceWithEmptyLexicon = GroupBuyCaptureService(
             ocrEngine = FakeOcrEngine(),
             merchants = merchants,
             leadRepository = leadRepository,
             groupBuyRepository = groupBuys,
             clock = clock,
             watchSources = watchSources,
-            effectiveKeywordPort = emptyPort,
+            globalKeywordsProvider = { StoredKeywordList() },
         )
 
-        portService.ingestNotification("线上吐司客服", "m1", "线上吐司 开团 限量吐司", now)
+        serviceWithEmptyLexicon.ingestNotification("线上吐司客服", "m1", "线上吐司 开团 限量吐司", now)
 
         assertThat(groupBuys.observeActivities().first()).isEmpty()
     }
