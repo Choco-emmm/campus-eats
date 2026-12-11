@@ -456,6 +456,8 @@ data class CaptureLead(
     val hitKeyword: String? = null,
     val hitOrigin: String? = null,
     val hitCategory: String? = null,
+    /** 归入的活动 id：自动捕获 / 抑制 / 人工转化时写入。 */
+    val activityId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {

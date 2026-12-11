@@ -26,12 +26,17 @@ object CaptureSessionKey {
     /**
      * 线索候选场次是否与某场活动同身份：同商家 + 同用餐日；校园团餐再比对餐段。
      * 线索不含 bookingKey 字段时降级为「同商家 + 同日」匹配，与活动归场键缺省口径一致。
+     *
+     * 线索已显式记下所归活动 id（[leadActivityId]）时以该关联为准：
+     * 同日多场并存时不会把线索错配到另一场。
      */
     fun leadMatchesActivity(
         merchantId: String?,
         slots: List<LeadSlot>,
         activity: GroupBuyActivity,
+        leadActivityId: String? = null,
     ): Boolean {
+        leadActivityId?.takeIf { it.isNotBlank() }?.let { return it == activity.id }
         if (merchantId == null || merchantId != activity.merchantId) return false
         // 线索无场次候选时只按商家身份归并（场次待核实线索）；有候选时要求同用餐日。
         if (slots.isEmpty()) return true

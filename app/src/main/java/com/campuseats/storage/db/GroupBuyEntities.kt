@@ -131,6 +131,8 @@ data class CaptureLeadEntity(
     val hitOrigin: String? = null,
     /** 命中词类别：OPEN / STOP / BLOCK。 */
     val hitCategory: String? = null,
+    /** 线索归入的活动 id：自动捕获 / 抑制 / 人工转化时写入，重启后仍可回溯所归场次。 */
+    val activityId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -148,6 +150,7 @@ data class CaptureLeadEntity(
         hitKeyword = hitKeyword,
         hitOrigin = hitOrigin,
         hitCategory = hitCategory,
+        activityId = activityId,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
