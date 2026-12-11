@@ -2,6 +2,7 @@ package com.campuseats.storage
 
 import com.campuseats.core.Clock
 import com.campuseats.capture.AutoCaptureSuppressionPort
+import com.campuseats.capture.BookingIdentityKey
 import com.campuseats.capture.NoOpAutoCaptureSuppressionPort
 import com.campuseats.storage.db.ActivityPickupPointEntity
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -650,7 +651,8 @@ class GroupBuyRepository(
     ): Boolean {
         val draftKey = draft.bookingKey?.takeIf { it.isNotBlank() }
         val activityKey = activity.bookingKey?.takeIf { it.isNotBlank() }
-        if (draftKey != null && activityKey != null && draftKey != activityKey) return false
+        // 草稿带明确预订标识时，只并入持同一标识的场次；标识缺失的旧活动不被静默归并，留待人工核实。
+        if (draftKey != null && draftKey != activityKey) return false
 
         val draftDate = draft.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
             draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
@@ -997,6 +999,7 @@ class CaptureLeadRepository(
                     mealSlotResolved = slot.mealSlot != null,
                     bookingState = BookingState.ACCEPTING,
                     timeSource = timeSource,
+                    bookingKey = BookingIdentityKey.fromText(lead.rawText),
                     autoCaptured = selection.manualTimes.isEmpty(),
                 )
             )
