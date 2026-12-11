@@ -128,7 +128,7 @@ class ModelSettingsProbeServiceTest {
     // ---------- 测试识图：三态与缓存 ----------
 
     @Test
-    fun vision_supportedOnSuccess_andCachedOnSecondProbe() = runTest {
+    fun vision_supportedOnSuccess_andExplicitRetestAlwaysReprobes() = runTest {
         val transport = FakeL2Transport(Result.success("""{"choices":[{"message":{"content":"蓝色"}}]}"""))
         val cache = FakeVisionProbeCache()
         val underTest = service(transport, cache)
@@ -140,16 +140,54 @@ class ModelSettingsProbeServiceTest {
         val visionRequest = transport.requests.single()
         assertThat(visionRequest.imageDataUrl).startsWith("data:image/png;base64,")
         assertThat(visionRequest.imageDataUrl!!.removePrefix("data:image/png;base64,").isNotBlank()).isTrue()
+        // 探测图必须是完整可解码的 PNG：1×1/截断占位图曾被端点判为 invalid image，导致误判不支持。
+        val imageBytes = java.util.Base64.getDecoder()
+            .decode(visionRequest.imageDataUrl!!.removePrefix("data:image/png;base64,"))
+        assertThat(imageBytes.take(8).map { it.toInt() and 0xFF })
+            .isEqualTo(listOf(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        val header = java.nio.ByteBuffer.wrap(imageBytes, 16, 8)
+        assertThat(header.int).isEqualTo(128)
+        assertThat(header.int).isEqualTo(128)
+        // PNG 必须以 IEND 块完整收尾，防止 base64 常量被截断。
+        assertThat(imageBytes.takeLast(8).map { it.toInt() and 0xFF })
+            .isEqualTo(listOf(0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82))
 
+        // 用户再次点击「测试识图」必须真实重测，而不是拿缓存打发。
         val second = underTest.testVision(form())
         assertThat(second.support).isEqualTo(VisionSupport.SUPPORTED)
-        assertThat(second.cached).isTrue()
-        assertThat(transport.callCount).isEqualTo(1)
+        assertThat(second.cached).isFalse()
+        assertThat(transport.callCount).isEqualTo(2)
         assertThat(cache.entries).hasSize(1)
+        assertThat(underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey))
+            .isEqualTo(VisionSupport.SUPPORTED)
     }
 
     @Test
-    fun vision_notSupported_whenModelRejectsImage_andCached() = runTest {
+    fun vision_invalidProbeImageError_isUnknownAndNotCached() = runTest {
+        val transport = FakeL2Transport(
+            Result.failure(
+                L2HttpException(
+                    400,
+                    "L2 端点返回 HTTP 400：{\"error\":{\"message\":\".messages[0].content[1]: You have uploaded an invalid image. The image data is corrupted or truncated and could not be decoded.\"}}",
+                ),
+            ),
+        )
+        val cache = FakeVisionProbeCache()
+        val underTest = service(transport, cache)
+
+        val first = underTest.testVision(form(modelName = "deepseek-flash"))
+        assertThat(first.support).isEqualTo(VisionSupport.UNKNOWN)
+        assertThat(first.cached).isFalse()
+        assertThat(cache.entries).isEmpty()
+
+        // 未知态不缓存，下次点击继续重试。
+        val second = underTest.testVision(form(modelName = "deepseek-flash"))
+        assertThat(second.support).isEqualTo(VisionSupport.UNKNOWN)
+        assertThat(transport.callCount).isEqualTo(2)
+    }
+
+    @Test
+    fun vision_notSupported_whenModelExplicitlyRejectsImage_andCached() = runTest {
         val transport = FakeL2Transport(
             Result.failure(L2HttpException(400, "This model does not support image_url input")),
         )
@@ -162,8 +200,28 @@ class ModelSettingsProbeServiceTest {
 
         val second = underTest.testVision(form(modelName = "deepseek-flash"))
         assertThat(second.support).isEqualTo(VisionSupport.NOT_SUPPORTED)
-        assertThat(second.cached).isTrue()
+        assertThat(second.cached).isFalse()
+        assertThat(transport.callCount).isEqualTo(2)
+        assertThat(cache.entries).hasSize(1)
+    }
+
+    @Test
+    fun vision_legacyUnversionedCacheResult_isIgnored() = runTest {
+        val transport = FakeL2Transport(Result.success("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        val cache = FakeVisionProbeCache()
+        val underTest = service(transport, cache)
+
+        // 旧版本把误判写在无版本后缀的键上；升级后不得再被它挡住。
+        cache.put(underTest.cacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.NOT_SUPPORTED)
+
+        assertThat(underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey))
+            .isEqualTo(VisionSupport.UNKNOWN)
+
+        val outcome = underTest.testVision(form())
+        assertThat(outcome.support).isEqualTo(VisionSupport.SUPPORTED)
         assertThat(transport.callCount).isEqualTo(1)
+        assertThat(underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey))
+            .isEqualTo(VisionSupport.SUPPORTED)
     }
 
     @Test
@@ -216,8 +274,14 @@ class ModelSettingsProbeServiceTest {
         underTest.testVision(form(baseUrl = "https://api.example.com/v1/", modelName = " demo-model "))
         val second = underTest.testVision(form(baseUrl = "https://api.example.com/v1", modelName = "demo-model"))
 
-        assertThat(second.cached).isTrue()
-        assertThat(transport.callCount).isEqualTo(1)
+        assertThat(second.cached).isFalse()
+        assertThat(transport.callCount).isEqualTo(2)
+        // 归一化后两次实测写同一个缓存键，运行时判定命中同一条结论。
+        assertThat(
+            underTest.measuredCacheKey("https://api.example.com/v1/", " demo-model ", probeKey),
+        ).isEqualTo(underTest.measuredCacheKey("https://api.example.com/v1", "demo-model", probeKey))
+        assertThat(underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey))
+            .isEqualTo(VisionSupport.SUPPORTED)
     }
 
     @Test
@@ -243,7 +307,7 @@ class ModelSettingsProbeServiceTest {
         val underTest = service(transport, cache, overrides)
 
         // 实测缓存为不支持，手改标记为支持 → 以手改标记为准，且不再发实测请求。
-        cache.put(underTest.cacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.NOT_SUPPORTED)
+        cache.put(underTest.measuredCacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.NOT_SUPPORTED)
         underTest.setVisionOverride("https://api.example.com/v1", "demo-model", probeKey, VisionSupport.SUPPORTED)
 
         val effective = underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey)
@@ -262,7 +326,7 @@ class ModelSettingsProbeServiceTest {
         val overrides = FakeVisionOverrideStore()
         val underTest = service(transport, cache, overrides)
 
-        cache.put(underTest.cacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.SUPPORTED)
+        cache.put(underTest.measuredCacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.SUPPORTED)
         underTest.setVisionOverride("https://api.example.com/v1", "demo-model", probeKey, VisionSupport.NOT_SUPPORTED)
 
         val effective = underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey)
@@ -280,7 +344,7 @@ class ModelSettingsProbeServiceTest {
         val overrides = FakeVisionOverrideStore()
         val underTest = service(transport, cache, overrides)
 
-        cache.put(underTest.cacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.SUPPORTED)
+        cache.put(underTest.measuredCacheKey("https://api.example.com/v1", "demo-model", probeKey), VisionSupport.SUPPORTED)
         underTest.setVisionOverride("https://api.example.com/v1", "demo-model", probeKey, VisionSupport.NOT_SUPPORTED)
         assertThat(underTest.effectiveVision("https://api.example.com/v1", "demo-model", probeKey))
             .isEqualTo(VisionSupport.NOT_SUPPORTED)
