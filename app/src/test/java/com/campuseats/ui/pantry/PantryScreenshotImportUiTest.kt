@@ -2,16 +2,26 @@ package com.campuseats.ui.pantry
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
+import com.campuseats.core.VisionEnvironment
+import com.campuseats.core.VisionMode
+import com.campuseats.core.VisionSupport
+import com.campuseats.capture.MealPhotoPort
 import com.campuseats.order.OrderPrefill
 import com.campuseats.order.OrderPrefillItem
+import com.campuseats.order.OrderRecognitionService
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryStorageType
@@ -20,6 +30,8 @@ import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
+import com.campuseats.testutil.FakeL2ParserClient
+import com.campuseats.testutil.FakeOcrEngine
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.setThemedContent
@@ -243,5 +255,109 @@ class PantryScreenshotImportUiTest {
 
         assertThat(saved!!.single().referencePriceCents).isNull()
         assertThat(allItems().single().referencePriceCents).isNull()
+    }
+
+    private class RecordingPhotoPort : MealPhotoPort {
+        val requestedUris = mutableListOf<String>()
+        override suspend fun importCompressed(imageUri: String): String {
+            requestedUris += imageUri
+            return "/private/${imageUri.hashCode()}.jpg"
+        }
+    }
+
+    private fun offlineRecognition(ocr: FakeOcrEngine): OrderRecognitionService = OrderRecognitionService(
+        ocrEngine = ocr,
+        l2Client = FakeL2ParserClient(),
+        clock = FakeClock(1_760_000_000_000L),
+        resolveVision = {
+            VisionEnvironment(VisionMode.OFFLINE_ONLY, configured = true, VisionSupport.SUPPORTED, isOnline = true)
+        },
+    )
+
+    @Test
+    fun sharedImageRecognitionPrefillsMultiItemOrder_andConfirmPersistsUnderMerchant() {
+        val ocr = FakeOcrEngine("贝果 x2 ¥12.00\n吐司 x1 ¥8.00")
+        val photoPort = RecordingPhotoPort()
+        var saved: List<PantryItemDraft>? = null
+        val merchants = runBlocking { container.merchantRepository.observeMerchants().first() }
+        composeRule.setThemedContent {
+            PantryScreenshotImportDialog(
+                merchants = merchants,
+                todayEpochDay = TODAY,
+                recognition = offlineRecognition(ocr),
+                photoPort = photoPort,
+                visionDecision = null,
+                onOpenAiSettings = {},
+                onDismiss = {},
+                onConfirm = { drafts ->
+                    saved = drafts
+                    runBlocking { container.pantryRepository.importPantryItems(drafts) }
+                },
+                initialImageUri = "content://demo/order-screenshot.png",
+            )
+        }
+
+        // 分享带入的图片进入表单后直接识别，不要求再次选图。
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("pantry_import_row_0")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("pantry_import_name_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("pantry_import_qty_0").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("pantry_import_row_1").fetchSemanticsNodes().isNotEmpty()
+        assertThat(photoPort.requestedUris).containsExactly("content://demo/order-screenshot.png")
+
+        click("pantry_import_merchant_chip_$merchantId")
+        // 批量温区与批量生产日期，与从囤货页发起走同一表单、同一写入链路。
+        click("pantry_import_batch_storage_FRIDGE")
+        composeRule.onNodeWithTag("pantry_import_batch_produced").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pantry_import_date_confirm").performClick()
+        click("pantry_import_confirm")
+        composeRule.waitForIdle()
+
+        assertThat(saved).hasSize(2)
+        assertThat(saved!![0].itemName).isEqualTo("贝果")
+        assertThat(saved!![0].quantity).isEqualTo(2)
+        assertThat(saved!![0].storageType).isEqualTo(PantryStorageType.FRIDGE)
+        assertThat(saved!![1].itemName).isEqualTo("吐司")
+        assertThat(saved!![1].quantity).isEqualTo(1)
+        assertThat(saved!![1].storageType).isEqualTo(PantryStorageType.FRIDGE)
+
+        val persisted = allItems()
+        assertThat(persisted).hasSize(2)
+        persisted.forEach { assertThat(it.merchantId).isEqualTo(merchantId) }
+        persisted.forEach { assertThat(it.producedOnEpochDay).isNotNull() }
+    }
+
+    @Test
+    fun recognitionFailureKeepsFormAndWritesNothing() {
+        val ocr = FakeOcrEngine(failWith = IllegalStateException("模拟 OCR 失败"))
+        val photoPort = RecordingPhotoPort()
+        var saved: List<PantryItemDraft>? = null
+        val merchants = runBlocking { container.merchantRepository.observeMerchants().first() }
+        composeRule.setThemedContent {
+            PantryScreenshotImportDialog(
+                merchants = merchants,
+                todayEpochDay = TODAY,
+                recognition = offlineRecognition(ocr),
+                photoPort = photoPort,
+                visionDecision = null,
+                onOpenAiSettings = {},
+                onDismiss = {},
+                onConfirm = { saved = it },
+                initialImageUri = "content://demo/order-failed.png",
+            )
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("模拟 OCR 失败").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertThat(photoPort.requestedUris).containsExactly("content://demo/order-failed.png")
+
+        // 取消不触发确认，也不写入任何囤货条目。
+        composeRule.onNodeWithTag("pantry_import_cancel").performClick()
+        composeRule.waitForIdle()
+        assertThat(saved).isNull()
+        assertThat(allItems()).isEmpty()
     }
 }

@@ -378,6 +378,38 @@ class CampusEatsUiTest {
     }
 
     @Test
+    fun sharedImagePantryImportIntentRoutesToImportDialogWithoutRePicking() {
+        val ocr = FakeOcrEngine(text = "")
+        val imageContainer = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = container.preferencesRepository,
+            externalLaunchPort = launchPort,
+            ocrEngine = ocr,
+        )
+        var sharedImages by mutableStateOf<List<String>>(emptyList())
+
+        composeRule.setContent {
+            CampusEatsApp(container = imageContainer, sharedImageUris = sharedImages)
+        }
+        composeRule.waitForIdle()
+
+        sharedImages = listOf("content://demo/order-screenshot.png")
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("这 1 张图用来做什么？").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_intent_PANTRY_IMPORT").performScrollTo().performClick()
+
+        // 直接进入囤货入库确认表单，不再弹系统选图器。
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("pantry_import_cancel")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("跟团订单截图识别入库").assertIsDisplayed()
+    }
+
+    @Test
     fun merchantDetail_showsAllChannelsAndSupportsSoftDelete() {
         runBlocking {
             container.merchantRepository.createMerchant(

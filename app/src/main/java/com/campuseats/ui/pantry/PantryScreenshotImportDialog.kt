@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,8 @@ fun PantryScreenshotImportDialog(
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
     /** 外部直接带入的识别结果；测试或已完成识图的入口使用。 */
     initialPrefill: OrderPrefill? = null,
+    /** 系统分享带入的已选图片 URI；进入表单后直接识别，不要求再次选图。 */
+    initialImageUri: String? = null,
 ) {
     var rows by remember {
         mutableStateOf<List<PantryImportRow>>(
@@ -100,27 +103,36 @@ fun PantryScreenshotImportDialog(
         error = null
     }
 
+    suspend fun recognizeUri(uri: String) {
+        if (photoPort == null || recognition == null) return
+        scanBusy = true
+        val saved = runCatching { photoPort.importCompressed(uri) }.getOrNull()
+        scanBusy = false
+        if (saved == null) {
+            imageHint = "这张截图读取失败，换一张试试"
+            return
+        }
+        val result = recognition.recognize(saved).getOrElse {
+            imageHint = when (it) {
+                is VisionEntryDisabledException ->
+                    "当前档位下 AI 识图不可用，可去配置或切换离线识别"
+                else -> it.message ?: "识别失败"
+            }
+            return
+        }
+        result.fallbackHint?.let { imageHint = it }
+        applyPrefill(result.aiPrefill ?: result.offline)
+    }
+
     val pickScreenshot = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null || photoPort == null || recognition == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            scanBusy = true
-            val saved = runCatching { photoPort.importCompressed(uri.toString()) }.getOrNull()
-            scanBusy = false
-            if (saved == null) {
-                imageHint = "这张截图读取失败，换一张试试"
-                return@launch
-            }
-            val result = recognition.recognize(saved).getOrElse {
-                imageHint = when (it) {
-                    is VisionEntryDisabledException ->
-                        "当前档位下 AI 识图不可用，可去配置或切换离线识别"
-                    else -> it.message ?: "识别失败"
-                }
-                return@launch
-            }
-            result.fallbackHint?.let { imageHint = it }
-            applyPrefill(result.aiPrefill ?: result.offline)
-        }
+        scope.launch { recognizeUri(uri.toString()) }
+    }
+
+    LaunchedEffect(initialImageUri) {
+        val uri = initialImageUri ?: return@LaunchedEffect
+        if (uri.isBlank()) return@LaunchedEffect
+        recognizeUri(uri)
     }
 
     fun updateRow(index: Int, row: PantryImportRow) {
