@@ -145,19 +145,6 @@ class PantryRepository(
         return entity.toDomain()
     }
 
-    /** 已耗尽批次再次补货入库：恢复现货并写入新数量。 */
-    suspend fun restock(id: String, quantity: Int): PantryItem {
-        val existing = requireNotNull(dao.getById(id)) { "囤货条目不存在" }
-        val now = clock.nowEpochMillis()
-        val updated = existing.copy(
-            quantity = quantity.coerceAtLeast(1),
-            depletedAtEpochMillis = null,
-            updatedAtEpochMillis = now,
-        )
-        dao.update(updated)
-        return updated.toDomain()
-    }
-
     /** 扣减 1；归零时写入耗尽时间并移出现货。返回扣减前快照供撤销。 */
     suspend fun consumeOne(id: String): PantryConsumeSnapshot? {
         val existing = dao.getById(id) ?: return null

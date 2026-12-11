@@ -165,17 +165,55 @@ class PantryRepositoryTest {
     }
 
     @Test
-    fun restock_clearsDepletedStateAndReaddsToStock() = runTest {
+    fun depletedRestock_newBatchIndependent_keepsOldDepleted_andOmitsOrderSourceAndDates() = runTest {
         val mid = merchant()
-        val saved = pantry.upsert(draft(mid, "贝果", quantity = 1))
+        val today = clock.today().toEpochDay().toInt()
+        val saved = pantry.upsert(
+            draft(
+                mid,
+                "冷冻贝果",
+                quantity = 1,
+                producedOn = today - 3,
+                expiresOn = today + 5,
+            ).copy(sourceOrderId = "order-1"),
+        )
         pantry.consumeOne(saved.id)
         assertThat(pantry.observeStock().first()).isEmpty()
+        val source = pantry.observeDepleted().first().first()
+        assertThat(source.id).isEqualTo(saved.id)
 
-        pantry.restock(saved.id, 4)
+        // 补货草稿：沿用商家 / 品名 / 单位 / 温区，生产日期、到期日与跟团订单来源引用不带入。
+        val restockDraft = PantryItemDraft(
+            merchantId = source.merchantId,
+            itemName = source.itemName,
+            quantity = 2,
+            unit = source.unit,
+            storageType = source.storageType,
+            producedOnEpochDay = null,
+            expiresOnEpochDay = null,
+            sourceOrderId = null,
+        )
+        val fresh = pantry.upsert(restockDraft)
+
+        // 旧批次仍留在历史并保持耗尽，可回看；新批次独立进现货。
+        val depleted = pantry.observeDepleted().first().first()
+        assertThat(depleted.id).isEqualTo(saved.id)
+        assertThat(depleted.quantity).isEqualTo(0)
+        assertThat(depleted.depletedAtEpochMillis).isNotNull()
+
         val stock = pantry.observeStock().first()
         assertThat(stock).hasSize(1)
-        assertThat(stock.first().quantity).isEqualTo(4)
-        assertThat(stock.first().depletedAtEpochMillis).isNull()
+        assertThat(fresh.id).isNotEqualTo(saved.id)
+        assertThat(fresh.merchantId).isEqualTo(source.merchantId)
+        assertThat(fresh.itemName).isEqualTo(source.itemName)
+        assertThat(fresh.unit).isEqualTo(source.unit)
+        assertThat(fresh.storageType).isEqualTo(source.storageType)
+        assertThat(fresh.sourceOrderId).isNull()
+        assertThat(fresh.producedOnEpochDay).isNull()
+        assertThat(fresh.expiresOnEpochDay).isNull()
+
+        // 旧订单引用只挂在旧批次上，新批次不进入已导入订单集合。
+        assertThat(pantry.observeImportedOrderIds().first()).containsExactly("order-1")
     }
 
     @Test

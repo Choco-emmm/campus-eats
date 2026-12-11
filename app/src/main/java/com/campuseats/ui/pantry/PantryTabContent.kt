@@ -94,6 +94,7 @@ fun PantryTabContent(
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var showImport by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PantryItem?>(null) }
+    var restockFrom by remember { mutableStateOf<PantryItem?>(null) }
     var notice by remember { mutableStateOf<PantryItem?>(null) }
 
     LaunchedEffect(notice) {
@@ -150,7 +151,7 @@ fun PantryTabContent(
                         FilterChip(
                             selected = showDepleted,
                             onClick = { showDepleted = true },
-                            label = { Text("已耗尽 ${depleted.size}") },
+                            label = { Text("历史批次 ${depleted.size}") },
                             modifier = Modifier.testTag("pantry_toggle_depleted"),
                         )
                     }
@@ -164,6 +165,7 @@ fun PantryTabContent(
                         TextButton(
                             onClick = {
                                 editing = null
+                                restockFrom = null
                                 showEditor = true
                             },
                             modifier = Modifier.testTag("pantry_add_button"),
@@ -213,7 +215,8 @@ fun PantryTabContent(
                         notice = item
                     },
                     onRestock = {
-                        editing = item
+                        editing = null
+                        restockFrom = item
                         showEditor = true
                     },
                     onOpenMerchant = { item.merchantId?.let(onOpenMerchant) },
@@ -244,10 +247,17 @@ fun PantryTabContent(
             existing = editing,
             merchants = merchants,
             todayEpochDay = todayEpochDay,
-            onDismiss = { showEditor = false },
+            restockSource = restockFrom,
+            onDismiss = {
+                showEditor = false
+                editing = null
+                restockFrom = null
+            },
             onSave = { draft ->
                 onSaveDraft(draft)
                 showEditor = false
+                editing = null
+                restockFrom = null
             },
             onQuickCreateMerchant = onQuickCreateMerchant,
         )
@@ -364,7 +374,7 @@ private fun PantryItemCard(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("再次入库")
+                        Text("补货入库")
                     }
                     TextButton(
                         onClick = onStapleFromPantry,
