@@ -98,6 +98,7 @@ import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MealSuggestions
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.pantry.PantryMerchantSectionHost
+import com.campuseats.ui.pantry.PantryScreenshotImportDialog
 import com.campuseats.ui.pantry.PantryTabContent
 import com.campuseats.ui.pantry.TrackedItemsEditorController
 import com.campuseats.ui.pantry.TrackedItemsEditorDialogHost
@@ -165,6 +166,7 @@ object AppRoutes {
     const val SHARE_IMPORT = "share/import"
     const val SHARE_ORDER = "share/order"
     const val FAVORITES_IMPORT = "favorites/import"
+    const val PANTRY_IMPORT = "pantry/import?uri={uri}"
     const val PRICE_CHECK_PLANS = "pricecheck/plans"
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
@@ -193,6 +195,8 @@ object AppRoutes {
     fun mealCapture(uri: String): String = "capture/meal?uri=${Uri.encode(uri)}"
 
     fun groupCapture(uri: String): String = "capture/groupbuy?uri=${Uri.encode(uri)}"
+
+    fun pantryImport(uri: String): String = "pantry/import?uri=${Uri.encode(uri)}"
 }
 
 @Composable
@@ -2011,6 +2015,31 @@ fun CampusEatsApp(
                         }
                     }
 
+                    composable(
+                        route = AppRoutes.PANTRY_IMPORT,
+                        arguments = listOf(navArgument("uri") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
+                        PantryScreenshotImportDialog(
+                            merchants = activeMerchants,
+                            todayEpochDay = todayEpochDay,
+                            recognition = container.orderRecognitionService,
+                            photoPort = container.mealPhotoPort,
+                            visionDecision = visionDecision,
+                            onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onDismiss = { navController.popBackStack() },
+                            onConfirm = { drafts ->
+                                scope.launch {
+                                    runCatching { container.pantryRepository.importPantryItems(drafts) }
+                                        .onSuccess { showMessage("已入库 ${it.size} 条囤货条目") }
+                                        .onFailure { showMessage(it.message ?: "入库失败") }
+                                }
+                            },
+                            onQuickCreateMerchant = quickCreateMerchant,
+                            initialImageUri = imageUri,
+                        )
+                    }
+
                     composable(AppRoutes.BACKUP) {
                         LaunchedEffect(Unit) {
                             snapshots = container.backupService.listSnapshots(container.backupFileStore)
@@ -2553,9 +2582,13 @@ fun CampusEatsApp(
                                     favoritesImportUris = uris
                                     navController.navigate(AppRoutes.FAVORITES_IMPORT)
                                 }
+                                ShareImageIntent.PANTRY_IMPORT ->
+                                    navController.navigate(AppRoutes.pantryImport(uris.first()))
                             }
                             if (uris.size > 1 &&
-                                (intent == ShareImageIntent.GROUP_CAPTURE || intent == ShareImageIntent.MEAL)
+                                (intent == ShareImageIntent.GROUP_CAPTURE ||
+                                    intent == ShareImageIntent.MEAL ||
+                                    intent == ShareImageIntent.PANTRY_IMPORT)
                             ) {
                                 showMessage("本次先识别第 1 张，其余图片可再分享一次")
                             }

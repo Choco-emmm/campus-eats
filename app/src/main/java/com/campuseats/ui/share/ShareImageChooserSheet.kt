@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.EventNote
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restaurant
@@ -32,7 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-/** 分享图片的四种去向（ADR-0007）：识团 / 录跟团订单 / 记一餐 / 批量导入收藏。 */
+/** 分享图片的去向（ADR-0007）：识团 / 录跟团订单 / 记一餐 / 批量导入收藏 / 识图入库。 */
 enum class ShareImageIntent(val label: String, val description: String, val icon: ImageVector) {
     GROUP_CAPTURE(
         label = "识别开团",
@@ -54,10 +55,15 @@ enum class ShareImageIntent(val label: String, val description: String, val icon
         description = "美团 / 淘宝闪购收藏页截图批量建档",
         icon = Icons.Default.PhotoLibrary,
     ),
+    PANTRY_IMPORT(
+        label = "识图入库",
+        description = "订单截图 → 囤货批量核对入库",
+        icon = Icons.Default.Inventory2,
+    ),
 }
 
 /**
- * 系统分享图片后的四选一分流面板：一次决策决定这批图交给哪条链路，
+ * 系统分享图片后的分流面板：一次决策决定这批图交给哪条链路，
  * 不再把所有图片都默认塞进「记一餐」OCR。
  */
 @OptIn(ExperimentalMaterial3Api::class)
