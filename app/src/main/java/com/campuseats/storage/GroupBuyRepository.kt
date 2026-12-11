@@ -4,6 +4,7 @@ import com.campuseats.core.Clock
 import com.campuseats.capture.AutoCaptureSuppressionPort
 import com.campuseats.capture.BookingIdentityKey
 import com.campuseats.capture.NoOpAutoCaptureSuppressionPort
+import com.campuseats.parser.MessageLineDedupe
 import com.campuseats.storage.ActivityChannelChoice
 import com.campuseats.storage.ActivityChannelChoiceCodec
 import com.campuseats.storage.db.ActivityPickupPointEntity
@@ -857,13 +858,8 @@ class CaptureLeadRepository(
     private fun normalizeLeadName(raw: String?): String =
         raw?.trim()?.lowercase()?.replace(Regex("\\s+"), "").orEmpty()
 
-    private fun mergeRawText(existing: String?, incoming: String?): String? = when {
-        existing.isNullOrBlank() -> incoming
-        incoming.isNullOrBlank() -> existing
-        existing.contains(incoming) -> existing
-        incoming.contains(existing) -> incoming
-        else -> "$existing\n$incoming"
-    }
+    private fun mergeRawText(existing: String?, incoming: String?): String? =
+        MessageLineDedupe.mergeDistinct(existing, incoming)
 
     /** 同一天互补场次合并（如一条给截单、一条给取餐），不同时刻保留为多个场次。 */
     internal fun mergeLeadSlots(existing: List<LeadSlot>, incoming: List<LeadSlot>): List<LeadSlot> {

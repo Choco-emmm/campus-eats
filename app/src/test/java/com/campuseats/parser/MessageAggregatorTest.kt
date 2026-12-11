@@ -68,6 +68,33 @@ class MessageAggregatorTest {
     }
 
     @Test
+    fun foldedPayloadRepeatingHistoryLines_doesNotDuplicateExistingLines() {
+        // 折叠通知把此前若干条消息整段带回：聚合载荷保留历史行，只追加本次新增行，历史行不重复写入。
+        val first = MessageAggregator.IncomingMessage(
+            groupKey = "group-campus",
+            messageId = "m1",
+            text = "张三: 12.16 周二午餐｜黄焖鸡 11:10 取餐\n李四: 昨天那个团还有吗",
+            epochMillis = base,
+        )
+        val foldedRepeat = MessageAggregator.IncomingMessage(
+            groupKey = "group-campus",
+            messageId = "m2",
+            text = "张三: 12.16 周二午餐｜黄焖鸡 11:10 取餐\n李四: 今天天气不错哈哈哈",
+            epochMillis = base + 14_000L,
+        )
+
+        aggregator.ingest(first)
+        val merged = aggregator.ingest(foldedRepeat)
+
+        assertThat(merged.text.lineSequence().toList())
+            .containsExactly(
+                "张三: 12.16 周二午餐｜黄焖鸡 11:10 取餐",
+                "李四: 昨天那个团还有吗",
+                "李四: 今天天气不错哈哈哈",
+            ).inOrder()
+    }
+
+    @Test
     fun evict_dropsPendingPayloadSoNextMessageStartsFresh() {
         aggregator.ingest(MessageAggregator.IncomingMessage("g", "m1", "噪声回执", base))
         aggregator.evict("g")

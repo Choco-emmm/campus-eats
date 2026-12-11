@@ -92,6 +92,52 @@ class CaptureLeadRepositoryTest {
     }
 
     @Test
+    fun createLead_repeatedFoldedBundle_doesNotGrowRawText() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val first = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐\n李四: 明天还有团吗",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+        val before = first.rawText!!.length
+
+        // 折叠通知整段带回历史消息：已记录的指纹行重复直接丢弃，rawText 长度不变。
+        val repeated = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐\n李四: 明天还有团吗\n双拼 13.8 元 18:00 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+
+        assertThat(repeated.id).isEqualTo(first.id)
+        assertThat(repeated.rawText!!.length).isEqualTo(before)
+        assertThat(repeated.rawText!!.lineSequence().count { it.contains("双拼 13.8 元") }).isEqualTo(1)
+    }
+
+    @Test
+    fun createLead_newComplementaryLine_appendsWithoutRepeatingExisting() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val first = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+
+        val merged = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "17:00 截单，别错过",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, cutoffMinuteOfDay = 17 * 60)),
+        )
+
+        assertThat(merged.id).isEqualTo(first.id)
+        assertThat(merged.rawText).contains("双拼 13.8 元")
+        assertThat(merged.rawText).contains("17:00 截单")
+    }
+
+    @Test
     fun createLead_persistsHitKeywordOriginAndCategory() = runTest {
         val lead = repository.createLead(
             source = CaptureLeadSource.NOTIFICATION,

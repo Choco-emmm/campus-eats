@@ -36,9 +36,8 @@ class MessageAggregator(
         val previous = pending[message.groupKey]
         if (previous != null && message.epochMillis - previous.lastMillis <= windowMillis) {
             val merged = previous.copy(
-                text = listOf(previous.text, message.text)
-                    .filter { it.isNotBlank() }
-                    .joinToString(separator = "\n"),
+                // 折叠通知会把此前若干条消息整段带回：按行指纹去重，历史行不重复进入聚合载荷。
+                text = MessageLineDedupe.mergeDistinct(previous.text, message.text).orEmpty(),
                 messageIds = previous.messageIds + message.messageId,
                 lastMillis = message.epochMillis,
                 imageUri = message.imageUri ?: previous.imageUri,
