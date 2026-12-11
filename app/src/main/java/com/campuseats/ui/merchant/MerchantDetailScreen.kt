@@ -96,6 +96,7 @@ fun MerchantDetailScreen(
     onAddWatchSource: (merchantId: String, name: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
     onUpdateWatchSource: (id: String, name: String, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _ -> },
     onToggleWatchSource: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onToggleSignalCreatesActivity: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
     onDeleteWatchSource: (id: String) -> Unit = {},
     /** 来源编辑里就地新增常用取餐点；返回新建的点，选择器自动勾选。 */
     onAddPickupPoint: suspend (String) -> PickupPoint? = { null },
@@ -462,11 +463,25 @@ fun MerchantDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Checkbox(
-                                checked = source.enabled,
-                                onCheckedChange = { onToggleWatchSource(source.id, it) },
-                                modifier = Modifier.testTag("detail_source_switch_$index"),
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Checkbox(
+                                    checked = source.enabled,
+                                    onCheckedChange = { onToggleWatchSource(source.id, it) },
+                                    modifier = Modifier.testTag("detail_source_switch_$index"),
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "信号即开团",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Checkbox(
+                                        checked = source.signalCreatesActivity,
+                                        onCheckedChange = { onToggleSignalCreatesActivity(source.id, it) },
+                                        modifier = Modifier.testTag("detail_source_signal_$index"),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

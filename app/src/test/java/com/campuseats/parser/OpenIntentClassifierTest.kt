@@ -62,12 +62,11 @@ class OpenIntentClassifierTest {
     }
 
     @Test
-    fun broadGenericWord_isWeakSignal() {
+    fun broadGenericWord_isNeutralWithoutOtherSignal() {
         val evidence = examine("今天有活动，欢迎看看")
 
-        assertThat(evidence.broadWord).isTrue()
         assertThat(evidence.openKeywordHit).isNull()
-        assertThat(OpenIntentClassifier.classify(evidence)).isEqualTo(OpenIntent.WEAK_SIGNAL)
+        assertThat(OpenIntentClassifier.classify(evidence)).isEqualTo(OpenIntent.NEUTRAL)
     }
 
     @Test

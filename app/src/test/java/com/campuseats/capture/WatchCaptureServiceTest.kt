@@ -3,6 +3,9 @@ package com.campuseats.capture
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.EffectiveKeywordHit
+import com.campuseats.parser.EffectiveKeywordPort
+import com.campuseats.parser.LexiconSource
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.ChannelEntryDraft
@@ -39,6 +42,7 @@ class WatchCaptureServiceTest {
     private lateinit var clock: FakeClock
     private lateinit var merchants: MerchantRepository
     private lateinit var groupBuys: GroupBuyRepository
+    private lateinit var leadRepository: CaptureLeadRepository
     private lateinit var watchSources: WatchSourceRepository
     private lateinit var alerts: FakeCaptureAlertPort
     private lateinit var service: GroupBuyCaptureService
@@ -55,12 +59,13 @@ class WatchCaptureServiceTest {
         clock = FakeClock(1_760_000_000_000L) // 2025-10-09 周四 14:13 CST
         merchants = MerchantRepository(database, clock)
         groupBuys = GroupBuyRepository(database, clock)
+        leadRepository = CaptureLeadRepository(database, clock, groupBuys)
         watchSources = WatchSourceRepository(database, clock)
         alerts = FakeCaptureAlertPort()
         service = GroupBuyCaptureService(
             ocrEngine = FakeOcrEngine(),
             merchants = merchants,
-            leadRepository = CaptureLeadRepository(database, clock, groupBuys),
+            leadRepository = leadRepository,
             groupBuyRepository = groupBuys,
             clock = clock,
             watchSources = watchSources,
@@ -91,6 +96,18 @@ class WatchCaptureServiceTest {
         )
     )
 
+    /** 第二层「信号即开团」来源：打开开关后任何通知都成场；默认来源 [watchSources.save] 不开开关。 */
+    private suspend fun saveSignalSource(
+        merchantId: String,
+        name: String,
+        type: WatchSourceType,
+    ) = watchSources.save(
+        merchantId = merchantId,
+        sourceName = name,
+        sourceType = type,
+        signalCreatesActivity = true,
+    )
+
     private fun todayMillis(minuteOfDay: Int): Long =
         java.time.LocalDate.ofInstant(Instant.ofEpochMilli(now), zone)
             .atTime(minuteOfDay / 60, minuteOfDay % 60)
@@ -104,7 +121,7 @@ class WatchCaptureServiceTest {
     @Test
     fun watchGroupAtAllBypassesOpenKeywordAndCreatesTodayActivity() = runTest {
         val target = merchant("甜品商家A")
-        watchSources.save(target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT)
+        saveSignalSource(target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT)
 
         val outcome = service.ingestNotification(
             groupKey = "甜品商家A团购群",
@@ -141,7 +158,7 @@ class WatchCaptureServiceTest {
     @Test
     fun watchDmMiniProgramCreatesActivityWithoutPickupTime() = runTest {
         val target = merchant("甜品商家A", supplyMode = SupplyMode.ONLINE_BAKERY)
-        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+        saveSignalSource(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
 
         val outcome = service.ingestNotification(
             groupKey = "甜品商家A客服",
@@ -176,7 +193,7 @@ class WatchCaptureServiceTest {
     @Test
     fun watchCampusMealReusesSameSessionLastActivityTimesAndMarksIt() = runTest {
         val target = merchant("甜品商家A")
-        watchSources.save(target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT)
+        saveSignalSource(target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT)
         groupBuys.upsert(
             GroupBuyActivityDraft(
                 merchantId = target.merchant.id,
@@ -205,7 +222,7 @@ class WatchCaptureServiceTest {
     @Test
     fun sameDaySecondCaptureMergesInsteadOfDuplicating() = runTest {
         val target = merchant("甜品商家A", supplyMode = SupplyMode.ONLINE_BAKERY)
-        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+        saveSignalSource(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
 
         service.ingestNotification(
             groupKey = "甜品商家A客服",
@@ -227,7 +244,7 @@ class WatchCaptureServiceTest {
     @Test
     fun alertCoalescesWithinThirtySecondsPerSource() = runTest {
         val target = merchant("甜品商家A", supplyMode = SupplyMode.ONLINE_BAKERY)
-        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+        saveSignalSource(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
 
         service.ingestNotification(
             groupKey = "甜品商家A客服",
@@ -257,7 +274,7 @@ class WatchCaptureServiceTest {
     @Test
     fun disabledAlertsStillWriteActivity() = runTest {
         val target = merchant("甜品商家A", supplyMode = SupplyMode.ONLINE_BAKERY)
-        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+        saveSignalSource(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
         service = GroupBuyCaptureService(
             ocrEngine = FakeOcrEngine(),
             merchants = merchants,
@@ -283,7 +300,7 @@ class WatchCaptureServiceTest {
     @Test
     fun campusMealMorningReusesMorningHistoryAndAfternoonReusesEveningHistory() = runTest {
         val target = merchant("校园小馆")
-        watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
+        saveSignalSource(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
         groupBuys.upsert(
             GroupBuyActivityDraft(
                 merchantId = target.merchant.id,
@@ -323,7 +340,7 @@ class WatchCaptureServiceTest {
     @Test
     fun campusMealAfternoonWithoutSameSessionHistoryDoesNotReuseMorningTimes() = runTest {
         val target = merchant("校园小馆")
-        watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
+        saveSignalSource(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
         groupBuys.upsert(
             GroupBuyActivityDraft(
                 merchantId = target.merchant.id,
@@ -355,7 +372,7 @@ class WatchCaptureServiceTest {
         )
         cases.forEach { (label, disposition) ->
             val target = merchant("校园小馆-$label")
-            watchSources.save(target.merchant.id, "群-$label", WatchSourceType.GROUP_CHAT)
+            saveSignalSource(target.merchant.id, "群-$label", WatchSourceType.GROUP_CHAT)
             val morning = groupBuys.upsert(
                 GroupBuyActivityDraft(
                     merchantId = target.merchant.id,
@@ -387,7 +404,7 @@ class WatchCaptureServiceTest {
     @Test
     fun campusMealRepeatedCaptureWithinSameSessionMergesIntoOneActivity() = runTest {
         val target = merchant("校园小馆")
-        watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
+        saveSignalSource(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
 
         clock.setMillis(todayMillis(10 * 60))
         service.ingestNotification("校园小馆团购群", "m1", "校园小馆：@所有人 今天继续团", now)
@@ -404,7 +421,7 @@ class WatchCaptureServiceTest {
     @Test
     fun campusMealManualEditWithinSameSessionIsNeverOverwritten() = runTest {
         val target = merchant("校园小馆")
-        watchSources.save(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
+        saveSignalSource(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
         val manual = groupBuys.upsert(
             GroupBuyActivityDraft(
                 merchantId = target.merchant.id,
@@ -425,9 +442,79 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun onlineGroupBuyMergesAcrossMorningAfternoonAndEveningIntoOneActivity() = runTest {
+    fun boundSourceRepeatedMessage_keepsSingleActivityAndNoNewLead() = runTest {
         val target = merchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
         watchSources.save(target.merchant.id, "线上吐司客服", WatchSourceType.MERCHANT_DM)
+
+        service.ingestNotification("线上吐司客服", "m1", "线上吐司 开团 限量吐司", now)
+        clock.advanceByMillis(60_000L)
+        service.ingestNotification("线上吐司客服", "m2", "线上吐司 下单 追加贝果", now)
+
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+    }
+
+    @Test
+    fun twoGroupsSameMerchantSameSession_mergeIntoSingleActivity() = runTest {
+        val target = merchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
+        watchSources.save(target.merchant.id, "吐司群A", WatchSourceType.MERCHANT_DM)
+        watchSources.save(target.merchant.id, "吐司群B", WatchSourceType.MERCHANT_DM)
+
+        service.ingestNotification("吐司群A", "m1", "吐司群A 开团 限量吐司", now)
+        service.ingestNotification("吐司群B", "m2", "吐司群B 下单 追加贝果", now)
+
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+    }
+
+    @Test
+    fun unboundSource_staysLeadAndDoesNotMergeIntoActivity() = runTest {
+        merchant("甜品商家A")
+
+        service.ingestNotification("随便一个宿舍群", "m1", "甜品商家A：明天中午菜单 开团", now)
+        service.ingestNotification("随便一个宿舍群", "m2", "甜品商家A：明天中午菜单 开团", now)
+
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(leadRepository.observePendingLeads().first()).isNotEmpty()
+    }
+
+    @Test
+    fun ambiguousRegistration_landsLeadWithoutAutoCreatingActivity() = runTest {
+        val first = merchant("甜品商家A")
+        val second = merchant("甜品商家B")
+        watchSources.save(first.merchant.id, "午团群", WatchSourceType.GROUP_CHAT)
+        watchSources.save(second.merchant.id, "午团 群", WatchSourceType.GROUP_CHAT)
+
+        val outcome = service.ingestNotification(
+            groupKey = "午团群",
+            messageId = "m1",
+            text = "甜品商家A：明天 11:40 开团下单",
+            epochMillis = now,
+        )
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(leadRepository.observePendingLeads().first()).isNotEmpty()
+    }
+
+    @Test
+    fun disabledSource_doesNotAutoIntake_andKeepsExistingActivity() = runTest {
+        val target = merchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
+        val source = watchSources.save(target.merchant.id, "线上吐司客服", WatchSourceType.MERCHANT_DM)
+        watchSources.setEnabled(source.id, false)
+        val existing = groupBuys.upsert(
+            GroupBuyActivityDraft(merchantId = target.merchant.id, summary = "既有场次")
+        )
+
+        service.ingestNotification("线上吐司客服", "m1", "线上吐司 [链接] 限量吐司", now)
+
+        val activities = groupBuys.observeActivities().first()
+        assertThat(activities.map { it.id }).containsExactly(existing.id)
+    }
+
+    @Test
+    fun onlineGroupBuyMergesAcrossMorningAfternoonAndEveningIntoOneActivity() = runTest {
+        val target = merchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
+        saveSignalSource(target.merchant.id, "线上吐司客服", WatchSourceType.MERCHANT_DM)
 
         clock.setMillis(todayMillis(9 * 60))
         service.ingestNotification("线上吐司客服", "m1", "线上吐司 [链接] 限量吐司", now)
@@ -437,6 +524,62 @@ class WatchCaptureServiceTest {
         service.ingestNotification("线上吐司客服", "m3", "线上吐司 [小程序] 晚上再上一批", now)
 
         assertThat(groupBuys.observeActivities().first()).hasSize(1)
+    }
+
+    @Test
+    fun genericPhraseWithSwitchOff_doesNotAutoCreateActivity() = runTest {
+        val target = merchant("甜品商家A")
+        watchSources.save(target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT)
+
+        service.ingestNotification(
+            groupKey = "甜品商家A团购群",
+            messageId = "m1",
+            text = "甜品商家A：今天有活动，详情看图",
+            epochMillis = now,
+        )
+
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun unboundSource_repeatedMessagesKeepSeparateLeads() = runTest {
+        merchant("甜品商家A")
+        // 未绑定来源：不经过绑定两条自动路径；正文缺日期 / 时刻，达不到既有的完整场次自动晋升门槛，
+        // 三条消息各自落线索、不合并。
+        listOf("甜品商家A", "冒菜小铺", "奶茶站点").forEachIndexed { index, name ->
+            service.ingestNotification(
+                groupKey = "随便一个宿舍群-$index",
+                messageId = "m$index",
+                text = "$name：开团接龙，详情看群公告",
+                epochMillis = now,
+            )
+        }
+
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(leadRepository.observePendingLeads().first()).hasSize(3)
+    }
+
+    @Test
+    fun boundGroupPromotionConsumesKeywordPort_notBuiltInConstants() = runTest {
+        val target = merchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
+        watchSources.save(target.merchant.id, "线上吐司客服", WatchSourceType.MERCHANT_DM)
+        val emptyPort = object : EffectiveKeywordPort {
+            override fun resolveOpenKeywords(source: LexiconSource?): List<EffectiveKeywordHit> = emptyList()
+            override fun openActionHits(text: String, source: LexiconSource?): List<EffectiveKeywordHit> = emptyList()
+        }
+        val portService = GroupBuyCaptureService(
+            ocrEngine = FakeOcrEngine(),
+            merchants = merchants,
+            leadRepository = leadRepository,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            watchSources = watchSources,
+            effectiveKeywordPort = emptyPort,
+        )
+
+        portService.ingestNotification("线上吐司客服", "m1", "线上吐司 开团 限量吐司", now)
+
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
     }
 
 }

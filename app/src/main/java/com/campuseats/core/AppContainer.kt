@@ -138,7 +138,18 @@ open class AppContainer(
     private val injectedL2Client: L2ParserClient? = l2ClientOverride
 
     val groupBuyRepository: GroupBuyRepository by lazy {
-        GroupBuyRepository(database, clock)
+        GroupBuyRepository(
+            database,
+            clock,
+            suppressionPort = object : com.campuseats.capture.AutoCaptureSuppressionPort {
+                override suspend fun suppressSession(sessionKey: String) {
+                    preferencesRepository.suppressAutoCaptureSession(sessionKey)
+                }
+
+                override suspend fun consumeSuppression(sessionKey: String): Boolean =
+                    preferencesRepository.consumeAutoCaptureSession(sessionKey)
+            },
+        )
     }
 
     val watchSourceRepository: com.campuseats.storage.WatchSourceRepository by lazy {
