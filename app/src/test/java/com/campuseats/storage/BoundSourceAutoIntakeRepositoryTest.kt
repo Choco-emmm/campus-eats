@@ -213,38 +213,46 @@ class BoundSourceAutoIntakeRepositoryTest {
     }
 
     @Test
-    fun deliveryMerchant_newActivityRejected() = runTest {
+    fun deliveryMerchant_newActivityRejectedAtEntryLayer() = runTest {
         val merchant = createMerchant("常驻外卖店", SupplyMode.DELIVERY)
 
-        val failure = runCatching {
-            repository.upsert(
-                GroupBuyActivityDraft(
-                    merchantId = merchant.merchant.id,
-                    summary = "试图新建开团",
-                )
-            )
+        // 入口层（手动开团 / 线索转化）拒绝；仓储只做持久化，不在这里拦。
+        val entryRejected = runCatching {
+            merchant.merchant.supplyMode.requireGroupBuyActivityEntry()
         }
-
-        assertThat(failure.isFailure).isTrue()
+        assertThat(entryRejected.isFailure).isTrue()
         assertThat(repository.observeActivities().first()).isEmpty()
+
+        // 仓储本身保持宽松：程序化补建（日程建议 / 订单直录）不被形态策略打断。
+        val created = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "程序化补建",
+            )
+        )
+        assertThat(repository.observeActivities().first().map { it.id }).contains(created.id)
     }
 
     @Test
-    fun retailBrandMerchant_newActivityRejected() = runTest {
+    fun retailBrandMerchant_newActivityRejectedAtEntryLayer() = runTest {
         val merchant = createMerchant("零售品牌店", SupplyMode.RETAIL_BRAND)
 
-        val failure = runCatching {
-            repository.upsertWatchCaptured(
-                GroupBuyActivityDraft(
-                    merchantId = merchant.merchant.id,
-                    summary = "自动捕获试图成场",
-                    autoCaptured = true,
-                )
-            )
+        val entryRejected = runCatching {
+            merchant.merchant.supplyMode.requireGroupBuyActivityEntry()
         }
-
-        assertThat(failure.isFailure).isTrue()
+        assertThat(entryRejected.isFailure).isTrue()
         assertThat(repository.observeActivities().first()).isEmpty()
+
+        // 仓储宽松：自动捕获层即便走到仓储也写得进去，是否成场由采集侧 `supportsActivity()` 判定。
+        val created = repository.upsertWatchCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "采集侧已判形态后仍落到仓储",
+                autoCaptured = true,
+            )
+        )
+        assertThat(created).isNotNull()
+        assertThat(repository.observeActivities().first()).isNotEmpty()
     }
 
     @Test
