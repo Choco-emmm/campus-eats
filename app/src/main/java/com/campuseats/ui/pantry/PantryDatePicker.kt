@@ -32,6 +32,7 @@ fun PantryDateButton(
     onClear: () -> Unit,
     tag: String,
     modifier: Modifier = Modifier,
+    clearTag: String? = null,
 ) {
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = onClick, modifier = Modifier.testTag(tag)) {
@@ -41,8 +42,12 @@ fun PantryDateButton(
                 } ?: label,
             )
         }
-        if (epochDay != null) {
-            TextButton(onClick = onClear) { Text("清除") }
+        if (clearTag != null) {
+            TextButton(
+                onClick = onClear,
+                modifier = clearTag?.let { Modifier.testTag(it) } ?: Modifier,
+                enabled = epochDay != null,
+            ) { Text("清除") }
         }
     }
 }

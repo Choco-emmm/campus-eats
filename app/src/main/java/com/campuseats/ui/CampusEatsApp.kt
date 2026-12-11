@@ -1120,6 +1120,17 @@ fun CampusEatsApp(
                     onSetSpaceCap = pantryTracked::setSpaceCap,
                     onSetSpaceNote = pantryTracked::setSpaceNote,
                     onQuickCreateMerchant = quickCreateMerchant,
+                    recognition = container.orderRecognitionService,
+                    photoPort = container.mealPhotoPort,
+                    visionDecision = visionDecision,
+                    onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                    onImportPantryItems = { drafts ->
+                        scope.launch {
+                            runCatching { container.pantryRepository.importPantryItems(drafts) }
+                                .onSuccess { showMessage("已入库 ${it.size} 条囤货条目") }
+                                .onFailure { showMessage(it.message ?: "入库失败") }
+                        }
+                    },
                 )
             },
             pantryPurchaseEntry = {

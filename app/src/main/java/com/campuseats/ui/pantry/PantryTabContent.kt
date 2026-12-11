@@ -26,6 +26,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +41,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.capture.MealPhotoPort
+import com.campuseats.core.VisionDecision
+import com.campuseats.order.OrderRecognitionService
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PRIVATE_SOURCE_FALLBACK
 import com.campuseats.storage.PantryFreshness
@@ -80,9 +84,15 @@ fun PantryTabContent(
     onSetSpaceNote: (PantryStorageType, String?) -> Unit,
     modifier: Modifier = Modifier,
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
+    recognition: OrderRecognitionService? = null,
+    photoPort: MealPhotoPort? = null,
+    visionDecision: VisionDecision? = null,
+    onOpenAiSettings: () -> Unit = {},
+    onImportPantryItems: (List<PantryItemDraft>) -> Unit = {},
 ) {
     var showDepleted by rememberSaveable { mutableStateOf(false) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
+    var showImport by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PantryItem?>(null) }
     var notice by remember { mutableStateOf<PantryItem?>(null) }
 
@@ -144,16 +154,24 @@ fun PantryTabContent(
                             modifier = Modifier.testTag("pantry_toggle_depleted"),
                         )
                     }
-                    TextButton(
-                        onClick = {
-                            editing = null
-                            showEditor = true
-                        },
-                        modifier = Modifier.testTag("pantry_add_button"),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("入库")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { showImport = true },
+                            modifier = Modifier.testTag("pantry_import_button"),
+                        ) {
+                            Text("截图识别")
+                        }
+                        TextButton(
+                            onClick = {
+                                editing = null
+                                showEditor = true
+                            },
+                            modifier = Modifier.testTag("pantry_add_button"),
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("入库")
+                        }
                     }
                 }
             }
@@ -230,6 +248,23 @@ fun PantryTabContent(
             onSave = { draft ->
                 onSaveDraft(draft)
                 showEditor = false
+            },
+            onQuickCreateMerchant = onQuickCreateMerchant,
+        )
+    }
+
+    if (showImport) {
+        PantryScreenshotImportDialog(
+            merchants = merchants,
+            todayEpochDay = todayEpochDay,
+            recognition = recognition,
+            photoPort = photoPort,
+            visionDecision = visionDecision,
+            onOpenAiSettings = onOpenAiSettings,
+            onDismiss = { showImport = false },
+            onConfirm = { drafts ->
+                onImportPantryItems(drafts)
+                showImport = false
             },
             onQuickCreateMerchant = onQuickCreateMerchant,
         )
