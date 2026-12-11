@@ -182,7 +182,7 @@ class GroupBuyCaptureServiceTest {
     }
 
     @Test
-    fun autoPromotes_whenTierTwoMatch_withOpenAction_explicitDateAndSpecificTime() = runTest {
+    fun unboundTierTwoMatch_leavesSilentLeadWithoutActivity() = runTest {
         val merchant = createMerchant("甜品商家A")
 
         val outcome = service.ingestNotification(
@@ -192,16 +192,14 @@ class GroupBuyCaptureServiceTest {
             epochMillis = now,
         )
 
-        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
-        val activities = groupBuys.observeActivities().first()
-        assertThat(activities).hasSize(1)
-        val activity = activities.first()
-        assertThat(activity.merchantId).isEqualTo(merchant.merchant.id)
-        assertThat(activity.manuallyEdited).isFalse()
-        assertThat(activity.disposition).isEqualTo(GroupBuyDisposition.PENDING)
-        assertThat(activity.openAtEpochMillis)
-            .isEqualTo(Instant.parse("2025-10-10T03:40:00Z").toEpochMilli())
-        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+        // 未绑定来源即使精确命中商家也只静默留线索，不自动建活动（AC7）。
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        val leadOutcome = outcome as GroupBuyCaptureOutcome.LeadCreated
+        assertThat(leadOutcome.silent).isTrue()
+        val lead = leadOutcome.lead
+        assertThat(lead.merchantId).isEqualTo(merchant.merchant.id)
+        assertThat(lead.matchTier).isEqualTo(MerchantMatchTier.NAME_ALIAS)
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
     }
 
     @Test
@@ -401,9 +399,19 @@ class GroupBuyCaptureServiceTest {
     @Test
     fun onlineGroupBuyMergesSameDayAcrossTimeBuckets() = runTest {
         val merchant = createMerchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
+        val watchSources = WatchSourceRepository(database, clock)
+        watchSources.save(merchant.merchant.id, "吐司福利群", WatchSourceType.GROUP_CHAT)
+        val watchedService = GroupBuyCaptureService(
+            ocrEngine = ocrEngine,
+            merchants = merchants,
+            leadRepository = leadRepository,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            watchSources = watchSources,
+        )
 
-        service.ingestNotification("g1", "m1", "线上吐司：明天 11:40 开团下单", now)
-        val outcome = service.ingestNotification("g2", "m2", "线上吐司：明天 13:00 开团下单", now)
+        watchedService.ingestNotification("吐司福利群", "m1", "线上吐司：明天 11:40 开团下单", now)
+        val outcome = watchedService.ingestNotification("吐司福利群", "m2", "线上吐司：明天 13:00 开团下单", now)
 
         assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
         val activities = groupBuys.observeActivities().first()
@@ -425,12 +433,12 @@ class GroupBuyCaptureServiceTest {
 
         val outcome = service.ingestNotification("g-protect", "m1", "甜品商家A：今天 15:00 开团下单", now)
 
-        // 已跟团活动受保护：自动捕获不覆盖、不并入。
+        // 已跟团活动受保护：自动捕获不覆盖、不并入；未绑定来源本身也只留线索（AC7）。
         assertThat(groupBuys.getActivity(manual.id)?.summary).isEqualTo("人工编辑的活动")
         val activities = groupBuys.observeActivities().first()
         assertThat(activities).hasSize(1)
         assertThat(activities.first().disposition).isEqualTo(GroupBuyDisposition.JOINED)
-        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
     }
 
     @Test
@@ -476,8 +484,18 @@ class GroupBuyCaptureServiceTest {
     @Test
     fun pickupOnlySlot_estimatesCutoffThirtyMinutesEarlier() = runTest {
         val merchant = createMerchant("甜品商家A")
+        val watchSources = WatchSourceRepository(database, clock)
+        watchSources.save(merchant.merchant.id, "甜品福利群", WatchSourceType.GROUP_CHAT)
+        val watchedService = GroupBuyCaptureService(
+            ocrEngine = ocrEngine,
+            merchants = merchants,
+            leadRepository = leadRepository,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            watchSources = watchSources,
+        )
 
-        service.ingestNotification("g", "m1", "甜品商家A：明天 12:00 自取 开团", now)
+        watchedService.ingestNotification("甜品福利群", "m1", "甜品商家A：明天 12:00 自取 开团", now)
 
         val activity = groupBuys.observeActivities().first().first()
         assertThat(activity.pickupAtEpochMillis)
@@ -496,9 +514,11 @@ class GroupBuyCaptureServiceTest {
 
         assertThat(result.isSuccess).isTrue()
         val outcome = result.getOrThrow().outcome
-        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        // 截屏识别走与通知相同的解析 / 匹配管线；未绑定来源只静默留线索（AC7）。
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
         val lead = leadRepository.observePendingLeads().first()
-        assertThat(lead).isEmpty()
+        assertThat(lead).hasSize(1)
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
     }
 
     @Test
@@ -658,11 +678,12 @@ class GroupBuyCaptureServiceTest {
             "g", "m-open", "甜品商家A：明天 11:40 开团下单", now + 5_000L,
         )
 
-        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
-        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
-        val activities = groupBuys.observeActivities().first()
-        assertThat(activities).hasSize(1)
-        assertThat(activities.first().summary).doesNotContain("下单成功")
+        // 未绑定来源只留线索；订单状态回执不泄漏进线索正文，也不建活动。
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        val leads = leadRepository.observePendingLeads().first()
+        assertThat(leads).hasSize(1)
+        assertThat(leads.first().rawText).doesNotContain("下单成功")
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
     }
 
     @Test
@@ -676,6 +697,8 @@ class GroupBuyCaptureServiceTest {
         )
 
         assertThat(outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
-        assertThat(leadRepository.observePendingLeads().first()).isEmpty()
+        val leads = leadRepository.observePendingLeads().first()
+        assertThat(leads).hasSize(1)
+        assertThat(leads.first().rawText).doesNotContain("订单已提交")
     }
 }

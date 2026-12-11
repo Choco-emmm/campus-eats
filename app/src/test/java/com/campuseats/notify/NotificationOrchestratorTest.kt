@@ -170,19 +170,21 @@ class NotificationOrchestratorTest {
     )
 
     @Test
-    fun defaultCapture_withoutWhitelist_promotesAndLogsLeadSource() = runTest {
+    fun defaultCapture_withoutWhitelist_leavesSilentLeadAndLogsLeadSource() = runTest {
         createMerchant()
 
         val result = orchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团下单", id = 7))
 
-        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        val lead = result.outcome as GroupBuyCaptureOutcome.LeadCreated
+        assertThat(lead.silent).isTrue()
         val logs = auditRepository.observeLogs().first()
         assertThat(logs).hasSize(1)
         val log = logs.first()
         assertThat(log.sourceName).isEqualTo(NotifySource.WECHAT_GROUP.name)
         assertThat(log.title).isEqualTo("甜品团")
-        assertThat(log.activityId).isNotNull()
-        assertThat(log.leadId).isNull()
+        assertThat(log.activityId).isNull()
+        assertThat(log.leadId).isNotNull()
     }
 
     @Test
@@ -209,7 +211,9 @@ class NotificationOrchestratorTest {
             )
         )
 
-        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        val lead = (result.outcome as GroupBuyCaptureOutcome.LeadCreated).lead
+        assertThat(lead.slots).isNotEmpty()
     }
 
     @Test
@@ -224,7 +228,7 @@ class NotificationOrchestratorTest {
             )
         )
 
-        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
     }
 
     @Test
@@ -263,7 +267,7 @@ class NotificationOrchestratorTest {
         preferences.removeIgnoredSource("甜品团")
         val restored = orchestrator.handle(snap(text = "甜品商家A：明天 11:40 开团下单", id = 2))
 
-        assertThat(restored.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(restored.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
     }
 
     @Test
@@ -328,7 +332,7 @@ class NotificationOrchestratorTest {
             )
         )
 
-        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
         val log = auditRepository.observeLogs().first().first()
         assertThat(log.sourceName).isEqualTo(NotifySource.WEIDIAN.name)
         assertThat(log.title).isEqualTo("面包商家B")
@@ -403,7 +407,7 @@ class NotificationOrchestratorTest {
         preferences.addGlobalKeyword(LocalKeywordCategory.OPEN, "出炉")
         val captured = orchestrator.handle(snap(text = text, id = 2))
 
-        assertThat(captured.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(captured.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
         assertThat(auditRepository.observeLogs().first()).hasSize(1)
     }
 
@@ -451,7 +455,7 @@ class NotificationOrchestratorTest {
             snap(text = "甜品商家A：明天 11:40 快来接龙", id = 41),
         )
 
-        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
     }
 
     @Test
@@ -1215,6 +1219,22 @@ class NotificationOrchestratorTest {
                 repos.database.close()
             }
         }
+    }
+
+    @Test
+    fun boundGroupClearOpenThroughOrchestrator_promotesActivityWithoutPendingLead() = runTest {
+        val target = createMerchant("甜品商家A")
+        watchSources.save(target.merchant.id, "甜品福利群", WatchSourceType.GROUP_CHAT)
+
+        val result = orchestrator.handle(
+            snap(title = "甜品福利群", text = "甜品商家A：明天 11:30 开团，栗子泥奶酪球", id = 192)
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        val logs = auditRepository.observeLogs().first()
+        assertThat(logs).hasSize(1)
     }
 
     private class RecordingSavePort : GroupBuyActivitySavePort {

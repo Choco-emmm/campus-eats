@@ -364,6 +364,9 @@ interface CaptureLeadDao {
     @Query("SELECT * FROM capture_leads WHERE status = 'PENDING' ORDER BY createdAtEpochMillis DESC")
     fun observePending(): Flow<List<CaptureLeadEntity>>
 
+    @Query("SELECT * FROM capture_leads WHERE status = 'AUTO_CAPTURED' ORDER BY createdAtEpochMillis ASC")
+    suspend fun listAutoCaptured(): List<CaptureLeadEntity>
+
     @Query("SELECT * FROM capture_leads ORDER BY createdAtEpochMillis DESC")
     fun observeAll(): Flow<List<CaptureLeadEntity>>
 

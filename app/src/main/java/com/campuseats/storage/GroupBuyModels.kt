@@ -314,6 +314,10 @@ enum class CaptureLeadSource(val displayName: String) {
 
 enum class CaptureLeadStatus(val displayName: String) {
     PENDING("待核实"),
+    /** 系统已按该线索身份自动建 / 并同场活动；保留原文与场次作为回溯证据，不再进收件箱。 */
+    AUTO_CAPTURED("已自动捕获"),
+    /** 对应自动建出的活动被用户删除；同场次进入一次性抑制，线索保留在线索历史，不回收件箱。 */
+    SUPERSEDED("已抑制"),
     CONVERTED("已转化"),
     DISCARDED("已丢弃"),
 }

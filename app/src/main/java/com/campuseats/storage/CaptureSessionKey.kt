@@ -22,4 +22,24 @@ object CaptureSessionKey {
         val key = bookingKey?.takeIf { it.isNotBlank() }.orEmpty()
         return "${merchantId.trim()}|${mealDateEpochDay ?: ""}|$slot|$key"
     }
+
+    /**
+     * 线索候选场次是否与某场活动同身份：同商家 + 同用餐日；校园团餐再比对餐段。
+     * 线索不含 bookingKey 字段时降级为「同商家 + 同日」匹配，与活动归场键缺省口径一致。
+     */
+    fun leadMatchesActivity(
+        merchantId: String?,
+        slots: List<LeadSlot>,
+        activity: GroupBuyActivity,
+    ): Boolean {
+        if (merchantId == null || merchantId != activity.merchantId) return false
+        // 线索无场次候选时只按商家身份归并（场次待核实线索）；有候选时要求同用餐日。
+        if (slots.isEmpty()) return true
+        if (activity.mealDateEpochDay == null) return false
+        val anchor = slots.firstOrNull { it.dateEpochDay == activity.mealDateEpochDay } ?: return false
+        if (activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL && activity.mealSlot != null) {
+            if (anchor.mealSlot != null && anchor.mealSlot != activity.mealSlot) return false
+        }
+        return true
+    }
 }

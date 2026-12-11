@@ -243,7 +243,7 @@ class NotifyOpenOrderCaptureTest {
     }
 
     @Test
-    fun clearOpenWithoutSessionLandsPendingConfirmLead_alertedOnce() = runTest {
+    fun unboundPreciseMatch_leavesSilentLeadWithoutAlert() = runTest {
         merchant("甜品商家A")
 
         val first = service.ingestNotification(
@@ -253,10 +253,10 @@ class NotifyOpenOrderCaptureTest {
 
         assertThat(first).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
         val lead1 = (first as GroupBuyCaptureOutcome.LeadCreated)
-        assertThat(lead1.reason).contains("待确认场次")
-        assertThat(lead1.silent).isFalse()
+        // AC7：未绑定来源即使正文精确命中商家也静默留线索，不推送提醒；由核实流程确认归属后绑定来源。
+        assertThat(lead1.silent).isTrue()
         assertThat(groupBuys.observeActivities().first()).isEmpty()
-        assertThat(alerts.shown).hasSize(1)
+        assertThat(alerts.shown).isEmpty()
 
         clock.advanceByMillis(60_000L)
         val second = service.ingestNotification(
@@ -266,7 +266,7 @@ class NotifyOpenOrderCaptureTest {
 
         assertThat(second).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
         assertThat(leads.observePendingLeads().first()).hasSize(1)
-        assertThat(alerts.shown).hasSize(1)
+        assertThat(alerts.shown).isEmpty()
     }
 
     @Test
