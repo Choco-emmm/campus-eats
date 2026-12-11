@@ -306,6 +306,18 @@ open class AppContainer(
         )
     }
 
+    /** 微信群列表截图批量归属 / 绑定来源（离线 OCR + 可选 AI 兜底）。 */
+    val groupListImportService: com.campuseats.capture.GroupListImportService by lazy {
+        com.campuseats.capture.GroupListImportService(
+            ocrEngine = ocrEngine,
+            merchants = merchantRepository,
+            watchSources = watchSourceRepository,
+            l2Client = l2Client,
+            resolveVision = { visionEnvironmentResolver.current() },
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
+        )
+    }
+
     val mealCaptureService: MealCaptureService by lazy {
         MealCaptureService(
             ocrEngine = ocrEngine,

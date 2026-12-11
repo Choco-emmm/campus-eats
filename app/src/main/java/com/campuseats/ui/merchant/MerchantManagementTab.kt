@@ -28,6 +28,7 @@ fun MerchantManagementTab(
     onDeleteGroup: (String) -> Unit,
     onRestoreMerchant: (String) -> Unit = {},
     onImportFavorites: () -> Unit,
+    onImportGroupList: () -> Unit = {},
     onBack: (() -> Unit)? = null,
 ) {
     // 筛选状态是这个 Tab 的唯一真相来源：Chip 的选中态与列表内容都从同一份 filter 派生。
@@ -60,6 +61,7 @@ fun MerchantManagementTab(
             onDeleteGroup = onDeleteGroup,
             onRestoreMerchant = onRestoreMerchant,
             onImportFavorites = onImportFavorites,
+            onImportGroupList = onImportGroupList,
             onBack = onBack,
             showTopBar = onBack != null,
         )

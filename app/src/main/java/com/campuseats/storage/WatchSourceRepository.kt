@@ -78,6 +78,44 @@ class WatchSourceRepository(
         return entity.toDomain(linkDao.listPointIdsForSource(entity.id))
     }
 
+    /**
+     * 群列表截图批量绑定：整批在单个事务内写入；校验由调用方在事务外完成。
+     * 同名同商家已存在时复用既有行，启停态、群词表、信号开关与取餐点记忆全部保留，
+     * 重复导入同一会话归属不产生重复来源；本方法不改动商家资料与印象。
+     */
+    suspend fun bindGroupListSources(
+        drafts: List<GroupListSourceDraft>,
+        globalKeywords: StoredKeywordList,
+    ): List<WatchSource> {
+        require(drafts.isNotEmpty()) { "请至少保留一个绑定的发团来源" }
+        return database.withTransaction {
+            drafts.map { draft ->
+                val normalized = draft.sourceName.trim()
+                require(normalized.isNotEmpty()) { "会话名不能为空" }
+                val existing = dao.getAll().firstOrNull {
+                    it.merchantId == draft.merchantId &&
+                        BoundSourceMatcher.normalizeName(it.sourceName) ==
+                            BoundSourceMatcher.normalizeName(normalized)
+                }
+                val now = clock.nowEpochMillis()
+                val entity = WatchSourceEntity(
+                    id = existing?.id ?: "ws-$now-${normalized.hashCode()}",
+                    merchantId = draft.merchantId,
+                    sourceName = normalized,
+                    sourceType = WatchSourceType.GROUP_CHAT,
+                    enabled = existing?.enabled ?: true,
+                    ignoredKeywords = existing?.ignoredKeywords ?: emptyList(),
+                    keywordList = existing?.keywordList ?: globalKeywords.normalized(),
+                    signalCreatesActivity = existing?.signalCreatesActivity ?: false,
+                    lastPickupPointId = existing?.lastPickupPointId,
+                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
+                )
+                dao.upsert(entity)
+                entity.toDomain(linkDao.listPointIdsForSource(entity.id))
+            }
+        }
+    }
+
     suspend fun updateSource(
         id: String,
         sourceName: String,
