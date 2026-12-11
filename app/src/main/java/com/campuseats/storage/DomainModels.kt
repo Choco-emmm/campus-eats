@@ -27,6 +27,9 @@ sealed interface SupplyMode {
     /** 是否具备餐段（午 / 晚）概念。 */
     val supportsMealSlot: Boolean
 
+    /** 该供给形态是否允许新建 / 自动生成开团活动；常驻外卖与零售品牌只服务订单 / 囤货，不开团。 */
+    val supportsGroupBuyActivity: Boolean
+
     /** 该形态新建活动时的默认履约标签。 */
     val defaultFulfillmentLabel: String
 
@@ -37,6 +40,7 @@ sealed interface SupplyMode {
         override val feedsPurchaseAdvice = false
         override val defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY
         override val supportsMealSlot = false
+        override val supportsGroupBuyActivity = false
         override val defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel
     }
 
@@ -47,6 +51,7 @@ sealed interface SupplyMode {
         override val feedsPurchaseAdvice = false
         override val defaultActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL
         override val supportsMealSlot = true
+        override val supportsGroupBuyActivity = true
         override val defaultFulfillmentLabel = GroupBuyActivityMode.CAMPUS_GROUP_MEAL.fulfillmentLabel
     }
 
@@ -57,6 +62,7 @@ sealed interface SupplyMode {
         override val feedsPurchaseAdvice = true
         override val defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY
         override val supportsMealSlot = false
+        override val supportsGroupBuyActivity = true
         override val defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel
     }
 
@@ -67,6 +73,7 @@ sealed interface SupplyMode {
         override val feedsPurchaseAdvice = true
         override val defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY
         override val supportsMealSlot = false
+        override val supportsGroupBuyActivity = false
         override val defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel
     }
 

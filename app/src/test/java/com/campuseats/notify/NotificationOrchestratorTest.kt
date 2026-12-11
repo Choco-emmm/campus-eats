@@ -343,6 +343,7 @@ class NotificationOrchestratorTest {
                 text: String,
                 epochMillis: Long,
                 channelTarget: String?,
+                isOwnMessage: Boolean,
             ): GroupBuyCaptureOutcome = throw RuntimeException("db down")
         }
         val failingOrchestrator = NotificationCaptureOrchestrator(

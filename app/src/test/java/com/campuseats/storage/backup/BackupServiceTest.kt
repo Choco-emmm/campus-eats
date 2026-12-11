@@ -120,6 +120,41 @@ class BackupServiceTest {
             .build()
     }
 
+    /** 既有历史场次（含不支持开团的形态）直接走 DAO 播种，绕过新建拦截；供备份读写校验复用。 */
+    private suspend fun insertLegacyActivity(merchantId: String, summary: String): String {
+        val nowMillis = clock.nowEpochMillis()
+        val id = "legacy-$merchantId"
+        database.groupBuyActivityDao().insertActivity(
+            com.campuseats.storage.db.GroupBuyActivityEntity(
+                id = id,
+                merchantId = merchantId,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                channelEntryId = null,
+                openAtEpochMillis = nowMillis - 3_600_000L,
+                cutoffAtEpochMillis = null,
+                cutoffIsEstimated = false,
+                pickupAtEpochMillis = null,
+                summary = summary,
+                isClosed = false,
+                disposition = GroupBuyDisposition.PENDING,
+                manuallyEdited = false,
+                openLeadMinutesOverride = null,
+                cutoffLeadMinutesOverride = null,
+                calendarEventId = null,
+                timeSource = TimeSource.MANUAL,
+                mealDateEpochDay = null,
+                mealSlot = null,
+                bookingKey = null,
+                bookingState = BookingState.ACCEPTING,
+                followed = false,
+                reminderAtEpochMillis = null,
+                createdAtEpochMillis = nowMillis,
+                updatedAtEpochMillis = nowMillis,
+            )
+        )
+        return id
+    }
+
     private suspend fun seedSampleData() {
         val group = merchants.createGroup("午饭")
         val merchant = merchants.createMerchant(
@@ -158,12 +193,7 @@ class BackupServiceTest {
                 groupId = group.id,
             )
         )
-        groupBuys.upsert(
-            GroupBuyActivityDraft(
-                merchantId = merchant.merchant.id,
-                summary = "本周面包开团",
-            )
-        )
+        insertLegacyActivity(merchant.merchant.id, "本周面包开团")
     }
 
     private suspend fun seedPantryAndTracked(merchantId: String) {
@@ -2240,7 +2270,7 @@ class BackupServiceTest {
             MerchantDraft(
                 id = "m-tpl",
                 name = "同校团餐",
-                supplyMode = SupplyMode.DELIVERY,
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
                 channels = emptyList(),
             ),
         )

@@ -124,6 +124,39 @@ class GroupBuyRepositoryTest {
         )
     )
 
+    /** 既有历史场次（含不支持开团的形态）直接走 DAO 播种，绕过新建拦截。 */
+    private suspend fun legacyActivity(merchantId: String, cutoffAt: Long?) {
+        val nowMillis = now
+        database.groupBuyActivityDao().insertActivity(
+            com.campuseats.storage.db.GroupBuyActivityEntity(
+                id = "legacy-$merchantId-$cutoffAt",
+                merchantId = merchantId,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                channelEntryId = null,
+                openAtEpochMillis = nowMillis - 3_600_000L,
+                cutoffAtEpochMillis = cutoffAt,
+                cutoffIsEstimated = false,
+                pickupAtEpochMillis = null,
+                summary = "历史遗留场次",
+                isClosed = false,
+                disposition = GroupBuyDisposition.PENDING,
+                manuallyEdited = false,
+                openLeadMinutesOverride = null,
+                cutoffLeadMinutesOverride = null,
+                calendarEventId = null,
+                timeSource = TimeSource.MANUAL,
+                mealDateEpochDay = null,
+                mealSlot = null,
+                bookingKey = null,
+                bookingState = BookingState.ACCEPTING,
+                followed = false,
+                reminderAtEpochMillis = null,
+                createdAtEpochMillis = nowMillis,
+                updatedAtEpochMillis = nowMillis,
+            )
+        )
+    }
+
     @Test
     fun upsert_persistsManualActivityAndListsByStartTime() = runTest {
         val merchant = createMerchant("甜品商家A")
@@ -252,7 +285,7 @@ class GroupBuyRepositoryTest {
         val boundary = activity(merchantId = otherCampus.merchant.id, cutoffAt = now + GroupBuyRepository.URGENT_WINDOW_MILLIS)
         activity(merchantId = campus.merchant.id, cutoffAt = now + GroupBuyRepository.URGENT_WINDOW_MILLIS + 1)
         activity(merchantId = campus.merchant.id, cutoffAt = now - 60_000L)
-        activity(merchantId = delivery.merchant.id, cutoffAt = now + 5 * 60_000L)
+        legacyActivity(delivery.merchant.id, cutoffAt = now + 5 * 60_000L)
         activity(merchantId = campus.merchant.id, cutoffAt = now + 5 * 60_000L, isClosed = true)
         activity(
             merchantId = campus.merchant.id,

@@ -423,7 +423,7 @@ fun CampusEatsApp(
                         }
                 }
                 .sortedBy {
-                    it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: it.pickupAtEpochMillis ?: Long.MAX_VALUE
+                    it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: Long.MAX_VALUE
                 }
         }
 

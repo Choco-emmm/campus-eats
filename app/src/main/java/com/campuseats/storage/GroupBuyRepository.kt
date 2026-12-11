@@ -128,6 +128,13 @@ class GroupBuyRepository(
         val existing = draft.id?.takeIf { it.isNotBlank() }?.let { activityDao.getById(it) }
         if (draft.id != null && existing == null) error("开团活动不存在")
 
+        // 仅「校园团餐 / 线上团购」形态允许新建活动；常驻外卖、零售品牌不开团。
+        // 既有活动仍可查看与编辑：只拦截无既有记录的新建路径，不迁移、不删历史。
+        val isNewActivity = existing == null
+        if (isNewActivity && !merchantProfile.merchant.supplyMode.supportsGroupBuyActivity) {
+            error("该供给形态不支持新建开团活动：${merchantProfile.merchant.name}")
+        }
+
         // 显式形态优先；编辑既有活动时沿用其形态，避免改商家把类型静默改掉。
         val activityMode = draft.activityMode
             ?: existing?.activityMode
@@ -275,6 +282,7 @@ class GroupBuyRepository(
 
     private fun sessionKeyOf(activity: GroupBuyActivity): String =
         CaptureSessionKey.of(
+            activity.activityMode,
             activity.merchantId,
             activity.mealDateEpochDay,
             activity.mealSlot,
@@ -283,6 +291,7 @@ class GroupBuyRepository(
 
     private fun draftSessionKey(
         draft: GroupBuyActivityDraft,
+        mode: GroupBuyActivityMode,
         zone: java.time.ZoneId,
     ): String {
         val date = draft.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
@@ -291,7 +300,7 @@ class GroupBuyRepository(
         val slot = draft.mealSlot ?: MealIdentity.mealSlot(
             draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
         )
-        return CaptureSessionKey.of(draft.merchantId, date, slot, draft.bookingKey)
+        return CaptureSessionKey.of(mode, draft.merchantId, date, slot, draft.bookingKey)
     }
 
     /**
@@ -532,7 +541,7 @@ class GroupBuyRepository(
         findMergeable(draft, mode)?.let { return mergeCaptured(it, draft) }
 
         // 该场次曾被用户删除：一次性抑制自动重建，标记命中即释放，不再落活动。
-        if (suppressionPort.consumeSuppression(draftSessionKey(draft, clock.zoneId()))) return null
+        if (suppressionPort.consumeSuppression(draftSessionKey(draft, mode, clock.zoneId()))) return null
 
         return upsert(draft.copy(autoCaptured = true, activityMode = mode))
     }

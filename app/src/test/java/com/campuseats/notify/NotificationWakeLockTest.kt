@@ -98,6 +98,7 @@ class NotificationWakeLockTest {
                 text: String,
                 epochMillis: Long,
                 channelTarget: String?,
+                isOwnMessage: Boolean,
             ): GroupBuyCaptureOutcome = GroupBuyCaptureOutcome.Ignored
         }
         val orchestrator = NotificationCaptureOrchestrator(
@@ -123,6 +124,7 @@ class NotificationWakeLockTest {
                 text: String,
                 epochMillis: Long,
                 channelTarget: String?,
+                isOwnMessage: Boolean,
             ): GroupBuyCaptureOutcome = throw RuntimeException("db down")
         }
         val orchestrator = NotificationCaptureOrchestrator(
@@ -148,6 +150,7 @@ class NotificationWakeLockTest {
                     text: String,
                     epochMillis: Long,
                     channelTarget: String?,
+                    isOwnMessage: Boolean,
                 ): GroupBuyCaptureOutcome = GroupBuyCaptureOutcome.Ignored
             },
             auditRepository = auditRepository,

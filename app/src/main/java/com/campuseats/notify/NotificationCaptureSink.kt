@@ -13,5 +13,7 @@ interface NotificationCaptureSink {
         text: String,
         epochMillis: Long,
         channelTarget: String? = null,
+        /** 消息由用户自己发出；监听链路回传前默认 false。 */
+        isOwnMessage: Boolean = false,
     ): GroupBuyCaptureOutcome
 }

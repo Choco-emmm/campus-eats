@@ -1025,8 +1025,8 @@ class CampusEatsMigrationTest {
     }
 
     @Test
-    fun migration21To25_runsChainedMigrationsAndValidatesSchema() {
-        // 串联校验：21→22→23→24→25 必须能一次性升到当前版本，且结果与 25.json 一致。
+    fun migration21To26_runsChainedMigrationsAndValidatesSchema() {
+        // 串联校验：21→22→23→24→25→26 必须能一次性升到当前版本，且结果与 26.json 一致。
         helper.createDatabase(DB_NAME_21_25_CHAIN, 21).apply {
             execSQL(
                 "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, isArchived, " +
@@ -1045,12 +1045,13 @@ class CampusEatsMigrationTest {
 
         val db = helper.runMigrationsAndValidate(
             DB_NAME_21_25_CHAIN,
-            25,
+            26,
             true,
             CampusEatsDatabase.MIGRATION_21_22,
             CampusEatsDatabase.MIGRATION_22_23,
             CampusEatsDatabase.MIGRATION_23_24,
             CampusEatsDatabase.MIGRATION_24_25,
+            CampusEatsDatabase.MIGRATION_25_26,
         )
 
         db.query("SELECT merchantId, merchantNameSnapshot FROM meal_records WHERE id = 'r-1'").use { cursor ->
