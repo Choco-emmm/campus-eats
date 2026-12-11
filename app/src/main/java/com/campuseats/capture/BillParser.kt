@@ -52,6 +52,9 @@ object BillParser {
         "没有更多", "全部订单", "完成时间",
     )
 
+    private val LABELED_MERCHANT = Regex("""^\s*(?:商家|商家名|店铺|店名)\s*[:：]\s*(.*)$""")
+    private val LABELED_ITEMS = Regex("""^\s*(?:品名|商品|菜品|点单)\s*[:：]\s*(.*)$""")
+    private val LABELED_PAID = Regex("""(?:实付|实付款|合计|到手价|价格|金额)\s*[:：]?\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)""")
     private val PAID_ANCHOR = Regex("""实付\s*[¥￥:：]?\s*(\d+(?:\.\d{1,2})?)""")
     private val TOTAL_ANCHOR = Regex("""合计\s*[¥￥:：]?\s*(\d+(?:\.\d{1,2})?)""")
     private val DISCOUNT = Regex("""(总优惠|满减|神券)\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)""")
@@ -71,6 +74,8 @@ object BillParser {
             return ParsedBill(orders = emptyList(), warnings = listOf("截屏里没有识别到文字"))
         }
 
+        parseLabeled(lines)?.let { return it }
+
         val merchantIndices = lines.indices.filter { index -> looksLikeMerchantLine(lines, index) }
         if (merchantIndices.isEmpty()) {
             val fallback = buildOrder(name = "", segment = lines)
@@ -89,6 +94,61 @@ object BillParser {
             if (orders.any { it.paidPriceCents == null }) add("有订单没识别到金额，请在表单里补全")
         }
         return ParsedBill(orders = orders, warnings = warnings)
+    }
+
+    /**
+     * AI 识图按「商家：/ 实付：/ 品名：」标签行返回时的解析分支。
+     *
+     * 模型给的是结构化标签而不是票据原文，直接走原始行规则会把 `商家：X` 当成品名、
+     * 把 `品名：A、B` 整行丢掉。这里按标签取值；没有任何标签时返回 null 交回原文规则。
+     */
+    private fun parseLabeled(lines: List<String>): ParsedBill? {
+        var merchant: String? = null
+        var paidYuan: String? = null
+        val items = mutableListOf<String>()
+        var sawLabel = false
+        for (line in lines) {
+            LABELED_MERCHANT.find(line)?.let {
+                sawLabel = true
+                merchant = cleanMerchantName(
+                    it.groupValues[1].removeSuffix(">").trim().removeSuffix("...").removeSuffix("…").trim(),
+                ).ifBlank { null }
+                return@let
+            }
+            LABELED_ITEMS.find(line)?.let {
+                sawLabel = true
+                it.groupValues[1]
+                    .split(Regex("[、，,；;/／]"))
+                    .map { item -> item.trim().removeSurrounding("\"").trim() }
+                    .filter { item -> item.isNotEmpty() && item.length <= 20 }
+                    .forEach { item -> if (item !in items) items += item }
+                return@let
+            }
+        }
+        if (!sawLabel) return null
+        paidYuan = LABELED_PAID.find(lines.joinToString("\n"))?.groupValues?.get(1)
+        val name = merchant.orEmpty()
+        val text = lines.joinToString("\n")
+        val cancelled = lines.any { line -> CANCELLED_STATUSES.any { line == it || line.startsWith(it) } }
+        val nonFood = NON_FOOD_HINTS.any { it in name }
+        val warnings = buildList {
+            if (name.isBlank()) add("没有识别到商家名，请在表单里补全")
+            if (paidYuan == null) add("有订单没识别到金额，请在表单里补全")
+        }
+        return ParsedBill(
+            orders = listOf(
+                ParsedBillOrder(
+                    merchantName = name,
+                    paidPriceCents = paidYuan?.let(::yuanTextToCents),
+                    couponNote = DISCOUNT.findAll(text).map { "${it.groupValues[1]}${it.groupValues[2]}" }
+                        .toList().takeIf { it.isNotEmpty() }?.joinToString(" / "),
+                    itemNames = items.take(5),
+                    cancelled = cancelled,
+                    nonFood = nonFood,
+                ),
+            ),
+            warnings = warnings,
+        )
     }
 
     private fun looksLikeMerchantLine(lines: List<String>, index: Int): Boolean {
