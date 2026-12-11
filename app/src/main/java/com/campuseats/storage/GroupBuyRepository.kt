@@ -4,6 +4,8 @@ import com.campuseats.core.Clock
 import com.campuseats.capture.AutoCaptureSuppressionPort
 import com.campuseats.capture.BookingIdentityKey
 import com.campuseats.capture.NoOpAutoCaptureSuppressionPort
+import com.campuseats.storage.ActivityChannelChoice
+import com.campuseats.storage.ActivityChannelChoiceCodec
 import com.campuseats.storage.db.ActivityPickupPointEntity
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.CaptureLeadDao
@@ -52,7 +54,7 @@ class GroupBuyRepository(
         activityDao.observeAll().map { rows ->
             val links = activityLinkDao.listAll().groupBy { it.activityId }
             rows.map { row ->
-                row.toDomain().copy(
+                row.toActivityDomain().copy(
                     providedPickupPointIds = links[row.id].orEmpty().map { it.pickupPointId },
                 )
             }.filter { matchesFilter(it, filter) }
@@ -74,13 +76,22 @@ class GroupBuyRepository(
     suspend fun getAllActivities(): List<GroupBuyActivity> =
         activityDao.observeAll().first().map { it.toDomainWithLinks() }
 
+    /** 实体三态编码串还原为领域选择；引用态取 id，专用态取入口，缺失回落无入口。 */
+    private fun GroupBuyActivityEntity.toActivityDomain(): GroupBuyActivity {
+        val choice = ActivityChannelChoiceCodec.decode(channelEntryId)
+        return toDomain().copy(
+            channelEntryId = (choice as? ActivityChannelChoice.Referenced)?.entryId,
+            customEntry = (choice as? ActivityChannelChoice.Custom)?.entry,
+        )
+    }
+
     private suspend fun GroupBuyActivityEntity.toDomainWithLinks(): GroupBuyActivity =
-        toDomain().copy(providedPickupPointIds = activityLinkDao.listPointIdsForActivity(id))
+        toActivityDomain().copy(providedPickupPointIds = activityLinkDao.listPointIdsForActivity(id))
 
     private suspend fun List<GroupBuyActivityEntity>.toDomainWithLinks(): List<GroupBuyActivity> {
         val links = activityLinkDao.listAll().groupBy { it.activityId }
         return map { row ->
-            row.toDomain().copy(
+            row.toActivityDomain().copy(
                 providedPickupPointIds = links[row.id].orEmpty().map { it.pickupPointId },
             )
         }
@@ -171,7 +182,7 @@ class GroupBuyRepository(
             id = existing?.id ?: draft.id ?: UUID.randomUUID().toString(),
             merchantId = merchantId,
             activityMode = activityMode,
-            channelEntryId = draft.channelEntryId?.takeIf { it.isNotBlank() },
+            channelEntryId = ActivityChannelChoiceCodec.encode(draft.channelChoice),
             openAtEpochMillis = draft.openAtEpochMillis,
             cutoffAtEpochMillis = draft.cutoffAtEpochMillis,
             cutoffIsEstimated = draft.cutoffIsEstimated,
@@ -273,7 +284,7 @@ class GroupBuyRepository(
         val existing = activityDao.getById(activityId)
         // 只抑制自动建出的场次：人工编辑 / 已跟团 / 已跳过的场次删除后不拦截后续捕获。
         if (existing != null && !existing.manuallyEdited) {
-            val domain = existing.toDomain()
+            val domain = existing.toActivityDomain()
             suppressionPort.suppressSession(sessionKeyOf(domain))
             // 同场已自动捕获的线索转 SUPERSEDED：保留在线索历史，不回收件箱；抑制凭据落在此行。
             val leadDao = database.captureLeadDao()
@@ -327,7 +338,7 @@ class GroupBuyRepository(
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         upsertActivity(updated)
-        return updated.toDomain()
+        return updated.toActivityDomain()
     }
 
     /**
@@ -346,7 +357,7 @@ class GroupBuyRepository(
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         upsertActivity(updated)
-        return updated.toDomain()
+        return updated.toActivityDomain()
     }
 
     /**
@@ -391,7 +402,7 @@ class GroupBuyRepository(
     ): List<GroupBuyActivity> {
         val zone = clock.zoneId()
         return activityDao.listByMerchant(merchantId)
-            .map { it.toDomain() }
+            .map { it.toActivityDomain() }
             .filter { activity ->
                 !activity.isClosed &&
                     activity.disposition != GroupBuyDisposition.JOINED &&
@@ -408,7 +419,7 @@ class GroupBuyRepository(
         activityId: String,
         cutoffAtEpochMillis: Long,
     ): GroupBuyActivity? {
-        val existing = activityDao.getById(activityId)?.toDomain() ?: return null
+        val existing = activityDao.getById(activityId)?.toActivityDomain() ?: return null
         if (existing.isCutoffProtected()) return null
         val updated = existing.copy(
             cutoffAtEpochMillis = cutoffAtEpochMillis,
@@ -426,7 +437,7 @@ class GroupBuyRepository(
      * 自动停接不把活动标为人工编辑。
      */
     suspend fun autoCloseActivity(activityId: String): GroupBuyActivity? {
-        val existing = activityDao.getById(activityId)?.toDomain() ?: return null
+        val existing = activityDao.getById(activityId)?.toActivityDomain() ?: return null
         if (existing.disposition == GroupBuyDisposition.JOINED ||
             existing.disposition == GroupBuyDisposition.SKIPPED
         ) return null
@@ -588,6 +599,7 @@ class GroupBuyRepository(
         }
         val merged = existing.copy(
             channelEntryId = existing.channelEntryId ?: draft.channelEntryId,
+            customEntry = existing.customEntry ?: draft.customEntry,
             openAtEpochMillis = existing.openAtEpochMillis ?: draft.openAtEpochMillis,
             cutoffAtEpochMillis = mergedCutoff,
             cutoffIsEstimated = if (cutoffUpgraded) false else {
@@ -684,7 +696,7 @@ class GroupBuyRepository(
         id = activity.id,
         merchantId = activity.merchantId,
         activityMode = activity.activityMode,
-        channelEntryId = activity.channelEntryId,
+        channelEntryId = ActivityChannelChoiceCodec.encode(activity.channelChoice),
         openAtEpochMillis = activity.openAtEpochMillis,
         cutoffAtEpochMillis = activity.cutoffAtEpochMillis,
         cutoffIsEstimated = activity.cutoffIsEstimated,

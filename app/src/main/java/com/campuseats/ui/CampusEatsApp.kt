@@ -51,6 +51,7 @@ import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityEntry
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.groupBuyActivityEntry
+import com.campuseats.storage.resolveChannelEntry
 import com.campuseats.storage.HomeGroupSummary
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.TimeSource
@@ -301,17 +302,17 @@ fun CampusEatsApp(
             offeredPickupPointsFor(activity, supportedPickupPoints(activity.merchantId))
 
         // 定位活动归属的发团来源：多来源商家按关联入口名 / 活动摘要匹配，定位不到就当作没有记忆。
-        fun pickupMemory(activity: GroupBuyActivity): ActivityPickupMemory? =
-            activityPickupMemory(
+        fun pickupMemory(activity: GroupBuyActivity): ActivityPickupMemory? {
+            val channels = activeMerchants.firstOrNull { it.merchant.id == activity.merchantId }
+                ?.channels.orEmpty()
+            val entry = activity.resolveChannelEntry(channels)
+            return activityPickupMemory(
                 watchSources = watchSources,
                 merchantId = activity.merchantId,
-                channelTexts = activeMerchants.firstOrNull { it.merchant.id == activity.merchantId }
-                    ?.channels
-                    ?.filter { it.id == activity.channelEntryId }
-                    ?.flatMap { listOf(it.label, it.rawTarget) }
-                    .orEmpty(),
+                channelTexts = entry?.let { listOf(it.label, it.rawTarget) }.orEmpty(),
                 summary = activity.summary,
             )
+        }
 
         fun rememberedPickupPointId(merchantId: String?): String? =
             watchSources.filter { it.merchantId == merchantId }.singleOrNull()?.lastPickupPointId
@@ -1011,9 +1012,14 @@ fun CampusEatsApp(
                     },
                     onLaunchChannel = { activity ->
                         val profile = merchants.firstOrNull { it.merchant.id == activity.merchantId }
-                        if (profile != null) {
-                            guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump)
-                        } else {
+                        val entry = activity.resolveChannelEntry(profile?.channels.orEmpty())
+                        if (entry != null) {
+                            guide.launchChannel(
+                                entry,
+                                profile?.merchant?.name,
+                                skipGuide = preferences.copyGuideDirectJump,
+                            )
+                        } else if (profile == null) {
                             showMessage("该商家已不存在")
                         }
                     },

@@ -1,6 +1,7 @@
 package com.campuseats.storage.backup
 
 import com.campuseats.storage.AiInferredProfile
+import com.campuseats.storage.ActivityCustomEntryDto
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_HOUR
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_MINUTE
@@ -174,6 +175,8 @@ data class GroupBuyActivityDto(
     /** 旧备份没有该字段时按校园团餐处理，恢复后可手动改。 */
     val activityMode: String = "CAMPUS_GROUP_MEAL",
     val channelEntryId: String? = null,
+    /** 本场专用入口；旧备份缺字段按 null（无入口 / 引用态）恢复。 */
+    val customEntry: ActivityCustomEntryDto? = null,
     val openAtEpochMillis: Long? = null,
     val cutoffAtEpochMillis: Long? = null,
     val cutoffIsEstimated: Boolean = false,
