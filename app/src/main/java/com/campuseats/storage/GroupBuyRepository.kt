@@ -1,6 +1,8 @@
 package com.campuseats.storage
 
 import com.campuseats.core.Clock
+import com.campuseats.capture.AutoCaptureSuppressionPort
+import com.campuseats.capture.NoOpAutoCaptureSuppressionPort
 import com.campuseats.storage.db.ActivityPickupPointEntity
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.CaptureLeadDao
@@ -21,6 +23,7 @@ import java.util.UUID
 class GroupBuyRepository(
     private val database: CampusEatsDatabase,
     private val clock: Clock,
+    private val suppressionPort: AutoCaptureSuppressionPort = NoOpAutoCaptureSuppressionPort,
 ) {
     private val activityDao: GroupBuyActivityDao = database.groupBuyActivityDao()
     private val activityLinkDao = database.activityPickupPointDao()
@@ -262,7 +265,33 @@ class GroupBuyRepository(
     }
 
     suspend fun delete(activityId: String) {
+        val existing = activityDao.getById(activityId)
+        // 只抑制自动建出的场次：人工编辑 / 已跟团 / 已跳过的场次删除后不拦截后续捕获。
+        if (existing != null && !existing.manuallyEdited) {
+            suppressionPort.suppressSession(sessionKeyOf(existing.toDomain()))
+        }
         activityDao.delete(activityId)
+    }
+
+    private fun sessionKeyOf(activity: GroupBuyActivity): String =
+        CaptureSessionKey.of(
+            activity.merchantId,
+            activity.mealDateEpochDay,
+            activity.mealSlot,
+            activity.bookingKey,
+        )
+
+    private fun draftSessionKey(
+        draft: GroupBuyActivityDraft,
+        zone: java.time.ZoneId,
+    ): String {
+        val date = draft.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
+            draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+        )
+        val slot = draft.mealSlot ?: MealIdentity.mealSlot(
+            draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+        )
+        return CaptureSessionKey.of(draft.merchantId, date, slot, draft.bookingKey)
     }
 
     /**
@@ -501,6 +530,10 @@ class GroupBuyRepository(
 
         findProtected(draft, mode)?.let { return it }
         findMergeable(draft, mode)?.let { return mergeCaptured(it, draft) }
+
+        // 该场次曾被用户删除：一次性抑制自动重建，标记命中即释放，不再落活动。
+        if (suppressionPort.consumeSuppression(draftSessionKey(draft, clock.zoneId()))) return null
+
         return upsert(draft.copy(autoCaptured = true, activityMode = mode))
     }
 
@@ -532,14 +565,17 @@ class GroupBuyRepository(
         // 但已有明确时刻不被反向覆盖，人工值在上面的保护分支已先行拦截。
         val draftHasPreciseCutoff = draft.cutoffAtEpochMillis != null && !draft.cutoffIsEstimated
         val cutoffUpgraded = existing.cutoffIsEstimated && draftHasPreciseCutoff
+        // 两个明确截单时刻并存时取最早截单作为保守值；估算值被明确值单向覆盖。
+        val mergedCutoff = when {
+            cutoffUpgraded -> draft.cutoffAtEpochMillis
+            existing.cutoffAtEpochMillis != null && draft.cutoffAtEpochMillis != null ->
+                minOf(existing.cutoffAtEpochMillis, draft.cutoffAtEpochMillis)
+            else -> existing.cutoffAtEpochMillis ?: draft.cutoffAtEpochMillis
+        }
         val merged = existing.copy(
             channelEntryId = existing.channelEntryId ?: draft.channelEntryId,
             openAtEpochMillis = existing.openAtEpochMillis ?: draft.openAtEpochMillis,
-            cutoffAtEpochMillis = if (cutoffUpgraded) {
-                draft.cutoffAtEpochMillis
-            } else {
-                existing.cutoffAtEpochMillis ?: draft.cutoffAtEpochMillis
-            },
+            cutoffAtEpochMillis = mergedCutoff,
             cutoffIsEstimated = if (cutoffUpgraded) false else {
                 existing.cutoffIsEstimated && draft.cutoffIsEstimated
             },

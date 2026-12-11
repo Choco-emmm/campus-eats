@@ -9,8 +9,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 /**
- * 发团来源：把某个微信群 / 商家私聊名称绑定到商家，命中后放宽动作信号要求。
+ * 发团来源：把某个微信群 / 商家私聊名称绑定到商家。
  * [pickupPointIds] 为该来源支持的常用取餐点集合；空集合表示来源未指定取餐点。
+ * [signalCreatesActivity] 为来源级「信号即开团」开关：默认关，打开后该来源任何通知都自动成场。
  */
 data class WatchSource(
     val id: String,
@@ -19,6 +20,8 @@ data class WatchSource(
     val sourceType: WatchSourceType,
     val enabled: Boolean,
     val ignoredKeywords: List<String> = emptyList(),
+    /** 信号即开团：打开后该来源任何通知都自动成场；默认关，仅影响本来源的自动路径。 */
+    val signalCreatesActivity: Boolean = false,
     val pickupPointIds: List<String> = emptyList(),
     /** 该来源上次选择的取餐点 id；预选时需仍在支持集合内才采用。 */
     val lastPickupPointId: String? = null,
@@ -46,10 +49,12 @@ class WatchSourceRepository(
         sourceType: WatchSourceType,
         ignoredKeywords: List<String> = emptyList(),
         pickupPointIds: List<String> = emptyList(),
+        signalCreatesActivity: Boolean = false,
     ): WatchSource {
         val normalized = sourceName.trim()
         val existing = dao.getAll().firstOrNull {
-            it.merchantId == merchantId && normalizeName(it.sourceName) == normalizeName(normalized)
+            it.merchantId == merchantId && BoundSourceMatcher.normalizeName(it.sourceName) ==
+                BoundSourceMatcher.normalizeName(normalized)
         }
         val entity = WatchSourceEntity(
             id = existing?.id ?: "ws-${clock.nowEpochMillis()}-${normalized.hashCode()}",
@@ -58,6 +63,7 @@ class WatchSourceRepository(
             sourceType = sourceType,
             enabled = existing?.enabled ?: true,
             ignoredKeywords = existing?.ignoredKeywords ?: ignoredKeywords.distinct(),
+            signalCreatesActivity = existing?.signalCreatesActivity ?: signalCreatesActivity,
             lastPickupPointId = existing?.lastPickupPointId,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: clock.nowEpochMillis(),
         )
@@ -79,6 +85,12 @@ class WatchSourceRepository(
     suspend fun setEnabled(id: String, enabled: Boolean) {
         val existing = dao.get(id) ?: return
         dao.upsert(existing.copy(enabled = enabled))
+    }
+
+    /** 切换来源级「信号即开团」开关。 */
+    suspend fun setSignalCreatesActivity(id: String, enabled: Boolean) {
+        val existing = dao.get(id) ?: return
+        dao.upsert(existing.copy(signalCreatesActivity = enabled))
     }
 
     /** 读取该来源上次选择的取餐点 id（未选择或已清除时为 null）。 */
@@ -122,16 +134,25 @@ class WatchSourceRepository(
         }
     }
 
-    suspend fun match(groupKey: String): WatchSource? {
-        val normalizedKey = normalizeName(groupKey)
-        return listEnabled().firstOrNull { source ->
-            normalizeName(source.sourceName) == normalizedKey ||
-                normalizedKey.contains(normalizeName(source.sourceName))
+    /**
+     * 只读建议候选：群改名时给其它已绑来源名；精确相等与包含相似都返回，多命中全部保留。
+     * 不进入自动成场路径——自动判定只走 [resolveBound] 的归一化精确相等。
+     */
+    suspend fun suggestSimilar(groupKey: String): List<WatchSource> {
+        val normalizedKey = BoundSourceMatcher.normalizeName(groupKey)
+        if (normalizedKey.isEmpty()) return emptyList()
+        return listEnabled().filter { source ->
+            val name = BoundSourceMatcher.normalizeName(source.sourceName)
+            name == normalizedKey || normalizedKey.contains(name) || name.contains(normalizedKey)
         }
     }
 
-    private fun normalizeName(raw: String): String =
-        raw.trim().lowercase().replace(WHITESPACE_REGEX, "")
+    /**
+     * 自动路径的绑定判定入口：只取启用中来源，归一化后精确相等；
+     * 重复登记返回 [BoundSourceMatch.Ambiguous]，绝不静默取第一条。
+     */
+    suspend fun resolveBound(groupKey: String): BoundSourceMatch =
+        BoundSourceMatcher.resolve(groupKey, listEnabled())
 
     private fun WatchSourceEntity.toDomain(pickupPointIds: List<String>): WatchSource = WatchSource(
         id = id,
@@ -140,12 +161,9 @@ class WatchSourceRepository(
         sourceType = sourceType,
         enabled = enabled,
         ignoredKeywords = ignoredKeywords,
+        signalCreatesActivity = signalCreatesActivity,
         pickupPointIds = pickupPointIds,
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
     )
-
-    private companion object {
-        val WHITESPACE_REGEX = Regex("\\s+")
-    }
 }

@@ -21,8 +21,6 @@ data class OpenEvidence(
     val priceOrMenu: Boolean = false,
     /** 是否携带小程序卡片 / 链接 / 图片载体。 */
     val cardOrLink: Boolean = false,
-    /** 是否只出现宽泛通用词（活动 / 福利 / 详情 / 购买 / 排单）。 */
-    val broadWord: Boolean = false,
     /** 是否出现正式预告信号（预告 / 预告价 / 选品清单 / 选品 / 上新预告）。 */
     val previewWord: Boolean = false,
     /** 是否为群友提问语气（问号 / 请问 / 有没有等）。 */
@@ -38,7 +36,6 @@ data class OpenEvidence(
         if (mealBucket) clues += "餐段线索"
         if (priceOrMenu) clues += "价格/菜单片段"
         if (cardOrLink) clues += "卡片/链接载体"
-        if (broadWord) clues += "宽泛通用词"
         if (previewWord) clues += "正式预告信号"
         if (question) clues += "提问语气"
         return if (clues.isEmpty()) "无明确信号" else clues.joinToString("、")
@@ -90,7 +87,6 @@ object OpenIntentClassifier {
             priceOrMenu = priceRegex.containsMatchIn(cleaned) ||
                 menuWords.any { cleaned.contains(it) },
             cardOrLink = attachmentMarkers.any { cleaned.contains(it, ignoreCase = true) },
-            broadWord = WatchSignals.watchOpenKeywords.any { cleaned.contains(it) },
             previewWord = previewMarkers.any { cleaned.contains(it) },
             question = cleaned.endsWith("？") || cleaned.endsWith("?") ||
                 questionMarkers.any { cleaned.contains(it) },
@@ -107,7 +103,7 @@ object OpenIntentClassifier {
         evidence.openKeywordHit != null && !evidence.question -> OpenIntent.CONFIRMED_OPEN
         evidence.atAll || evidence.cardOrLink || evidence.explicitDate ||
             evidence.specificTime || evidence.mealBucket || evidence.priceOrMenu ||
-            evidence.broadWord || evidence.question -> OpenIntent.WEAK_SIGNAL
+            evidence.question -> OpenIntent.WEAK_SIGNAL
         else -> OpenIntent.NEUTRAL
     }
 }

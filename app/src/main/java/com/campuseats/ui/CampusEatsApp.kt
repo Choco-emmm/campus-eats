@@ -1531,6 +1531,13 @@ fun CampusEatsApp(
                                     }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
                                 }
                             },
+                            onToggleSignalCreatesActivity = { id, enabled ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.setSignalCreatesActivity(id, enabled)
+                                    }.onFailure { showMessage(it.message ?: "更新信号即开团失败") }
+                                }
+                            },
                             onDeleteWatchSource = { id ->
                                 scope.launch {
                                     runCatching { container.watchSourceRepository.delete(id) }

@@ -552,6 +552,30 @@ class UserPreferencesRepository(
         dataStore.edit { it[KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS] = epochMillis }
     }
 
+    /** 记下被删除自动场次的身份键：同场次下一条消息不再自动建场。 */
+    suspend fun suppressAutoCaptureSession(sessionKey: String) {
+        val cleaned = sessionKey.trim()
+        if (cleaned.isEmpty()) return
+        dataStore.edit { prefs ->
+            prefs[KEY_SUPPRESSED_AUTO_SESSIONS] = prefs[KEY_SUPPRESSED_AUTO_SESSIONS].orEmpty() + cleaned
+        }
+    }
+
+    /** 命中即一次性释放抑制标记；返回 true 表示该身份此前被删除抑制过。 */
+    suspend fun consumeAutoCaptureSession(sessionKey: String): Boolean {
+        val cleaned = sessionKey.trim()
+        if (cleaned.isEmpty()) return false
+        var consumed = false
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_SUPPRESSED_AUTO_SESSIONS].orEmpty()
+            if (cleaned in current) {
+                consumed = true
+                prefs[KEY_SUPPRESSED_AUTO_SESSIONS] = current - cleaned
+            }
+        }
+        return consumed
+    }
+
     /**
      * 记录一条通知的健康元数据；不写入标题、正文或群名等消息内容。
      * 写入时按 7 天窗口与最近 20 条裁剪，旧记录不落盘。
@@ -658,6 +682,7 @@ class UserPreferencesRepository(
         private val KEY_NOTIFY_GUIDE_SEEN = booleanPreferencesKey("notify_guide_seen")
         private val KEY_KEEP_ALIVE_NOTIFICATION_ENABLED = booleanPreferencesKey("keep_alive_notification_enabled")
         private val KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS = longPreferencesKey("last_notify_rebind_epoch_millis")
+        private val KEY_SUPPRESSED_AUTO_SESSIONS = stringSetPreferencesKey("suppressed_auto_capture_sessions")
         private val KEY_NOTIFY_HEALTH_RECORDS_JSON = stringPreferencesKey("notify_health_records_json")
         private val KEY_ADVICE_AUTO_GENERATE_ENABLED = booleanPreferencesKey("advice_auto_generate_enabled")
         private val KEY_ADVICE_DAILY_HOUR = intPreferencesKey("advice_daily_hour")

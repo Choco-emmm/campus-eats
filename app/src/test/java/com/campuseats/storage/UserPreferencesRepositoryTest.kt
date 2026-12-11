@@ -80,6 +80,18 @@ class UserPreferencesRepositoryTest {
     }
 
     @Test
+    fun suppressedAutoCaptureSession_isRecordedAndConsumedOnce() = runTest {
+        val (repository, scope) = buildRepository()
+
+        assertThat(repository.consumeAutoCaptureSession("m-1|123|LUNCH|")).isFalse()
+        repository.suppressAutoCaptureSession("m-1|123|LUNCH|")
+        assertThat(repository.consumeAutoCaptureSession("m-1|123|LUNCH|")).isTrue()
+        assertThat(repository.consumeAutoCaptureSession("m-1|123|LUNCH|")).isFalse()
+
+        scope.cancel()
+    }
+
+    @Test
     fun keywordLexicon_tracksCustomWordsAndDisabledBuiltInsSeparately() = runTest {
         val (repository, scope) = buildRepository()
 
