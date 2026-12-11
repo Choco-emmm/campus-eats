@@ -151,6 +151,18 @@ class CampusEatsUiTest {
     }
 
     @Test
+    fun merchantTab_showsGroupListImportEntry() {
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
+        // 商家页同时承载收藏截图导入与微信群列表截图导入两个入口，互不遮蔽。
+        composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_import_group_list").assertIsDisplayed()
+    }
+
+    @Test
     fun merchantFlow_createFilterAndLaunchPreferredChannelThroughPort() {
         runBlocking {
             container.merchantRepository.createGroup("午饭")

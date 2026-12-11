@@ -82,6 +82,7 @@ fun MerchantListScreen(
     onDeleteGroup: (String) -> Unit,
     onRestoreMerchant: (String) -> Unit = {},
     onImportFavorites: () -> Unit = {},
+    onImportGroupList: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     showTopBar: Boolean = true,
 ) {
@@ -135,6 +136,14 @@ fun MerchantListScreen(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                TextButton(
+                    onClick = onImportGroupList,
+                    modifier = Modifier.testTag("merchant_import_group_list"),
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("群列表导入")
+                }
                 TextButton(onClick = { showGroupDialog = true }) {
                     Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))

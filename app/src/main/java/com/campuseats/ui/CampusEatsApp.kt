@@ -116,6 +116,7 @@ import com.campuseats.ui.merchant.showQuickCreateRetraction
 import com.campuseats.ui.merchant.FavoritesAiUi
 import com.campuseats.ui.merchant.FavoritesImportScreen
 import com.campuseats.ui.merchant.FavoritesImportUiState
+import com.campuseats.ui.merchant.GroupListImportDialog
 import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
 import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
@@ -167,6 +168,7 @@ object AppRoutes {
     const val SHARE_ORDER = "share/order"
     const val FAVORITES_IMPORT = "favorites/import"
     const val PANTRY_IMPORT = "pantry/import?uri={uri}"
+    const val GROUP_LIST_IMPORT = "group-list/import?uri={uri}"
     const val PRICE_CHECK_PLANS = "pricecheck/plans"
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
@@ -197,6 +199,8 @@ object AppRoutes {
     fun groupCapture(uri: String): String = "capture/groupbuy?uri=${Uri.encode(uri)}"
 
     fun pantryImport(uri: String): String = "pantry/import?uri=${Uri.encode(uri)}"
+
+    fun groupListImport(uri: String): String = "group-list/import?uri=${Uri.encode(uri)}"
 }
 
 @Composable
@@ -566,6 +570,12 @@ fun CampusEatsApp(
         val groupImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 navController.navigate(AppRoutes.groupCapture(uri.toString()))
+            }
+        }
+
+        val groupListImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                navController.navigate(AppRoutes.groupListImport(uri.toString()))
             }
         }
 
@@ -1178,6 +1188,11 @@ fun CampusEatsApp(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
+                    onImportGroupList = {
+                        groupListImportPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
                 )
             },
         )
@@ -1331,6 +1346,11 @@ fun CampusEatsApp(
                             onRestoreMerchant = restoreArchivedMerchant,
                             onImportFavorites = {
                                 favoritesImportPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onImportGroupList = {
+                                groupListImportPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
@@ -2033,6 +2053,40 @@ fun CampusEatsApp(
                                     runCatching { container.pantryRepository.importPantryItems(drafts) }
                                         .onSuccess { showMessage("已入库 ${it.size} 条囤货条目") }
                                         .onFailure { showMessage(it.message ?: "入库失败") }
+                                }
+                            },
+                            onQuickCreateMerchant = quickCreateMerchant,
+                            initialImageUri = imageUri,
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.GROUP_LIST_IMPORT,
+                        arguments = listOf(navArgument("uri") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        }),
+                    ) { backStackEntry ->
+                        val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
+                        GroupListImportDialog(
+                            merchants = activeMerchants,
+                            recognition = container.groupListImportService,
+                            photoPort = container.mealPhotoPort,
+                            visionDecision = visionDecision,
+                            onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onDismiss = { navController.popBackStack() },
+                            onConfirm = { decisions ->
+                                scope.launch {
+                                    runCatching {
+                                        container.groupListImportService.save(decisions, preferences.globalKeywords)
+                                    }.onSuccess { summary ->
+                                        withContext(Dispatchers.Main.immediate) {
+                                            navController.popBackStack()
+                                        }
+                                        showMessage("已绑定 ${summary.bound} 个发团来源")
+                                    }.onFailure {
+                                        showMessage(it.message ?: "导入失败")
+                                    }
                                 }
                             },
                             onQuickCreateMerchant = quickCreateMerchant,
