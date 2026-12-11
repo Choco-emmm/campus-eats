@@ -3,8 +3,11 @@ package com.campuseats.ui
 import android.content.Context
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodes
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -123,6 +126,11 @@ class PantryEndToEndUiTest {
     fun homeCard_clickOpensPantrySubtabAndShowsBatch() {
         composeRule.setContent { CampusEatsApp(container = container) }
 
+        // 首页囤货卡的数据来自 Room Flow 首帧，慢机上首帧晚于 setContent：
+        // 等真实终态出现再断言，避免在负载高的 runner 上把「还没渲染」读成「没显示」。
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodes(hasTestTag("home_pantry_card")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("home_pantry_card").assertIsDisplayed()
         composeRule.onNodeWithTag("home_pantry_card").assert(hasText("现货 1"))
 
@@ -201,6 +209,11 @@ class PantryEndToEndUiTest {
 
         composeRule.onNodeWithTag("pantry_notice_log").performClick()
 
+        // 记一餐页的品名来自跨页传参 + 草稿初始化，慢机上渲染晚于点击：
+        // 先等品名节点出现，再断言预填结果。
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodesWithText(ITEM_NAME).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText(ITEM_NAME).assertIsDisplayed()
         composeRule.onNodeWithTag("meal_price_input").assert(hasText("12.00"))
     }
