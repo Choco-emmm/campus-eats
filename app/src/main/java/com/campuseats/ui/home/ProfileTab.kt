@@ -36,6 +36,7 @@ fun ProfileTabBody(
     onOpenNotifySettings: () -> Unit,
     onOpenByokSettings: () -> Unit,
     onOpenPickupPoints: () -> Unit = {},
+    onOpenPriceCheckPlans: () -> Unit = {},
     updateEntry: (@Composable () -> Unit)? = null,
     tasteProfileEntry: @Composable () -> Unit = {},
     copyGuideDirectJump: Boolean = false,
@@ -93,6 +94,17 @@ fun ProfileTabBody(
             description = "配置接口地址、模型与 Key，仅手动点击时调用，不填也可离线使用。",
             tag = "profile_byok",
             onClick = onOpenByokSettings,
+        )
+        Text(
+            "比价提醒",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ProfileEntryCard(
+            title = "查价计划",
+            description = "周期比价提醒与神券入口管理；到点提醒，当餐已打卡自动静默。",
+            tag = "profile_price_check",
+            onClick = onOpenPriceCheckPlans,
         )
         Card(
             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
