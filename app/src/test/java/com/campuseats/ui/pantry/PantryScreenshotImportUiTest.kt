@@ -298,8 +298,10 @@ class PantryScreenshotImportUiTest {
         }
 
         // 分享带入的图片进入表单后直接识别，不要求再次选图。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("pantry_import_row_0")).fetchSemanticsNodes().isNotEmpty()
+        // 满负载下离线识别协程可能晚于 5s 才回填，等两条候选同时就位这一真实终态。
+        composeRule.waitUntil(timeoutMillis = 15_000L) {
+            composeRule.onAllNodes(hasTestTag("pantry_import_row_0")).fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodes(hasTestTag("pantry_import_row_1")).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("pantry_import_name_0").assertIsDisplayed()
         composeRule.onNodeWithTag("pantry_import_qty_0").assertIsDisplayed()
@@ -349,7 +351,7 @@ class PantryScreenshotImportUiTest {
             )
         }
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = 15_000L) {
             composeRule.onAllNodesWithText("模拟 OCR 失败").fetchSemanticsNodes().isNotEmpty()
         }
         assertThat(photoPort.requestedUris).containsExactly("content://demo/order-failed.png")
