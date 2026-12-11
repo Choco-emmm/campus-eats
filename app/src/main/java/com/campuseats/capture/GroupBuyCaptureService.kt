@@ -258,18 +258,18 @@ class GroupBuyCaptureService(
         val keywords = resolveKeywords(globalKeywordsProvider(), watchKeywords)
         val result = parser.parse(text, clock, keywords, watchType)
         if (result.isNoise) return GroupBuyCaptureOutcome.Ignored
-        val openHit = keywords.hitOpen(text)
-        val hasOpenKeyword = openHit != null
+
         // 「信号即开团」排除项：撤回 / 系统提示 / 纯表情 / 红包转账 / 自己发出 / 命中屏蔽词，
-        // 不开场、不落活动。屏蔽词与判定共用一份生效词表（全局 + 本群，含历史 ignoredKeywords）。
+        // 不开场、不落活动；屏蔽词取自生效词表（全局 + 本群，含历史 ignoredKeywords）。
+        val blockedEntries = keywords.entries(LocalKeywordCategory.BLOCK)
         val eligibility = SignalMessageEligibility.evaluate(
             SignalMessageContext(
                 text = text,
                 isOwnMessage = isOwnMessage,
-                globalBlockedKeywords = keywords.block
+                globalBlockedKeywords = blockedEntries
                     .filter { it.origin == com.campuseats.parser.KeywordOrigin.GLOBAL }
                     .map { it.keyword },
-                sourceIgnoredKeywords = keywords.block
+                sourceIgnoredKeywords = blockedEntries
                     .filter { it.origin == com.campuseats.parser.KeywordOrigin.GROUP }
                     .map { it.keyword },
             ),
@@ -277,6 +277,8 @@ class GroupBuyCaptureService(
         if (eligibility is SignalEligibility.Excluded) {
             return GroupBuyCaptureOutcome.Ignored
         }
+        val openHit = keywords.hitOpen(text)
+        val hasOpenKeyword = openHit != null
 
         val evidence = OpenIntentClassifier.examine(
             text = text,
@@ -404,23 +406,30 @@ class GroupBuyCaptureService(
 
         if (promotable) {
             val target = effectiveMatch!!
-            val activity = if (watchPromotable) {
-                groupBuyRepository.upsertWatchCaptured(
-                    buildWatchDraft(target, result.slots.firstOrNull(), text, signalFallback = signalPromotable)
-                )
+            // 多餐段按「日期 + 餐段」（线上团购只按日期）分组，每组各建 / 各并一条；
+            // 同组内多个候选由仓储合并补缺、估算→精确单向升级、截单取最早。
+            val drafts = if (watchPromotable) {
+                watchDrafts(target, result.slots, text, signalFallback = signalPromotable)
             } else {
-                groupBuyRepository.upsertAutoCaptured(buildDraft(target, result.slots.first(), text))
+                autoDrafts(target, result.slots, text)
             }
-            if (activity != null) {
+            val activities = drafts.mapNotNull { draft ->
+                if (watchPromotable) {
+                    groupBuyRepository.upsertWatchCaptured(draft)
+                } else {
+                    groupBuyRepository.upsertAutoCaptured(draft)
+                }
+            }
+            if (activities.isNotEmpty()) {
                 // 同场补说明 / 重复通知只更新同场摘要、不新增活动；提醒横幅按 30 秒冷却去重。
                 notifyAlert(
                     sourceKey = sourceKey,
                     title = "开团捕获 · ${target.profile.merchant.name}",
-                    body = activity.summary.ifBlank { "已创建今日开团活动，点开看时间与截单" },
-                    activityId = activity.id,
+                    body = activitySummary(activities),
+                    activityId = activities.first().id,
                 )
                 return GroupBuyCaptureOutcome.AutoPromoted(
-                    activities = listOf(activity),
+                    activities = activities,
                     reason = activityReason(target, evidence) + hitClue(openHit),
                     hit = evidence.openKeywordHit ?: result.matchedHit,
                 )
@@ -742,8 +751,7 @@ class GroupBuyCaptureService(
             reuse -> TimeSource.HISTORY
             else -> TimeSource.LOCAL_RULE
         }
-        // 日期 / 餐段只采信正文证据：商家预订窗口是供给能力，不能补缺并据此新建场次；
-        // 证据缺失时保留空归属，待人工核实。窗口推断仍用于倒计时 / 停接时定位既有活动。
+        // 日期 / 餐段只采信正文证据：商家预订窗口是供给能力，不能补缺并据此新建场次（#214）；
         // 开关层兜底：连日期都推不出时落「今日 + 待补时间」，同日同商家只保留一条，
         // 后续闲聊经同一 upsert 合并更新；日期仍为派生值，不提供日期编辑入口。
         val fallbackDateEpochDay = if (signalFallback && slot?.dateEpochDay == null) {
@@ -798,6 +806,64 @@ class GroupBuyCaptureService(
             hitOrigin = hit?.origin?.name,
             hitCategory = hit?.category?.name,
         )
+    }
+
+    private fun autoDrafts(
+        match: MerchantMatch,
+        slots: List<ParsedSlot>,
+        rawText: String,
+    ): List<GroupBuyActivityDraft> = groupSlots(match, slots)
+        .map { group -> buildDraft(match, representativeSlot(group), rawText) }
+
+    private suspend fun watchDrafts(
+        match: MerchantMatch,
+        slots: List<ParsedSlot>,
+        rawText: String,
+        signalFallback: Boolean,
+    ): List<GroupBuyActivityDraft> {
+        if (slots.isEmpty()) {
+            return listOf(buildWatchDraft(match, null, rawText, signalFallback))
+        }
+        return groupSlots(match, slots)
+            .map { group -> buildWatchDraft(match, representativeSlot(group), rawText, signalFallback) }
+    }
+
+    /**
+     * 场次分组键：校园团餐按「日期 + 餐段」；线上团购只按日期（餐段恒空，不参与分组）。
+     * 同组内的多个候选留给仓储合并补缺与截单取最早。
+     */
+    private fun groupSlots(
+        match: MerchantMatch,
+        slots: List<ParsedSlot>,
+    ): List<List<ParsedSlot>> {
+        val online = isOnlineSupply(match)
+        return slots.groupBy { slot ->
+            if (online) slot.dateEpochDay else slot.dateEpochDay to slot.bucket.name
+        }.values.toList()
+    }
+
+    /** 合并同组候选：时刻补缺，截单取最早；餐段取首个非全天桶。 */
+    private fun representativeSlot(group: List<ParsedSlot>): ParsedSlot {
+        if (group.size == 1) return group.first()
+        val openMinute = group.mapNotNull { it.openMinuteOfDay }.firstOrNull()
+        val cutoffMinute = group.mapNotNull { it.cutoffMinuteOfDay }.minOrNull()
+        val pickupMinute = group.mapNotNull { it.pickupMinuteOfDay }.firstOrNull()
+        val bucket = group.firstOrNull { it.bucket != TimeBucket.ALL_DAY }?.bucket ?: group.first().bucket
+        return group.first().copy(
+            openMinuteOfDay = openMinute,
+            cutoffMinuteOfDay = cutoffMinute,
+            pickupMinuteOfDay = pickupMinute,
+            bucket = bucket,
+            hasExplicitDate = group.any { it.hasExplicitDate },
+            hasSpecificTime = group.any { it.hasSpecificTime },
+        )
+    }
+
+    private fun activitySummary(activities: List<GroupBuyActivity>): String {
+        if (activities.size == 1) {
+            return activities.first().summary.ifBlank { "已创建今日开团活动，点开看时间与截单" }
+        }
+        return "已登记 ${activities.size} 场开团，点开核对时间与截单"
     }
 
     private fun buildDraft(
