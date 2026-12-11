@@ -92,6 +92,32 @@ class CaptureLeadRepositoryTest {
     }
 
     @Test
+    fun createLead_persistsHitKeywordOriginAndCategory() = runTest {
+        val lead = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "今晚参团，接龙走起",
+            hitKeyword = "接龙",
+            hitOrigin = "GROUP",
+            hitCategory = "OPEN",
+        )
+
+        val stored = repository.getLead(lead.id)
+        assertThat(stored?.hitKeyword).isEqualTo("接龙")
+        assertThat(stored?.hitOrigin).isEqualTo("GROUP")
+        assertThat(stored?.hitCategory).isEqualTo("OPEN")
+        assertThat(stored?.hitExplanation).isEqualTo("命中「接龙」· 本群")
+
+        val globalLead = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "明天开团",
+            hitKeyword = "开团",
+            hitOrigin = "GLOBAL",
+            hitCategory = "OPEN",
+        )
+        assertThat(repository.getLead(globalLead.id)?.hitExplanation).isEqualTo("命中「开团」· 全局")
+    }
+
+    @Test
     fun createLead_mergingSlotsKeepsMealSlotAndRawSourceFragment() = runTest {
         val first = repository.createLead(
             source = CaptureLeadSource.MANUAL,

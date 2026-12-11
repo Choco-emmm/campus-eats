@@ -1180,7 +1180,7 @@ class BackupService(
         sourceName = sourceName,
         sourceType = sourceType.name,
         enabled = enabled,
-        ignoredKeywords = ignoredKeywords,
+        keywordList = keywordList,
         supportedPickupPointIds = pointIds,
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
@@ -1192,7 +1192,7 @@ class BackupService(
         sourceName = sourceName.trim(),
         sourceType = runCatching { WatchSourceType.valueOf(sourceType) }.getOrDefault(WatchSourceType.GROUP_CHAT),
         enabled = enabled,
-        ignoredKeywords = ignoredKeywords.distinct(),
+        keywordList = keywordList.normalized(),
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
     )

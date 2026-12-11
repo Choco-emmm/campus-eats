@@ -358,11 +358,25 @@ data class CaptureLead(
     val candidateMerchantIds: List<String> = emptyList(),
     val status: CaptureLeadStatus,
     val slots: List<LeadSlot>,
+    val hitKeyword: String? = null,
+    val hitOrigin: String? = null,
+    val hitCategory: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
     val isPending: Boolean get() = status == CaptureLeadStatus.PENDING
     val hasMultipleSlots: Boolean get() = slots.size > 1
+
+    /** 线索卡片上的命中可解释文案，例如「命中「接龙」· 全局」。 */
+    val hitExplanation: String?
+        get() = hitKeyword?.let { keyword ->
+            val originLabel = when (hitOrigin) {
+                "GLOBAL" -> "全局"
+                "GROUP" -> "本群"
+                else -> return@let null
+            }
+            "命中「$keyword」· $originLabel"
+        }
 
     /**
      * 收件箱展示用的待确认 / 触发依据概要；由既有字段派生，不新增持久化列。

@@ -23,6 +23,7 @@ import com.campuseats.core.VisionSupport
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.parser.OrderStatusTemplate
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.reminder.GroupBuyReminderPlanner
 import com.campuseats.reminder.GroupBuyReminderScheduler
@@ -533,7 +534,7 @@ class GroupBuyCaptureServiceTest {
             merchantId = merchant.merchant.id,
             sourceName = "甜品福利群",
             sourceType = WatchSourceType.GROUP_CHAT,
-            ignoredKeywords = listOf("食堂通知"),
+            keywordList = StoredKeywordList(block = listOf("食堂通知")),
         )
         val watchedService = GroupBuyCaptureService(
             ocrEngine = ocrEngine,

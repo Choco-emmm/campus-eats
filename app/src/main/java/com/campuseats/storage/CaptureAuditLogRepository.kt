@@ -21,6 +21,8 @@ data class CaptureAuditLog(
     val leadId: String?,
     val activityId: String?,
     val rejectReason: String?,
+    val hitKeyword: String? = null,
+    val hitOrigin: String? = null,
     val createdAtEpochMillis: Long,
 )
 
@@ -52,6 +54,8 @@ class CaptureAuditLogRepository(
         leadId: String? = null,
         activityId: String? = null,
         rejectReason: String? = null,
+        hitKeyword: String? = null,
+        hitOrigin: String? = null,
     ): CaptureAuditLog {
         val now = clock.nowEpochMillis()
         val entity = CaptureAuditLogEntity(
@@ -65,6 +69,8 @@ class CaptureAuditLogRepository(
             leadId = leadId,
             activityId = activityId,
             rejectReason = rejectReason,
+            hitKeyword = hitKeyword,
+            hitOrigin = hitOrigin,
             createdAtEpochMillis = now,
         )
         dao.upsert(entity)
@@ -101,6 +107,8 @@ class CaptureAuditLogRepository(
         leadId = leadId,
         activityId = activityId,
         rejectReason = rejectReason,
+        hitKeyword = hitKeyword,
+        hitOrigin = hitOrigin,
         createdAtEpochMillis = createdAtEpochMillis,
     )
 

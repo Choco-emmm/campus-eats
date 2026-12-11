@@ -1,6 +1,5 @@
 package com.campuseats.ui.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,8 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,7 +28,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -44,34 +40,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.campuseats.parser.GroupBuyKeywords
-import com.campuseats.parser.LocalCaptureRules
 import com.campuseats.parser.LocalKeywordCategory
+import com.campuseats.parser.StoredKeywordList
 
 /**
- * 「识别词表」二级页：开团词 / 停接词 / 屏蔽词三类逐类管理。
+ * 「全局词表」二级页：开团词 / 停接词 / 屏蔽词三类逐类管理。
  *
- * 生效词 = `(内置默认 - 已停用内置) ∪ 自定义新增`；内置词点 `×` 停用，自定义词点 `×` 删除，
- * 两者都能在「已停用的内置词」里单独恢复，也可以一键恢复全部默认。
+ * 全局词表是出厂种子的可编辑副本；所有词都可增删。已绑定群在绑定时复制本份词表，
+ * 此后全局改动不跟随该群。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun KeywordLexiconScreen(
-    rules: LocalCaptureRules,
+    globalKeywords: StoredKeywordList,
     onBack: () -> Unit,
     onAddKeyword: (LocalKeywordCategory, String) -> Unit,
-    onRemoveCustomKeyword: (LocalKeywordCategory, String) -> Unit,
-    onDisableBuiltInKeyword: (LocalKeywordCategory, String) -> Unit,
-    onRestoreBuiltInKeyword: (LocalKeywordCategory, String) -> Unit,
+    onRemoveKeyword: (LocalKeywordCategory, String) -> Unit,
     onRestoreAllDefaults: () -> Unit,
+    /** 一次性提示：升级后种子新增了默认词，仅提示一次，不自动写入全局词表。 */
+    newSeedHintVisible: Boolean = false,
+    onNewSeedHintAcknowledged: () -> Unit = {},
 ) {
     var selected by remember { mutableStateOf(LocalKeywordCategory.OPEN) }
     var input by remember { mutableStateOf("") }
-    var disabledExpanded by remember { mutableStateOf(false) }
 
-    val effective = GroupBuyKeywords.effectiveKeywords(selected, rules)
-    val customWords = rules.extraKeywords(selected)
-    val disabledBuiltIns = GroupBuyKeywords.builtInKeywords(selected).filter { it in rules.disabledBuiltInKeywords(selected) }
+    val words = globalKeywords.words(selected)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -87,7 +80,7 @@ fun KeywordLexiconScreen(
                 },
                 title = {
                     Text(
-                        "识别词表",
+                        "全局词表",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -104,12 +97,15 @@ fun KeywordLexiconScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "本地规则只认这里列出的词。内置词可以停用，后续版本新增的内置词仍会默认生效；自定义词只影响本机。",
+                "未绑定来源一律用这份全局词表；已绑定群在绑定时复制一份快照，之后互不影响。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (newSeedHintVisible) {
+                NewSeedHintBanner(onAcknowledged = onNewSeedHintAcknowledged)
+            }
             Text(
-                keywordLexiconSummary(rules),
+                keywordLexiconSummary(globalKeywords),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.testTag("lexicon_summary"),
@@ -122,7 +118,6 @@ fun KeywordLexiconScreen(
                         onClick = {
                             selected = category
                             input = ""
-                            disabledExpanded = false
                         },
                         label = { Text(category.displayName) },
                         modifier = Modifier.testTag("lexicon_tab_${category.name}"),
@@ -130,7 +125,7 @@ fun KeywordLexiconScreen(
                 }
             }
 
-            if (selected == LocalKeywordCategory.OPEN && effective.isEmpty()) {
+            if (selected == LocalKeywordCategory.OPEN && words.isEmpty()) {
                 EmptyOpenKeywordsNotice(onRestoreAllDefaults = onRestoreAllDefaults)
             }
 
@@ -144,7 +139,7 @@ fun KeywordLexiconScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        "当前生效的${selected.displayName}（${effective.size}）",
+                        "当前${selected.displayName}（${words.size}）",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -153,9 +148,9 @@ fun KeywordLexiconScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (effective.isEmpty()) {
+                    if (words.isEmpty()) {
                         Text(
-                            "暂无生效词。",
+                            "暂无词。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -164,25 +159,12 @@ fun KeywordLexiconScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            effective.forEach { keyword ->
-                                val isCustom = keyword in customWords &&
-                                    keyword !in GroupBuyKeywords.builtInKeywords(selected)
+                            words.forEach { keyword ->
                                 KeywordChip(
                                     keyword = keyword,
-                                    isCustom = isCustom,
-                                    removeDescription = if (isCustom) {
-                                        "删除自定义${selected.displayName} $keyword"
-                                    } else {
-                                        "停用内置${selected.displayName} $keyword"
-                                    },
+                                    removeDescription = "删除${selected.displayName} $keyword",
                                     tag = "lexicon_chip_${selected.name}_${keyword.hashCode()}",
-                                    onRemove = {
-                                        if (isCustom) {
-                                            onRemoveCustomKeyword(selected, keyword)
-                                        } else {
-                                            onDisableBuiltInKeyword(selected, keyword)
-                                        }
-                                    },
+                                    onRemove = { onRemoveKeyword(selected, keyword) },
                                 )
                             }
                         }
@@ -195,7 +177,7 @@ fun KeywordLexiconScreen(
                         OutlinedTextField(
                             value = input,
                             onValueChange = { input = it },
-                            label = { Text("添加自定义${selected.displayName}") },
+                            label = { Text("添加${selected.displayName}") },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
@@ -204,7 +186,7 @@ fun KeywordLexiconScreen(
                         FilledTonalButton(
                             onClick = {
                                 val word = input.trim()
-                                if (word.isNotEmpty() && word !in effective) onAddKeyword(selected, word)
+                                if (word.isNotEmpty() && word !in words) onAddKeyword(selected, word)
                                 input = ""
                             },
                             modifier = Modifier.testTag("lexicon_add"),
@@ -215,71 +197,51 @@ fun KeywordLexiconScreen(
                 }
             }
 
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { disabledExpanded = !disabledExpanded }
-                            .testTag("lexicon_disabled_toggle"),
-                    ) {
-                        Text(
-                            "已停用的内置词（${disabledBuiltIns.size}）",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = if (disabledExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (disabledExpanded) "收起已停用的内置词" else "展开已停用的内置词",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (disabledExpanded) {
-                        if (disabledBuiltIns.isEmpty()) {
-                            Text(
-                                "还没有停用任何内置${selected.displayName}。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        } else {
-                            disabledBuiltIns.forEach { keyword ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        keyword,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    TextButton(
-                                        onClick = { onRestoreBuiltInKeyword(selected, keyword) },
-                                        modifier = Modifier.testTag("lexicon_restore_${keyword.hashCode()}"),
-                                    ) {
-                                        Text("恢复")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             OutlinedButton(
                 onClick = onRestoreAllDefaults,
                 modifier = Modifier.testTag("lexicon_restore_all"),
             ) {
-                Text("恢复全部默认")
+                Text("恢复出厂种子")
             }
             Text(
-                "恢复全部默认会清空三类自定义词，并恢复所有被停用的内置词。",
+                "恢复出厂种子会把全局词表重置为内置默认词；已绑定群的词表不受影响。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun NewSeedHintBanner(onAcknowledged: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lexicon_new_seed_hint"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "词表默认词已更新",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                "新增的默认词仅作提示，未自动写入你的全局词表；可在下方按类别自行添加。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            FilledTonalButton(
+                onClick = onAcknowledged,
+                modifier = Modifier.testTag("lexicon_new_seed_hint_ack"),
+            ) {
+                Text("知道了")
+            }
         }
     }
 }
@@ -312,7 +274,7 @@ private fun EmptyOpenKeywordsNotice(onRestoreAllDefaults: () -> Unit) {
                 onClick = onRestoreAllDefaults,
                 modifier = Modifier.testTag("lexicon_empty_open_restore"),
             ) {
-                Text("恢复全部默认")
+                Text("恢复出厂种子")
             }
         }
     }
@@ -321,18 +283,13 @@ private fun EmptyOpenKeywordsNotice(onRestoreAllDefaults: () -> Unit) {
 @Composable
 private fun KeywordChip(
     keyword: String,
-    isCustom: Boolean,
     removeDescription: String,
     tag: String,
     onRemove: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (isCustom) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
+        color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.testTag(tag),
     ) {
         Row(

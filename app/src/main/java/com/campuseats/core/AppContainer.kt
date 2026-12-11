@@ -34,7 +34,6 @@ import com.campuseats.notify.NotificationGateway
 import com.campuseats.notify.NotificationListenerConnectionController
 import com.campuseats.notify.NotificationReconnectPort
 import com.campuseats.notify.WakeLockPort
-import com.campuseats.notify.toLocalCaptureRules
 import com.campuseats.reminder.AndroidCalendarPort
 import com.campuseats.reminder.AndroidExpiryAlarmPort
 import com.campuseats.reminder.AndroidGroupBuyReminderPort
@@ -324,8 +323,8 @@ open class AppContainer(
                     groupBuyReminderScheduler.onActivitySaved(activityId)
                 }
             },
-            rulesProvider = {
-                preferencesRepository.observePreferences().first().toLocalCaptureRules()
+            globalKeywordsProvider = {
+                preferencesRepository.observeGlobalKeywords().first()
             },
             watchSources = watchSourceRepository,
             alerts = captureAlertPort,

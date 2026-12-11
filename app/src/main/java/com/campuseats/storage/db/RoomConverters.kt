@@ -4,6 +4,7 @@ import androidx.room.TypeConverter
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.delivery.DistanceTier
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
@@ -128,6 +129,15 @@ class RoomConverters {
 
     @TypeConverter
     fun toDistanceTier(raw: String?): DistanceTier? = raw?.let { DistanceTier.valueOf(it) }
+
+    @TypeConverter
+    fun fromStoredKeywordList(value: StoredKeywordList): String = json.encodeToString(value)
+
+    @TypeConverter
+    fun toStoredKeywordList(raw: String?): StoredKeywordList {
+        if (raw.isNullOrBlank()) return StoredKeywordList()
+        return runCatching { json.decodeFromString<StoredKeywordList>(raw) }.getOrDefault(StoredKeywordList())
+    }
 
     @TypeConverter
     fun fromWatchSourceType(value: WatchSourceType): String = value.name

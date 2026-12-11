@@ -710,6 +710,9 @@ class CaptureLeadRepository(
         matchTier: MerchantMatchTier? = null,
         candidateMerchantIds: List<String> = emptyList(),
         slots: List<LeadSlot> = emptyList(),
+        hitKeyword: String? = null,
+        hitOrigin: String? = null,
+        hitCategory: String? = null,
     ): CaptureLead {
         val now = clock.nowEpochMillis()
         val cleanedName = candidateMerchantName?.trim()?.takeIf { it.isNotEmpty() }
@@ -729,6 +732,9 @@ class CaptureLeadRepository(
                 matchTier = duplicate.matchTier ?: matchTier,
                 candidateMerchantIds = (duplicate.candidateMerchantIds + candidateMerchantIds).distinct(),
                 slots = mergeLeadSlots(duplicate.slots, slots),
+                hitKeyword = duplicate.hitKeyword ?: hitKeyword,
+                hitOrigin = duplicate.hitOrigin ?: hitOrigin,
+                hitCategory = duplicate.hitCategory ?: hitCategory,
                 updatedAtEpochMillis = now,
             )
             leadDao.upsert(merged.toEntity())
@@ -746,6 +752,9 @@ class CaptureLeadRepository(
             candidateMerchantIds = candidateMerchantIds,
             status = CaptureLeadStatus.PENDING,
             slots = slots,
+            hitKeyword = hitKeyword,
+            hitOrigin = hitOrigin,
+            hitCategory = hitCategory,
             createdAtEpochMillis = now,
             updatedAtEpochMillis = now,
         )

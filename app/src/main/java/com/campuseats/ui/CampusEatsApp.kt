@@ -138,7 +138,6 @@ import com.campuseats.ui.taste.TasteProfileScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
 import com.campuseats.notify.NotificationHealthStatus
-import com.campuseats.notify.toLocalCaptureRules
 import com.campuseats.ui.share.ShareImageChooserSheet
 import com.campuseats.ui.share.ShareImageIntent
 import com.campuseats.ui.share.ShareImportScreen
@@ -259,6 +258,17 @@ fun CampusEatsApp(
         val preferences by remember {
             container.preferencesRepository.observePreferences()
         }.collectAsState(initial = UserPreferences())
+        // 升级后种子新增默认词的一次性提示；确认后记录指纹，不再静默写入任何词表。
+        var seedHintAcknowledged by remember { mutableStateOf(false) }
+        val showNewSeedHint by produceState(
+            initialValue = false,
+            preferences.globalKeywords,
+            seedHintAcknowledged,
+        ) {
+            value = !seedHintAcknowledged &&
+                runCatching { container.preferencesRepository.shouldShowNewDefaultKeywordHint() }
+                    .getOrDefault(false)
+        }
         val notificationHealth by remember {
             container.preferencesRepository.observeNotificationHealth()
         }.collectAsState(initial = NotificationHealthStatus.EMPTY)
@@ -1513,14 +1523,14 @@ fun CampusEatsApp(
                             },
                             watchSources = watchSources.filter { it.merchantId == merchantId },
                             pickupPoints = pickupPoints,
-                            onAddWatchSource = { mid, name, type, keywords, pointIds ->
-                                watchSourceBinding.addSource(mid, name, type, keywords, pointIds)
+                            globalKeywords = preferences.globalKeywords,
+                            onAddWatchSource = { mid, name, type, keywordList, pointIds ->
+                                watchSourceBinding.addSource(mid, name, type, keywordList, pointIds)
                             },
-                            onUpdateWatchSource = { id, name, keywords, pointIds ->
+                            onUpdateWatchSource = { id, name, keywordList, pointIds ->
                                 scope.launch {
                                     runCatching {
-                                        container.watchSourceRepository.updateSource(id, name, keywords)
-                                        container.watchSourceRepository.replaceSupportedPointIds(id, pointIds)
+                                        container.watchSourceRepository.updateSource(id, name, keywordList, pointIds)
                                     }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
                                 }
                             },
@@ -2175,8 +2185,8 @@ fun CampusEatsApp(
                                     container.preferencesRepository.setAdviceNotifyEnabled(enabled)
                                 }
                             },
-                            onAddWatchSource = { merchantId, name, type, ignoredKeywords, pointIds ->
-                                watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords, pointIds)
+                            onAddWatchSource = { merchantId, name, type, keywordList, pointIds ->
+                                watchSourceBinding.addSource(merchantId, name, type, keywordList, pointIds)
                             },
                             onRemoveWatchSource = { id ->
                                 scope.launch { container.watchSourceRepository.delete(id) }
@@ -2184,12 +2194,10 @@ fun CampusEatsApp(
                             onToggleWatchSource = { id, enabled ->
                                 scope.launch { container.watchSourceRepository.setEnabled(id, enabled) }
                             },
-                            onUpdateWatchKeywords = { id, keywords ->
+                            onUpdateWatchKeywords = { id, keywordList ->
                                 scope.launch {
-                                    container.watchSourceRepository.updateIgnoredKeywords(id, keywords)
-                                    showMessage(
-                                        if (keywords.isEmpty()) "已清空该来源的屏蔽词" else "已保存 ${keywords.size} 个屏蔽词"
-                                    )
+                                    container.watchSourceRepository.updateKeywordList(id, keywordList)
+                                    showMessage("已保存该来源词表（${keywordList.totalCount()} 个词）")
                                 }
                             },
                             onUpdateWatchSupportedPoints = { id, pointIds ->
@@ -2202,7 +2210,7 @@ fun CampusEatsApp(
                             onOpenMerchant = { merchantId ->
                                 navController.navigate(AppRoutes.merchantDetail(merchantId))
                             },
-                            captureRules = preferences.toLocalCaptureRules(),
+                            globalKeywords = preferences.globalKeywords,
                             auditLogs = auditLogs,
                             zoneId = container.clock.zoneId(),
                             onBack = {
@@ -2256,30 +2264,27 @@ fun CampusEatsApp(
 
                     composable(AppRoutes.SETTINGS_KEYWORDS) {
                         KeywordLexiconScreen(
-                            rules = preferences.toLocalCaptureRules(),
+                            globalKeywords = preferences.globalKeywords,
                             onBack = { navController.popBackStack() },
                             onAddKeyword = { category, keyword ->
                                 scope.launch {
-                                    container.preferencesRepository.addCustomKeyword(category, keyword)
+                                    container.preferencesRepository.addGlobalKeyword(category, keyword)
                                 }
                             },
-                            onRemoveCustomKeyword = { category, keyword ->
+                            onRemoveKeyword = { category, keyword ->
                                 scope.launch {
-                                    container.preferencesRepository.removeCustomKeyword(category, keyword)
-                                }
-                            },
-                            onDisableBuiltInKeyword = { category, keyword ->
-                                scope.launch {
-                                    container.preferencesRepository.disableBuiltInKeyword(category, keyword)
-                                }
-                            },
-                            onRestoreBuiltInKeyword = { category, keyword ->
-                                scope.launch {
-                                    container.preferencesRepository.restoreBuiltInKeyword(category, keyword)
+                                    container.preferencesRepository.removeGlobalKeyword(category, keyword)
                                 }
                             },
                             onRestoreAllDefaults = {
-                                scope.launch { container.preferencesRepository.restoreAllDefaultKeywords() }
+                                scope.launch { container.preferencesRepository.restoreDefaultGlobalKeywords() }
+                            },
+                            newSeedHintVisible = showNewSeedHint,
+                            onNewSeedHintAcknowledged = {
+                                scope.launch {
+                                    container.preferencesRepository.markNewDefaultKeywordHintShown()
+                                    seedHintAcknowledged = true
+                                }
                             },
                         )
                     }

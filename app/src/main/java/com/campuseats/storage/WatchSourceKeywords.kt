@@ -6,7 +6,3 @@ fun parseWatchKeywords(raw: String): List<String> =
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .distinct()
-
-/** 列表归一化：逐项去空白、去掉空项、去重。 */
-fun normalizeWatchKeywords(keywords: List<String>): List<String> =
-    keywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()

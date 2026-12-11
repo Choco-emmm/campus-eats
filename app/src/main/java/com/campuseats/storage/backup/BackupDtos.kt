@@ -18,24 +18,18 @@ import kotlinx.serialization.json.Json
  */
 
 /**
- * 「本地识别词表」定制：三类词的自定义新增词与被停用的内置词。
+ * 「全局识别词表」定制：三类词各自的生效词。
  *
- * 仅个人全量备份携带；同校清单模板不导出个人词表偏好。
+ * 仅个人全量备份携带；同校清单模板不导出个人词表偏好。群词表随各来源行往返。
  */
 @Serializable
 data class LocalKeywordDto(
-    val customOpen: List<String> = emptyList(),
-    val customStop: List<String> = emptyList(),
-    /** 屏蔽词（设置页旧文案「自定义屏蔽词」的同一份数据）。 */
-    val customBlock: List<String> = emptyList(),
-    val disabledBuiltInOpen: List<String> = emptyList(),
-    val disabledBuiltInStop: List<String> = emptyList(),
-    val disabledBuiltInNoise: List<String> = emptyList(),
+    val open: List<String> = emptyList(),
+    val stop: List<String> = emptyList(),
+    val block: List<String> = emptyList(),
 ) {
     val isEmpty: Boolean
-        get() = customOpen.isEmpty() && customStop.isEmpty() && customBlock.isEmpty() &&
-            disabledBuiltInOpen.isEmpty() && disabledBuiltInStop.isEmpty() &&
-            disabledBuiltInNoise.isEmpty()
+        get() = open.isEmpty() && stop.isEmpty() && block.isEmpty()
 }
 
 /**
@@ -310,7 +304,8 @@ data class WatchSourceDto(
     val sourceName: String,
     val sourceType: String,
     val enabled: Boolean,
-    val ignoredKeywords: List<String> = emptyList(),
+    /** 该来源独立的群词表；绑定时复制自当时全局词表。 */
+    val keywordList: com.campuseats.parser.StoredKeywordList = com.campuseats.parser.StoredKeywordList(),
     val supportedPickupPointIds: List<String> = emptyList(),
     /** 该来源上次选择的取餐点 id；旧备份缺字段时按 null 处理。 */
     val lastPickupPointId: String? = null,

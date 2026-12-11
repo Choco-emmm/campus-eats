@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import androidx.room.withTransaction
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.SourcePickupPointEntity
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * 发团来源：把某个微信群 / 商家私聊名称绑定到商家，命中后放宽动作信号要求。
+ * [keywordList] 为绑定时复制自全局词表的群词表；此后全局改动不跟随，可显式「恢复为当前全局词表」。
  * [pickupPointIds] 为该来源支持的常用取餐点集合；空集合表示来源未指定取餐点。
  */
 data class WatchSource(
@@ -18,7 +20,7 @@ data class WatchSource(
     val sourceName: String,
     val sourceType: WatchSourceType,
     val enabled: Boolean,
-    val ignoredKeywords: List<String> = emptyList(),
+    val keywordList: StoredKeywordList = StoredKeywordList(),
     val pickupPointIds: List<String> = emptyList(),
     /** 该来源上次选择的取餐点 id；预选时需仍在支持集合内才采用。 */
     val lastPickupPointId: String? = null,
@@ -44,7 +46,7 @@ class WatchSourceRepository(
         merchantId: String,
         sourceName: String,
         sourceType: WatchSourceType,
-        ignoredKeywords: List<String> = emptyList(),
+        keywordList: StoredKeywordList = StoredKeywordList(),
         pickupPointIds: List<String> = emptyList(),
     ): WatchSource {
         val normalized = sourceName.trim()
@@ -57,7 +59,7 @@ class WatchSourceRepository(
             sourceName = normalized,
             sourceType = sourceType,
             enabled = existing?.enabled ?: true,
-            ignoredKeywords = existing?.ignoredKeywords ?: ignoredKeywords.distinct(),
+            keywordList = existing?.keywordList ?: keywordList.normalized(),
             lastPickupPointId = existing?.lastPickupPointId,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: clock.nowEpochMillis(),
         )
@@ -66,14 +68,20 @@ class WatchSourceRepository(
         return entity.toDomain(linkDao.listPointIdsForSource(entity.id))
     }
 
-    suspend fun updateSource(id: String, sourceName: String, ignoredKeywords: List<String>) {
+    suspend fun updateSource(
+        id: String,
+        sourceName: String,
+        keywordList: StoredKeywordList,
+        pickupPointIds: List<String> = emptyList(),
+    ) {
         val existing = dao.get(id) ?: return
         dao.upsert(
             existing.copy(
                 sourceName = sourceName.trim(),
-                ignoredKeywords = ignoredKeywords.distinct(),
+                keywordList = keywordList.normalized(),
             ),
         )
+        replaceSupportedPointIds(id, pickupPointIds)
     }
 
     suspend fun setEnabled(id: String, enabled: Boolean) {
@@ -91,9 +99,15 @@ class WatchSourceRepository(
         dao.upsert(existing.copy(lastPickupPointId = pointId?.takeIf { it.isNotBlank() }))
     }
 
-    suspend fun updateIgnoredKeywords(id: String, keywords: List<String>) {
+    /** 整体替换该来源的群词表。 */
+    suspend fun updateKeywordList(id: String, keywordList: StoredKeywordList) {
         val existing = dao.get(id) ?: return
-        dao.upsert(existing.copy(ignoredKeywords = keywords.distinct()))
+        dao.upsert(existing.copy(keywordList = keywordList.normalized()))
+    }
+
+    /** 显式「恢复为当前全局词表」：把群词表整体覆盖为全局词表快照。 */
+    suspend fun restoreGlobalKeywords(id: String, global: StoredKeywordList) {
+        updateKeywordList(id, global)
     }
 
     suspend fun delete(id: String) = dao.delete(id)
@@ -139,7 +153,7 @@ class WatchSourceRepository(
         sourceName = sourceName,
         sourceType = sourceType,
         enabled = enabled,
-        ignoredKeywords = ignoredKeywords,
+        keywordList = keywordList,
         pickupPointIds = pickupPointIds,
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,

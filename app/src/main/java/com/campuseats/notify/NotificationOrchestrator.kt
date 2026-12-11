@@ -102,6 +102,11 @@ class NotificationCaptureOrchestrator(
             is GroupBuyCaptureOutcome.CutoffUpdated -> outcome.activity.id
             else -> null
         }
+        val hit = when (outcome) {
+            is GroupBuyCaptureOutcome.LeadCreated -> outcome.hit
+            is GroupBuyCaptureOutcome.AutoPromoted -> outcome.hit
+            else -> null
+        }
         auditRepository.record(
             sourceName = accepted.source.name,
             channelId = snapshot.channelId,
@@ -111,6 +116,8 @@ class NotificationCaptureOrchestrator(
             cleaned = false,
             leadId = leadId,
             activityId = activityId,
+            hitKeyword = hit?.keyword,
+            hitOrigin = hit?.origin?.name,
         )
         return NotificationHandleResult(decision, outcome)
     }

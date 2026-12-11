@@ -37,6 +37,7 @@ import com.campuseats.storage.TrackedItemRepository
 import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.TimeSource
 import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.AiInferredProfile
 import com.campuseats.storage.AiInferredTag
@@ -394,12 +395,9 @@ class BackupServiceTest {
     @Test
     fun exportFull_carriesKeywordLexiconAndRestoresItOnImport() = runTest {
         val customization = LocalKeywordDto(
-            customOpen = listOf("出炉"),
-            customStop = listOf("关团"),
-            customBlock = listOf("广告"),
-            disabledBuiltInOpen = listOf("开团"),
-            disabledBuiltInStop = listOf("截单"),
-            disabledBuiltInNoise = listOf("[转账]"),
+            open = listOf("出炉"),
+            stop = listOf("关团"),
+            block = listOf("广告"),
         )
         keywordStore.writeKeywords(customization)
 
@@ -426,7 +424,7 @@ class BackupServiceTest {
 
     @Test
     fun exportTemplate_neverCarriesPersonalKeywordLexicon() = runTest {
-        keywordStore.writeKeywords(LocalKeywordDto(customOpen = listOf("出炉")))
+        keywordStore.writeKeywords(LocalKeywordDto(open = listOf("出炉")))
 
         val file = service.exportTemplate()
         val text = service.encode(file)
@@ -439,7 +437,7 @@ class BackupServiceTest {
     @Test
     fun importFull_legacyBackupWithoutKeywords_keepsLocalCustomization() = runTest {
         keywordStore.writeKeywords(
-            LocalKeywordDto(customOpen = listOf("出炉"), disabledBuiltInStop = listOf("截单"))
+            LocalKeywordDto(open = listOf("出炉"), stop = listOf("截单"))
         )
         val legacy = """
             {
@@ -452,8 +450,8 @@ class BackupServiceTest {
         service.importFull(service.decode(legacy), FullImportMode.MERGE, store)
 
         val after = keywordStore.readKeywords()
-        assertThat(after.customOpen).containsExactly("出炉")
-        assertThat(after.disabledBuiltInStop).containsExactly("截单")
+        assertThat(after.open).containsExactly("出炉")
+        assertThat(after.stop).containsExactly("截单")
     }
 
     @Test
@@ -1855,14 +1853,14 @@ class BackupServiceTest {
             merchantId = "m-ws",
             sourceName = "午团群",
             sourceType = WatchSourceType.GROUP_CHAT,
-            ignoredKeywords = listOf("广告"),
+            keywordList = StoredKeywordList(block = listOf("广告")),
             pickupPointIds = listOf(pointA.id, pointB.id),
         )
         watchSources.save(
             merchantId = "m-ws",
             sourceName = "晚团群",
             sourceType = WatchSourceType.MERCHANT_DM,
-            ignoredKeywords = emptyList(),
+            keywordList = StoredKeywordList(),
             pickupPointIds = emptyList(),
         )
 
@@ -1870,8 +1868,10 @@ class BackupServiceTest {
         assertThat(file.watchSources).hasSize(2)
         val boundDto = file.watchSources.first { it.id == bound.id }
         assertThat(boundDto.supportedPickupPointIds).containsExactly(pointA.id, pointB.id)
+        assertThat(boundDto.keywordList.block).containsExactly("广告")
         val emptyDto = file.watchSources.first { it.sourceName == "晚团群" }
         assertThat(emptyDto.supportedPickupPointIds).isEmpty()
+        assertThat(emptyDto.keywordList.totalCount()).isEqualTo(0)
 
         val text = service.encode(file)
         val targetDb = newInMemoryDb()
@@ -1883,6 +1883,7 @@ class BackupServiceTest {
         )
 
         assertThat(targetDb.watchSourceDao().get(bound.id)?.sourceName).isEqualTo("午团群")
+        assertThat(targetDb.watchSourceDao().get(bound.id)?.keywordList?.block).containsExactly("广告")
         assertThat(targetDb.sourcePickupPointDao().listPointIdsForSource(bound.id))
             .containsExactly(pointA.id, pointB.id)
         val restoredEmpty = targetDb.watchSourceDao().getAll().first { it.sourceName == "晚团群" }
@@ -1904,7 +1905,7 @@ class BackupServiceTest {
             merchantId = "m-ws",
             sourceName = "午团群",
             sourceType = WatchSourceType.GROUP_CHAT,
-            ignoredKeywords = emptyList(),
+            keywordList = StoredKeywordList(),
             pickupPointIds = emptyList(),
         )
 

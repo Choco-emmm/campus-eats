@@ -4,14 +4,17 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 /**
- * 正文证据抽取与意图分类：开团词只是证据之一，裸词 / @ / 卡片 / 链接 / 宽泛词 / 提问归弱信号。
+ * 正文证据抽取与意图分类：开团词只是证据之一，裸词 / @ / 卡片 / 链接 / 提问归弱信号。
+ * 通用宽泛词（活动 / 福利 / 详情等）已下线，不再作为弱信号来源。
  */
 class OpenIntentClassifierTest {
+
+    private val keywords = resolveKeywords(StoredKeywordList.seed(), null)
 
     private fun examine(text: String, slots: List<ParsedSlot> = emptyList()) =
         OpenIntentClassifier.examine(
             text = text,
-            rules = LocalCaptureRules.DEFAULT,
+            keywords = keywords,
             slots = slots,
             explicitDate = slots.any { it.hasExplicitDate },
             specificTime = slots.any { it.hasSpecificTime },
@@ -28,7 +31,7 @@ class OpenIntentClassifierTest {
         )
         val evidence = examine("甜品商家A：明天 11:30 开团", listOf(slot))
 
-        assertThat(evidence.openKeywordHit).isEqualTo("开团")
+        assertThat(evidence.openKeywordHit?.keyword).isEqualTo("开团")
         assertThat(evidence.explicitDate).isTrue()
         assertThat(evidence.specificTime).isTrue()
         assertThat(evidence.mealBucket).isTrue()
@@ -61,13 +64,13 @@ class OpenIntentClassifierTest {
         assertThat(OpenIntentClassifier.classify(evidence)).isEqualTo(OpenIntent.WEAK_SIGNAL)
     }
 
+    // 通用宽泛词不再构成弱信号：无任何有效旁证时归 NEUTRAL。
     @Test
-    fun broadGenericWord_isWeakSignal() {
+    fun broadGenericWord_isNeutralWithoutOpenKeyword() {
         val evidence = examine("今天有活动，欢迎看看")
 
-        assertThat(evidence.broadWord).isTrue()
         assertThat(evidence.openKeywordHit).isNull()
-        assertThat(OpenIntentClassifier.classify(evidence)).isEqualTo(OpenIntent.WEAK_SIGNAL)
+        assertThat(OpenIntentClassifier.classify(evidence)).isEqualTo(OpenIntent.NEUTRAL)
     }
 
     @Test

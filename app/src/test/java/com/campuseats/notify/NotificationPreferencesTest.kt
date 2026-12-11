@@ -71,31 +71,32 @@ class NotificationPreferencesTest {
     }
 
     @Test
-    fun localCaptureRules_carryThreeCategoriesOfCustomization() = runTest {
+    fun globalKeywords_carryThreeCategoriesOfCustomization() = runTest {
         val (repository, scope) = buildRepository()
 
-        repository.addCustomKeyword(LocalKeywordCategory.OPEN, "出炉")
-        repository.addCustomKeyword(LocalKeywordCategory.STOP, "关团")
-        repository.addCustomKeyword(LocalKeywordCategory.BLOCK, "广告")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.OPEN, "开团")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.STOP, "截单")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.BLOCK, "[转账]")
-        repository.disableBuiltInKeyword(LocalKeywordCategory.BLOCK, "已收款")
+        repository.addGlobalKeyword(LocalKeywordCategory.OPEN, "出炉")
+        repository.addGlobalKeyword(LocalKeywordCategory.STOP, "关团")
+        repository.addGlobalKeyword(LocalKeywordCategory.BLOCK, "广告")
+        repository.removeGlobalKeyword(LocalKeywordCategory.OPEN, "开团")
+        repository.removeGlobalKeyword(LocalKeywordCategory.STOP, "截单")
+        repository.removeGlobalKeyword(LocalKeywordCategory.BLOCK, "[转账]")
 
-        val rules = repository.observePreferences().first().toLocalCaptureRules()
+        val global = repository.observePreferences().first().globalKeywords
 
-        assertThat(rules.extraOpenKeywords).containsExactly("出炉")
-        assertThat(rules.extraStopKeywords).containsExactly("关团")
-        assertThat(rules.extraIgnoreKeywords).containsExactly("广告")
-        assertThat(rules.disabledBuiltInKeywords(LocalKeywordCategory.OPEN)).containsExactly("开团")
-        assertThat(rules.disabledBuiltInKeywords(LocalKeywordCategory.STOP)).containsExactly("截单")
-        assertThat(rules.disabledBuiltInKeywords(LocalKeywordCategory.BLOCK))
-            .containsExactly("[转账]", "已收款")
+        assertThat(global.open).isEqualTo(
+            (GroupBuyKeywords.builtInOpenActions - "开团") + "出炉"
+        )
+        assertThat(global.stop).isEqualTo(
+            (GroupBuyKeywords.builtInStopActions - "截单") + "关团"
+        )
+        assertThat(global.block).isEqualTo(
+            (GroupBuyKeywords.builtInNoiseActions - "[转账]") + "广告"
+        )
 
-        assertThat(GroupBuyKeywords.hasOpenAction("明天 11:40 开团", rules)).isFalse()
-        assertThat(GroupBuyKeywords.hasOpenAction("明天 11:40 出炉", rules)).isTrue()
-        assertThat(GroupBuyKeywords.hasStopAction("现在截单", rules)).isFalse()
-        assertThat(GroupBuyKeywords.isNoise("[转账] 已收款", rules)).isFalse()
+        // 从全局词表删除的种子词不进生效表。
+        assertThat(global.open).doesNotContain("开团")
+        assertThat(global.stop).doesNotContain("截单")
+        assertThat(global.block).doesNotContain("[转账]")
 
         scope.cancel()
     }

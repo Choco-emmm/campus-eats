@@ -13,7 +13,8 @@ import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.ParseInput
 import com.campuseats.parser.GenericShellTemplates
 import com.campuseats.parser.GroupBuyL1Parser
-import com.campuseats.parser.LocalCaptureRules
+import com.campuseats.parser.KeywordHit
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.MerchantMatch
 import com.campuseats.parser.MerchantMatcher
 import com.campuseats.parser.MessageAggregator
@@ -22,6 +23,7 @@ import com.campuseats.parser.ParsedSlot
 import com.campuseats.parser.OpenEvidence
 import com.campuseats.parser.OpenIntent
 import com.campuseats.parser.OpenIntentClassifier
+import com.campuseats.parser.resolveKeywords
 import com.campuseats.parser.TimeBucket
 import com.campuseats.parser.L1ParseResult
 import com.campuseats.parser.WatchSourceType
@@ -54,6 +56,7 @@ sealed interface GroupBuyCaptureOutcome {
     data class AutoPromoted(
         val activities: List<GroupBuyActivity>,
         val reason: String? = null,
+        val hit: KeywordHit? = null,
     ) : GroupBuyCaptureOutcome
 
     /** 未达晋升门槛，落入捕获线索收件箱待核实；[reason] 为触发依据或待确认原因；[silent] 表示不提醒。 */
@@ -63,6 +66,7 @@ sealed interface GroupBuyCaptureOutcome {
         val silent: Boolean = false,
         /** 停接线索不可唯一定位的原因；普通开团线索为 null。供线索分类展示，不持久化。 */
         val reasonCode: StopClosureLocatability? = null,
+        val hit: KeywordHit? = null,
     ) : GroupBuyCaptureOutcome
 
     /** 停接联动：已把当日未结束活动标为已停接，未新建活动。 */
@@ -102,8 +106,8 @@ class GroupBuyCaptureService(
     private val dismissalPort: GroupBuyDismissalPort = NoOpGroupBuyDismissalPort,
     /** 活动保存后的提醒同步接缝：截单更新 / 关单后重排或撤销对应闹钟。 */
     private val activitySavedPort: GroupBuyActivitySavePort = NoOpGroupBuyActivitySavePort,
-    /** 本地规则识别的可调词表（内置默认 + 用户自定义触发 / 屏蔽词）。 */
-    private val rulesProvider: suspend () -> LocalCaptureRules = { LocalCaptureRules.DEFAULT },
+    /** 全局词表；群词表在绑定时复制自该快照，此后全局改动不跟随。 */
+    private val globalKeywordsProvider: suspend () -> StoredKeywordList = { StoredKeywordList.seed() },
     /** 「发团来源」；为空时退化为普通通知门槛。 */
     private val watchSources: WatchSourceRepository? = null,
     /** 高优先级捕获横幅；默认关闭，测试注入 Fake。 */
@@ -207,13 +211,6 @@ class GroupBuyCaptureService(
             return GroupBuyCaptureOutcome.Ignored
         }
         val watch = watchSources?.match(groupKey)
-        // 发团来源可配置屏蔽词：命中即静默丢弃，不再进入关键词与模型识别。
-        if (watch != null && watch.ignoredKeywords.any { keyword ->
-                keyword.isNotBlank() && payload.text.contains(keyword, ignoreCase = true)
-            }
-        ) {
-            return GroupBuyCaptureOutcome.Ignored
-        }
         return process(
             text = payload.text,
             source = CaptureLeadSource.NOTIFICATION,
@@ -223,6 +220,7 @@ class GroupBuyCaptureService(
             watchType = watch?.sourceType,
             watchMerchantId = watch?.merchantId,
             sourceKey = groupKey,
+            watchKeywords = watch?.keywordList,
         )
     }
 
@@ -235,14 +233,15 @@ class GroupBuyCaptureService(
         watchType: WatchSourceType? = null,
         watchMerchantId: String? = null,
         sourceKey: String? = null,
+        watchKeywords: StoredKeywordList? = null,
     ): GroupBuyCaptureOutcome {
-        val rules = rulesProvider()
-        val result = parser.parse(text, clock, rules, watchType)
+        val keywords = resolveKeywords(globalKeywordsProvider(), watchKeywords)
+        val result = parser.parse(text, clock, keywords, watchType)
         if (result.isNoise) return GroupBuyCaptureOutcome.Ignored
 
         val evidence = OpenIntentClassifier.examine(
             text = text,
-            rules = rules,
+            keywords = keywords,
             slots = result.slots,
             explicitDate = result.explicitDate,
             specificTime = result.specificTime,
@@ -324,6 +323,7 @@ class GroupBuyCaptureService(
                 return GroupBuyCaptureOutcome.AutoPromoted(
                     activities = listOf(activity),
                     reason = previewReason(target, evidence),
+                    hit = evidence.openKeywordHit ?: result.matchedHit,
                 )
             }
         }
@@ -364,6 +364,7 @@ class GroupBuyCaptureService(
                 return GroupBuyCaptureOutcome.AutoPromoted(
                     activities = listOf(activity),
                     reason = activityReason(target, evidence),
+                    hit = evidence.openKeywordHit ?: result.matchedHit,
                 )
             }
         }
@@ -373,6 +374,7 @@ class GroupBuyCaptureService(
         val beforeLeadIds = leadRepository.observePendingLeads().first().map { it.id }.toSet()
         val lead = persistLead(
             text, result.candidateMerchantName, source, imageUri, effectiveMatch, allMerchants, result.slots,
+            result.matchedHit,
         )
         val isNewLead = lead.id !in beforeLeadIds
         val reason = when {
@@ -392,7 +394,7 @@ class GroupBuyCaptureService(
                 activityId = null,
             )
         }
-        return GroupBuyCaptureOutcome.LeadCreated(lead, reason = reason, silent = silent)
+        return GroupBuyCaptureOutcome.LeadCreated(lead, reason = reason, silent = silent, hit = result.matchedHit)
     }
 
     private data class ResolvedScope(
@@ -453,12 +455,14 @@ class GroupBuyCaptureService(
             ?: StopClosureLocatability.NO_MATCHING_ACTIVITY
         val stopLead = persistLead(
             text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+            result.matchedHit,
         )
         return GroupBuyCaptureOutcome.LeadCreated(
             lead = stopLead,
             reason = "停接线索：${reason.confirmationHint}；${evidence.describe()}",
             silent = match == null || !match.autoPromotable,
             reasonCode = reason,
+            hit = result.matchedHit,
         )
     }
 
@@ -513,11 +517,13 @@ class GroupBuyCaptureService(
         if (match == null || !match.autoPromotable) {
             val lead = persistLead(
                 text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+                result.matchedHit,
             )
             return GroupBuyCaptureOutcome.LeadCreated(
                 lead = lead,
                 reason = "截单倒计时：未绑定到可自动处理的商家",
                 silent = true,
+                hit = result.matchedHit,
             )
         }
         val merchant = match.profile.merchant
@@ -528,11 +534,13 @@ class GroupBuyCaptureService(
         if (candidates.size != 1) {
             val lead = persistLead(
                 text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+                result.matchedHit,
             )
             return GroupBuyCaptureOutcome.LeadCreated(
                 lead = lead,
                 reason = "截单倒计时：场次待确认，其他场次保留原状态",
                 silent = false,
+                hit = result.matchedHit,
             )
         }
         val target = candidates.first()
@@ -542,11 +550,13 @@ class GroupBuyCaptureService(
         if (updated == null) {
             val lead = persistLead(
                 text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+                result.matchedHit,
             )
             return GroupBuyCaptureOutcome.LeadCreated(
                 lead = lead,
                 reason = "人工确认场次：倒计时不覆盖截单时间",
                 silent = true,
+                hit = result.matchedHit,
             )
         }
         // 截单时间更新后重排该场未触发的提醒。
@@ -578,7 +588,7 @@ class GroupBuyCaptureService(
     private fun activityReason(match: MerchantMatch, evidence: OpenEvidence): String = buildString {
         append("正文明确开订")
         val clues = mutableListOf<String>()
-        evidence.openKeywordHit?.let { clues += "开团词「$it」" }
+        evidence.openKeywordHit?.let { clues += "开团词「${it.keyword}」" }
         if (evidence.atAll) clues += "@所有人"
         if (evidence.explicitDate) clues += "明确日期"
         if (evidence.specificTime) clues += "具体时刻"
@@ -685,6 +695,7 @@ class GroupBuyCaptureService(
         match: MerchantMatch?,
         allMerchants: List<MerchantProfile>,
         slots: List<ParsedSlot>,
+        hit: KeywordHit?,
     ): CaptureLead {
         val boundMerchantId = match?.profile?.merchant?.id?.takeIf { match.autoPromotable }
         val fuzzyIds = buildList {
@@ -700,6 +711,9 @@ class GroupBuyCaptureService(
             matchTier = match?.tier,
             candidateMerchantIds = fuzzyIds,
             slots = slots.map { it.toLeadSlot() },
+            hitKeyword = hit?.keyword,
+            hitOrigin = hit?.origin?.name,
+            hitCategory = hit?.category?.name,
         )
     }
 

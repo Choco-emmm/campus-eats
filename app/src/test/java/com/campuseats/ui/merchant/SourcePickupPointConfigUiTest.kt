@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.WatchSource
@@ -89,7 +90,7 @@ class SourcePickupPointConfigUiTest {
     private fun mount(
         sources: List<WatchSource>,
         points: List<PickupPoint>,
-        onUpdate: (String, String, List<String>, List<String>) -> Unit = { _, _, _, _ -> },
+        onUpdate: (String, String, StoredKeywordList, List<String>) -> Unit = { _, _, _, _ -> },
         onAddPoint: suspend (String) -> PickupPoint? = { null },
     ) {
         composeRule.setThemedContent {

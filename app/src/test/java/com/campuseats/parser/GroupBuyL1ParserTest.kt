@@ -68,17 +68,20 @@ class GroupBuyL1ParserTest {
 
         assertThat(parser.parse(text, clock).action).isEqualTo(CaptureAction.NEUTRAL)
 
-        val rules = LocalCaptureRules(extraOpenKeywords = listOf("出炉"))
-        val result = parser.parse(text, clock, rules)
+        val global = StoredKeywordList.seed().addWord(LocalKeywordCategory.OPEN, "出炉")
+        val keywords = resolveKeywords(global, null)
+        val result = parser.parse(text, clock, keywords)
         assertThat(result.action).isEqualTo(CaptureAction.OPEN)
         assertThat(result.isNoise).isFalse()
+        assertThat(result.matchedHit?.keyword).isEqualTo("出炉")
     }
 
     @Test
-    fun customIgnoreKeyword_dropsMessageEvenWhenItCouldOpen() {
-        val rules = LocalCaptureRules(extraIgnoreKeywords = listOf("广告"))
+    fun customBlockKeyword_dropsMessageEvenWhenItCouldOpen() {
+        val global = StoredKeywordList.seed().addWord(LocalKeywordCategory.BLOCK, "广告")
+        val keywords = resolveKeywords(global, null)
 
-        val result = parser.parse("甜品商家A：明天 11:40 开团 广告位招租", clock, rules)
+        val result = parser.parse("甜品商家A：明天 11:40 开团 广告位招租", clock, keywords)
 
         assertThat(result.isNoise).isTrue()
         assertThat(result.action).isEqualTo(CaptureAction.NEUTRAL)

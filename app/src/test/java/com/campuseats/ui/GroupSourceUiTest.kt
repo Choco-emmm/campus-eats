@@ -21,6 +21,7 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.ChannelEntryDraft
@@ -192,19 +193,19 @@ class GroupSourceUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_source_edit_name_input")
             .performTextReplacement("晚团群")
-        composeRule.onNodeWithTag("detail_source_edit_keywords_input")
+        composeRule.onNodeWithTag("detail_source_edit_block_input")
             .performTextReplacement("外卖红包")
         composeRule.onNodeWithTag("detail_source_edit_save").performClick()
         composeRule.waitForIdle()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             val source = sources().singleOrNull()
-            source?.sourceName == "晚团群" && source.ignoredKeywords == listOf("外卖红包")
+            source?.sourceName == "晚团群" && source.keywordList.block == listOf("外卖红包")
         }
 
         val source = sources().single()
         assertThat(source.sourceName).isEqualTo("晚团群")
-        assertThat(source.ignoredKeywords).containsExactly("外卖红包")
+        assertThat(source.keywordList.block).containsExactly("外卖红包")
     }
 
     @Test
@@ -334,7 +335,7 @@ class GroupSourceUiTest {
             sourceName = "午团群",
             sourceType = WatchSourceType.GROUP_CHAT,
             enabled = true,
-            ignoredKeywords = emptyList(),
+            keywordList = StoredKeywordList(),
             createdAtEpochMillis = 1L,
         )
         composeRule.setContent {

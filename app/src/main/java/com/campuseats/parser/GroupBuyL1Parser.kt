@@ -12,7 +12,7 @@ enum class CaptureAction { OPEN, COUNTDOWN_CUTOFF, STOP_CLOSED, NEUTRAL }
  * @param explicitDate 是否任一场次带明确日期表达式。
  * @param specificTime 是否任一场次带具体时刻。
  * @param candidateMerchantName 文本中提取出的候选商家名（可能为空，待三级匹配）。
- * @param countdownCutoffMinutes 截单倒计时距截单的分钟数；非倒计时消息为 null。
+ * @param matchedHit 结构化命中结果（命中词 + 来源词表 + 类别）；无命中为 null。
  */
 data class L1ParseResult(
     val slots: List<ParsedSlot>,
@@ -21,6 +21,7 @@ data class L1ParseResult(
     val specificTime: Boolean,
     val candidateMerchantName: String?,
     val isNoise: Boolean,
+    val matchedHit: KeywordHit? = null,
     val countdownCutoffMinutes: Int? = null,
 )
 
@@ -29,7 +30,7 @@ data class L1ParseResult(
  * 中文日期与相对时间、开团动作词、停接状态词、多场次拆分与噪声过滤。
  * 商家三级匹配与自动晋升门槛在编排层完成，本类只产出事实。
  *
- * [LocalCaptureRules] 决定三类词表的最终生效内容：内置默认词可单独停用，再叠加用户自定义词。
+ * [KeywordList] 由 [resolveKeywords] 产出；解析只消费这一份生效词表。
  */
 class GroupBuyL1Parser {
 
@@ -39,7 +40,7 @@ class GroupBuyL1Parser {
     fun parse(
         text: String,
         clock: Clock,
-        rules: LocalCaptureRules = LocalCaptureRules.DEFAULT,
+        keywords: KeywordList = resolveKeywords(StoredKeywordList.seed(), null),
         /** 当消息来自发团来源时，动作信号可放宽（`@所有人` / 卡片 / 链接 / 时间表达）。 */
         watchType: WatchSourceType? = null,
     ): L1ParseResult {
@@ -47,18 +48,20 @@ class GroupBuyL1Parser {
         if (cleaned.isEmpty()) {
             return L1ParseResult(emptyList(), CaptureAction.NEUTRAL, false, false, null, isNoise = true)
         }
-        if (GroupBuyKeywords.isNoise(cleaned, rules)) {
+        if (keywords.hitBlock(cleaned) != null) {
             return L1ParseResult(emptyList(), CaptureAction.NEUTRAL, false, false, null, isNoise = true)
         }
 
         val slots = GroupBuyTimeParser.parse(cleaned, clock)
-        val watchSignal = watchType != null && WatchSignals.matches(watchType, cleaned, clock, rules)
+        val watchSignal = watchType != null && WatchSignals.matches(watchType, cleaned, clock, keywords)
         // 倒计时先于停接词判定：「还有 10 分钟截单」仍在接单，不算明确停接。
         val countdown = CountdownCutoffDetector.minutes(cleaned)
+        val stopHit = keywords.hitStop(cleaned)
+        val openHit = keywords.hitOpen(cleaned)
         val action = when {
             countdown != null -> CaptureAction.COUNTDOWN_CUTOFF
-            GroupBuyKeywords.hasStopAction(cleaned, rules) -> CaptureAction.STOP_CLOSED
-            GroupBuyKeywords.hasOpenAction(cleaned, rules) -> CaptureAction.OPEN
+            stopHit != null -> CaptureAction.STOP_CLOSED
+            openHit != null -> CaptureAction.OPEN
             watchSignal -> CaptureAction.OPEN
             else -> CaptureAction.NEUTRAL
         }
@@ -68,13 +71,14 @@ class GroupBuyL1Parser {
             action = action,
             explicitDate = slots.any { it.hasExplicitDate },
             specificTime = slots.any { it.hasSpecificTime },
-            candidateMerchantName = extractMerchantName(cleaned, rules),
+            candidateMerchantName = extractMerchantName(cleaned, keywords),
             isNoise = false,
+            matchedHit = stopHit ?: openHit,
             countdownCutoffMinutes = countdown,
         )
     }
 
-    private fun extractMerchantName(text: String, rules: LocalCaptureRules): String? {
+    private fun extractMerchantName(text: String, keywords: KeywordList): String? {
         bracketName.find(text)?.let { return it.groupValues[1].trim().ifBlank { null } }
         prefixName.find(text)?.let {
             val raw = it.groupValues[1].trim()
@@ -85,8 +89,8 @@ class GroupBuyL1Parser {
             ?.trim()?.removeSuffix("：")?.removeSuffix(":")
         if (firstToken != null && firstToken.length in 2..12 &&
             firstToken.any { ch -> ch in '一'..'鿿' } &&
-            GroupBuyKeywords.hasOpenAction(firstToken, rules).not() &&
-            GroupBuyKeywords.hasStopAction(firstToken, rules).not()
+            keywords.hitOpen(firstToken) == null &&
+            keywords.hitStop(firstToken) == null
         ) {
             return firstToken
         }
