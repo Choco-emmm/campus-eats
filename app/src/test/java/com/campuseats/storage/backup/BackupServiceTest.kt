@@ -1867,6 +1867,49 @@ class BackupServiceTest {
 
 
     @Test
+    fun fullBackupRoundTripsWatchSourceSignalCreatesActivityFlag() = runTest {
+        // 来源级「信号即开团」开关必须随全量备份往返：导出 1、恢复后仍为 1；缺字段的旧备份按 0（关）。
+        merchants.createMerchant(
+            MerchantDraft(
+                id = "m-sig",
+                name = "面包铺",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                channels = emptyList(),
+            ),
+        )
+        val on = watchSources.save(
+            merchantId = "m-sig",
+            sourceName = "开团信号群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            keywordList = StoredKeywordList(),
+        )
+        watchSources.setSignalCreatesActivity(on.id, true)
+        val off = watchSources.save(
+            merchantId = "m-sig",
+            sourceName = "普通群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            keywordList = StoredKeywordList(),
+        )
+
+        val file = service.exportFull()
+        assertThat(file.watchSources.first { it.id == on.id }.signalCreatesActivity).isTrue()
+        assertThat(file.watchSources.first { it.id == off.id }.signalCreatesActivity).isFalse()
+
+        val text = service.encode(file)
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-signal")),
+        )
+
+        assertThat(targetDb.watchSourceDao().get(on.id)?.signalCreatesActivity).isTrue()
+        assertThat(targetDb.watchSourceDao().get(off.id)?.signalCreatesActivity).isFalse()
+        targetDb.close()
+    }
+
+    @Test
     fun fullBackupRoundTripsWatchSourcesWithSupportedPoints() = runTest {
         merchants.createMerchant(
             MerchantDraft(

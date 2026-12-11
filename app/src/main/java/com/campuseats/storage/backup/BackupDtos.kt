@@ -306,6 +306,11 @@ data class WatchSourceDto(
     val enabled: Boolean,
     /** 该来源独立的群词表；绑定时复制自当时全局词表。 */
     val keywordList: com.campuseats.parser.StoredKeywordList = com.campuseats.parser.StoredKeywordList(),
+    /**
+     * 来源级「信号即开团」开关（v26 起）。旧备份缺字段按 false（关）处理，
+     * 与建表默认值一致；恢复后开关状态与导出时一致。
+     */
+    val signalCreatesActivity: Boolean = false,
     val supportedPickupPointIds: List<String> = emptyList(),
     /** 该来源上次选择的取餐点 id；旧备份缺字段时按 null 处理。 */
     val lastPickupPointId: String? = null,

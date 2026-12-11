@@ -1181,6 +1181,7 @@ class BackupService(
         sourceType = sourceType.name,
         enabled = enabled,
         keywordList = keywordList,
+        signalCreatesActivity = signalCreatesActivity,
         supportedPickupPointIds = pointIds,
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
@@ -1193,6 +1194,7 @@ class BackupService(
         sourceType = runCatching { WatchSourceType.valueOf(sourceType) }.getOrDefault(WatchSourceType.GROUP_CHAT),
         enabled = enabled,
         keywordList = keywordList.normalized(),
+        signalCreatesActivity = signalCreatesActivity,
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
     )
