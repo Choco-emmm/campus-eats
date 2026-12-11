@@ -290,8 +290,16 @@ class GroupBuyRepository(
             val leadDao = database.captureLeadDao()
             val now = clock.nowEpochMillis()
             leadDao.listAutoCaptured()
-                .filter { CaptureSessionKey.leadMatchesActivity(it.merchantId, it.slots, domain) }
-                .forEach { leadDao.upsert(it.copy(status = CaptureLeadStatus.SUPERSEDED, updatedAtEpochMillis = now)) }
+                .filter {
+                    CaptureSessionKey.leadMatchesActivity(
+                        it.merchantId, it.slots, domain, leadActivityId = it.activityId,
+                    )
+                }
+                .forEach {
+                    leadDao.upsert(
+                        it.copy(status = CaptureLeadStatus.SUPERSEDED, updatedAtEpochMillis = now)
+                    )
+                }
         }
         activityDao.delete(activityId)
     }
@@ -898,19 +906,35 @@ class CaptureLeadRepository(
         candidateMerchantIds = candidateMerchantIds,
         status = status,
         slots = slots,
+        hitKeyword = hitKeyword,
+        hitOrigin = hitOrigin,
+        hitCategory = hitCategory,
+        activityId = activityId,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
 
     /**
      * 自动建 / 并同场成功后，把同身份、同用餐日的待核实线索转为 [CaptureLeadStatus.AUTO_CAPTURED]：
-     * 离开收件箱但保留原文 / 附图 / 场次候选作为回溯证据。activityId 关联列留待 F 批升版补列。
+     * 离开收件箱但保留原文 / 附图 / 场次候选作为回溯证据，并记下所归场次 id。
      */
     suspend fun markAutoCaptured(activity: GroupBuyActivity) {
         val now = clock.nowEpochMillis()
         leadDao.observePending().first()
-            .filter { CaptureSessionKey.leadMatchesActivity(it.merchantId, it.slots, activity) }
-            .forEach { leadDao.upsert(it.copy(status = CaptureLeadStatus.AUTO_CAPTURED, updatedAtEpochMillis = now)) }
+            .filter {
+                CaptureSessionKey.leadMatchesActivity(
+                    it.merchantId, it.slots, activity, leadActivityId = it.activityId,
+                )
+            }
+            .forEach {
+                leadDao.upsert(
+                    it.copy(
+                        status = CaptureLeadStatus.AUTO_CAPTURED,
+                        activityId = activity.id,
+                        updatedAtEpochMillis = now,
+                    )
+                )
+            }
     }
 
     suspend fun discard(leadId: String): CaptureLead {
@@ -933,6 +957,7 @@ class CaptureLeadRepository(
         leadDao.upsert(
             lead.copy(
                 status = CaptureLeadStatus.CONVERTED,
+                activityId = activityId,
                 updatedAtEpochMillis = clock.nowEpochMillis(),
             )
         )
@@ -1021,6 +1046,7 @@ class CaptureLeadRepository(
             lead.copy(
                 merchantId = merchantId,
                 status = CaptureLeadStatus.CONVERTED,
+                activityId = created.first().id,
                 updatedAtEpochMillis = clock.nowEpochMillis(),
             )
         )

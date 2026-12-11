@@ -245,6 +245,28 @@ class WatchCaptureServiceTest {
     }
 
     @Test
+    fun foldedConversationReposts_sameSbnKey_produceSingleSession() = runTest {
+        // 真机形态：微信把同会话折叠成「[33条]」，每来一条新消息都用同一个 sbn.key 重发整段，
+        // 且正文逐步变长。无论落在 90 秒聚合窗口内还是窗口外，都只能产出 1 场。
+        val target = merchant("吃吃吃", supplyMode = SupplyMode.CAMPUS_GROUP_MEAL)
+        saveSignalSource(target.merchant.id, "吃吃吃 接龙群", WatchSourceType.GROUP_CHAT)
+        val sbnKey = "0|com.tencent.mm|33|null|10086"
+        val body = "吃吃吃：12.20 周日午餐｜吃吃吃 接龙 11:00-11:30 取餐 10份起送"
+
+        service.ingestNotification("吃吃吃 接龙群", sbnKey, "[33条] $body", epochMillis = now)
+        clock.advanceByMillis(30_000L)
+        service.ingestNotification("吃吃吃 接龙群", sbnKey, "[33条] $body\n已拼 6 份", epochMillis = now)
+        // 越过 90 秒聚合窗口：聚合器另起载荷，归场仍须靠场次身份收敛到同一场。
+        clock.advanceByMillis(120_000L)
+        service.ingestNotification("吃吃吃 接龙群", sbnKey, "[33条] $body\n已拼 9 份", epochMillis = now)
+
+        val activities = groupBuys.observeActivities().first()
+        assertThat(activities).hasSize(1)
+        assertThat(activities.single().merchantId).isEqualTo(target.merchant.id)
+        assertThat(activities.single().mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+    }
+
+    @Test
     fun alertCoalescesWithinThirtySecondsPerSource() = runTest {
         val target = merchant("甜品商家A", supplyMode = SupplyMode.ONLINE_BAKERY)
         saveSignalSource(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)

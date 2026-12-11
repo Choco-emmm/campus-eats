@@ -1025,8 +1025,8 @@ class CampusEatsMigrationTest {
     }
 
     @Test
-    fun migration21To26_runsChainedMigrationsAndValidatesSchema() {
-        // 串联校验：21→22→23→24→25→26 必须能一次性升到当前版本，且结果与 26.json 一致。
+    fun migration21To27_runsChainedMigrationsAndValidatesSchema() {
+        // 串联校验：21→22→23→24→25→26→27 必须能一次性升到当前版本，且结果与 27.json 一致。
         helper.createDatabase(DB_NAME_21_25_CHAIN, 21).apply {
             execSQL(
                 "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, isArchived, " +
@@ -1045,13 +1045,14 @@ class CampusEatsMigrationTest {
 
         val db = helper.runMigrationsAndValidate(
             DB_NAME_21_25_CHAIN,
-            26,
+            27,
             true,
             CampusEatsDatabase.MIGRATION_21_22,
             CampusEatsDatabase.MIGRATION_22_23,
             CampusEatsDatabase.MIGRATION_23_24,
             CampusEatsDatabase.MIGRATION_24_25,
             CampusEatsDatabase.MIGRATION_25_26,
+            CampusEatsDatabase.MIGRATION_26_27,
         )
 
         db.query("SELECT merchantId, merchantNameSnapshot FROM meal_records WHERE id = 'r-1'").use { cursor ->
@@ -1063,6 +1064,46 @@ class CampusEatsMigrationTest {
             assertThat(cursor.moveToFirst()).isTrue()
             assertThat(cursor.getString(0)).isEqualTo("PERMANENT")
             assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.close()
+    }
+
+    @Test
+    fun migration26To27_addsCaptureLeadActivityIdKeepingExistingRows() {
+        // 26→27：线索补「归入活动」关联列；存量线索该列为空，其余字段一字不动。
+        helper.createDatabase(DB_NAME_26_27, 26).apply {
+            execSQL(
+                "INSERT INTO capture_leads (id, source, rawText, imageUri, merchantId, candidateMerchantName, " +
+                    "matchTier, candidateMerchantIds, status, slots, hitKeyword, hitOrigin, hitCategory, " +
+                    "createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('lead-1', 'NOTIFICATION', '接龙 12.20 午餐', NULL, 'm-1', '旧小馆', 'ALIAS', '[]', " +
+                    "'PENDING', '[]', '接龙', 'GLOBAL', 'OPEN', 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_26_27,
+            27,
+            true,
+            CampusEatsDatabase.MIGRATION_26_27,
+        )
+
+        db.query(
+            "SELECT id, status, hitKeyword, hitCategory, activityId FROM capture_leads WHERE id = 'lead-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("lead-1")
+            assertThat(cursor.getString(1)).isEqualTo("PENDING")
+            assertThat(cursor.getString(2)).isEqualTo("接龙")
+            assertThat(cursor.getString(3)).isEqualTo("OPEN")
+            assertThat(cursor.isNull(4)).isTrue()
+        }
+        // 新列可写入关联场次，供自动捕获 / 抑制 / 人工转化回溯。
+        db.execSQL("UPDATE capture_leads SET activityId = 'a-9' WHERE id = 'lead-1'")
+        db.query("SELECT activityId FROM capture_leads WHERE id = 'lead-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("a-9")
         }
         db.close()
     }
@@ -1089,5 +1130,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_23_24 = "migration-23-24-test"
         const val DB_NAME_24_25 = "migration-24-25-test"
         const val DB_NAME_21_25_CHAIN = "migration-21-25-chain-test"
+        const val DB_NAME_26_27 = "migration-26-27-test"
     }
 }
