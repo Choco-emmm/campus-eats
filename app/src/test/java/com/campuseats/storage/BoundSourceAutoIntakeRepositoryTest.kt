@@ -48,14 +48,15 @@ class BoundSourceAutoIntakeRepositoryTest {
         database.close()
     }
 
-    private suspend fun createMerchant(name: String): MerchantProfile = merchants.createMerchant(
-        MerchantDraft(
-            name = name,
-            supplyMode = SupplyMode.ONLINE_BAKERY,
-            stance = MerchantStance.TO_EXPLORE,
-            channels = emptyList(),
+    private suspend fun createMerchant(name: String, mode: SupplyMode = SupplyMode.ONLINE_BAKERY): MerchantProfile =
+        merchants.createMerchant(
+            MerchantDraft(
+                name = name,
+                supplyMode = mode,
+                stance = MerchantStance.TO_EXPLORE,
+                channels = emptyList(),
+            )
         )
-    )
 
     @Test
     fun estimatedCutoffThenPrecise_updatesSameActivity_andClearsEstimateFlag() = runTest {
@@ -209,6 +210,121 @@ class BoundSourceAutoIntakeRepositoryTest {
         val resolved = watchSources.resolveBound("吐司新群")
         assertThat(resolved).isInstanceOf(BoundSourceMatch.Bound::class.java)
         assertThat((resolved as BoundSourceMatch.Bound).source.merchantId).isEqualTo(merchant.merchant.id)
+    }
+
+    @Test
+    fun deliveryMerchant_newActivityRejected() = runTest {
+        val merchant = createMerchant("常驻外卖店", SupplyMode.DELIVERY)
+
+        val failure = runCatching {
+            repository.upsert(
+                GroupBuyActivityDraft(
+                    merchantId = merchant.merchant.id,
+                    summary = "试图新建开团",
+                )
+            )
+        }
+
+        assertThat(failure.isFailure).isTrue()
+        assertThat(repository.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun retailBrandMerchant_newActivityRejected() = runTest {
+        val merchant = createMerchant("零售品牌店", SupplyMode.RETAIL_BRAND)
+
+        val failure = runCatching {
+            repository.upsertWatchCaptured(
+                GroupBuyActivityDraft(
+                    merchantId = merchant.merchant.id,
+                    summary = "自动捕获试图成场",
+                    autoCaptured = true,
+                )
+            )
+        }
+
+        assertThat(failure.isFailure).isTrue()
+        assertThat(repository.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun legacyActivityOfUnsupportedMode_stillReadableAndEditable() = runTest {
+        val merchant = createMerchant("常驻外卖店", SupplyMode.DELIVERY)
+        val now = clock.nowEpochMillis()
+        database.groupBuyActivityDao().insertActivity(
+            com.campuseats.storage.db.GroupBuyActivityEntity(
+                id = "legacy-1",
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                channelEntryId = null,
+                openAtEpochMillis = now,
+                cutoffAtEpochMillis = null,
+                cutoffIsEstimated = false,
+                pickupAtEpochMillis = null,
+                summary = "历史遗留场次",
+                isClosed = false,
+                disposition = GroupBuyDisposition.PENDING,
+                manuallyEdited = false,
+                openLeadMinutesOverride = null,
+                cutoffLeadMinutesOverride = null,
+                calendarEventId = null,
+                timeSource = TimeSource.MANUAL,
+                mealDateEpochDay = null,
+                mealSlot = null,
+                bookingKey = null,
+                bookingState = BookingState.ACCEPTING,
+                followed = false,
+                reminderAtEpochMillis = null,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        )
+
+        val loaded = repository.observeActivities().first().single()
+        assertThat(loaded.summary).isEqualTo("历史遗留场次")
+
+        // 既有场次仍可编辑：走带 id 的更新路径，不被新建拦截。
+        val edited = repository.upsert(
+            GroupBuyActivityDraft(
+                id = loaded.id,
+                merchantId = merchant.merchant.id,
+                summary = "历史场次已更新",
+            )
+        )
+        assertThat(edited.summary).isEqualTo("历史场次已更新")
+    }
+
+    @Test
+    fun sameSlotTwoBookings_onlySplitWhenBookingKeyDiffers() = runTest {
+        val merchant = createMerchant("二饭团", SupplyMode.CAMPUS_GROUP_MEAL)
+        val today = clock.today().toEpochDay()
+
+        fun draft(bookingKey: String?, summary: String) = GroupBuyActivityDraft(
+            merchantId = merchant.merchant.id,
+            mealDateEpochDay = today,
+            mealSlot = CampusMealSlot.LUNCH,
+            bookingKey = bookingKey,
+            summary = summary,
+            autoCaptured = true,
+        )
+
+        repository.upsertWatchCaptured(draft("group-a", "接龙A"))
+        repository.upsertWatchCaptured(draft("group-b", "接龙B"))
+        val initial = repository.observeActivities().first()
+        assertThat(initial).hasSize(2)
+        val idA = initial.first { it.bookingKey == "group-a" }.id
+        val idB = initial.first { it.bookingKey == "group-b" }.id
+
+        // 携带同一 bookingKey 的补说明并入 A；键不同的 B 保持独立成场。
+        repository.upsertWatchCaptured(draft("group-a", "接龙A 补说明"))
+        val afterKeyed = repository.observeActivities().first()
+        assertThat(afterKeyed).hasSize(2)
+        assertThat(afterKeyed.single { it.bookingKey == "group-a" }.id).isEqualTo(idA)
+        assertThat(afterKeyed.single { it.bookingKey == "group-b" }.id).isEqualTo(idB)
+
+        // 无 bookingKey 的消息按同日同餐段并入既有同场，不新建第三场。
+        repository.upsertWatchCaptured(draft(null, "无键补充"))
+        assertThat(repository.observeActivities().first()).hasSize(2)
     }
 
     private class FakeSuppressionPort : AutoCaptureSuppressionPort {

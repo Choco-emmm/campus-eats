@@ -737,6 +737,18 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     "ALTER TABLE `merchants` ADD COLUMN `schedule` TEXT NOT NULL DEFAULT 'PERMANENT'"
                 )
                 db.execSQL("ALTER TABLE `merchants` ADD COLUMN `openOnEpochDay` INTEGER")
+                // #215 线索命中可解释字段：迁移库补齐三列，与 25.json 对齐。
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `hitKeyword` TEXT")
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `hitOrigin` TEXT")
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `hitCategory` TEXT")
+                db.execSQL("ALTER TABLE `capture_audit_logs` ADD COLUMN `hitKeyword` TEXT")
+                db.execSQL("ALTER TABLE `capture_audit_logs` ADD COLUMN `hitOrigin` TEXT")
+                // #215 来源群词表与信号开关列：迁移库补齐，空词表以空 JSON 占位。
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `keywordList` TEXT NOT NULL " +
+                        "DEFAULT '{\"open\":[],\"stop\":[],\"block\":[]}'"
+                )
+                db.execSQL("ALTER TABLE `watch_sources` ADD COLUMN `signalCreatesActivity` INTEGER NOT NULL DEFAULT 0")
             }
         }
 
