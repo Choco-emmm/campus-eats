@@ -140,8 +140,8 @@ class ScheduledAdviceServiceTest {
     private suspend fun retailMerchant() = merchants.createMerchant(
         MerchantDraft(
             name = "坚果铺",
-            // #213：开团活动只服务校园团餐 / 线上团购；零售品牌不再承载线上团购活动。
-            supplyMode = SupplyMode.ONLINE_BAKERY,
+            // 零售品牌照旧：仓储是持久化边界、不做形态策略，日程建议程序化建场不应被拦。
+            supplyMode = SupplyMode.RETAIL_BRAND,
             stance = MerchantStance.TO_EXPLORE,
             channels = listOf(
                 ChannelEntryDraft(

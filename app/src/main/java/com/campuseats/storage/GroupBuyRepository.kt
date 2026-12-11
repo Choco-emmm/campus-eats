@@ -128,12 +128,9 @@ class GroupBuyRepository(
         val existing = draft.id?.takeIf { it.isNotBlank() }?.let { activityDao.getById(it) }
         if (draft.id != null && existing == null) error("开团活动不存在")
 
-        // 仅「校园团餐 / 线上团购」形态允许新建活动；常驻外卖、零售品牌不开团。
-        // 既有活动仍可查看与编辑：只拦截无既有记录的新建路径，不迁移、不删历史。
-        val isNewActivity = existing == null
-        if (isNewActivity && !merchantProfile.merchant.supplyMode.supportsGroupBuyActivity) {
-            error("该供给形态不支持新建开团活动：${merchantProfile.merchant.name}")
-        }
+        // 仓储是持久化边界，不做供给形态策略：是否允许「从某个入口开团」由入口层判定
+        // （手动开团 / 线索转化 / 采集晋升 / 来源开关各自问 `groupBuyActivityEntry()`）。
+        // 这里只保证写入的数据完整，日程建议与程序化补建等直接调用方不被形态策略打断。
 
         // 显式形态优先；编辑既有活动时沿用其形态，避免改商家把类型静默改掉。
         val activityMode = draft.activityMode
@@ -938,6 +935,8 @@ class CaptureLeadRepository(
         val merchant = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) {
             "商家不存在，无法转化线索"
         }
+        // 线索转化是手动开团入口：在这里判供给形态，仓储保持宽松。
+        merchant.merchant.supplyMode.requireGroupBuyActivityEntry()
         // 线索语义优先：带取餐 / 自提时刻的按校园团餐转，其余跟随商家供给形态。
         val activityMode = if (lead.slots.any { it.pickupMinuteOfDay != null }) {
             GroupBuyActivityMode.CAMPUS_GROUP_MEAL

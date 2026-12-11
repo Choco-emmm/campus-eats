@@ -283,6 +283,33 @@ class CaptureLeadRepositoryTest {
     }
 
     @Test
+    fun convertSingle_rejectsUnsupportedSupplyModeAtEntryWithoutWritingActivity() = runTest {
+        // 入口层判形态：零售品牌不开团，转化被入口拒；仓库本身仍宽松（不在这里拒）。
+        val retail = merchants.createMerchant(
+            MerchantDraft(
+                name = "坚果铺",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                stance = MerchantStance.TO_EXPLORE,
+                channels = emptyList(),
+            ),
+        )
+        val lead = repository.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "坚果铺 每日坚果 39.9 元",
+            merchantId = retail.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today)),
+        )
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { repository.convertSingle(lead.id) }
+        }
+        assertThat(error.message).contains("零售品牌")
+        assertThat(error.message).contains("不支持开团活动")
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(repository.getLead(lead.id)?.status).isEqualTo(CaptureLeadStatus.PENDING)
+    }
+
+    @Test
     fun convert_onlyBuildsCheckedSlotsAndHonorsExplicitCutoff() = runTest {
         val merchant = createMerchant("甜品商家A")
         val lead = repository.createLead(

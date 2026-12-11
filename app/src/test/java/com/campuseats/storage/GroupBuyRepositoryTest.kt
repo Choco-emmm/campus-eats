@@ -69,6 +69,27 @@ class GroupBuyRepositoryTest {
     }
 
     @Test
+    fun repositoryStaysPermissive_newActivityForUnsupportedSupplyModeIsPersisted() = runTest {
+        // 仓库是持久化边界：形态策略在入口层（`groupBuyActivityEntry()`）。
+        // 日程建议、程序化补建与既有夹具都直接走仓储，仓储不得因形态拒绝写入。
+        val retail = createMerchant("坚果铺", SupplyMode.RETAIL_BRAND)
+
+        val created = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = retail.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                summary = "零售品牌的程序化活动",
+            )
+        )
+
+        assertThat(created.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+        assertThat(repository.observeActivities().first().map { it.id }).contains(created.id)
+        // 入口层对同一形态仍然是拒绝的。
+        assertThat(retail.merchant.supplyMode.groupBuyActivityEntry())
+            .isInstanceOf(GroupBuyActivityEntry.Rejected::class.java)
+    }
+
+    @Test
     fun editingActivity_withoutMode_keepsItsOwnModeEvenIfMerchantChanges() = runTest {
         val campus = createMerchant("校园小馆", SupplyMode.CAMPUS_GROUP_MEAL)
         val online = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)

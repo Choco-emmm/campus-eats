@@ -48,7 +48,9 @@ import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityEntry
 import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.groupBuyActivityEntry
 import com.campuseats.storage.HomeGroupSummary
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.TimeSource
@@ -2407,6 +2409,17 @@ fun CampusEatsApp(
                             onBack = { navController.popBackStack() },
                             onSave = { draft ->
                                 scope.launch {
+                                    // 手动开团入口：新建前判供给形态（既有活动编辑不受限）。
+                                    val gate = draft.id?.takeIf { it.isNotBlank() }?.let {
+                                        GroupBuyActivityEntry.Allowed
+                                    } ?: activeMerchants
+                                        .firstOrNull { it.merchant.id == draft.merchantId }
+                                        ?.merchant?.supplyMode?.groupBuyActivityEntry()
+                                        ?: GroupBuyActivityEntry.Allowed
+                                    if (gate is GroupBuyActivityEntry.Rejected) {
+                                        showMessage(gate.reason)
+                                        return@launch
+                                    }
                                     runCatching { container.groupBuyRepository.upsert(draft) }
                                         .onSuccess { saved ->
                                             sourceIdForMerchant(draft.merchantId)?.let { sid ->
