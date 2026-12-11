@@ -3,8 +3,11 @@ package com.campuseats.storage.backup
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingState
+import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.CampusMealSlot
+import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_HOUR
@@ -969,6 +972,99 @@ class BackupServiceTest {
         assertThat(restored.totalPaidCents).isEqualTo(3200)
         assertThat(restored.courier).isEqualTo(CourierType.SF_EXPRESS_COLD)
         targetDb.close()
+    }
+
+    @Test
+    fun fullBackupRoundTripsBookingWindowRules() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                name = "规则窗口店",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                bookingWindowRules = listOf(
+                    BookingWindowRule(
+                        id = "rule-lunch",
+                        slot = CampusMealSlot.LUNCH,
+                        repeat = BookingRepeat.DAILY,
+                        openMinuteOfDay = 11 * 60,
+                        cutoffMinuteOfDay = 12 * 60 + 30,
+                    ),
+                    BookingWindowRule(
+                        id = "rule-dinner",
+                        slot = CampusMealSlot.DINNER,
+                        repeat = BookingRepeat.WEEKLY,
+                        weekDays = listOf(1, 3, 5),
+                        openMinuteOfDay = 17 * 60 + 30,
+                        cutoffMinuteOfDay = 19 * 60,
+                        openDayOffset = 1,
+                    ),
+                ),
+                channels = emptyList(),
+            ),
+        )
+
+        val file = service.exportFull()
+        val text = service.encode(file)
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-rules")),
+        )
+
+        val restored = MerchantRepository(targetDb, clock).observeMerchant(merchant.merchant.id).first()!!
+        val rules = restored.merchant.bookingWindowRules
+        assertThat(rules).hasSize(2)
+        val lunch = rules.single { it.slot == CampusMealSlot.LUNCH }
+        assertThat(lunch.repeat).isEqualTo(BookingRepeat.DAILY)
+        assertThat(lunch.openMinuteOfDay).isEqualTo(11 * 60)
+        assertThat(lunch.cutoffMinuteOfDay).isEqualTo(12 * 60 + 30)
+        val dinner = rules.single { it.slot == CampusMealSlot.DINNER }
+        assertThat(dinner.repeat).isEqualTo(BookingRepeat.WEEKLY)
+        assertThat(dinner.weekDays).containsExactly(1, 3, 5)
+        assertThat(dinner.openDayOffset).isEqualTo(1)
+        targetDb.close()
+    }
+
+    @Test
+    fun importFull_legacyLunchDinnerWindows_convertedToDailyRules() = runTest {
+        val legacyJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val legacy = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-legacy-window",
+                    name = "旧窗口店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.CAMPUS_GROUP_MEAL.code,
+                    stance = null,
+                    lunchBookingWindow = legacyJson.encodeToString(
+                        MealBookingWindow(openMinuteOfDay = 11 * 60, cutoffMinuteOfDay = 12 * 60 + 30, openDayOffset = 1),
+                    ),
+                    dinnerBookingWindow = legacyJson.encodeToString(
+                        MealBookingWindow(openMinuteOfDay = 17 * 60 + 30, cutoffMinuteOfDay = 19 * 60),
+                    ),
+                ),
+            ),
+        )
+
+        service.importFull(legacy, FullImportMode.MERGE, store)
+
+        val profile = merchants.observeMerchant("m-legacy-window").first()!!
+        val rules = profile.merchant.bookingWindowRules
+        assertThat(rules).hasSize(2)
+        val lunch = rules.single { it.slot == CampusMealSlot.LUNCH }
+        assertThat(lunch.repeat).isEqualTo(BookingRepeat.DAILY)
+        assertThat(lunch.openMinuteOfDay).isEqualTo(11 * 60)
+        assertThat(lunch.openDayOffset).isEqualTo(1)
+        val dinner = rules.single { it.slot == CampusMealSlot.DINNER }
+        assertThat(dinner.cutoffMinuteOfDay).isEqualTo(19 * 60)
+        // 旧午 / 晚窗口投影仍可读，兼容既有展示。
+        assertThat(profile.merchant.lunchBookingWindow.isConfigured).isTrue()
+        assertThat(profile.merchant.dinnerBookingWindow.isConfigured).isTrue()
     }
 
     @Test

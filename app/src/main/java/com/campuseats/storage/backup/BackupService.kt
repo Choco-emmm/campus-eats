@@ -3,8 +3,12 @@ package com.campuseats.storage.backup
 import androidx.room.withTransaction
 import com.campuseats.core.Clock
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingState
+import com.campuseats.storage.BookingWindowRule
+import com.campuseats.storage.BookingWindowRulesEnvelope
 import com.campuseats.storage.CampusMealSlot
+import com.campuseats.storage.legacyRules
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.ActivityTags
@@ -154,7 +158,9 @@ class BackupService(
 
     /** 同校清单模板：商家 + 渠道入口 + 自定义分组，剥离立场 / 私人备注 / 用餐记录。 */
     suspend fun exportTemplate(): BackupFile {
-        val merchants = merchantDao.getAllMerchants().filter { it.deletedAtEpochMillis == null }
+        val merchants = merchantDao.getAllMerchants()
+            .filter { it.deletedAtEpochMillis == null }
+            .map { it.toDomain() }
         val merchantIds = merchants.map { it.id }.toSet()
         val channels = channelDao.getAllChannels().filter { it.merchantId in merchantIds }
         val groups = groupDao.getAllGroups()
@@ -189,7 +195,9 @@ class BackupService(
 
     /** 个人全量备份：全部结构化业务记录；本机回看配图不落盘。 */
     suspend fun exportFull(): BackupFile {
-        val merchants = merchantDao.getAllMerchants().filter { it.deletedAtEpochMillis == null }
+        val merchants = merchantDao.getAllMerchants()
+            .filter { it.deletedAtEpochMillis == null }
+            .map { it.toDomain() }
         val merchantIds = merchants.map { it.id }.toSet()
         val channels = channelDao.getAllChannels().filter { it.merchantId in merchantIds }
         val groups = groupDao.getAllGroups()
@@ -213,6 +221,7 @@ class BackupService(
                     notes = m.notes,
                     lunchBookingWindow = m.lunchBookingWindow.encodeWindow(),
                     dinnerBookingWindow = m.dinnerBookingWindow.encodeWindow(),
+                    bookingWindowRules = m.bookingWindowRules.map { it.toDto() },
                     schedule = m.schedule.code,
                     openOnEpochDay = m.openOnEpochDay,
                     groupIds = refs.filter { it.merchantId == m.id }.map { it.groupId }.distinct(),
@@ -265,6 +274,37 @@ class BackupService(
     private fun decodeWindow(raw: String?): MealBookingWindow? {
         if (raw.isNullOrBlank()) return null
         return runCatching { backupJson.decodeFromString<MealBookingWindow>(raw) }.getOrNull()
+    }
+
+    /** 规则集合优先；旧备份只有午 / 晚窗口时兼容转换为每天重复规则。 */
+    private fun decodeRules(dto: MerchantDto): List<BookingWindowRule> =
+        dto.bookingWindowRules?.mapNotNull { it.toRule() }
+            ?: legacyRules(decodeWindow(dto.lunchBookingWindow), decodeWindow(dto.dinnerBookingWindow))
+
+    private fun BookingWindowRule.toDto(): BookingWindowRuleDto = BookingWindowRuleDto(
+        id = id,
+        slot = slot.name,
+        repeat = repeat.name,
+        weekDays = weekDays,
+        monthDays = monthDays,
+        openMinuteOfDay = openMinuteOfDay,
+        cutoffMinuteOfDay = cutoffMinuteOfDay,
+        openDayOffset = openDayOffset,
+    )
+
+    private fun BookingWindowRuleDto.toRule(): BookingWindowRule? {
+        val slot = CampusMealSlot.fromName(slot) ?: return null
+        val repeat = runCatching { BookingRepeat.valueOf(this.repeat) }.getOrDefault(BookingRepeat.DAILY)
+        return BookingWindowRule(
+            id = id,
+            slot = slot,
+            repeat = repeat,
+            weekDays = weekDays.filter { it in 1..7 },
+            monthDays = monthDays.filter { it in 1..31 },
+            openMinuteOfDay = openMinuteOfDay,
+            cutoffMinuteOfDay = cutoffMinuteOfDay,
+            openDayOffset = openDayOffset.coerceAtLeast(0),
+        )
     }
 
     private fun requireSupportedSchema(file: BackupFile) {        require(file.schemaVersion in BACKUP_SCHEMA_MIN_SUPPORTED..BACKUP_SCHEMA_VERSION) {
@@ -426,8 +466,8 @@ class BackupService(
                 stance = parseStance(dto.stance),
                 noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
                 notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
-                lunchBookingWindow = decodeWindow(dto.lunchBookingWindow),
-                dinnerBookingWindow = decodeWindow(dto.dinnerBookingWindow),
+                lunchBookingWindow = BookingWindowRulesEnvelope(decodeRules(dto)),
+                dinnerBookingWindow = null,
                 schedule = parseSchedule(dto.schedule),
                 openOnEpochDay = dto.openOnEpochDay,
                 isArchived = dto.isArchived ?: false,
@@ -822,8 +862,8 @@ class BackupService(
                     stance = parseStance(dto.stance),
                     noteUrl = dto.noteUrl?.trim()?.takeIf { it.isNotEmpty() },
                     notes = dto.notes?.trim()?.takeIf { it.isNotEmpty() },
-                    lunchBookingWindow = decodeWindow(dto.lunchBookingWindow),
-                    dinnerBookingWindow = decodeWindow(dto.dinnerBookingWindow),
+                    lunchBookingWindow = BookingWindowRulesEnvelope(decodeRules(dto)),
+                    dinnerBookingWindow = null,
                     schedule = parseSchedule(dto.schedule),
                     openOnEpochDay = dto.openOnEpochDay,
                     isArchived = dto.isArchived ?: false,

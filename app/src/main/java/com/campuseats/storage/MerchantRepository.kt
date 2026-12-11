@@ -11,6 +11,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
+/** 草稿规则优先；为空时退回旧午 / 晚窗口兼容转换。 */
+private fun MerchantDraft.draftBookingRules(): List<BookingWindowRule> =
+    bookingWindowRules.ifEmpty { legacyRules(lunchBookingWindow, dinnerBookingWindow) }
+
 class MerchantRepository(
     private val database: CampusEatsDatabase,
     private val clock: Clock,
@@ -122,6 +126,15 @@ class MerchantRepository(
         val cleanedNoteUrl = draft.noteUrl?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedNotes = draft.notes?.trim()?.takeIf { it.isNotEmpty() }
 
+        val incomingRules = draft.draftBookingRules()
+        val existingRules = existing.toDomain().merchant.bookingWindowRules
+        // 草稿按餐段替换：未覆盖餐段的既有规则保留；草稿整体为空时原样保留。
+        val mergedRules = if (incomingRules.isEmpty()) {
+            existingRules
+        } else {
+            val incomingSlots = incomingRules.map { it.slot }.toSet()
+            existingRules.filterNot { it.slot in incomingSlots } + incomingRules
+        }
         val updatedEntity = existing.merchant.copy(
             name = cleanedName,
             aliases = cleanedAliases,
@@ -130,10 +143,8 @@ class MerchantRepository(
             schedule = draft.schedule ?: existing.merchant.schedule,
             noteUrl = cleanedNoteUrl,
             notes = cleanedNotes,
-            lunchBookingWindow = draft.lunchBookingWindow.takeIf { it.isConfigured }
-                ?: existing.merchant.lunchBookingWindow,
-            dinnerBookingWindow = draft.dinnerBookingWindow.takeIf { it.isConfigured }
-                ?: existing.merchant.dinnerBookingWindow,
+            lunchBookingWindow = BookingWindowRulesEnvelope(mergedRules),
+            dinnerBookingWindow = null,
             updatedAtEpochMillis = now,
         )
 
@@ -200,8 +211,8 @@ class MerchantRepository(
     }
 
     /**
-     * 单独配置或清空某一餐段的常用预订窗口。[window] 未配置（空窗口）即清空该餐段窗口；
-     * 不动商家名称、别名、渠道等其他字段。
+     * 单独配置或清空某一餐段的常用预订窗口。[window] 未配置（空窗口）即清空该餐段规则；
+     * 不动其他餐段规则与商家名称、别名、渠道等字段。
      */
     suspend fun updateBookingWindow(
         merchantId: String,
@@ -209,10 +220,27 @@ class MerchantRepository(
         window: MealBookingWindow,
     ) {
         val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
-        val persisted = window.takeIf { it.isConfigured }
+        val existingRules = existing.toDomain().merchant.bookingWindowRules
+        val nextRules = if (window.isConfigured) {
+            existingRules.filterNot { it.slot == slot } +
+                window.toRule(slot, UUID.randomUUID().toString())
+        } else {
+            existingRules.filterNot { it.slot == slot }
+        }
         val updated = existing.merchant.copy(
-            lunchBookingWindow = if (slot == CampusMealSlot.LUNCH) persisted else existing.merchant.lunchBookingWindow,
-            dinnerBookingWindow = if (slot == CampusMealSlot.DINNER) persisted else existing.merchant.dinnerBookingWindow,
+            lunchBookingWindow = BookingWindowRulesEnvelope(nextRules),
+            dinnerBookingWindow = null,
+            updatedAtEpochMillis = clock.nowEpochMillis(),
+        )
+        merchantDao.updateMerchant(updated)
+    }
+
+    /** 整组替换常用预订窗口规则；规则由编辑表单增 / 改 / 删后整体回写。 */
+    suspend fun updateBookingWindowRules(merchantId: String, rules: List<BookingWindowRule>) {
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+        val updated = existing.merchant.copy(
+            lunchBookingWindow = BookingWindowRulesEnvelope(rules),
+            dinnerBookingWindow = null,
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         merchantDao.updateMerchant(updated)
@@ -263,8 +291,8 @@ class MerchantRepository(
             stance = draft.stance,
             noteUrl = cleanedNoteUrl,
             notes = cleanedNotes,
-            lunchBookingWindow = draft.lunchBookingWindow.takeIf { it.isConfigured },
-            dinnerBookingWindow = draft.dinnerBookingWindow.takeIf { it.isConfigured },
+            lunchBookingWindow = BookingWindowRulesEnvelope(draft.draftBookingRules()),
+            dinnerBookingWindow = null,
             schedule = draft.schedule ?: MerchantSchedule.PERMANENT,
             openOnEpochDay = null,
             isArchived = false,

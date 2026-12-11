@@ -77,6 +77,22 @@ enum class BackupMode {
     FULL,
 }
 
+/**
+ * 一条常用预订窗口规则的备份视图：餐段 + 日 / 周 / 月重复 + 开订 / 截单时刻与提前天数。
+ * 旧备份缺重复 / 星期 / 日期字段时按每天重复回退，不报错。
+ */
+@Serializable
+data class BookingWindowRuleDto(
+    val id: String,
+    val slot: String,
+    val repeat: String = "DAILY",
+    val weekDays: List<Int> = emptyList(),
+    val monthDays: List<Int> = emptyList(),
+    val openMinuteOfDay: Int? = null,
+    val cutoffMinuteOfDay: Int? = null,
+    val openDayOffset: Int = 0,
+)
+
 @Serializable
 data class MerchantDto(
     val id: String,
@@ -93,6 +109,8 @@ data class MerchantDto(
     val lunchBookingWindow: String? = null,
     /** 仅全量备份携带；晚餐预订窗口的 JSON 编码串，未配置为 null。 */
     val dinnerBookingWindow: String? = null,
+    /** 常用预订窗口规则集合（日 / 周 / 月重复）；旧备份缺字段按 null 处理，退回午 / 晚旧窗口兼容转换。 */
+    val bookingWindowRules: List<BookingWindowRuleDto>? = null,
     /** 出摊节奏编码；旧备份 / 模板缺该字段时按「常驻」恢复。 */
     val schedule: String? = null,
     /** 临时出摊「今天出摊了」标记日（epochDay）；旧备份缺该字段时按未标记恢复。 */
