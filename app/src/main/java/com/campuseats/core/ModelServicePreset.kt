@@ -18,8 +18,8 @@ object ModelServicePresets {
         ModelServicePreset(
             id = "deepseek",
             label = "DeepSeek",
-            baseUrl = "https://api.deepseek.com/v1",
-            defaultModel = "deepseek-chat",
+            baseUrl = "https://api.deepseek.com",
+            defaultModel = "deepseek-flash",
         ),
         ModelServicePreset(
             id = "zhipu",

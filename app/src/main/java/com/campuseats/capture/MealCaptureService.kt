@@ -156,8 +156,13 @@ class MealCaptureService(
         const val AI_FALLBACK_HINT = "AI 不可用，已回退离线识别"
 
         private const val MEAL_SYSTEM_PROMPT =
-            "从外卖小票 / 账单截图中提取商家名、实付、优惠金额、品名与数量。" +
-                "只输出可被账单解析器识别的纯文本；不要编造价格、数量或商家名。"
+            "从外卖小票 / 账单 / 团购详情截图中提取商家、实付价、优惠、品名与数量。" +
+                "严格按标签逐行输出，不要解释、不要用 Markdown：\n" +
+                "商家：店铺名（看不清就不写这一行）\n" +
+                "实付：仅数字，如 3.9（图中价格 / 到手价 / 合计都可以；没有价格就不写这一行）\n" +
+                "品名：品名1、品名2（不含数量与规格）\n" +
+                "数量：如 1 件（可选）\n" +
+                "不要编造价格、数量或商家名。"
 
         /** 归一化店名：清洗重复分店后缀、统一全角括号、去掉空白与常见分隔符、小写。 */
         fun normalize(raw: String): String = BillParser.cleanMerchantName(raw)
