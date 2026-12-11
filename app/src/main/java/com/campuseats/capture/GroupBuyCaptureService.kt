@@ -515,8 +515,7 @@ class GroupBuyCaptureService(
         val inferred = BookingWindowResolver.resolve(
             clock.nowEpochMillis(),
             clock.zoneId(),
-            merchant.lunchBookingWindow,
-            merchant.dinnerBookingWindow,
+            merchant.bookingWindowRules,
         )
         val date = when {
             slot?.hasExplicitDate == true -> slot.dateEpochDay

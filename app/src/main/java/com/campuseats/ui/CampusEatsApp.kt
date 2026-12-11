@@ -1523,12 +1523,11 @@ fun CampusEatsApp(
                             },
                             todayEpochDay = todayEpochDay,
                             onToggleArchive = { archived -> archiveMerchant(merchantId, archived) },
-                            onUpdateBookingWindow = { slot, window ->
+                            onUpdateBookingWindowRules = { rules ->
                                 scope.launch {
-                                    container.merchantRepository.updateBookingWindow(merchantId, slot, window)
+                                    container.merchantRepository.updateBookingWindowRules(merchantId, rules)
                                     dailyHost.markDirty()
-                                    val label = if (slot == com.campuseats.storage.CampusMealSlot.LUNCH) "午餐" else "晚餐"
-                                    showMessage(if (window.isConfigured) "已更新${label}预订窗口" else "已清空${label}预订窗口")
+                                    showMessage("已更新常用预订窗口（${rules.size} 条规则）")
                                 }
                             },
                             onSoftDelete = {

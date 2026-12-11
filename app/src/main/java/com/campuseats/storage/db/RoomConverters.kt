@@ -16,12 +16,16 @@ import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.BookingWindowRulesEnvelope
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.MealBookingWindow
+import com.campuseats.storage.toRule
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TrackedItemTag
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 class RoomConverters {
     private val json = Json { ignoreUnknownKeys = true }
@@ -163,5 +167,29 @@ class RoomConverters {
         val value = raw ?: return null
         if (value.isBlank()) return null
         return runCatching { json.decodeFromString<MealBookingWindow>(value) }.getOrNull()
+    }
+
+    @TypeConverter
+    fun fromRulesEnvelope(value: BookingWindowRulesEnvelope?): String? =
+        value?.takeIf { it.rules.isNotEmpty() }?.let { json.encodeToString(it) }
+
+    @TypeConverter
+    fun toRulesEnvelope(raw: String?): BookingWindowRulesEnvelope? {
+        if (raw.isNullOrBlank()) return null
+        // 先按 JsonObject 判键：旧单餐段窗口 JSON 没有 "rules" 字段。
+        // 不能直接解信封——rules 带默认空列表，旧午餐 JSON 会被误判成空信封而静默消失。
+        val root = runCatching { json.decodeFromString<JsonObject>(raw) }.getOrNull()
+        val hasRulesKey = root?.containsKey("rules") == true
+        if (hasRulesKey) {
+            return runCatching { json.decodeFromString<BookingWindowRulesEnvelope>(raw) }.getOrNull()
+        }
+        val legacy = runCatching { json.decodeFromString<MealBookingWindow>(raw) }.getOrNull()
+        return if (legacy != null && legacy.isConfigured) {
+            BookingWindowRulesEnvelope(
+                rules = listOf(legacy.toRule(CampusMealSlot.LUNCH, "legacy-lunch")),
+            )
+        } else {
+            BookingWindowRulesEnvelope()
+        }
     }
 }

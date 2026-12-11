@@ -211,6 +211,8 @@ data class Merchant(
     val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
     /** 晚餐常用预订窗口；未配置时为空窗口，不参与场次推断。 */
     val dinnerBookingWindow: MealBookingWindow = MealBookingWindow(),
+    /** 常用预订窗口规则集合（日 / 周 / 月重复）；旧午 / 晚窗口由规则集合投影回填。 */
+    val bookingWindowRules: List<BookingWindowRule> = emptyList(),
     /** 出摊节奏：常驻 / 临时出摊，默认常驻。 */
     val schedule: MerchantSchedule = MerchantSchedule.PERMANENT,
     /** 临时出摊「今天出摊了」标记日（epochDay）；为空表示今日未标记，跨日自动失效。 */
@@ -291,6 +293,8 @@ data class MerchantDraft(
     val notes: String? = null,
     val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
     val dinnerBookingWindow: MealBookingWindow = MealBookingWindow(),
+    /** 常用预订窗口规则集合；为空时退回旧午 / 晚窗口兼容转换。 */
+    val bookingWindowRules: List<BookingWindowRule> = emptyList(),
     val groupIds: Set<String> = emptySet(),
     val channels: List<ChannelEntryDraft>,
 )

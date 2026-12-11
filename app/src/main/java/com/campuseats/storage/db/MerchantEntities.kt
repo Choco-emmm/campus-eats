@@ -10,8 +10,13 @@ import androidx.room.Relation
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CustomGroup
+import com.campuseats.storage.BookingWindowRule
+import com.campuseats.storage.BookingWindowRulesEnvelope
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.Merchant
+import com.campuseats.storage.projection
+import com.campuseats.storage.toRule
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
@@ -26,7 +31,9 @@ data class MerchantEntity(
     val stance: MerchantStance,
     val noteUrl: String?,
     val notes: String?,
-    val lunchBookingWindow: MealBookingWindow?,
+    /** 常用预订窗口规则集合的 JSON 信封；旧库该列存单餐段午餐窗口 JSON，读取兼容转换。 */
+    val lunchBookingWindow: BookingWindowRulesEnvelope?,
+    /** 旧晚餐窗口 JSON；仅用于读取旧库数据，新数据晚餐规则并入 [lunchBookingWindow] 信封。 */
     val dinnerBookingWindow: MealBookingWindow?,
     val schedule: MerchantSchedule,
     val openOnEpochDay: Int?,
@@ -43,8 +50,9 @@ data class MerchantEntity(
         stance = stance,
         noteUrl = noteUrl,
         notes = notes,
-        lunchBookingWindow = lunchBookingWindow ?: MealBookingWindow(),
-        dinnerBookingWindow = dinnerBookingWindow ?: MealBookingWindow(),
+        lunchBookingWindow = combinedRules().projection(CampusMealSlot.LUNCH),
+        dinnerBookingWindow = combinedRules().projection(CampusMealSlot.DINNER),
+        bookingWindowRules = combinedRules(),
         schedule = schedule,
         openOnEpochDay = openOnEpochDay,
         isArchived = isArchived,
@@ -52,6 +60,14 @@ data class MerchantEntity(
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
+
+    /** 信封规则 + 旧晚餐窗口兼容转换；旧午餐窗口已在信封解码时并入。 */
+    private fun combinedRules(): List<BookingWindowRule> =
+        lunchBookingWindow?.rules.orEmpty() +
+            dinnerBookingWindow
+                ?.takeIf { it.isConfigured }
+                ?.let { listOf(it.toRule(CampusMealSlot.DINNER, "legacy-dinner")) }
+                .orEmpty()
 }
 
 @Entity(

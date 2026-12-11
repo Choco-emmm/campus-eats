@@ -59,6 +59,8 @@ import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.BookingRepeat
+import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.MerchantProfile
@@ -90,7 +92,8 @@ fun MerchantDetailScreen(
     /** 临时出摊：点「今天出摊了」把该商家标记为今日在场；常驻商家不展示入口。 */
     onMarkOpenToday: () -> Unit = {},
     todayEpochDay: Int = 0,
-    onUpdateBookingWindow: (CampusMealSlot, MealBookingWindow) -> Unit = { _, _ -> },
+    /** 常用预订窗口规则集合整体回写：增 / 改 / 删后由父层持久化。 */
+    onUpdateBookingWindowRules: (List<BookingWindowRule>) -> Unit = {},
     onLaunchChannel: (ChannelEntry) -> Unit,
     onLaunchNoteUrl: (String) -> Unit,
     watchSources: List<WatchSource> = emptyList(),
@@ -111,6 +114,8 @@ fun MerchantDetailScreen(
     var showArchiveConfirm by remember { mutableStateOf(false) }
     var showAddSource by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<WatchSource?>(null) }
+    var showRuleDialog by remember { mutableStateOf(false) }
+    var editingRule by remember { mutableStateOf<BookingWindowRule?>(null) }
     // 空来源区块默认收起；已有来源时默认展开。数量变化（新增 / 解绑）时按当前是否有内容重置默认态。
     var sourceExpanded by remember(watchSources.size) { mutableStateOf(watchSources.isNotEmpty()) }
 
@@ -294,24 +299,46 @@ fun MerchantDetailScreen(
                 }
             }
 
-            // 午 / 晚常用预订窗口：辅助通知归属场次；可分别配置或清空。
+            // 常用预订窗口：日 / 周 / 月重复规则，辅助通知归属场次；可增 / 改 / 删。
             Text(
-                text = "常用预订窗口",
+                text = "常用预订窗口（${profile.merchant.bookingWindowRules.size}）",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
-            BookingWindowCard(
-                title = "午餐预订窗口",
-                window = profile.merchant.lunchBookingWindow,
-                tagPrefix = "detail_lunch_window",
-                onSave = { onUpdateBookingWindow(CampusMealSlot.LUNCH, it) },
-            )
-            BookingWindowCard(
-                title = "晚餐预订窗口",
-                window = profile.merchant.dinnerBookingWindow,
-                tagPrefix = "detail_dinner_window",
-                onSave = { onUpdateBookingWindow(CampusMealSlot.DINNER, it) },
-            )
+            profile.merchant.bookingWindowRules.forEach { rule ->
+                BookingRuleCard(
+                    rule = rule,
+                    onEdit = { editingRule = rule; showRuleDialog = true },
+                    onRemove = {
+                        onUpdateBookingWindowRules(
+                            profile.merchant.bookingWindowRules.filterNot { it.id == rule.id },
+                        )
+                    },
+                )
+            }
+            FilledTonalButton(
+                onClick = { editingRule = null; showRuleDialog = true },
+                modifier = Modifier.testTag("detail_booking_rules_add"),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("添加规则")
+            }
+
+            if (showRuleDialog) {
+                BookingRuleDialog(
+                    existing = editingRule,
+                    onDismiss = { showRuleDialog = false },
+                    onSave = { saved ->
+                        val current = profile.merchant.bookingWindowRules
+                        val next = editingRule
+                            ?.let { current.map { if (it.id == saved.id) saved else it } }
+                            ?: current + saved
+                        onUpdateBookingWindowRules(next)
+                        showRuleDialog = false
+                    },
+                )
+            }
 
             // 0..N 渠道入口 section
             Text(
@@ -594,103 +621,236 @@ fun MerchantDetailScreen(
     }
 }
 
-@Composable
-private fun BookingWindowCard(
-    title: String,
-    window: MealBookingWindow,
-    tagPrefix: String,
-    onSave: (MealBookingWindow) -> Unit,
-) {
-    var openText by remember(window.openMinuteOfDay, window.cutoffMinuteOfDay) {
-        mutableStateOf(MealBookingWindow.formatMinute(window.openMinuteOfDay))
-    }
-    var cutoffText by remember(window.openMinuteOfDay, window.cutoffMinuteOfDay) {
-        mutableStateOf(MealBookingWindow.formatMinute(window.cutoffMinuteOfDay))
-    }
-    var invalid by remember { mutableStateOf(false) }
+private val WEEKDAY_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 
+private fun repeatShortLabel(repeat: BookingRepeat): String = when (repeat) {
+    BookingRepeat.DAILY -> "每天"
+    BookingRepeat.WEEKLY -> "每周"
+    BookingRepeat.MONTHLY -> "每月"
+}
+
+private fun repeatDetailLabel(rule: BookingWindowRule): String? = when (rule.repeat) {
+    BookingRepeat.DAILY -> null
+    BookingRepeat.WEEKLY -> rule.weekDays.sorted()
+        .joinToString("、") { WEEKDAY_LABELS[(it - 1).coerceIn(0, 6)] }
+        .let { "每周 $it" }
+    BookingRepeat.MONTHLY -> rule.monthDays.sorted().joinToString("、") { "${it} 日" }
+        .let { "每月 $it" }
+}
+
+private fun offsetLabel(offset: Int): String = when {
+    offset <= 0 -> ""
+    offset == 1 -> "，前一日傍晚开订"
+    else -> "，提前 $offset 天开订"
+}
+
+@Composable
+private fun BookingRuleCard(
+    rule: BookingWindowRule,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
+) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("$tagPrefix\u005fcard"),
+            .testTag("detail_booking_rule_${rule.id}_card"),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                if (!window.isConfigured) {
-                    StatusPill(
-                        text = "未配置",
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = openText,
-                    onValueChange = { openText = it; invalid = false },
-                    label = { Text("开订时刻 HH:mm") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("$tagPrefix\u005fopen_input"),
+                StatusPill(
+                    text = rule.slot.displayName,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 )
-                OutlinedTextField(
-                    value = cutoffText,
-                    onValueChange = { cutoffText = it; invalid = false },
-                    label = { Text("截单时刻 HH:mm") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("$tagPrefix\u005fcutoff_input"),
-                )
-            }
-            if (invalid) {
                 Text(
-                    "时刻格式应为 HH:mm（00:00–23:59）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    repeatShortLabel(rule.repeat),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                 )
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("detail_booking_rule_${rule.id}_edit"),
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "编辑规则")
+                }
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.testTag("detail_booking_rule_${rule.id}_remove"),
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "删除规则")
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = {
-                        val open = MealBookingWindow.parseMinute(openText)
-                        val cutoff = MealBookingWindow.parseMinute(cutoffText)
-                        if (open != null && cutoff != null) {
-                            invalid = false
-                            onSave(MealBookingWindow(openMinuteOfDay = open, cutoffMinuteOfDay = cutoff))
-                        } else {
-                            invalid = true
-                        }
-                    },
-                    modifier = Modifier.testTag("$tagPrefix\u005fsave"),
-                ) {
-                    Text("保存窗口")
-                }
-                OutlinedButton(
-                    onClick = {
-                        openText = ""
-                        cutoffText = ""
-                        invalid = false
-                        onSave(MealBookingWindow())
-                    },
-                    modifier = Modifier.testTag("$tagPrefix\u005fclear"),
-                ) {
-                    Text("清空")
-                }
+            Text(
+                text = "${MealBookingWindow.formatMinute(rule.openMinuteOfDay)} 开订 → " +
+                    "${MealBookingWindow.formatMinute(rule.cutoffMinuteOfDay)} 截单" +
+                    offsetLabel(rule.openDayOffset),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            repeatDetailLabel(rule)?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
+}
+
+@Composable
+private fun BookingRuleDialog(
+    existing: BookingWindowRule?,
+    onDismiss: () -> Unit,
+    onSave: (BookingWindowRule) -> Unit,
+) {
+    var slot by remember { mutableStateOf(existing?.slot ?: CampusMealSlot.LUNCH) }
+    var repeat by remember { mutableStateOf(existing?.repeat ?: BookingRepeat.DAILY) }
+    var weekDays by remember { mutableStateOf(existing?.weekDays?.toSet() ?: emptySet()) }
+    var monthDays by remember { mutableStateOf(existing?.monthDays?.toSet() ?: emptySet()) }
+    var openText by remember { mutableStateOf(MealBookingWindow.formatMinute(existing?.openMinuteOfDay)) }
+    var cutoffText by remember { mutableStateOf(MealBookingWindow.formatMinute(existing?.cutoffMinuteOfDay)) }
+    var offsetText by remember { mutableStateOf((existing?.openDayOffset ?: 0).toString()) }
+    var invalid by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "添加预订规则" else "编辑预订规则") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CampusMealSlot.entries.forEach { s ->
+                        FilterChip(
+                            selected = slot == s,
+                            onClick = { slot = s },
+                            label = { Text(s.displayName) },
+                            modifier = Modifier.testTag("rule_dialog_slot_${s.name.lowercase()}"),
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BookingRepeat.entries.forEach { r ->
+                        FilterChip(
+                            selected = repeat == r,
+                            onClick = { repeat = r },
+                            label = { Text(repeatShortLabel(r)) },
+                            modifier = Modifier.testTag("rule_dialog_repeat_${r.name.lowercase()}"),
+                        )
+                    }
+                }
+                if (repeat == BookingRepeat.WEEKLY) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        WEEKDAY_LABELS.forEachIndexed { index, label ->
+                            val iso = index + 1
+                            FilterChip(
+                                selected = iso in weekDays,
+                                onClick = {
+                                    weekDays = if (iso in weekDays) weekDays - iso else weekDays + iso
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("rule_dialog_weekday_$iso"),
+                            )
+                        }
+                    }
+                }
+                if (repeat == BookingRepeat.MONTHLY) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (1..31).forEach { day ->
+                            FilterChip(
+                                selected = day in monthDays,
+                                onClick = {
+                                    monthDays = if (day in monthDays) monthDays - day else monthDays + day
+                                },
+                                label = { Text(day.toString()) },
+                                modifier = Modifier.testTag("rule_dialog_monthday_$day"),
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = openText,
+                        onValueChange = { openText = it; invalid = false },
+                        label = { Text("开订 HH:mm") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("rule_dialog_open_input"),
+                    )
+                    OutlinedTextField(
+                        value = cutoffText,
+                        onValueChange = { cutoffText = it; invalid = false },
+                        label = { Text("截单 HH:mm") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("rule_dialog_cutoff_input"),
+                    )
+                }
+                OutlinedTextField(
+                    value = offsetText,
+                    onValueChange = { offsetText = it },
+                    label = { Text("提前天数（0 当日，1 前一日傍晚）") },
+                    singleLine = true,
+                    modifier = Modifier.testTag("rule_dialog_offset_input"),
+                )
+                if (invalid) {
+                    Text(
+                        "请填写合法 HH:mm；每周 / 每月需至少选一天",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            FilledTonalButton(
+                onClick = {
+                    val open = MealBookingWindow.parseMinute(openText)
+                    val cutoff = MealBookingWindow.parseMinute(cutoffText)
+                    val offset = offsetText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    val weekdayOk = repeat != BookingRepeat.WEEKLY || weekDays.isNotEmpty()
+                    val monthdayOk = repeat != BookingRepeat.MONTHLY || monthDays.isNotEmpty()
+                    if (open != null && cutoff != null && weekdayOk && monthdayOk) {
+                        onSave(
+                            BookingWindowRule(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                                slot = slot,
+                                repeat = repeat,
+                                weekDays = weekDays.sorted(),
+                                monthDays = monthDays.sorted(),
+                                openMinuteOfDay = open,
+                                cutoffMinuteOfDay = cutoff,
+                                openDayOffset = offset,
+                            ),
+                        )
+                    } else {
+                        invalid = true
+                    }
+                },
+                modifier = Modifier.testTag("rule_dialog_save"),
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("rule_dialog_cancel"),
+            ) {
+                Text("取消")
+            }
+        },
+    )
 }
 
 @Composable
