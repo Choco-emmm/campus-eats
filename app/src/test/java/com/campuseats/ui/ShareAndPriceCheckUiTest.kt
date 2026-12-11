@@ -199,13 +199,12 @@ class ShareAndPriceCheckUiTest {
     }
 
     @Test
-    fun priceCheckSection_showsTodaysPlansAndFiresCallbacks() {
+    fun priceCheckSection_showsTodaysEnabledPlanAndFiresCallbacks() {
         // 当前时刻是 16:53，用今天稍晚的计划才落在「今日」里
         val enabled = plan("p-1", name = "晚饭前比价", minuteOfDay = 18 * 60, couponUrl = "https://example.com/coupon")
         val disabled = plan("p-2", name = "夜宵比价", minuteOfDay = 21 * 60, enabled = false)
         var launched: PriceCheckPlan? = null
         var coupon: PriceCheckPlan? = null
-        var created = 0
 
         composeRule.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -213,9 +212,6 @@ class ShareAndPriceCheckUiTest {
                     plans = listOf(enabled, disabled),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onOpenPlan = {},
-                    onCreatePlan = { created += 1 },
-                    onManagePlans = {},
                     onLaunchPlan = { launched = it },
                     onOpenCoupon = { coupon = it },
                 )
@@ -224,37 +220,54 @@ class ShareAndPriceCheckUiTest {
 
         composeRule.onNodeWithTag("price_check_section").assertIsDisplayed()
         composeRule.onNodeWithText("晚饭前比价").assertIsDisplayed()
+        // 停用的计划不进首页精简卡
+        composeRule.onNodeWithText("夜宵比价").assertDoesNotExist()
         composeRule.onNodeWithTag("price_check_launch_p-1").performScrollTo().performClick()
         composeRule.onNodeWithTag("price_check_coupon_p-1").performScrollTo().performClick()
-        composeRule.onNodeWithTag("price_check_create_button").performScrollTo().performClick()
 
         assertThat(launched?.id).isEqualTo("p-1")
         assertThat(coupon?.id).isEqualTo("p-1")
-        assertThat(created).isEqualTo(1)
     }
 
     @Test
-    fun priceCheckSection_hidesOtherDaysAndEmptyState() {
-        var rendered = false
+    fun priceCheckSection_hidesWhenNoEnabledPlanPendingToday() {
+        var launched = false
+        var couponOpened = false
+        // 触发时刻已过：下一次排到明天，今天不展示
+        val alreadyPassed = plan("p-3", name = "早午饭比价", minuteOfDay = 8 * 60)
+
+        composeRule.setContent {
+            Column {
+                PriceCheckSection(
+                    plans = listOf(alreadyPassed),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onLaunchPlan = { launched = true },
+                    onOpenCoupon = { couponOpened = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("price_check_section").assertDoesNotExist()
+        assertThat(launched).isFalse()
+        assertThat(couponOpened).isFalse()
+    }
+
+    @Test
+    fun priceCheckSection_emptyPlanListRendersNoCard() {
         composeRule.setContent {
             Column {
                 PriceCheckSection(
                     plans = emptyList(),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onOpenPlan = {},
-                    onCreatePlan = {},
-                    onManagePlans = {},
                     onLaunchPlan = {},
-                    onOpenCoupon = { rendered = true },
+                    onOpenCoupon = {},
                 )
             }
         }
 
-        composeRule.onNodeWithText("还没有今天的查价计划").assertIsDisplayed()
-        composeRule.onNodeWithText("设一个周期查价计划，到点提醒你去比价；当餐已经打卡就自动静默。")
-            .assertIsDisplayed()
-        assertThat(rendered).isFalse()
+        composeRule.onNodeWithTag("price_check_section").assertDoesNotExist()
     }
 
     @Test

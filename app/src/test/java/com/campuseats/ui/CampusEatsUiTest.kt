@@ -30,6 +30,7 @@ import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PriceCheckPlanDraft
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -56,7 +57,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w411dp-h1900dp")
 class CampusEatsUiTest {
 
     private val composeRule = createComposeRule()
@@ -490,6 +491,49 @@ class CampusEatsUiTest {
             composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes().isEmpty()
         }
         assertThat(composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    fun priceCheckPlan_managedFromProfile_homeShowsOnlyEnabledPendingToday() {
+        val saved = runBlocking {
+            container.priceCheckPlanRepository.upsert(
+                PriceCheckPlanDraft(
+                    name = "晚饭前比价",
+                    triggerMinuteOfDay = 18 * 60,
+                    couponUrl = "https://example.com/coupon",
+                ),
+            )
+        }
+
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        // 首页：当天待执行的已启用计划可见，去比价与神券入口都在
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("晚饭前比价").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("price_check_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("price_check_launch_${saved.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("price_check_coupon_${saved.id}").assertIsDisplayed()
+
+        // 「我的」进入查价计划管理：列表、新建入口、启停开关都在
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_price_check").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("plan_list_create_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("查价计划").assertIsDisplayed()
+        composeRule.onNodeWithTag("plan_row_${saved.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("plan_toggle_${saved.id}").performClick()
+
+        // 停用后返回首页：待执行卡不再展示
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithTag("tab_HOME").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("price_check_section")).fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("price_check_section").assertDoesNotExist()
     }
 
 }

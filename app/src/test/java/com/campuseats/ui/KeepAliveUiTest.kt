@@ -79,6 +79,24 @@ class KeepAliveUiTest {
     }
 
     @Test
+    fun profile_priceCheckEntryFiresCallback() {
+        var opened = false
+
+        composeRule.setContent {
+            ProfileTabBody(
+                contentPadding = PaddingValues(0.dp),
+                onOpenBackup = {},
+                onOpenNotifySettings = {},
+                onOpenByokSettings = {},
+                onOpenPriceCheckPlans = { opened = true },
+            )
+        }
+
+        composeRule.onNodeWithTag("profile_price_check").performScrollTo().performClick()
+        assertThat(opened).isTrue()
+    }
+
+    @Test
     fun hintActionOpensSettings() {
         var opened = false
 

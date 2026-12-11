@@ -850,9 +850,6 @@ fun CampusEatsApp(
                     plans = priceCheckPlans,
                     zoneId = container.clock.zoneId(),
                     nowEpochMillis = container.clock.nowEpochMillis(),
-                    onOpenPlan = { plan -> navController.navigate(AppRoutes.priceCheckEdit(plan.id)) },
-                    onCreatePlan = { navController.navigate(AppRoutes.PRICE_CHECK_NEW) },
-                    onManagePlans = { navController.navigate(AppRoutes.PRICE_CHECK_PLANS) },
                     onLaunchPlan = { plan -> launchPlanChain(plan, activeMerchants) },
                     onOpenCoupon = { plan ->
                         val url = plan.couponUrl
@@ -1298,6 +1295,7 @@ fun CampusEatsApp(
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                             onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
                             onOpenPickupPoints = { navController.navigate(AppRoutes.SETTINGS_PICKUP_POINTS) },
+                            onOpenPriceCheckPlans = { navController.navigate(AppRoutes.PRICE_CHECK_PLANS) },
                             keepAlivePending = keepAlivePending,
                             defaultProvince = preferences.defaultProvince,
                             copyGuideDirectJump = preferences.copyGuideDirectJump,
