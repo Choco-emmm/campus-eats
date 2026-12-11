@@ -3,6 +3,10 @@ package com.campuseats.storage.backup
 import androidx.room.withTransaction
 import com.campuseats.core.Clock
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.ActivityChannelChoice
+import com.campuseats.storage.ActivityChannelChoiceCodec
+import com.campuseats.storage.ActivityCustomEntry
+import com.campuseats.storage.ActivityCustomEntryDto
 import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.BookingWindowRule
@@ -693,7 +697,7 @@ class BackupService(
                 id = dto.id,
                 merchantId = targetMerchantId,
                 activityMode = parseActivityMode(dto.activityMode),
-                channelEntryId = dto.channelEntryId,
+                channelEntryId = encodedActivityChannel(dto),
                 openAtEpochMillis = dto.openAtEpochMillis,
                 cutoffAtEpochMillis = dto.cutoffAtEpochMillis,
                 cutoffIsEstimated = dto.cutoffIsEstimated,
@@ -955,7 +959,7 @@ class BackupService(
                     id = dto.id,
                     merchantId = dto.merchantId,
                     activityMode = parseActivityMode(dto.activityMode),
-                    channelEntryId = dto.channelEntryId,
+                    channelEntryId = encodedActivityChannel(dto),
                     openAtEpochMillis = dto.openAtEpochMillis,
                     cutoffAtEpochMillis = dto.cutoffAtEpochMillis,
                     cutoffIsEstimated = dto.cutoffIsEstimated,
@@ -1095,11 +1099,15 @@ class BackupService(
 
     private fun GroupBuyActivityEntity.toDto(
         providedPointIds: List<String> = emptyList(),
-    ): GroupBuyActivityDto = GroupBuyActivityDto(
+    ): GroupBuyActivityDto {
+        val choice = ActivityChannelChoiceCodec.decode(channelEntryId)
+        val custom = (choice as? ActivityChannelChoice.Custom)?.entry
+        return GroupBuyActivityDto(
         id = id,
         merchantId = merchantId,
         activityMode = activityMode.name,
-        channelEntryId = channelEntryId,
+        channelEntryId = (choice as? ActivityChannelChoice.Referenced)?.entryId,
+        customEntry = custom?.let { ActivityCustomEntryDto(it.platform.name, it.label, it.rawTarget) },
         openAtEpochMillis = openAtEpochMillis,
         cutoffAtEpochMillis = cutoffAtEpochMillis,
         cutoffIsEstimated = cutoffIsEstimated,
@@ -1125,6 +1133,19 @@ class BackupService(
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
+    }
+
+    /** 备份 DTO 还原为活动三态编码串：专用态优先，其次引用态；旧备份缺字段按 null。 */
+    private fun encodedActivityChannel(dto: GroupBuyActivityDto): String? {
+        dto.customEntry?.let { entry ->
+            val platform = runCatching { ChannelPlatform.fromRaw(entry.platform) }
+                .getOrDefault(ChannelPlatform.CUSTOM_LINK)
+            return ActivityChannelChoiceCodec.encode(
+                ActivityChannelChoice.Custom(ActivityCustomEntry(platform, entry.label, entry.rawTarget)),
+            )
+        }
+        return dto.channelEntryId?.takeIf { it.isNotBlank() }
+    }
 
     private fun GroupBuyOrderEntity.toDto(): GroupBuyOrderDto = GroupBuyOrderDto(
         id = id,

@@ -3,6 +3,7 @@ package com.campuseats.storage
 import com.campuseats.delivery.DistanceTier
 import com.campuseats.parser.ParsedSlot
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -149,6 +150,75 @@ enum class ActivityCardState {
 }
 
 /**
+ * 本场专用入口：仅供这场活动使用，不写入商家渠道列表；复用既有 [ChannelPlatform] 平台类型。
+ */
+data class ActivityCustomEntry(
+    val platform: ChannelPlatform,
+    val label: String,
+    val rawTarget: String,
+)
+
+/**
+ * 活动渠道入口选择三态：
+ * - [None]：无入口，卡片不显示跳转操作；
+ * - [Referenced]：引用商家渠道入口（保存 id，跳转时取商家最新值）；
+ * - [Custom]：本场专用入口，仅随活动保存，不写入商家渠道表。
+ */
+sealed interface ActivityChannelChoice {
+    data object None : ActivityChannelChoice
+    data class Referenced(val entryId: String) : ActivityChannelChoice
+    data class Custom(val entry: ActivityCustomEntry) : ActivityChannelChoice
+}
+
+/** 专用入口备份 DTO：平台编码 / 别名 / 目标原文，旧备份缺字段时回退为无入口。 */
+@Serializable
+data class ActivityCustomEntryDto(
+    val platform: String,
+    val label: String,
+    val rawTarget: String,
+)
+
+/**
+ * 三态选择与既有 `channelEntryId` 文本列之间的编解码：引用态原样存 id，
+ * 专用态以 `custom:` 前缀 + JSON 承载；历史裸 id 按引用态兼容读取。不新增数据库列。
+ */
+internal object ActivityChannelChoiceCodec {
+    private const val CUSTOM_PREFIX = "custom:"
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun encode(choice: ActivityChannelChoice): String? = when (choice) {
+        ActivityChannelChoice.None -> null
+        is ActivityChannelChoice.Referenced -> choice.entryId
+        is ActivityChannelChoice.Custom -> CUSTOM_PREFIX + json.encodeToString(
+            ActivityCustomEntryDto(
+                platform = choice.entry.platform.name,
+                label = choice.entry.label,
+                rawTarget = choice.entry.rawTarget,
+            ),
+        )
+    }
+
+    fun decode(raw: String?): ActivityChannelChoice {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return ActivityChannelChoice.None
+        if (text.startsWith(CUSTOM_PREFIX)) {
+            return runCatching {
+                val dto = json.decodeFromString<ActivityCustomEntryDto>(text.removePrefix(CUSTOM_PREFIX))
+                ActivityChannelChoice.Custom(
+                    ActivityCustomEntry(
+                        platform = runCatching { ChannelPlatform.fromRaw(dto.platform) }
+                            .getOrDefault(ChannelPlatform.CUSTOM_LINK),
+                        label = dto.label,
+                        rawTarget = dto.rawTarget,
+                    ),
+                )
+            }.getOrDefault(ActivityChannelChoice.None)
+        }
+        return ActivityChannelChoice.Referenced(text)
+    }
+}
+
+/**
  * 活动标签：多选、可复用；保存前归一（去首尾空白、合并内部空白、转小写）并按归一结果去重。
  */
 object ActivityTags {
@@ -178,7 +248,10 @@ data class GroupBuyActivity(
     val merchantId: String,
     /** 显式活动形态；旧数据迁移时按商家供给形态回填。 */
     val activityMode: GroupBuyActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+    /** 引用的商家渠道入口 id；专用态 / 无入口时为 null。 */
     val channelEntryId: String?,
+    /** 本场专用入口；引用态 / 无入口时为 null。不写入商家渠道列表。 */
+    val customEntry: ActivityCustomEntry? = null,
     val openAtEpochMillis: Long?,
     val cutoffAtEpochMillis: Long?,
     val cutoffIsEstimated: Boolean,
@@ -222,6 +295,14 @@ data class GroupBuyActivity(
     val offeredPickupPointIds: List<String>
         get() = (providedPickupPointIds + listOfNotNull(pickupPointId)).distinct()
 
+    /** 三态渠道入口选择：专用态优先，其次引用态，无入口为 [ActivityChannelChoice.None]。 */
+    val channelChoice: ActivityChannelChoice
+        get() = when {
+            customEntry != null -> ActivityChannelChoice.Custom(customEntry)
+            !channelEntryId.isNullOrBlank() -> ActivityChannelChoice.Referenced(channelEntryId)
+            else -> ActivityChannelChoice.None
+        }
+
     /** 未停接且未被「已跟团 / 本期跳过」处置的活动才允许继续打扰用户。 */
     val acceptsReminders: Boolean
         get() = !isClosed && disposition != GroupBuyDisposition.JOINED && disposition != GroupBuyDisposition.SKIPPED
@@ -263,6 +344,8 @@ data class GroupBuyActivityDraft(
     /** 为空表示跟随商家供给形态（新建）或沿用既有活动形态（编辑）。 */
     val activityMode: GroupBuyActivityMode? = null,
     val channelEntryId: String? = null,
+    /** 本场专用入口；为 null 时跟随 [channelEntryId] 引用态。 */
+    val customEntry: ActivityCustomEntry? = null,
     val openAtEpochMillis: Long? = null,
     val cutoffAtEpochMillis: Long? = null,
     val cutoffIsEstimated: Boolean = false,
@@ -300,7 +383,15 @@ data class GroupBuyActivityDraft(
     val followed: Boolean = false,
     /** 绝对提醒时刻；null 表示跟随相对提前分钟数。 */
     val reminderAtEpochMillis: Long? = null,
-)
+) {
+    /** 三态渠道入口选择：专用态优先，其次引用态，无入口为 None。 */
+    val channelChoice: ActivityChannelChoice
+        get() = when {
+            customEntry != null -> ActivityChannelChoice.Custom(customEntry)
+            !channelEntryId.isNullOrBlank() -> ActivityChannelChoice.Referenced(channelEntryId)
+            else -> ActivityChannelChoice.None
+        }
+}
 
 /**
  * 捕获线索来源。

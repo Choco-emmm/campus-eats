@@ -61,6 +61,7 @@ import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
+import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ActivitySummary
 import com.campuseats.storage.ActivityCardState
@@ -68,6 +69,8 @@ import com.campuseats.storage.ActivityListAssembler
 import com.campuseats.storage.ActivityListFilter
 import com.campuseats.storage.ActivityListSegment
 import com.campuseats.storage.ActivitySearchable
+import com.campuseats.storage.resolveChannelEntry
+import com.campuseats.storage.displayTitle
 import com.campuseats.storage.ActivityStage
 import com.campuseats.storage.ActivityStageRules
 import com.campuseats.storage.GroupBuyActivity
@@ -1040,9 +1043,7 @@ private fun ActivityTimeline(
     pickupPointName: (String?) -> String?,
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
-    val channelLabelsByMerchant = merchants.associate { profile ->
-        profile.merchant.id to profile.channels.associate { it.id to it.label }
-    }
+    val channelsByMerchant = merchants.associate { it.merchant.id to it.channels }
     val grouped = activities
         .sortedBy { it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: it.pickupAtEpochMillis ?: it.createdAtEpochMillis }
         .groupBy { activity ->
@@ -1077,7 +1078,7 @@ private fun ActivityTimeline(
                     onFollow = { followed -> onFollow(activity, followed) },
                     onSetReminder = { lead, absolute -> onSetReminder(activity, lead, absolute) },
                     onLaunchChannel = { onLaunchChannel(activity) },
-                    channelLabel = { channelId -> channelLabelsByMerchant[activity.merchantId]?.get(channelId) },
+                    channelEntry = activity.resolveChannelEntry(channelsByMerchant[activity.merchantId].orEmpty()),
                     orders = ordersByActivity[activity.id].orEmpty(),
                     defaultDestinationProvince = defaultDestinationProvince,
                     orderPhotoPort = orderPhotoPort,
@@ -1117,7 +1118,8 @@ private fun ActivityCard(
     onFollow: (Boolean) -> Unit,
     onSetReminder: (Int?, Long?) -> Unit,
     onLaunchChannel: () -> Unit,
-    channelLabel: (String?) -> String?,
+    /** 活动三态选择解析出的可跳转入口；null 表示无入口，不显示跳转操作。 */
+    channelEntry: ChannelEntry?,
     orders: List<GroupBuyOrder>,
     defaultDestinationProvince: String?,
     orderPhotoPort: com.campuseats.capture.MealPhotoPort?,
@@ -1239,7 +1241,12 @@ private fun ActivityCard(
                 )
             }
 
-            channelLabel(activity.channelEntryId)?.takeIf { it.isNotBlank() }?.let { label ->
+            channelEntry?.let { entry ->
+                val prefix = if (activity.channelChoice is com.campuseats.storage.ActivityChannelChoice.Custom) {
+                    "本场入口："
+                } else {
+                    "原渠道："
+                }
                 Row(
                     modifier = Modifier
                         .clickable { onLaunchChannel() }
@@ -1253,7 +1260,7 @@ private fun ActivityCard(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "原渠道：$label",
+                        text = "$prefix${entry.displayTitle()}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )

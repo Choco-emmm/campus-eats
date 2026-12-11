@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import com.campuseats.core.PlatformPackages
+import com.campuseats.storage.ActivityChannelChoice
 
 /**
  * 供给形态（GLOSSARY.md「供给形态」，ADR-0015）：四个形态各自声明能力边界。
@@ -248,6 +249,28 @@ fun ChannelEntry.displayTitle(): String {
         "${platform.displayName} · $alias"
     }
 }
+
+/**
+ * 按活动三态选择解析可跳转入口：
+ * - 引用态回查商家渠道列表；被引用入口已删除 / 缺失时回落 null（无入口）；
+ * - 专用态就地构造一个不入库的临时入口；
+ * - 无入口返回 null，卡片不显示跳转操作。
+ */
+fun GroupBuyActivity.resolveChannelEntry(channels: List<ChannelEntry>): ChannelEntry? =
+    when (val choice = channelChoice) {
+        ActivityChannelChoice.None -> null
+        is ActivityChannelChoice.Referenced ->
+            channels.firstOrNull { it.id == choice.entryId }
+        is ActivityChannelChoice.Custom -> ChannelEntry(
+            id = "custom-${id}",
+            merchantId = merchantId,
+            platform = choice.entry.platform,
+            label = choice.entry.label,
+            rawTarget = choice.entry.rawTarget,
+            isPreferred = false,
+            createdAtEpochMillis = 0L,
+        )
+    }
 
 /**
  * 自定义分组领域模型（与商家印象正交，可多选）。

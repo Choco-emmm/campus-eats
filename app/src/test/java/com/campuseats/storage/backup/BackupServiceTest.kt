@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingState
+import com.campuseats.storage.ActivityCustomEntry
 import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.MealBookingWindow
@@ -318,6 +319,77 @@ class BackupServiceTest {
 
         val restored = GroupBuyRepository(targetDb, clock).getActivity(activity.id)!!
         assertThat(restored.tags).containsExactly("面包", "饭团")
+        targetDb.close()
+    }
+
+    @Test
+    fun fullBackupRoundTripsActivityChannelChoiceAllThreeStates() = runTest {
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                id = "m-channel",
+                name = "入口店",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        id = "c-ref",
+                        platform = ChannelPlatform.WECHAT_GROUP,
+                        label = "群接龙",
+                        rawTarget = "campus-eats://group/ref",
+                        isPreferred = true,
+                    ),
+                ),
+            ),
+        )
+        val referenced = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+                summary = "引用入口场次",
+                channelEntryId = "c-ref",
+            ),
+        )
+        val custom = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+                summary = "专用入口场次",
+                customEntry = ActivityCustomEntry(
+                    platform = ChannelPlatform.MINI_PROGRAM,
+                    label = "快团团",
+                    rawTarget = "tt://group/456",
+                ),
+            ),
+        )
+        val none = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+                summary = "无入口场次",
+            ),
+        )
+
+        val file = service.exportFull()
+        val text = service.encode(file)
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        val targetStore = DirectoryBackupFileStore(File(tempFolder.root, "activity-channel-target"))
+        targetService.importFull(targetService.decode(text), FullImportMode.RESTORE, targetStore)
+
+        val restoredRepo = GroupBuyRepository(targetDb, clock)
+        val restoredReferenced = restoredRepo.getActivity(referenced.id)!!
+        assertThat(restoredReferenced.channelEntryId).isEqualTo("c-ref")
+        assertThat(restoredReferenced.customEntry).isNull()
+
+        val restoredCustom = restoredRepo.getActivity(custom.id)!!
+        assertThat(restoredCustom.channelEntryId).isNull()
+        assertThat(restoredCustom.customEntry?.platform).isEqualTo(ChannelPlatform.MINI_PROGRAM)
+        assertThat(restoredCustom.customEntry?.label).isEqualTo("快团团")
+        assertThat(restoredCustom.customEntry?.rawTarget).isEqualTo("tt://group/456")
+
+        val restoredNone = restoredRepo.getActivity(none.id)!!
+        assertThat(restoredNone.channelEntryId).isNull()
+        assertThat(restoredNone.customEntry).isNull()
         targetDb.close()
     }
 
