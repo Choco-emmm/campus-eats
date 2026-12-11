@@ -49,7 +49,7 @@ enum class VisionSupport {
     UNKNOWN,
 }
 
-/** 一次识图探测结果；[cached] 为 true 表示命中手改标记或按「接口地址 + 模型名 + Key 指纹」缓存的旧结果。 */
+/** 一次识图探测结果；[cached] 为 true 表示命中手改标记（用户明确判定），而非本次实测。 */
 data class VisionProbeOutcome(
     val support: VisionSupport,
     val cached: Boolean,
@@ -74,7 +74,8 @@ interface VisionOverrideStore {
  * 设置页探测编排：
  * - [testConnection] 用表单当前未保存的字段发一次极简文本请求，按鉴权 / 模型不存在 /
  *   限流 / 网络不可达 / 超时 / 其他分类失败原因，并记录耗时；
- * - [testVision] 发一张内置最小 PNG 探测识图能力，结果分三态并按配置键缓存；
+ * - [testVision] 发一张内置 128×128 PNG 探测识图能力，结果分三态并按配置键（含探测版本）缓存；
+ *   用户手动点击时始终真实重测，不被缓存挡住；
  * - 所有对外文案与异常消息都不携带 API Key。
  */
 class ModelSettingsProbeService(
@@ -97,15 +98,21 @@ class ModelSettingsProbeService(
     }
 
     /**
+     * 实测缓存键：在配置键后附探测算法版本。
+     * 版本号变更会自然隔离旧结论（例如历史误判的 NOT_SUPPORTED），而手改标记键不带版本、用户标记不失效。
+     */
+    fun measuredCacheKey(baseUrl: String, modelName: String, apiKey: String? = null): String =
+        cacheKey(baseUrl, modelName, apiKey) + PROBE_CACHE_VERSION_SUFFIX
+
+    /**
      * 生效识图能力判定顺序：手改标记 > 预设提示（当前预设不声明能力，恒为未知）> 实测缓存。
      * 三者冲突时以靠前的层级为准。
      */
     suspend fun effectiveVision(baseUrl: String, modelName: String, apiKey: String?): VisionSupport {
-        val key = cacheKey(baseUrl, modelName, apiKey)
-        overrideStore.get(key)?.let { marked ->
+        overrideStore.get(cacheKey(baseUrl, modelName, apiKey))?.let { marked ->
             if (marked != VisionSupport.UNKNOWN) return marked
         }
-        cache.get(key)?.let { measured ->
+        cache.get(measuredCacheKey(baseUrl, modelName, apiKey))?.let { measured ->
             if (measured != VisionSupport.UNKNOWN) return measured
         }
         return VisionSupport.UNKNOWN
@@ -167,10 +174,9 @@ class ModelSettingsProbeService(
         overrideStore.get(configKey)?.let { marked ->
             if (marked != VisionSupport.UNKNOWN) return VisionProbeOutcome(marked, cached = true)
         }
-        cache.get(configKey)?.let { measured ->
-            return VisionProbeOutcome(measured, cached = true)
-        }
 
+        // 用户明确点「测试识图」时一律真实重测：实测缓存只服务运行时的 effectiveVision，
+        // 不能挡住手动复测——否则一次误判（或模型后来新增识图能力）会让入口永久失效。
         val request = L2ChatRequest(
             endpoint = "${form.normalizedBaseUrl}/chat/completions",
             apiKey = key,
@@ -183,12 +189,12 @@ class ModelSettingsProbeService(
         val result = transport.postChatCompletion(request)
         val support = when {
             result.isSuccess -> VisionSupport.SUPPORTED
-            isVisionRejection(result.exceptionOrNull()) -> VisionSupport.NOT_SUPPORTED
+            isVisionUnsupported(result.exceptionOrNull()) -> VisionSupport.NOT_SUPPORTED
             else -> VisionSupport.UNKNOWN
         }
-        // 未知态多为鉴权 / 网络 / 超时等暂时故障，不写缓存，下次点击重新实测。
+        // 未知态多为探测自身故障（鉴权 / 网络 / 超时 / 探测图无法解码），不写缓存，下次点击重新实测。
         if (support != VisionSupport.UNKNOWN) {
-            cache.put(configKey, support)
+            cache.put(measuredCacheKey(form.baseUrl, form.modelName, key), support)
         }
         return VisionProbeOutcome(support, cached = false)
     }
@@ -231,9 +237,15 @@ class ModelSettingsProbeService(
         ConnectionFailureReason.OTHER -> "连接失败"
     }
 
-    private fun isVisionRejection(throwable: Throwable?): Boolean {
+    /**
+     * 只把「模型明确不接受图片输入」判为不支持；
+     * 探测图自身无法解码 / 格式损坏属于探测侧故障，归 UNKNOWN 且不缓存，下次重试。
+     */
+    private fun isVisionUnsupported(throwable: Throwable?): Boolean {
         val text = throwable?.message?.lowercase().orEmpty()
-        return VISION_REJECTION_MARKERS.any { text.contains(it) }
+        if (text.isBlank()) return false
+        if (PROBE_IMAGE_FAULT_MARKERS.any { text.contains(it) }) return false
+        return VISION_UNSUPPORTED_MARKERS.any { text.contains(it) }
     }
 
     private fun mentionsModelMissing(message: String?): Boolean {
@@ -266,14 +278,35 @@ class ModelSettingsProbeService(
         private const val VISION_SYSTEM_PROMPT = "你是识图测试助手，用一句话描述收到的图片。"
         private const val VISION_USER_TEXT = "请描述这张测试图片。"
 
-        /** 内置最小 1x1 透明 PNG（base64），随包携带，不读任何用户相册图片。 */
+        /** 实测缓存键版本；探测图或判定规则变更时递增，旧结论自动隔离。 */
+        private const val PROBE_CACHE_VERSION = 2
+        private const val PROBE_CACHE_VERSION_SUFFIX = "|probe:v$PROBE_CACHE_VERSION"
+
+        /**
+         * 内置 128×128 白底黑字 PNG（实测可被 OpenAI 兼容端点正常解码）。
+         * 早期版本用过 1×1 PNG，DeepSeek 等端点会返回「invalid image / could not be decoded」，
+         * 曾被误判成「模型不支持识图」并永久缓存，禁止再退回极小占位图。
+         */
         private const val PROBE_IMAGE_DATA_URL =
             "data:image/png;base64," +
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+                "iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAMoSURBVHhe7drrbeMwEABhl6eCXI57cSvuREFypyCSdyWSWhswZj6Afw5JSK0n8iN3mYV22f6DWAwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDACuLYD7db5cLq9b021+rDecr9uvKVvX+b7a69jjNgU/Z72m2/oKDr19pjEDyDxu8/T0vS1rmptaePtMYwYQuF+33zOwrge7vH2mMQPYKHnwl7UXwdtnGjOAv15wnWkDL9hrtZ5mGmsLoEX2nNl4kLU8gHSgpz3m2/S83+9KN87P+m/tBHekdKYxA1hk5298Ubf31DF85uxMQzONGcAiuyU3b5ifufst4qJ0pjEDWGQBdJw/vQuMHrp0pjEDWGTn/14v2/RAdqahmcYM4Fe+57lrOaF0pjED+CO9hSdr+Lm9VelMYx8XwKl1eJYz+554u5cpnWnMALay6+hZVbep7Cwt19HIACLZtXSu0x1k52i9jgYGsCd7a9ixTkVQOtOYATQ5+Jh4d7V9khgqnWns4wI49RtVJbvWbI0eOttnaKYxAyhw/D+GBu8CpTONGUChvc8Rhs5dOtOYAWysfpu7N8vPPfShUelMYwawfdBPnj27CxhAl/cGkJ69+7k7f7dgAF3eHMDOfl3nz2Yweu7s5/Wc6YAB/Jfdun9W06b5mYf/TlA605gBLLLzN+ydvoZYVvaNR7IzDc009nEBVKzs+fjwgRxava8j/iidacwANnafCgbW6C//j9KZxgwgUBXBqQf/W+lMYwaQya6nZQ1dcyA7Q9XPN4BGTX8WHnylv6d0prG6APSRDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADOAOAMAM4A4AwAzgDgDADuC1rtnBe/6TEAAAAAAElFTkSuQmCC"
 
-        private val VISION_REJECTION_MARKERS = listOf(
-            "image_url", "image", "vision", "multimodal", "图片", "图像", "视觉",
+        /** 明确表达「模型不接受图片输入」的报文特征。 */
+        private val VISION_UNSUPPORTED_MARKERS = listOf(
+            "does not support image", "doesn't support image", "do not support image",
+            "not support image", "not supported image",
+            "only supports text", "only support text", "text-only", "text only",
+            "unsupported content type", "invalid content type", "content type is not supported",
+            "不支持图片", "不支持图像", "不支持视觉", "不支持多模态", "不支持识图",
+            "仅支持文本", "只支持文本",
         )
+
+        /** 探测图自身故障：与模型能力无关，必须归 UNKNOWN。 */
+        private val PROBE_IMAGE_FAULT_MARKERS = listOf(
+            "invalid image", "corrupted", "could not be decoded", "cannot be decoded",
+            "failed to decode", "truncated", "image too small", "image format",
+        )
+
         private val MODEL_MISSING_MARKERS = listOf(
             "model", "not found", "does not exist", "not exist", "不存在",
         )
