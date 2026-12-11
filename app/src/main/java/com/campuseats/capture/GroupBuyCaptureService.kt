@@ -656,10 +656,8 @@ class GroupBuyCaptureService(
             reuse -> TimeSource.HISTORY
             else -> TimeSource.LOCAL_RULE
         }
-        // 正文日期 / 餐段缺失时用商家预订窗口补缺；推断值不记为人工核实。
-        val inferred = BookingWindowResolver.resolve(
-            clock.nowEpochMillis(), zone, merchant.lunchBookingWindow, merchant.dinnerBookingWindow,
-        )
+        // 日期 / 餐段只采信正文证据：商家预订窗口是供给能力，不能补缺并据此新建场次；
+        // 证据缺失时保留空归属，待人工核实。窗口推断仍用于倒计时 / 停接时定位既有活动。
         return GroupBuyActivityDraft(
             merchantId = merchant.id,
             activityMode = mode,
@@ -670,8 +668,8 @@ class GroupBuyCaptureService(
             pickupAtEpochMillis = pickupAt,
             summary = summary,
             timeSource = source,
-            mealDateEpochDay = slot?.dateEpochDay ?: inferred?.mealDateEpochDay,
-            mealSlot = slot?.bucket?.toMealSlot() ?: inferred?.slot,
+            mealDateEpochDay = slot?.dateEpochDay,
+            mealSlot = slot?.bucket?.toMealSlot(),
             mealDateResolved = slot?.hasExplicitDate == true,
             mealSlotResolved = slot?.bucket != TimeBucket.ALL_DAY,
         )
