@@ -510,7 +510,7 @@ class GroupBuyCaptureService(
      * 倒计时 / 停接消息的场次定位：正文明确日期 / 餐段优先；缺失时用商家预订窗口推断；
      * 仍不足则保留待确认线索，不静默猜测。
      */
-    private fun resolveScope(result: L1ParseResult, merchant: com.campuseats.storage.Merchant): ResolvedScope {
+    private fun resolveScope(result: L1ParseResult, merchant: com.campuseats.storage.Merchant, text: String): ResolvedScope {
         val slot = result.slots.firstOrNull()
         val inferred = BookingWindowResolver.resolve(
             clock.nowEpochMillis(),
@@ -523,7 +523,7 @@ class GroupBuyCaptureService(
             else -> slot?.dateEpochDay ?: inferred?.mealDateEpochDay
         }
         val mealSlot = slot?.bucket?.toMealSlot() ?: inferred?.slot
-        return ResolvedScope(date, mealSlot, null)
+        return ResolvedScope(date, mealSlot, BookingIdentityKey.fromText(text))
     }
 
     /** 停接场次定位结论：唯一定位到一场可关闭活动，或给出不可唯一定位的原因。 */
@@ -545,7 +545,7 @@ class GroupBuyCaptureService(
         result: L1ParseResult,
         evidence: OpenEvidence,
     ): GroupBuyCaptureOutcome {
-        val decision = evaluateStopClosure(result, evidence, match)
+        val decision = evaluateStopClosure(result, evidence, match, text)
         if (decision is StopClosureDecision.Located) {
             val closed = groupBuyRepository.autoCloseActivity(decision.activity.id)
             if (closed != null) {
@@ -573,12 +573,13 @@ class GroupBuyCaptureService(
         result: L1ParseResult,
         evidence: OpenEvidence,
         match: MerchantMatch?,
+        text: String,
     ): StopClosureDecision {
         // 仅 ① 渠道精确绑定 / ② 名称别名两级可参与停接关单；③ 模糊命中与未归属只落线索，绝不自动关单。
         if (match == null || !match.autoPromotable) {
             return StopClosureDecision.NotLocated(StopClosureLocatability.SOURCE_NOT_BOUND)
         }
-        val scope = resolveScope(result, match.profile.merchant)
+        val scope = resolveScope(result, match.profile.merchant, text)
         val targets = groupBuyRepository.locateOpenActivities(
             match.profile.merchant.id,
             scope.dateEpochDay,
@@ -630,7 +631,7 @@ class GroupBuyCaptureService(
             )
         }
         val merchant = match.profile.merchant
-        val scope = resolveScope(result, merchant)
+        val scope = resolveScope(result, merchant, text)
         val candidates = groupBuyRepository.locateOpenActivities(
             merchant.id, scope.dateEpochDay, scope.mealSlot, scope.bookingKey,
         )
@@ -805,6 +806,7 @@ class GroupBuyCaptureService(
             mealSlot = if (isCampusMeal) slot?.bucket?.toMealSlot() else null,
             mealDateResolved = slot?.hasExplicitDate == true,
             mealSlotResolved = isCampusMeal && slot?.bucket != TimeBucket.ALL_DAY,
+            bookingKey = BookingIdentityKey.fromText(rawText),
         )
     }
 
@@ -919,6 +921,7 @@ class GroupBuyCaptureService(
             pickupAtEpochMillis = pickupAt,
             summary = rawText.lineSequence().firstOrNull().orEmpty(),
             timeSource = if (cutoffEstimated) TimeSource.ESTIMATE else TimeSource.LOCAL_RULE,
+            bookingKey = BookingIdentityKey.fromText(rawText),
         )
     }
 
@@ -952,6 +955,7 @@ class GroupBuyCaptureService(
             // 线上团购：餐段恒空；取餐时刻不写入、也不由开团时间反推。
             mealSlot = null,
             bookingState = BookingState.UNKNOWN,
+            bookingKey = BookingIdentityKey.fromText(rawText),
         )
     }
 

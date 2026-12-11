@@ -335,6 +335,98 @@ class BoundSourceAutoIntakeRepositoryTest {
         assertThat(repository.observeActivities().first()).hasSize(2)
     }
 
+    // AC4：线上团购同日两条明确不同团链接 → 分别成场；仅同日不足以证明是同一团。
+    @Test
+    fun onlineBakery_distinctBookingKeysSameDay_staySeparate() = runTest {
+        val merchant = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
+        val today = clock.today().toEpochDay()
+
+        repository.upsertWatchCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                mealDateEpochDay = today,
+                bookingKey = "MINI_PROGRAM:#小程序://群接龙/tokena",
+                summary = "独立团 A",
+                autoCaptured = true,
+            )
+        )
+        repository.upsertWatchCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                mealDateEpochDay = today,
+                bookingKey = "MINI_PROGRAM:#小程序://群接龙/tokenb",
+                summary = "独立团 B",
+                autoCaptured = true,
+            )
+        )
+
+        val activities = repository.observeActivities().first()
+        assertThat(activities).hasSize(2)
+        assertThat(activities.map { it.bookingKey }.toSet()).containsExactly(
+            "MINI_PROGRAM:#小程序://群接龙/tokena",
+            "MINI_PROGRAM:#小程序://群接龙/tokenb",
+        )
+    }
+
+    // AC4：线上团购同一条团链接重复发布 → 归并到同一场，不重复建团。
+    @Test
+    fun onlineBakery_sameBookingKeyRepeatedPublish_mergesIntoOne() = runTest {
+        val merchant = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
+        val today = clock.today().toEpochDay()
+
+        val base = GroupBuyActivityDraft(
+            merchantId = merchant.merchant.id,
+            mealDateEpochDay = today,
+            bookingKey = "MINI_PROGRAM:#小程序://群接龙/demotoken",
+            summary = "重复发布",
+            autoCaptured = true,
+        )
+        repository.upsertWatchCaptured(base)
+        repository.upsertWatchCaptured(base.copy(summary = "重复发布补说明"))
+
+        val activities = repository.observeActivities().first()
+        assertThat(activities).hasSize(1)
+        assertThat(activities.single().bookingKey)
+            .isEqualTo("MINI_PROGRAM:#小程序://群接龙/demotoken")
+    }
+
+    // AC3：草稿带明确预订标识时不静默归并到标识缺失的旧活动；身份不清的旧场保留待人工核实。
+    @Test
+    fun keyedDraft_doesNotClaimLegacyKeylessActivity() = runTest {
+        val merchant = createMerchant("二饭团", SupplyMode.CAMPUS_GROUP_MEAL)
+        val today = clock.today().toEpochDay()
+
+        val legacy = repository.upsertAutoCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                mealDateEpochDay = today,
+                mealSlot = CampusMealSlot.LUNCH,
+                bookingKey = null,
+                summary = "旧活动，无预订标识",
+                autoCaptured = true,
+            )
+        )!!
+
+        repository.upsertAutoCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                mealDateEpochDay = today,
+                mealSlot = CampusMealSlot.LUNCH,
+                bookingKey = "MINI_PROGRAM:#小程序://群接龙/tokenx",
+                summary = "带标识的新接龙",
+                autoCaptured = true,
+            )
+        )
+
+        val activities = repository.observeActivities().first()
+        assertThat(activities).hasSize(2)
+        val keptLegacy = activities.single { it.id == legacy.id }
+        val newActivity = activities.single { it.id != legacy.id }
+        assertThat(keptLegacy.bookingKey).isNull()
+        assertThat(keptLegacy.summary).isEqualTo("旧活动，无预订标识")
+        assertThat(newActivity.bookingKey).isEqualTo("MINI_PROGRAM:#小程序://群接龙/tokenx")
+    }
+
     private class FakeSuppressionPort : AutoCaptureSuppressionPort {
         val suppressed = mutableSetOf<String>()
 
