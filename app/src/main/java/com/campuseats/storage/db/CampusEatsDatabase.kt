@@ -41,7 +41,8 @@ import com.campuseats.storage.ChannelPlatform
     // 商家表补午餐 / 晚餐常用预订窗口两列，辅助通知归属场次，升到 23。
     // 活动补关注标记与绝对提醒时刻列，预告待开团与关注提醒沿用，升到 24。
     // 用餐记录放宽商家引用并补商家名快照（未归属餐）+ 商家出摊节奏与当日出摊标记，合并升到 25。
-    version = 25,
+    // #213 绑定来源补「信号即开团」标记列，升到 26；#215 本群词表覆盖列将并入同一迁移。
+    version = 26,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -740,6 +741,28 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 25 → 26：绑定发团来源补「信号即开团」开关与本群词表，线索 / 审计补命中可解释字段。
+         *
+         * 存量来源一律关开关（0）；本群词表为空对象，解析时按全局词表回退；
+         * 历史 `ignoredKeywords` 列保留不删，解析时并入本群屏蔽词，避免升级丢词。
+         */
+        internal val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `signalCreatesActivity` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `keywordList` TEXT NOT NULL DEFAULT '{\"open\":[],\"stop\":[],\"block\":[]}'"
+                )
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `hitKeyword` TEXT")
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `hitOrigin` TEXT")
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `hitCategory` TEXT")
+                db.execSQL("ALTER TABLE `capture_audit_logs` ADD COLUMN `hitKeyword` TEXT")
+                db.execSQL("ALTER TABLE `capture_audit_logs` ADD COLUMN `hitOrigin` TEXT")
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -765,6 +788,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_22_23,
                     MIGRATION_23_24,
                     MIGRATION_24_25,
+                    MIGRATION_25_26,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

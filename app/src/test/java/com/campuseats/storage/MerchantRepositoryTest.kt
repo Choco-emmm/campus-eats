@@ -482,7 +482,7 @@ class MerchantRepositoryTest {
             MerchantDraft(
                 id = "m-keep",
                 name = "旧店名",
-                supplyMode = SupplyMode.DELIVERY,
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
                 stance = MerchantStance.TO_EXPLORE,
                 channels = listOf(
                     ChannelEntryDraft(
@@ -526,7 +526,7 @@ class MerchantRepositoryTest {
             MerchantDraft(
                 id = "m-keep",
                 name = "新店名",
-                supplyMode = SupplyMode.DELIVERY,
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
                 stance = MerchantStance.FAVORITE,
                 channels = listOf(
                     ChannelEntryDraft(

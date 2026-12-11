@@ -109,7 +109,7 @@ class PickupPointRepositoryTest {
             MerchantDraft(
                 id = "m-1",
                 name = "午团商家",
-                supplyMode = SupplyMode.DELIVERY,
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
                 channels = emptyList(),
             ),
         )
