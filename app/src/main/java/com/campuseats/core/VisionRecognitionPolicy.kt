@@ -24,7 +24,14 @@ enum class VisionMode {
 /** 入口禁用原因：未配齐 BYOK 端点 / 模型名 / Key，或实测与手改标记都判定模型不支持图片。 */
 enum class VisionEntryDisabledReason {
     NOT_CONFIGURED,
-    NOT_SUPPORTED,
+    NOT_SUPPORTED;
+
+    /** 入口禁用时的用户可见文案；离线 OCR 仍可通过切回自动 / 离线档使用，不锁死整条链路。 */
+    val disabledMessage: String
+        get() = when (this) {
+            NOT_CONFIGURED -> "尚未配置 AI 模型：当前档位不能直传，可去配置或切回离线识别。"
+            NOT_SUPPORTED -> "当前模型不支持图片输入：可去配置或切回离线识别。"
+        }
 }
 
 /**

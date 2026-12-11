@@ -39,6 +39,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.campuseats.capture.ShareTextParser
 import com.campuseats.capture.FavoritesImportAnalysis
+import com.campuseats.capture.ParsedBillOrder
 import com.campuseats.core.AppContainer
 import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.parser.L2AssistOutcome
@@ -718,6 +719,20 @@ fun CampusEatsApp(
                     showMessage("已回滚到快照：$name；退路快照：${summary.snapshotName ?: "未知"}")
                 }.onFailure { showMessage(it.message ?: "回滚失败") }
             }
+        }
+
+        // 编辑器识图入口的商家新建回调：与首页快捷区同一套 service，新建后记住别名。
+        val createMealMerchant: suspend (ParsedBillOrder, String) -> String? = { order, name ->
+            runCatching { container.merchantRepository.createQuickMerchant(name, SupplyMode.DELIVERY) }
+                .onSuccess { created ->
+                    if (order.merchantName.isNotBlank()) {
+                        container.mealCaptureService.rememberAlias(created.merchant.id, order.merchantName)
+                    }
+                }.getOrNull()?.merchant?.id
+        }
+        val quickCreateMealMerchant: suspend (String, SupplyMode) -> String? = { name, mode ->
+            runCatching { container.merchantRepository.createQuickMerchant(name, mode) }
+                .getOrNull()?.merchant?.id
         }
 
         fun startMealRecord(
@@ -1694,6 +1709,15 @@ fun CampusEatsApp(
                                 prefill = mealPrefill?.takeIf { it.merchantId == merchantId },
                                 suggestions = mealSuggestions,
                                 availableMerchants = activeMerchants,
+                                mealCaptureService = container.mealCaptureService,
+                                visionDecision = visionDecision,
+                                onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                                mealL2State = mealL2State,
+                                onRequestMealL2 = { requestMealL2(it) },
+                                onApplyMealL2Draft = { applyMealL2Draft(it) },
+                                onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
+                                onCreateMealMerchant = createMealMerchant,
+                                onQuickCreateMealMerchant = quickCreateMealMerchant,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
@@ -1725,6 +1749,15 @@ fun CampusEatsApp(
                             prefill = mealPrefill?.takeIf { it.merchantId.isNullOrBlank() },
                             suggestions = emptyList(),
                             availableMerchants = activeMerchants,
+                            mealCaptureService = container.mealCaptureService,
+                            visionDecision = visionDecision,
+                            onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            mealL2State = mealL2State,
+                            onRequestMealL2 = { requestMealL2(it) },
+                            onApplyMealL2Draft = { applyMealL2Draft(it) },
+                            onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
+                            onCreateMealMerchant = createMealMerchant,
+                            onQuickCreateMealMerchant = quickCreateMealMerchant,
                             onBack = { navController.popBackStack() },
                             onSave = { draft ->
                                 scope.launch {
@@ -1785,6 +1818,15 @@ fun CampusEatsApp(
                                 photoPort = container.mealPhotoPort,
                                 suggestions = mealSuggestions,
                                 availableMerchants = activeMerchants,
+                                mealCaptureService = container.mealCaptureService,
+                                visionDecision = visionDecision,
+                                onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                                mealL2State = mealL2State,
+                                onRequestMealL2 = { requestMealL2(it) },
+                                onApplyMealL2Draft = { applyMealL2Draft(it) },
+                                onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
+                                onCreateMealMerchant = createMealMerchant,
+                                onQuickCreateMealMerchant = quickCreateMealMerchant,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
@@ -2682,10 +2724,7 @@ private fun importResultMessage(pending: PendingImport, summary: ImportSummary):
 }
 
 /** 入口禁用原因对应的用户可见文案；离线 OCR 仍可通过切回自动 / 离线档使用，不锁死整条链路。 */
-private fun visionDisabledMessage(reason: VisionEntryDisabledReason): String = when (reason) {
-    VisionEntryDisabledReason.NOT_CONFIGURED -> "尚未配置 AI 模型：当前档位不能直传，可去配置或切回离线识别。"
-    VisionEntryDisabledReason.NOT_SUPPORTED -> "当前模型不支持图片输入：可去配置或切回离线识别。"
-}
+private fun visionDisabledMessage(reason: VisionEntryDisabledReason): String = reason.disabledMessage
 
 @Composable
 private fun MerchantRecordsHost(
