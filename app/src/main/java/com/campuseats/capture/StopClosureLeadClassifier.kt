@@ -2,6 +2,7 @@ package com.campuseats.capture
 
 import com.campuseats.parser.CountdownCutoffDetector
 import com.campuseats.parser.GroupBuyKeywords
+import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.LeadSlot
@@ -10,19 +11,26 @@ import java.time.ZoneId
 
 /**
  * 展示层停接线索分类：停接触发依据与候选场次不新增 Room 列，
- * 由正文停接词与既有线索字段推导；口径与编排层 `GroupBuyCaptureService.evaluateStopClosure` 对齐：
+ * 由捕获时落库的命中词类别（#215 字段）与既有线索字段推导；口径与编排层
+ * `GroupBuyCaptureService.evaluateStopClosure` 对齐：
  * 倒计时仍在接单不算明确停接；未绑定来源 / 场次身份残缺 / 多场并存 / 无可关闭活动只落待核实线索。
  */
 object StopClosureLeadClassifier {
 
     /**
-     * 正文命中停接词且不是截单倒计时；同时出现开团动作词时按开团线索处理，
+     * 命中停接词且不是截单倒计时；同时出现开团动作词时按开团线索处理，
      * 避免把「11:00 开团，11:40 截单」这类带截单时刻的开团消息误判为停接线索。
      */
     fun isStopClosureLead(lead: CaptureLead): Boolean = hitStopKeyword(lead) != null
 
-    /** 命中的第一个生效停接词；倒计时 / 开团动作词正文与未命中返回 null。 */
+    /**
+     * 命中的停接词：优先采信捕获时落库的 `hitKeyword`（类别为停接，含本群专属停接短语）；
+     * 旧数据 / 手工线索无类别字段时回退内置词表正文扫描。倒计时 / 开团动作词正文与未命中返回 null。
+     */
     fun hitStopKeyword(lead: CaptureLead): String? {
+        if (lead.hitCategory == LocalKeywordCategory.STOP.name) {
+            return lead.hitKeyword
+        }
         val text = lead.rawText ?: return null
         if (CountdownCutoffDetector.minutes(text) != null) return null
         if (GroupBuyKeywords.hasOpenAction(text)) return null
