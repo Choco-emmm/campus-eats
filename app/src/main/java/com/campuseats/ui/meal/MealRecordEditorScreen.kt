@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
@@ -54,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -62,14 +64,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.capture.MealCaptureService
 import com.campuseats.capture.MealPhotoPort
+import com.campuseats.capture.ParsedBillOrder
 import com.campuseats.core.Money
+import com.campuseats.core.VisionDecision
+import com.campuseats.core.VisionEntryDisabledException
+import com.campuseats.parser.L2Draft
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.capture.MealCaptureScreen
+import com.campuseats.ui.capture.MealCaptureUiState
+import com.campuseats.ui.capture.MealL2AssistUi
 import com.campuseats.ui.components.MerchantSelectorField
 import com.campuseats.ui.components.MealPhotoPreviewDialog
 import com.campuseats.ui.components.MealPhotoThumbnail
@@ -96,6 +107,17 @@ fun MealRecordEditorScreen(
     prefill: MealRecordDraft? = null,
     suggestions: List<String> = emptyList(),
     availableMerchants: List<MerchantProfile> = emptyList(),
+    // 识图入口：与首页快捷区共用同一套 MealCaptureService 与 MealCaptureScreen，不复制解析逻辑。
+    mealCaptureService: MealCaptureService? = null,
+    visionDecision: VisionDecision? = null,
+    initialCaptureUri: String? = null,
+    onOpenByokSettings: () -> Unit = {},
+    mealL2State: MealL2AssistUi = MealL2AssistUi.Idle,
+    onRequestMealL2: (String) -> Unit = {},
+    onApplyMealL2Draft: (L2Draft) -> Unit = {},
+    onDismissMealL2: () -> Unit = {},
+    onCreateMealMerchant: (suspend (ParsedBillOrder, String) -> String?)? = null,
+    onQuickCreateMealMerchant: (suspend (String, SupplyMode) -> String?)? = null,
 ) {
     val baseKey = existing?.id ?: prefill?.id ?: "new"
     // 已绑定商家 id；null 表示未归属餐，商家线索只保留文本快照（#208）。
@@ -118,6 +140,8 @@ fun MealRecordEditorScreen(
     val baseExclude = existing?.excludeFromTasteProfile ?: prefill?.excludeFromTasteProfile ?: false
     // 从截屏带入的源截图：仅在编辑器内暂存 URI，保存时按需压缩，取消则不产生本地文件。
     val sourcePhotoUri = existing?.let { null } ?: prefill?.sourcePhotoUri
+    // 编辑器内识图入口选中的截图：回填当前草稿，保存时按需压缩为回看图。
+    var capturedSourceUri by remember(baseKey) { mutableStateOf<String?>(null) }
     var keepSourcePhoto by remember(baseKey) { mutableStateOf(sourcePhotoUri != null) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
@@ -179,6 +203,55 @@ fun MealRecordEditorScreen(
                     photoHint = null
                 }
             }
+        }
+    }
+
+    // 识图覆盖层：选中截图后复用既有 MealCaptureScreen 流程；识别结果回填当前草稿，取消不改动草稿。
+    var captureUri by remember(baseKey) { mutableStateOf(initialCaptureUri) }
+    var captureRetryToken by remember(baseKey) { mutableStateOf(0) }
+    val captureState by produceState<MealCaptureUiState>(
+        initialValue = MealCaptureUiState.Loading,
+        captureUri,
+        captureRetryToken,
+    ) {
+        val service = mealCaptureService ?: return@produceState
+        val uri = captureUri
+        if (uri.isNullOrBlank()) {
+            value = MealCaptureUiState.Loading
+            return@produceState
+        }
+        value = MealCaptureUiState.Loading
+        value = runCatching { service.analyze(uri) }.fold(
+            onSuccess = { result ->
+                result.fold(
+                    onSuccess = { MealCaptureUiState.Ready(it) },
+                    onFailure = { it.toCaptureUiState() },
+                )
+            },
+            onFailure = { it.toCaptureUiState() },
+        )
+    }
+
+    val capturePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) captureUri = uri.toString()
+    }
+
+    // 识别结果并入当前草稿：人工已填的价格 / 用券备注 / 短评保留，识别品名并入已有标签，不覆盖人工输入。
+    fun applyCapturedOrder(order: ParsedBillOrder, merchantId: String, sourcePhotoUri: String?) {
+        boundMerchantId = merchantId
+        if (order.merchantName.isNotBlank()) snapshotText = order.merchantName
+        if (priceText.isBlank() && order.paidPriceCents != null) {
+            priceText = Money.formatYuanPlain(order.paidPriceCents)
+        }
+        if (couponText.isBlank()) {
+            order.couponNote?.let { couponText = it }
+        }
+        order.itemNames.forEach { name ->
+            if (name !in chips) chips.add(name)
+        }
+        if (!sourcePhotoUri.isNullOrBlank()) {
+            capturedSourceUri = sourcePhotoUri
+            keepSourcePhoto = true
         }
     }
 
@@ -449,12 +522,39 @@ fun MealRecordEditorScreen(
                     .testTag("meal_review_input"),
             )
 
-            if (photoPort != null || photoPaths.isNotEmpty() || sourcePhotoUri != null) {
+            if (mealCaptureService != null) {
+                val entryDisabled = visionDecision is VisionDecision.EntryDisabled
+                OutlinedButton(
+                    onClick = { capturePicker.launch("image/*") },
+                    enabled = !entryDisabled,
+                    modifier = Modifier.testTag("meal_capture_entry"),
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (entryDisabled) "识图暂不可用" else "选截屏 / 拍小票识别")
+                }
+                when (visionDecision) {
+                    is VisionDecision.EntryDisabled -> {
+                        Text(
+                            text = visionDecision.reason.disabledMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(
+                            onClick = onOpenByokSettings,
+                            modifier = Modifier.testTag("meal_capture_open_settings"),
+                        ) { Text("去「AI 模型设置」配置") }
+                    }
+                    null, VisionDecision.OfflineOcr, is VisionDecision.DirectUpload -> Unit
+                }
+            }
+
+            if (photoPort != null || photoPaths.isNotEmpty() || sourcePhotoUri != null || capturedSourceUri != null) {
                 Text(
                     text = "回看图（${photoPaths.size}/${MealInsights.MAX_PHOTOS}，仅存本机）",
                     style = MaterialTheme.typography.labelMedium,
                 )
-                if (sourcePhotoUri != null) {
+                if (sourcePhotoUri != null || capturedSourceUri != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Switch(
                             checked = keepSourcePhoto,
@@ -576,7 +676,8 @@ fun MealRecordEditorScreen(
                         return@Button
                     }
                     val basePhotos = photoPaths.toList()
-                    val pendingSource = if (keepSourcePhoto && sourcePhotoUri != null) sourcePhotoUri else null
+                    val effectiveSource = capturedSourceUri ?: sourcePhotoUri
+                    val pendingSource = if (keepSourcePhoto && effectiveSource != null) effectiveSource else null
                     fun submit(photos: List<String>) {
                         onSave(
                             MealRecordDraft(
@@ -632,6 +733,34 @@ fun MealRecordEditorScreen(
 
             Spacer(Modifier.height(48.dp))
         }
+    }
+
+    if (captureUri != null) {
+        MealCaptureScreen(
+            state = captureState,
+            merchants = availableMerchants,
+            l2State = mealL2State,
+            onBack = { captureUri = null },
+            onRetry = { captureRetryToken += 1 },
+            onRequestL2 = {
+                onRequestMealL2((captureState as? MealCaptureUiState.Ready)?.result?.rawText.orEmpty())
+            },
+            onApplyL2Draft = onApplyMealL2Draft,
+            onOpenByokSettings = onOpenByokSettings,
+            onDismissL2 = onDismissMealL2,
+            onUseOrder = { order, merchantId, _ ->
+                applyCapturedOrder(order, merchantId, sourcePhotoUri = captureUri)
+                captureUri = null
+            },
+            onCreateMerchant = { order, name, _ ->
+                scope.launch {
+                    val newId = onCreateMealMerchant?.invoke(order, name) ?: return@launch
+                    applyCapturedOrder(order, newId, sourcePhotoUri = captureUri)
+                    captureUri = null
+                }
+            },
+            onQuickCreateMerchant = onQuickCreateMealMerchant,
+        )
     }
 
     if (showDateTimePicker) {
@@ -735,6 +864,11 @@ fun MealRecordEditorScreen(
 }
 
 private enum class MealPickerStep { DATE, TIME }
+
+private fun Throwable.toCaptureUiState(): MealCaptureUiState = when (this) {
+    is VisionEntryDisabledException -> MealCaptureUiState.Disabled(reason.disabledMessage)
+    else -> MealCaptureUiState.Failed(message ?: "识别失败")
+}
 
 @Composable
 internal fun SentimentPill(sentiment: MealSentiment?, modifier: Modifier = Modifier) {
