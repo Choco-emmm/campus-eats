@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import com.campuseats.core.Clock
+import com.campuseats.parser.Redactor
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.CaptureAuditLogEntity
 import kotlinx.coroutines.flow.Flow
@@ -63,7 +64,11 @@ class CaptureAuditLogRepository(
             sourceName = sourceName,
             channelId = channelId,
             title = title?.trim()?.takeIf { it.isNotEmpty() },
-            bodyPreview = bodyPreview?.trim()?.take(BODY_PREVIEW_MAX_LENGTH),
+            // 审计摘要在写入时即脱敏（手机号 / 订单号 / 收货地址 / 宿舍号等），
+            // 48h 收件箱原文清理后，审计表只保留不可还原的脱敏摘要。
+            bodyPreview = bodyPreview
+                ?.let { Redactor.redact(it).redactedText.trim() }
+                ?.take(BODY_PREVIEW_MAX_LENGTH),
             outcome = outcome,
             cleaned = cleaned,
             leadId = leadId,

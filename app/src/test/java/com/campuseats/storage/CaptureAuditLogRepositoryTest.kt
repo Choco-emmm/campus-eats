@@ -121,6 +121,55 @@ class CaptureAuditLogRepositoryTest {
     }
 
     @Test
+    fun auditBodyPreview_isRedactedAtWriteTime_noRecoverableRawFragment() = runTest {
+        val sensitiveBody = "联系人 13800138000，订单号 1234567890123，" +
+            "收货地址 广州市天河区大学城内环东路1号，三饭 301 室，吐司 x2 ¥13.80"
+
+        repository.record(
+            sourceName = "WECHAT_GROUP",
+            channelId = null,
+            title = "甜品团",
+            bodyPreview = sensitiveBody,
+            outcome = "LeadCreated",
+            cleaned = false,
+        )
+
+        val logs = repository.observeLogs().first()
+        val preview = logs.single().bodyPreview.orEmpty()
+        // 手机号 / 订单号 / 地址 / 房间号原文片段均不得落库；脱敏摘要不可还原。
+        assertThat(preview).doesNotContain("13800138000")
+        assertThat(preview).doesNotContain("1234567890123")
+        assertThat(preview).doesNotContain("内环东路1号")
+        assertThat(preview).doesNotContain("301 室")
+        assertThat(preview).contains("已隐藏")
+    }
+
+    @Test
+    fun auditPreview_after48hTtl_keepsOnlyRedactedSummary() = runTest {
+        val sensitiveBody = "联系人 13800138000，订单号 1234567890123，收货地址 广州市天河区内环东路1号"
+
+        repository.record(
+            sourceName = "WECHAT_GROUP",
+            channelId = null,
+            title = "甜品团",
+            bodyPreview = sensitiveBody,
+            outcome = "LeadCreated",
+            cleaned = false,
+        )
+
+        // 超过 48h（收件箱原文已由 TTL 整行清理），审计摘要保留 7 天但只存脱敏版。
+        clock.advanceByMillis(49 * 60 * 60_000L)
+        repository.pruneExpired()
+
+        val logs = repository.observeLogs().first()
+        assertThat(logs).hasSize(1)
+        val preview = logs.single().bodyPreview.orEmpty()
+        assertThat(preview).doesNotContain("13800138000")
+        assertThat(preview).doesNotContain("1234567890123")
+        assertThat(preview).doesNotContain("内环东路1号")
+    }
+
+    @Test
     fun legacyRejectedRows_areNotSurfacedAndCanBePurged() = runTest {
         repository.record(
             sourceName = "WECHAT_GROUP",
