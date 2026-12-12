@@ -478,6 +478,7 @@ open class AppContainer(
             scheduler = scheduler,
             clock = clock,
             auditRepository = captureAuditLogRepository,
+            watchSources = watchSourceRepository,
         )
     }
 
