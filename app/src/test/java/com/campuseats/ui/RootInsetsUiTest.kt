@@ -142,7 +142,7 @@ class RootInsetsUiTest {
         composeRule.waitForIdle()
 
         // 底部导航栏各项必须完整落在根布局内，不被导航栏 inset 遮挡或挤出屏幕。
-        listOf("tab_HOME", "tab_GROUP_BUYS", "tab_MERCHANTS", "tab_MEALS", "tab_PROFILE").forEach { tag ->
+        listOf("tab_TODAY", "tab_GROUP_BUYS", "tab_MERCHANTS", "tab_PROFILE").forEach { tag ->
             val bounds = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
             assertWithMessage("$tag 顶部越界").that(bounds.top).isAtLeast(0.dp)
             assertWithMessage("$tag 底部越界：$bounds").that(bounds.bottom).isAtLeast(bounds.top)

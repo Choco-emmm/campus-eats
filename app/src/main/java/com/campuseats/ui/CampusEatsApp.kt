@@ -51,7 +51,6 @@ import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityEntry
-import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.groupBuyActivityEntry
 import com.campuseats.storage.resolveChannelEntry
 import com.campuseats.storage.HomeGroupSummary
@@ -71,7 +70,6 @@ import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferences
-import java.time.Instant
 import com.campuseats.ui.capture.EatQuickCaptureBar
 import com.campuseats.ui.components.MerchantPickerSheet
 import com.campuseats.ui.components.rememberChannelGuideCoordinator
@@ -80,7 +78,7 @@ import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.capture.MealL2AssistUi
 import com.campuseats.ui.eat.DailyRecommendationSection
-import com.campuseats.ui.eat.EatDecisionSection
+import com.campuseats.ui.eat.WhatToEatSection
 import com.campuseats.ui.eat.rememberDailyRecommendationHost
 import com.campuseats.ui.groupbuy.ActivityPickupMemory
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
@@ -96,7 +94,7 @@ import com.campuseats.ui.groupbuy.supportedPickupPointsFor
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
 import com.campuseats.ui.home.PendingPickupEntry
-import com.campuseats.ui.home.TodayCampusMealsSection
+import com.campuseats.ui.meal.MealLedgerScreen
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MealSuggestions
 import com.campuseats.ui.meal.MerchantRecordsSection
@@ -189,6 +187,7 @@ object AppRoutes {
     const val SETTINGS_KEYWORDS = "settings/keywords"
     const val UPDATE = "settings/update"
     const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
+    const val MEAL_LEDGER = "meals"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
         "merchant/new?supplyMode=${supplyMode.code}"
@@ -442,27 +441,6 @@ fun CampusEatsApp(
         val merchantNames by remember {
             container.merchantRepository.observeMerchantNameIndex()
         }.collectAsState(initial = emptyMap())
-
-        // 首页「当日校园团餐」联动：只挑今天有开团 / 截单 / 取餐时刻的校园团餐活动。
-        val todayCampusMeals = remember(groupBuyActivities) {
-            val zoneId = container.clock.zoneId()
-            val today = container.clock.today().toEpochDay()
-            groupBuyActivities
-                .filter { activity ->
-                    activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL &&
-                        activity.acceptsReminders &&
-                        listOfNotNull(
-                            activity.openAtEpochMillis,
-                            activity.cutoffAtEpochMillis,
-                            activity.pickupAtEpochMillis,
-                        ).any { millis ->
-                            Instant.ofEpochMilli(millis).atZone(zoneId).toLocalDate().toEpochDay() == today
-                        }
-                }
-                .sortedBy {
-                    it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: Long.MAX_VALUE
-                }
-        }
 
         // 首页「现在可订」：按当前可订状态汇总校园团餐，支持当天晚餐与次日午餐同时出现。
         val homeBookableActivities = remember(groupBuyActivities, todayEpochDay) {
@@ -892,28 +870,30 @@ fun CampusEatsApp(
                 )
             },
             eatDecisionContent = { merchants ->
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    EatDecisionSection(
-                        recommendations = recommendations,
-                        groups = groups,
-                        filters = eatFilters,
-                        merchants = merchants,
-                        onFiltersChange = { eatFilters = it },
-                        onLaunch = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
-                        onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
-                        onAddMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
-                        onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
-                    )
-                    DailyRecommendationSection(
-                        coordinator = dailyHost.coordinator,
-                        activeStatuses = dailyHost.activeStatuses,
-                        onOpenProfile = { navController.navigate(AppRoutes.TASTE_PROFILE) },
-                        onMerchantClick = { profile ->
-                            navController.navigate(AppRoutes.merchantDetail(profile.merchant.id))
-                        },
-                        zoneId = container.clock.zoneId(),
-                    )
-                }
+                WhatToEatSection(
+                    recommendations = recommendations,
+                    groups = groups,
+                    filters = eatFilters,
+                    merchants = merchants,
+                    onFiltersChange = { eatFilters = it },
+                    onLaunch = { profile -> guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump) },
+                    onOpenMerchant = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
+                    onAddMerchant = { navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY)) },
+                    onOpenMerchantList = { navController.navigate(AppRoutes.MERCHANTS) },
+                    dailySection = {
+                        DailyRecommendationSection(
+                            coordinator = dailyHost.coordinator,
+                            activeStatuses = dailyHost.activeStatuses,
+                            onOpenProfile = { navController.navigate(AppRoutes.TASTE_PROFILE) },
+                            onMerchantClick = { profile ->
+                                navController.navigate(AppRoutes.merchantDetail(profile.merchant.id))
+                            },
+                            zoneId = container.clock.zoneId(),
+                        )
+                    },
+                    // 「推荐候选池规则」配置入口由后续工单挂入此槽位，当前留空。
+                    rulesAction = {},
+                )
             },
             groupQuickCapture = {
                 GroupQuickCaptureBar(
@@ -1188,16 +1168,6 @@ fun CampusEatsApp(
                     PurchaseAdviceGuideBar(onClick = { purchaseHost.open() })
                 }
             },
-            todayCampusMeals = {
-                TodayCampusMealsSection(
-                    activities = todayCampusMeals,
-                    merchantNames = merchantNames,
-                    zoneId = container.clock.zoneId(),
-                    onOpenActivity = { activity ->
-                        navController.navigate(AppRoutes.editGroupActivity(activity.id))
-                    },
-                )
-            },
             merchantManagementBody = {
                 MerchantManagementTab(
                     container = container,
@@ -1338,11 +1308,7 @@ fun CampusEatsApp(
                             onOpenProvince = {
                                 provincePicker.open(preferences.defaultProvince)
                             },
-                            mealRecords = mealRecords,
-                            onEditMealRecord = { record ->
-                                navController.navigate(AppRoutes.editMealRecord(record.id, record.merchantId))
-                            },
-                            onCreateMealRecord = { mealMerchantPickerVisible = true },
+                            onOpenMealLedger = { navController.navigate(AppRoutes.MEAL_LEDGER) },
                             pantryUrgent = pantryTracked.urgent,
                             pantryStock = pantryTracked.stock,
                             pantryMerchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name },
@@ -1704,6 +1670,19 @@ fun CampusEatsApp(
                                 },
                             )
                         }
+                    }
+
+                    composable(AppRoutes.MEAL_LEDGER) {
+                        MealLedgerScreen(
+                            records = mealRecords,
+                            merchantNames = merchantNames,
+                            zoneId = container.clock.zoneId(),
+                            onEditRecord = { record ->
+                                navController.navigate(AppRoutes.editMealRecord(record.id, record.merchantId))
+                            },
+                            onCreateRecord = { mealMerchantPickerVisible = true },
+                            onBack = { navController.popBackStack() },
+                        )
                     }
 
                     composable(

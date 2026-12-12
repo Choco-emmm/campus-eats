@@ -11,7 +11,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -102,25 +101,27 @@ class CampusEatsUiTest {
     }
 
     @Test
-    fun homeShell_showsFiveTabsAndUnifiedMealRecordsTerminology() {
+    fun homeShell_showsFourTabsAndMealRecordsDualEntry() {
         composeRule.setContent {
             CampusEatsApp(container = container)
         }
 
-        // 五 Tab：首页 / 开团 / 商家 / 用餐记录 / 我的
-        composeRule.onNodeWithTag("tab_HOME").assertIsDisplayed()
+        // 四 Tab：今日 / 开团·囤货 / 商家 / 我的；用餐记录不再独占底部 Tab。
+        composeRule.onNodeWithTag("tab_TODAY").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_GROUP_BUYS").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_MERCHANTS").assertIsDisplayed()
-        composeRule.onNodeWithTag("tab_MEALS").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_PROFILE").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_MEALS").assertDoesNotExist()
 
         // 全应用不再出现旧术语「用餐账本」「商家库与账本」
         assertThat(composeRule.onAllNodesWithText("用餐账本").fetchSemanticsNodes()).isEmpty()
         assertThat(composeRule.onAllNodesWithText("商家库与账本").fetchSemanticsNodes()).isEmpty()
 
-        // 默认首页：今日校园团餐卡 + 空态引导
-        composeRule.onNodeWithTag("today_campus_meals").assertIsDisplayed()
-        composeRule.onNodeWithText("还没有常吃或团餐商家").assertIsDisplayed()
+        // 入口一：今日页顶栏右上角图标 → 完整列表 + 记一餐
+        composeRule.onNodeWithTag("topbar_meal_ledger").performClick()
+        composeRule.onNodeWithTag("meal_tab_summary").assertIsDisplayed()
+        composeRule.onNodeWithTag("meal_tab_add").assertIsDisplayed()
+        composeRule.onNodeWithTag("ledger_back").performClick()
 
         // 商家 Tab：直接承载搜索 / 收藏截图导入 / 新建商家，无账本切换栏
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
@@ -129,26 +130,27 @@ class CampusEatsUiTest {
         composeRule.onNodeWithTag("fab_create_merchant").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_section_LEDGER").assertDoesNotExist()
 
-        // 用餐记录 Tab：流水 + 记一餐，无「商家库与账本」二级入口
-        composeRule.onNodeWithTag("tab_MEALS").performClick()
+        // 我的 Tab：用餐复盘卡片作为第二入口；只保留设置类入口，不再有商家管理
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_merchants").assertDoesNotExist()
+        composeRule.onNodeWithTag("profile_meal_ledger").assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_backup").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_notify").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_byok").performScrollTo().assertIsDisplayed()
+
+        // 入口二：我的页「用餐复盘」卡片 → 完整列表
+        composeRule.onNodeWithTag("profile_meal_ledger").performClick()
         composeRule.onNodeWithTag("meal_tab_summary").assertIsDisplayed()
         composeRule.onNodeWithTag("meal_tab_add").assertIsDisplayed()
-        composeRule.onNodeWithTag("meal_tab_merchants").assertDoesNotExist()
+        composeRule.onNodeWithTag("ledger_back").performClick()
 
         // 开团 Tab
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
         composeRule.onNodeWithText("捕获线索收件箱").performScrollTo().assertIsDisplayed()
 
-        // 我的 Tab：只保留设置类入口，不再有商家管理
-        composeRule.onNodeWithTag("tab_PROFILE").performClick()
-        composeRule.onNodeWithTag("profile_merchants").assertDoesNotExist()
-        composeRule.onNodeWithTag("profile_backup").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("profile_notify").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("profile_byok").performScrollTo().assertIsDisplayed()
-
-        // 回到首页
-        composeRule.onNodeWithTag("tab_HOME").performClick()
-        composeRule.onNodeWithText("还没有常吃或团餐商家").assertIsDisplayed()
+        // 回到今日
+        composeRule.onNodeWithTag("tab_TODAY").performClick()
+        composeRule.onNodeWithTag("topbar_meal_ledger").assertIsDisplayed()
     }
 
     @Test
@@ -494,7 +496,7 @@ class CampusEatsUiTest {
     }
 
     @Test
-    fun priceCheckPlan_managedFromProfile_homeShowsOnlyEnabledPendingToday() {
+    fun priceCheckPlan_managedFromProfilePlanList() {
         val saved = runBlocking {
             container.priceCheckPlanRepository.upsert(
                 PriceCheckPlanDraft(
@@ -509,15 +511,7 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
-        // 首页：当天待执行的已启用计划可见，去比价与神券入口都在
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("晚饭前比价").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("price_check_section").assertIsDisplayed()
-        composeRule.onNodeWithTag("price_check_launch_${saved.id}").assertIsDisplayed()
-        composeRule.onNodeWithTag("price_check_coupon_${saved.id}").assertIsDisplayed()
-
-        // 「我的」进入查价计划管理：列表、新建入口、启停开关都在
+        // 「我的」进入查价计划管理：列表、新建入口、启停开关都在。
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
         composeRule.onNodeWithTag("profile_price_check").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -526,14 +520,6 @@ class CampusEatsUiTest {
         composeRule.onNodeWithText("查价计划").assertIsDisplayed()
         composeRule.onNodeWithTag("plan_row_${saved.id}").assertIsDisplayed()
         composeRule.onNodeWithTag("plan_toggle_${saved.id}").performClick()
-
-        // 停用后返回首页：待执行卡不再展示
-        composeRule.onNodeWithContentDescription("返回").performClick()
-        composeRule.onNodeWithTag("tab_HOME").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("price_check_section")).fetchSemanticsNodes().isEmpty()
-        }
-        composeRule.onNodeWithTag("price_check_section").assertDoesNotExist()
     }
 
 }
