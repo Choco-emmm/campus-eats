@@ -161,10 +161,6 @@ class GroupBuyCaptureService(
     private val alertsEnabled: suspend () -> Boolean = { true },
     private val resolveVision: (suspend () -> VisionEnvironment)? = null,
     private val l2Client: L2ParserClient? = null,
-    /** 来源级 AI 托管防抖合批协调器；未注入时托管链路回退本地规则，不发请求。 */
-    private val hostedCoordinator: HostedDebounceCoordinator? = null,
-    /** 托管批次延迟触发排程接缝；与协调器配套，未注入时不排程。 */
-    private val hostedScheduler: HostedBatchScheduler? = null,
     private val imageDataUrlProvider: suspend (String) -> String? = { null },
     /** 商家运行画像（锁定规则 + ACTIVE 推测规律）双区上下文；未注入时不附加画像段。 */
     private val operatingProfile: MerchantOperatingProfileService? = null,
@@ -312,24 +308,9 @@ class GroupBuyCaptureService(
             )
             if (!passed) return GroupBuyCaptureOutcome.Ignored
         }
-        // 来源级 AI 托管：命中触发闸门后进入防抖合批，窗口内连发合并为一次模型调用；
-        // 托管未配齐 / 调用失败 / 结构化结果不可用时在批处理内部降级本地兜底，通知不丢。
-        if (watch != null && watch.parseMode == ParseMode.AI_HOSTED &&
-            l2Client != null && hostedCoordinator != null && hostedScheduler != null
-        ) {
-            val wait = hostedCoordinator.offer(
-                sourceKey = groupKey,
-                message = payload.text,
-                context = HostedSourceContext(
-                    watch = watch,
-                    channelTarget = channelTarget,
-                    isOwnMessage = isOwnMessage,
-                ),
-                now = epochMillis,
-            )
-            hostedScheduler.schedule(groupKey, wait) { flushHostedBatch() }
-            return GroupBuyCaptureOutcome.Ignored
-        }
+        // 来源级 AI 托管统一走持久化收件箱消费段：采集段入队，消费段 `ingestHostedBatch`
+        // 组装滑动上下文执行 `actions[]` 多动作；这里不再保留内存防抖合批路径，避免同一来源
+        // 被内存防抖与持久化队列两条路径重复消费。本方法收到的托管消息仅为失败兜底，降级本地规则。
         return process(
             text = payload.text,
             source = CaptureLeadSource.NOTIFICATION,
@@ -603,28 +584,11 @@ class GroupBuyCaptureService(
     }
 
     /**
-     * 托管批次落地：合并窗口内连发，构造只含结构化事实的外发载荷，经 [L2ParserClient]
-     * （AuditedL2Transport 出口，自动写审计与 Token 统计）取回结构化动作并落到既有落盘路径。
-     * 断网 / 未配齐 / 模型报错 / 结构化结果不可用 → 无感降级本地规则兜底，通知不丢。
+     * 持久化收件箱消费段入口：已绑定 AI 托管来源的批次在此组装滑动上下文并执行 `actions[]` 多动作。
+     * 批次落地构造只含结构化事实的外发载荷，经 [L2ParserClient]（AuditedL2Transport 出口，
+     * 自动写审计与 Token 统计）取回结构化动作并落到既有落盘路径；断网 / 未配齐 / 模型报错 /
+     * 结构化结果不可用 → 无感降级本地规则兜底，通知不丢。
      */
-    /** 排程到期后取出到点批次，按各批次入队时绑定的来源快照在当前调用方协程内落地。 */
-    private suspend fun flushHostedBatch() {
-        val due = hostedCoordinator?.takeDue(clock.nowEpochMillis()).orEmpty()
-        due.forEach { entry ->
-            val messages = entry.messages.mapIndexed { index, text ->
-                HostedBatchMessage(
-                    id = "${entry.sourceKey}-$index",
-                    text = text,
-                    epochMillis = 0L,
-                    channelTarget = entry.context.channelTarget,
-                    isOwnMessage = entry.context.isOwnMessage,
-                )
-            }
-            executeHostedBatch(entry.context.watch, messages, emptyList())
-        }
-    }
-
-    /** 持久化收件箱消费段入口：已绑定 AI 托管来源的批次在此组装滑动上下文并执行 `actions[]` 多动作。 */
     override suspend fun ingestHostedBatch(request: HostedBatchRequest): GroupBuyCaptureOutcome {
         val bound = watchSources?.resolveBound(request.sourceKey) ?: return GroupBuyCaptureOutcome.Ignored
         val watch = (bound as? BoundSourceMatch.Bound)?.source ?: return GroupBuyCaptureOutcome.Ignored

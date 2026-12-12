@@ -3,17 +3,26 @@ package com.campuseats.capture
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.AiModule
+import com.campuseats.parser.AuditedL2Transport
+import com.campuseats.parser.ByokConfig
+import com.campuseats.parser.L2ParserClient
+import com.campuseats.parser.OpenAiCompatibleL2Client
 import com.campuseats.parser.ParseMode
 import com.campuseats.parser.ParseInput
+import com.campuseats.parser.TokenUsage
 import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ActivityStageRules
+import com.campuseats.storage.AiEgressAuditRepository
+import com.campuseats.storage.AiTokenUsageRepository
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.CaptureAuditLogRepository
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.DurableInboxRepository
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.InboxEnqueueRequest
 import com.campuseats.storage.MerchantDraft
@@ -24,6 +33,7 @@ import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeL2ParserClient
+import com.campuseats.testutil.FakeL2Transport
 import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
@@ -34,6 +44,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.net.SocketTimeoutException
 
 /**
  * ADR-0017 spec #242 / issue #244：来源级滑动上下文窗口 + `actions[]` 多动作原子执行 +
@@ -53,6 +64,8 @@ class GroupBuyHostedActionsContextTest {
     private lateinit var watchSources: WatchSourceRepository
     private lateinit var inbox: DurableInboxRepository
     private lateinit var audit: CaptureAuditLogRepository
+    private lateinit var aiAudit: AiEgressAuditRepository
+    private lateinit var usageRepo: AiTokenUsageRepository
 
     private val now: Long get() = clock.nowEpochMillis()
 
@@ -69,6 +82,8 @@ class GroupBuyHostedActionsContextTest {
         watchSources = WatchSourceRepository(database, clock)
         inbox = DurableInboxRepository(database, clock)
         audit = CaptureAuditLogRepository(database, clock)
+        aiAudit = AiEgressAuditRepository(database, clock)
+        usageRepo = AiTokenUsageRepository(database, clock)
     }
 
     @After
@@ -79,11 +94,13 @@ class GroupBuyHostedActionsContextTest {
     private suspend fun seedMerchantAndHostedSource(
         name: String = "甜品商家A",
         sourceName: String = "甜品福利群",
+        note: String? = null,
     ) = merchants.createMerchant(
         MerchantDraft(
             name = name,
             supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
             stance = MerchantStance.TO_EXPLORE,
+            notes = note,
             channels = listOf(
                 ChannelEntryDraft(
                     platform = com.campuseats.storage.ChannelPlatform.WECHAT_GROUP,
@@ -103,7 +120,7 @@ class GroupBuyHostedActionsContextTest {
         )
     }
 
-    private fun buildConsumer(l2: FakeL2ParserClient) = DurableInboxConsumerService(
+    private fun buildConsumer(l2: L2ParserClient) = DurableInboxConsumerService(
         inbox = inbox,
         sink = captureService(l2),
         scheduler = FakeInboxScheduler(),
@@ -112,7 +129,7 @@ class GroupBuyHostedActionsContextTest {
         watchSources = watchSources,
     )
 
-    private fun captureService(l2: FakeL2ParserClient) = GroupBuyCaptureService(
+    private fun captureService(l2: L2ParserClient) = GroupBuyCaptureService(
         ocrEngine = FakeOcrEngine(),
         merchants = merchants,
         leadRepository = leads,
@@ -120,8 +137,12 @@ class GroupBuyHostedActionsContextTest {
         clock = clock,
         watchSources = watchSources,
         l2Client = l2,
-        hostedCoordinator = null,
-        hostedScheduler = null,
+    )
+
+    /** 真实审计出口链：AuditedL2Transport 装饰 FakeL2Transport，写外发审计与 Token 统计。 */
+    private fun auditedClient(delegate: FakeL2Transport) = OpenAiCompatibleL2Client(
+        configProvider = { ByokConfig("https://api.example.com", "demo-model", "sk-test-key") },
+        transport = AuditedL2Transport(delegate, aiAudit, usageRepo, clock, redactBeforeSend = { true }),
     )
 
     private suspend fun enqueue(sourceKey: String, id: String, text: String, at: Long) = inbox.enqueue(
@@ -178,6 +199,37 @@ class GroupBuyHostedActionsContextTest {
         assertThat(outbound.text).contains("栗子泥奶酪球 13.8 元")
         assertThat(outbound.text).contains("[小程序卡片]")
         assertThat(outbound.text).contains("取餐点三饭")
+    }
+
+    @Test
+    fun hostedAction_skip_persistsNothing() = runTest {
+        seedMerchantAndHostedSource()
+        val l2 = FakeL2ParserClient(Result.success("""{"action":"SKIP"}"""))
+        val consumer = buildConsumer(l2)
+        enqueue("甜品福利群", "m1", "甜品商家A：闲聊一句", now)
+        consumer.processDue()
+
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+    }
+
+    @Test
+    fun twoBoundSources_eachOwnSnapshot_noCrossSourceContext() = runTest {
+        seedMerchantAndHostedSource(name = "甜品商家A", sourceName = "群A")
+        seedMerchantAndHostedSource(name = "烘焙商家B", sourceName = "群B")
+        val l2 = FakeL2ParserClient(Result.success("""{"action":"SKIP"}"""))
+        val consumer = buildConsumer(l2)
+        enqueue("群A", "m1", "甜品商家A 明天 11:40 开团", now)
+        enqueue("群B", "m1", "烘焙商家B 明天 17:00 自取", now)
+        consumer.processDue()
+
+        assertThat(l2.callCount).isEqualTo(2)
+        val callA = l2.calls.single { it.sourceLabel == "群A" }
+        assertThat(callA.text).contains("甜品商家A")
+        assertThat(callA.text).doesNotContain("烘焙商家B")
+        val callB = l2.calls.single { it.sourceLabel == "群B" }
+        assertThat(callB.text).contains("烘焙商家B")
+        assertThat(callB.text).doesNotContain("甜品商家A")
     }
 
     //endregion
@@ -315,6 +367,170 @@ class GroupBuyHostedActionsContextTest {
         assertThat(ActivityStageRules.derive(activity, now).toString()).isEqualTo("PENDING_VERIFICATION")
         assertThat(activity.summary).startsWith("AI 推测·待核实：")
         assertThat(leads.observePendingLeads().first()).isEmpty()
+    }
+
+    //endregion
+
+    //region AC5：失败 / 未配齐降级本地规则；本地规则与未绑定来源零外发
+
+    @Test
+    fun hostedCallFailure_fallsBackToLocalRuleAndPersistsNotification() = runTest {
+        seedMerchantAndHostedSource()
+        val l2 = FakeL2ParserClient(Result.failure(SocketTimeoutException("read timed out")))
+        val consumer = buildConsumer(l2)
+        enqueue("甜品福利群", "m1", "甜品商家A：明天 11:40 开团下单", now)
+        consumer.processDue()
+
+        assertThat(l2.callCount).isEqualTo(1)
+        val persisted = groupBuys.observeActivities().first() + leads.observePendingLeads().first()
+        assertThat(persisted).isNotEmpty()
+    }
+
+    @Test
+    fun hostedMessageViaDirectNotification_doesNotEnterLegacyDebounceBatch() = runTest {
+        seedMerchantAndHostedSource()
+        val l2 = FakeL2ParserClient(Result.success("""{"action":"SKIP"}"""))
+        val svc = captureService(l2)
+
+        // 直接走通知兜底入口（持久化收件箱失败兜底路径）：旧内存防抖合批路径已不可达，
+        // 托管消息不会再进入旧合批排程；本地规则兜底不触发托管 L2 调用，无双消费。
+        svc.ingestNotification("甜品福利群", "m1", "甜品商家A：明天 11:40 开团下单", now, null, false)
+
+        assertThat(l2.callCount).isEqualTo(0)
+    }
+
+    @Test
+    fun localOnlySourceAndUnboundLink_makeZeroEgressCalls() = runTest {
+        val merchant = seedMerchantAndHostedSource()
+        watchSources.save(
+            merchantId = merchant.merchant.id,
+            sourceName = "本地规则群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+            parseMode = ParseMode.LOCAL_ONLY,
+        )
+        val l2 = FakeL2ParserClient(Result.success("""{"action":"SKIP"}"""))
+        val consumer = buildConsumer(l2)
+        enqueue("本地规则群", "m1", "甜品商家A：明天 11:40 开团下单", now)
+        enqueue("陌生群", "m2", "甜品商家A：明天 12:00 自取", now)
+        consumer.processDue()
+
+        assertThat(l2.callCount).isEqualTo(0)
+    }
+
+    //endregion
+
+    //region AC6：外发载荷剔除私人备注；每次托管调用写外发审计与 Token 统计
+
+    @Test
+    fun hostedPayload_omitsPrivateMerchantNotes() = runTest {
+        val secret = "老板留的暗号m9x2"
+        seedMerchantAndHostedSource(note = secret)
+        val delegate = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}}""",
+            ),
+        )
+        val consumer = buildConsumer(auditedClient(delegate))
+        enqueue("甜品福利群", "m1", "甜品商家A：明天团开啦", now)
+        consumer.processDue()
+
+        val outbound = delegate.requests.single()
+        assertThat(outbound.userText).doesNotContain(secret)
+        val auditLogs = aiAudit.observeLogs().first()
+        assertThat(auditLogs.single().summary).doesNotContain(secret)
+    }
+
+    @Test
+    fun hostedCall_writesEgressAuditAndTokenUsage() = runTest {
+        seedMerchantAndHostedSource()
+        val delegate = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":14,"completion_tokens":9,"total_tokens":23}}""",
+            ),
+        )
+        val consumer = buildConsumer(auditedClient(delegate))
+        enqueue("甜品福利群", "m1", "甜品商家A：明天团开啦", now)
+        consumer.processDue()
+
+        val logs = aiAudit.observeLogs().first()
+        assertThat(logs).hasSize(1)
+        with(logs.single()) {
+            assertThat(module).isEqualTo(AiModule.NOTIFY_HOSTED)
+            assertThat(sourceLabel).isEqualTo("甜品福利群")
+            assertThat(usage).isEqualTo(TokenUsage(14, 9, 23))
+        }
+        val today = usageRepo.observeTodayByModule().first()
+        assertThat(today[AiModule.NOTIFY_HOSTED]).isEqualTo(TokenUsage(14, 9, 23))
+    }
+
+    //endregion
+
+    //region AC7：受保护（手动编辑）活动不被模型覆写；未知目标 id 回退本地兜底
+
+    @Test
+    fun mergeUpdate_keepsProtectedActivityUntouched() = runTest {
+        val merchant = seedMerchantAndHostedSource()
+        val existing = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                pickupAtEpochMillis = now + 90 * 60_000L,
+                summary = "手工旧摘要",
+                pickupPointRaw = "三饭",
+                autoCaptured = false,
+            ),
+        )
+        val l2 = FakeL2ParserClient(
+            Result.success(
+                """
+                {"actions":[{"action":"MERGE_UPDATE","targetActivityId":"${existing.id}",
+                  "openAt":"2025-10-10 09:00","cutoffAt":"2025-10-10 08:30",
+                  "summary":"AI 新摘要","pickupPointRaw":"二饭"}]}
+                """.trimIndent(),
+            ),
+        )
+        val consumer = buildConsumer(l2)
+        enqueue("甜品福利群", "m1", "甜品商家A：改一下菜单", now)
+        consumer.processDue()
+
+        val saved = groupBuys.observeActivities().first().single()
+        assertThat(saved.id).isEqualTo(existing.id)
+        assertThat(saved.summary).isEqualTo("手工旧摘要")
+        assertThat(saved.openAtEpochMillis).isEqualTo(existing.openAtEpochMillis)
+        assertThat(saved.cutoffAtEpochMillis).isEqualTo(existing.cutoffAtEpochMillis)
+        assertThat(saved.pickupAtEpochMillis).isEqualTo(existing.pickupAtEpochMillis)
+        assertThat(saved.pickupPointRaw).isEqualTo("三饭")
+        assertThat(saved.disposition).isEqualTo(GroupBuyDisposition.PENDING)
+        assertThat(saved.manuallyEdited).isTrue()
+    }
+
+    @Test
+    fun unknownTargetActivityId_fallsBackToLocal() = runTest {
+        val merchant = seedMerchantAndHostedSource()
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "既有摘要",
+                autoCaptured = true,
+            ),
+        )
+        val l2 = FakeL2ParserClient(
+            Result.success(
+                """{"actions":[{"action":"MERGE_UPDATE","targetActivityId":"unknown-id","summary":"瞎编目标"}]}""",
+            ),
+        )
+        val consumer = buildConsumer(l2)
+        enqueue("甜品福利群", "m1", "甜品商家A：明天 11:40 开团下单", now)
+        consumer.processDue()
+
+        val savedList = groupBuys.observeActivities().first()
+        assertThat(savedList.all { !it.summary.contains("瞎编目标") }).isTrue()
+        val persisted = savedList + leads.observePendingLeads().first()
+        assertThat(persisted).isNotEmpty()
     }
 
     //endregion
