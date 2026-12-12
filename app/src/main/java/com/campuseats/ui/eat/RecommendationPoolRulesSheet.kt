@@ -60,7 +60,7 @@ fun RecommendationPoolRulesSheet(
             )
             PoolSwitchRow(
                 title = "常驻外卖",
-                description = "美团 / 闪购等随时可点的外卖门店。",
+                description = "美团 / 闪购等随时可点的外卖商家。",
                 checked = policy.includeDelivery,
                 testTag = "pool_rule_delivery",
                 onCheckedChange = { onUpdate(policy.copy(includeDelivery = it)) },
@@ -74,7 +74,7 @@ fun RecommendationPoolRulesSheet(
             )
             PoolSwitchRow(
                 title = "无活动但常驻的校园团餐",
-                description = "当前未开团 / 已截团的常驻团餐门店，默认不进推荐。",
+                description = "当前未开团 / 已截团的常驻团餐商家，默认不进推荐。",
                 checked = policy.includePermanentCampusGroupMealWithoutActivity,
                 testTag = "pool_rule_permanent_campus",
                 onCheckedChange = {
