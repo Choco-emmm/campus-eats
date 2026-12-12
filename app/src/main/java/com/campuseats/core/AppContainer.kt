@@ -193,6 +193,11 @@ open class AppContainer(
         injectedUrgentProvider ?: GroupBuyUrgentProvider(groupBuyRepository)
     }
 
+    /** 此刻可订中团餐摘要来源：推荐候选池按取餐窗口实时准入。 */
+    val bookableActivityProvider: com.campuseats.recommend.BookableActivityProvider by lazy {
+        com.campuseats.groupbuy.GroupBuyBookableActivityProvider(groupBuyRepository)
+    }
+
     val merchantRepository: MerchantRepository by lazy {
         MerchantRepository(database, clock)
     }
@@ -270,6 +275,8 @@ open class AppContainer(
             urgentProvider = urgentGroupMealProvider,
             clock = clock,
             engine = RecommendationEngine(),
+            bookableProvider = bookableActivityProvider,
+            policyFlow = preferencesRepository.observePoolPolicy(),
         )
     }
 
@@ -295,6 +302,7 @@ open class AppContainer(
             pantryContext = pantryRepository,
             trackedContext = trackedItemRepository,
             lastAiStore = lastAiRecommendationStore,
+            bookableProvider = bookableActivityProvider,
         )
     }
 

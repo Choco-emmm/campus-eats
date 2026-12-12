@@ -110,6 +110,18 @@ class GroupBuyRepository(
                 .sortedBy { it.cutoffAtEpochMillis }
         }
 
+    /**
+     * 此刻可订中的全部开团活动：阶段派生为 [ActivityStage.BOOKABLE]，供推荐候选池实时准入。
+     * 与「30 分钟内临期」口径正交：这里不限临期窗口，只要尚未截单 / 停接 / 结束即纳入。
+     */
+    fun observeBookableActivities(): Flow<List<GroupBuyActivity>> =
+        activityDao.observeAll().map { rows ->
+            val now = clock.nowEpochMillis()
+            rows.toDomainWithLinks().filter {
+                ActivityStageRules.derive(it, now) == ActivityStage.BOOKABLE
+            }
+        }
+
     fun GroupBuyActivity.isUrgentAt(now: Long): Boolean {
         if (activityMode != GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return false
         if (!acceptsReminders) return false

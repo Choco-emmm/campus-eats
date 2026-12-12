@@ -110,6 +110,8 @@ data class UserPreferences(
     val usageThresholdReminderMarker: String? = null,
     /** 上次成功刷新账户余额的时间戳（毫秒），用于 60 秒手动刷新冷却。 */
     val lastBalanceRefreshEpochMillis: Long? = null,
+    /** 推荐候选池规则（ADR-0017 §5）：来源开关与校园团餐取餐窗口；旧偏好缺键时回落出厂默认。 */
+    val poolPolicy: RecommendationPoolPolicy = RecommendationPoolPolicy.DEFAULT,
 )
 
 class UserPreferencesRepository(
@@ -173,7 +175,35 @@ class UserPreferencesRepository(
             usageThresholdValue = prefs[KEY_USAGE_THRESHOLD_VALUE] ?: "",
             usageThresholdReminderMarker = prefs[KEY_USAGE_THRESHOLD_REMINDER_MARKER],
             lastBalanceRefreshEpochMillis = prefs[KEY_LAST_BALANCE_REFRESH_EPOCH_MILLIS],
+            poolPolicy = RecommendationPoolPolicy(
+                includeDelivery = prefs[KEY_POOL_INCLUDE_DELIVERY] ?: true,
+                includeActiveCampusGroupMeal = prefs[KEY_POOL_INCLUDE_ACTIVE_CAMPUS] ?: true,
+                includePermanentCampusGroupMealWithoutActivity =
+                    prefs[KEY_POOL_INCLUDE_PERMANENT_CAMPUS] ?: false,
+                includePantryStock = prefs[KEY_POOL_INCLUDE_PANTRY] ?: false,
+                campusPickupWindow = CampusPickupWindow.fromCode(prefs[KEY_POOL_PICKUP_WINDOW]),
+                tomorrowLunch = prefs[KEY_POOL_TOMORROW_LUNCH] ?: true,
+                tomorrowDinner = prefs[KEY_POOL_TOMORROW_DINNER] ?: true,
+            ),
         )
+    }
+
+    /** 观察推荐候选池规则；规则变更后推荐编排下次取数即生效。 */
+    fun observePoolPolicy(): Flow<RecommendationPoolPolicy> =
+        observePreferences().map { it.poolPolicy }
+
+    /** 整体覆盖推荐候选池规则；空串 / 非法窗口编码在读取侧回落默认档。 */
+    suspend fun updatePoolPolicy(policy: RecommendationPoolPolicy) {
+        dataStore.edit { prefs ->
+            prefs[KEY_POOL_INCLUDE_DELIVERY] = policy.includeDelivery
+            prefs[KEY_POOL_INCLUDE_ACTIVE_CAMPUS] = policy.includeActiveCampusGroupMeal
+            prefs[KEY_POOL_INCLUDE_PERMANENT_CAMPUS] =
+                policy.includePermanentCampusGroupMealWithoutActivity
+            prefs[KEY_POOL_INCLUDE_PANTRY] = policy.includePantryStock
+            prefs[KEY_POOL_PICKUP_WINDOW] = policy.campusPickupWindow.code
+            prefs[KEY_POOL_TOMORROW_LUNCH] = policy.tomorrowLunch
+            prefs[KEY_POOL_TOMORROW_DINNER] = policy.tomorrowDinner
+        }
     }
 
     suspend fun updateDefaultReminderLeadMinutes(minutes: Int) {
@@ -771,6 +801,13 @@ class UserPreferencesRepository(
         private val KEY_ADVICE_CACHE_JSON = stringPreferencesKey("advice_cache_json")
         private val KEY_ADVICE_CACHE_DIRTY = booleanPreferencesKey("advice_cache_dirty")
         private val KEY_LAST_AI_RECOMMENDATION_JSON = stringPreferencesKey("last_ai_recommendation_json")
+        private val KEY_POOL_INCLUDE_DELIVERY = booleanPreferencesKey("pool_include_delivery")
+        private val KEY_POOL_INCLUDE_ACTIVE_CAMPUS = booleanPreferencesKey("pool_include_active_campus")
+        private val KEY_POOL_INCLUDE_PERMANENT_CAMPUS = booleanPreferencesKey("pool_include_permanent_campus")
+        private val KEY_POOL_INCLUDE_PANTRY = booleanPreferencesKey("pool_include_pantry")
+        private val KEY_POOL_PICKUP_WINDOW = stringPreferencesKey("pool_pickup_window")
+        private val KEY_POOL_TOMORROW_LUNCH = booleanPreferencesKey("pool_tomorrow_lunch")
+        private val KEY_POOL_TOMORROW_DINNER = booleanPreferencesKey("pool_tomorrow_dinner")
 
         const val DEFAULT_EXPIRY_SUMMARY_HOUR = 10
         const val DEFAULT_EXPIRY_SUMMARY_MINUTE = 0

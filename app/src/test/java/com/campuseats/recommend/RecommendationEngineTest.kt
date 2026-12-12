@@ -1,5 +1,6 @@
 package com.campuseats.recommend
 
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
@@ -42,12 +43,36 @@ class RecommendationEngineTest {
             filters = RecommendationFilters(),
             nowEpochMillis = now,
             todayEpochDay = 0,
+            bookableMeals = listOf(
+                BookableMealActivity(
+                    merchantId = campus.merchant.id,
+                    mealDateEpochDay = 0,
+                    mealSlot = CampusMealSlot.LUNCH,
+                ),
+            ),
         )
 
         val ids = result.map { it.profile.merchant.id }
         assertThat(ids).doesNotContain(retail.merchant.id)
         assertThat(ids).doesNotContain(bakery.merchant.id)
         assertThat(ids).containsExactly(delivery.merchant.id, campus.merchant.id)
+    }
+
+    @Test
+    fun campusWithoutBookableActivity_isExcludedUnderDefaultPolicy() {
+        val campus = profile("campus-idle", "未开团团餐", SupplyMode.CAMPUS_GROUP_MEAL)
+        val delivery = profile("delivery-idle", "常驻外卖", SupplyMode.DELIVERY)
+
+        val result = engine.rank(
+            candidates = listOf(campus, delivery),
+            recordsByMerchant = emptyMap(),
+            urgentCutoffs = emptyMap(),
+            filters = RecommendationFilters(),
+            nowEpochMillis = now,
+            todayEpochDay = 0,
+        )
+
+        assertThat(result.map { it.profile.merchant.id }).containsExactly(delivery.merchant.id)
     }
 
     @Test

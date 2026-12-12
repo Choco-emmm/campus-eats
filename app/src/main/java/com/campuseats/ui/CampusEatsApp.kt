@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -29,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -78,6 +81,7 @@ import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.capture.MealL2AssistUi
 import com.campuseats.ui.eat.DailyRecommendationSection
+import com.campuseats.ui.eat.RecommendationPoolRulesSheet
 import com.campuseats.ui.eat.WhatToEatSection
 import com.campuseats.ui.eat.rememberDailyRecommendationHost
 import com.campuseats.ui.groupbuy.ActivityPickupMemory
@@ -365,6 +369,17 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyList())
 
         val dailyHost = rememberDailyRecommendationHost(container)
+
+        var showPoolRules by rememberSaveable { mutableStateOf(false) }
+
+        fun updatePoolPolicy(policy: com.campuseats.storage.RecommendationPoolPolicy) {
+            scope.launch {
+                container.preferencesRepository.updatePoolPolicy(policy)
+                // 规则变更后立即失效缓存并重算推荐候选。
+                dailyHost.markDirty()
+                dailyHost.coordinator.load(forceRefresh = true)
+            }
+        }
 
         fun showMessage(message: String) {
             scope.launch {
@@ -894,8 +909,14 @@ fun CampusEatsApp(
                             zoneId = container.clock.zoneId(),
                         )
                     },
-                    // 「推荐候选池规则」配置入口由后续工单挂入此槽位，当前留空。
-                    rulesAction = {},
+                    rulesAction = {
+                        TextButton(
+                            onClick = { showPoolRules = true },
+                            modifier = Modifier.testTag("pool_rules_entry"),
+                        ) {
+                            Text("规则")
+                        }
+                    },
                 )
             },
             groupQuickCapture = {
@@ -1267,6 +1288,14 @@ fun CampusEatsApp(
             )
         }
 
+        if (showPoolRules) {
+            RecommendationPoolRulesSheet(
+                policy = preferences.poolPolicy,
+                onUpdate = ::updatePoolPolicy,
+                onDismiss = { showPoolRules = false },
+            )
+        }
+
         Scaffold(
             contentWindowInsets = WindowInsets(0.dp),
             snackbarHost = {
@@ -1312,6 +1341,7 @@ fun CampusEatsApp(
                                 provincePicker.open(preferences.defaultProvince)
                             },
                             onOpenMealLedger = { navController.navigate(AppRoutes.MEAL_LEDGER) },
+                            onOpenPoolRules = { showPoolRules = true },
                             pantryUrgent = pantryTracked.urgent,
                             pantryStock = pantryTracked.stock,
                             pantryMerchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name },
