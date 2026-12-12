@@ -46,7 +46,12 @@ data class WatchSource(
     /** 该来源上次选择的取餐点 id；预选时需仍在支持集合内才采用。 */
     val lastPickupPointId: String? = null,
     val createdAtEpochMillis: Long,
-)
+) {
+    /** CONDITIONAL 且未勾选任何条件：该来源显式关闭，暂不解析（不解析、不建活动、不调 AI）。 */
+    val hasEmptyCondition: Boolean
+        get() = triggerMode == TriggerMode.CONDITIONAL &&
+            !triggerAtAll && triggerSenders.isEmpty() && triggerAttachments.isEmpty() && triggerKeywords.isEmpty()
+}
 
 class WatchSourceRepository(
     private val database: CampusEatsDatabase,
@@ -70,7 +75,7 @@ class WatchSourceRepository(
         keywordList: StoredKeywordList = StoredKeywordList(),
         pickupPointIds: List<String> = emptyList(),
         signalCreatesActivity: Boolean = false,
-        triggerMode: TriggerMode = TriggerMode.CONDITIONAL,
+        triggerMode: TriggerMode = TriggerMode.ANY_NOTIFICATION,
         triggerAtAll: Boolean = false,
         triggerSenders: List<String> = emptyList(),
         triggerAttachments: List<TriggerAttachmentKind> = emptyList(),

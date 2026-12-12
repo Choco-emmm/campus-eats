@@ -1588,6 +1588,15 @@ fun CampusEatsApp(
                                     }.onFailure { showMessage(it.message ?: "更新信号即开团失败") }
                                 }
                             },
+                            onUpdateWatchTriggerConfig = { id, mode, parse, atAll, senders, attachments, keywords ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.updateTriggerConfig(
+                                            id, mode, parse, atAll, senders, attachments, keywords,
+                                        )
+                                    }.onFailure { showMessage(it.message ?: "更新触发条件失败") }
+                                }
+                            },
                             onDeleteWatchSource = { id ->
                                 scope.launch {
                                     runCatching { container.watchSourceRepository.delete(id) }
@@ -2309,6 +2318,15 @@ fun CampusEatsApp(
                             },
                             onRemoveWatchSource = { id ->
                                 scope.launch { container.watchSourceRepository.delete(id) }
+                            },
+                            onUpdateWatchTriggerConfig = { id, mode, parse, atAll, senders, attachments, keywords ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.updateTriggerConfig(
+                                            id, mode, parse, atAll, senders, attachments, keywords,
+                                        )
+                                    }.onFailure { showMessage(it.message ?: "更新触发条件失败") }
+                                }
                             },
                             onToggleWatchSource = { id, enabled ->
                                 scope.launch { container.watchSourceRepository.setEnabled(id, enabled) }

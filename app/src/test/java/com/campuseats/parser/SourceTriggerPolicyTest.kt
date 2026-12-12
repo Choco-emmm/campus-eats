@@ -30,8 +30,8 @@ class SourceTriggerPolicyTest {
     }
 
     @Test
-    fun conditionalWithNoConfiguredConditions_passesAsLegacySource() {
-        // 迁移旧来源条件为空：保持既有放行行为，不突然吞掉原本能落线索 / 活动的消息。
+    fun conditionalWithNoConfiguredConditions_silentlyDrops() {
+        // 一项条件都没勾选：显式关闭该来源，静默丢弃；纯本地与 AI 托管一视同仁，不存在放行豁免。
         val result = SourceTriggerPolicy.shouldTrigger(
             mode = TriggerMode.CONDITIONAL,
             triggerAtAll = false,
@@ -41,7 +41,7 @@ class SourceTriggerPolicyTest {
             context = context("群友闲聊：今天吃什么"),
         )
 
-        assertThat(result).isTrue()
+        assertThat(result).isFalse()
     }
 
     @Test

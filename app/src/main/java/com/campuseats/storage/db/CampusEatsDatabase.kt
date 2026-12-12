@@ -779,8 +779,9 @@ abstract class CampusEatsDatabase : RoomDatabase() {
         /**
          * 27 → 28：发团来源补触发闸门与解析方式配置。
          *
-         * 存量来源一律回填为「按条件触发 + 纯本地识别」：触发条件列表为空，闸门保持既有放行行为，
-         * 不突然吞掉原本能落线索 / 活动的消息；解析方式纯本地，零外发。AI 托管调用链后续单独落地。
+         * 存量来源一律回填为「按条件触发 + 纯本地识别」：旧词表（开团 / 停接 / 屏蔽 / 历史屏蔽词）
+         * 归一化后转入自定义触发词；旧词表本身为空时触发词即为空。解析方式纯本地，零外发；
+         * AI 托管调用链后续单独落地。
          */
         internal val MIGRATION_27_28 = object : Migration(27, 28) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -802,6 +803,24 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                 db.execSQL(
                     "ALTER TABLE `watch_sources` ADD COLUMN `parseMode` TEXT NOT NULL DEFAULT 'LOCAL_ONLY'"
                 )
+
+                // 旧关键词转入触发词，避免迁移后出现无任何条件、静默失效的来源。
+                val converters = RoomConverters()
+                db.query("SELECT `id`, `keywordList`, `ignoredKeywords` FROM `watch_sources`").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0)
+                        val stored = converters.toStoredKeywordList(cursor.getString(1))
+                        val ignored = converters.toStringList(cursor.getString(2))
+                        val triggerWords = (stored.open + stored.stop + stored.block + ignored)
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinct()
+                        db.execSQL(
+                            "UPDATE `watch_sources` SET `triggerKeywords` = ? WHERE `id` = ?",
+                            arrayOf(converters.fromStringList(triggerWords), id),
+                        )
+                    }
+                }
             }
         }
 

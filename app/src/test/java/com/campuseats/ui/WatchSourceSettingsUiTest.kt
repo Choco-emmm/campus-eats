@@ -23,6 +23,7 @@ import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.WatchSource
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
+import com.campuseats.ui.settings.WatchSourceTriggerConfigCallback
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -79,6 +80,7 @@ class WatchSourceSettingsUiTest {
         onRemove: (String) -> Unit = {},
         onUpdatePoints: (String, List<String>) -> Unit = { _, _ -> },
         onUpdateKeywords: (String, StoredKeywordList) -> Unit = { _, _ -> },
+        onUpdateTriggerConfig: WatchSourceTriggerConfigCallback = { _, _, _, _, _, _, _ -> },
         onOpenMerchant: (String) -> Unit = {},
     ) {
         composeRule.setContent {
@@ -95,6 +97,7 @@ class WatchSourceSettingsUiTest {
                 onRemoveWatchSource = onRemove,
                 onUpdateWatchSupportedPoints = onUpdatePoints,
                 onUpdateWatchKeywords = onUpdateKeywords,
+                onUpdateWatchTriggerConfig = onUpdateTriggerConfig,
                 onOpenMerchant = onOpenMerchant,
                 auditLogs = auditLogs,
                 zoneId = ZoneId.of("Asia/Shanghai"),
@@ -413,5 +416,38 @@ class WatchSourceSettingsUiTest {
 
         assertThat(added?.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
         assertThat(added?.parseMode).isEqualTo(ParseMode.LOCAL_ONLY)
+    }
+
+    @Test
+    fun activeConditionSource_doesNotShowPausedParseBadge() {
+        val active = WatchSource(
+            id = "w-5",
+            merchantId = "m-1",
+            sourceName = "吐司店团购群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            enabled = true,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerKeywords = listOf("开团"),
+            createdAtEpochMillis = now,
+        )
+        render(watchSources = listOf(active), merchants = listOf(profile("m-1", "吐司店")))
+        composeRule.onNodeWithText("未设置触发条件 · 暂不解析").assertDoesNotExist()
+    }
+
+    @Test
+    fun emptyConditionSource_showsPausedParseBadge() {
+        // 空条件来源在列表上必须显式标出「未设置触发条件 · 暂不解析」，不能静默失效。
+        val paused = WatchSource(
+            id = "w-5",
+            merchantId = "m-1",
+            sourceName = "吐司店团购群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            enabled = true,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerKeywords = emptyList(),
+            createdAtEpochMillis = now,
+        )
+        render(watchSources = listOf(paused), merchants = listOf(profile("m-1", "吐司店")))
+        composeRule.onNodeWithText("未设置触发条件 · 暂不解析").assertExists()
     }
 }

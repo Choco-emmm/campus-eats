@@ -1109,9 +1109,10 @@ class CampusEatsMigrationTest {
     }
 
     @Test
-    fun migration27To28_watchSourcesDefaultToConditionalLocalAndKeepExistingConfig() {
-        // 27→28：来源补触发闸门与解析方式；存量来源回填「按条件触发 + 纯本地」，条件列表为空，
-        // 既有群名 / 类型 / 屏蔽词 / 启停态一字不动，不产生外发，也不重复建活动。
+    fun migration27To28_backfillsLegacyKeywordsIntoTriggerConditionsAndKeepsConfig() {
+        // 27→28：来源补触发闸门与解析方式；存量来源回填「按条件触发 + 纯本地」，旧开团 / 停接 /
+        // 屏蔽词与历史忽略词归一化后转入触发词；既有群名 / 类型 / 屏蔽词 / 启停态一字不动，
+        // 不产生外发，也不重复建活动。
         helper.createDatabase(DB_NAME_27_28, 27).apply {
             execSQL(
                 "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, schedule, " +
@@ -1143,12 +1144,13 @@ class CampusEatsMigrationTest {
             assertThat(cursor.getString(0)).isEqualTo("旧福利群")
             assertThat(cursor.getString(1)).isEqualTo("GROUP_CHAT")
             assertThat(cursor.getInt(2)).isEqualTo(1)
-            // 迁移默认值：按条件触发 + 纯本地识别，条件列表为空。
+            // 迁移默认值：按条件触发 + 纯本地识别；发送人 / 附件条件为空，旧关键词转入触发词。
             assertThat(cursor.getString(3)).isEqualTo("CONDITIONAL")
             assertThat(cursor.getInt(4)).isEqualTo(0)
             assertThat(cursor.getString(5)).isEqualTo("[]")
             assertThat(cursor.getString(6)).isEqualTo("[]")
-            assertThat(cursor.getString(7)).isEqualTo("[]")
+            assertThat(cursor.getString(7)).contains("开团")
+            assertThat(cursor.getString(7)).contains("广告")
             assertThat(cursor.getString(8)).isEqualTo("LOCAL_ONLY")
             assertThat(cursor.getString(9)).contains("开团")
         }

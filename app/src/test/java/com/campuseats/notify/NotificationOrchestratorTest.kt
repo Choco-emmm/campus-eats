@@ -39,6 +39,7 @@ import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.FakeL2ParserClient
 import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -550,6 +551,73 @@ class NotificationOrchestratorTest {
         assertThat(leads.observePendingLeads().first()).isEmpty()
         assertThat(groupBuys.observeActivities().first()).isEmpty()
         assertThat(auditRepository.observeLogs().first()).isEmpty()
+    }
+
+    @Test
+    fun emptyConditionBoundSource_notificationIsNotParsed() = runTest {
+        val merchant = createMerchant()
+        // CONDITIONAL 且一项条件都没勾选：纯本地与 AI 托管一视同仁，通知不解析、不落线索、不建活动。
+        watchSources.save(
+            merchant.merchant.id,
+            "甜品福利群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            parseMode = ParseMode.LOCAL_ONLY,
+            triggerAtAll = false,
+            triggerSenders = emptyList(),
+            triggerAttachments = emptyList(),
+            triggerKeywords = emptyList(),
+        )
+
+        val result = orchestrator.handle(
+            snap(title = "甜品福利群", text = "甜品商家A：明天 11:30 开团，栗子泥奶酪球", id = 85),
+        )
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+    }
+
+    @Test
+    fun emptyConditionBoundSource_triggersZeroAiClientCall() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(
+            merchant.merchant.id,
+            "甜品福利群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            parseMode = ParseMode.AI_HOSTED,
+            triggerAtAll = false,
+            triggerSenders = emptyList(),
+            triggerAttachments = emptyList(),
+            triggerKeywords = emptyList(),
+        )
+
+        val l2 = FakeL2ParserClient()
+        val aiSink = GroupBuyCaptureService(
+            ocrEngine = FakeOcrEngine(),
+            merchants = merchants,
+            leadRepository = leads,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            globalKeywordsProvider = { preferences.observePreferences().first().globalKeywords },
+            watchSources = watchSources,
+            l2Client = l2,
+        )
+        val aiOrchestrator = NotificationCaptureOrchestrator(
+            sink = aiSink,
+            auditRepository = auditRepository,
+            preferences = preferences,
+        )
+
+        val result = aiOrchestrator.handle(
+            snap(title = "甜品福利群", text = "甜品商家A：明天 11:30 开团，栗子泥奶酪球", id = 86),
+        )
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        // 空条件来源在闸门处即被丢弃：不进入 AI 托管解析，L2 客户端零调用。
+        assertThat(l2.callCount).isEqualTo(0)
     }
 
     @Test
