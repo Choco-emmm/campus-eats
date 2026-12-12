@@ -8,9 +8,15 @@ import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.core.VisionSupport
 import com.campuseats.notify.NotificationCaptureSink
+import com.campuseats.parser.AiModule
 import com.campuseats.parser.CaptureAction
+import com.campuseats.parser.HostedAction
+import com.campuseats.parser.HostedActionType
+import com.campuseats.parser.HostedActionParser
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.ParseInput
+import com.campuseats.parser.ParseMode
+import com.campuseats.parser.Redactor
 import com.campuseats.parser.GenericShellTemplates
 import com.campuseats.parser.GroupBuyKeywords
 import com.campuseats.parser.GroupBuyL1Parser
@@ -20,6 +26,7 @@ import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.parser.MerchantMatch
 import com.campuseats.parser.MerchantMatcher
 import com.campuseats.parser.MessageAggregator
+import com.campuseats.parser.MessageLineDedupe
 import com.campuseats.parser.OrderStatusTemplate
 import com.campuseats.parser.ParsedSlot
 import com.campuseats.parser.StopClosureEligibility
@@ -50,9 +57,13 @@ import com.campuseats.storage.MealSession
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.PickupPoint
+import com.campuseats.storage.WatchSource
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.ChannelEntryDraft
 import kotlinx.coroutines.flow.first
+import java.time.Instant
+import java.time.LocalDate
 
 /**
  * 自动捕获编排结果。
@@ -95,6 +106,27 @@ data class GroupBuyCaptureResult(
 )
 
 /**
+ * 托管动作结构化输出契约：模型只回宽容 JSON，动作枚举与回填字段固定，禁止解释与 Markdown。
+ */
+private val HOSTED_ACTION_PROMPT = """
+你是团购公告的结构化决策助手。根据群消息与已知商家信息判断本次消息应执行的动作，只输出宽容 JSON，不要解释、不要 Markdown。
+动作枚举：CREATE 新建活动；MERGE_UPDATE 合并更新到指定既有活动；STOP_CLOSE 关闭指定既有活动；SKIP 跳过不处理。
+字段：
+{
+  "action": "CREATE | MERGE_UPDATE | STOP_CLOSE | SKIP",
+  "targetActivityId": "MERGE_UPDATE / STOP_CLOSE 指向的既有活动 id，没有则空字符串",
+  "supplyMode": "CAMPUS_GROUP_MEAL | ONLINE_BAKERY | DELIVERY | RETAIL_BRAND",
+  "openAt": "yyyy-M-d HH:mm 或空",
+  "cutoffAt": "yyyy-M-d HH:mm 或空",
+  "pickupAt": "yyyy-M-d HH:mm 或空",
+  "pickupPointId": "命中的常用取餐点 id，没有则空",
+  "pickupPointRaw": "原文取餐点描述",
+  "summary": "一句话摘要"
+}
+只能依据消息与已知事实；不要编造价格、时间或商家名；无法判定就 SKIP。
+""".trimIndent()
+
+/**
  * 通知监听 / 截屏 OCR → L1 解析 → 三级商家匹配 → 晋升门槛 / 软去重 / 停接联动的业务编排。
  *
  * 纯规则与持久化都经仓库接缝；OCR 只经 [OcrEngine] 接缝，单测注入 `FakeOcrEngine`。
@@ -122,6 +154,10 @@ class GroupBuyCaptureService(
     private val alertsEnabled: suspend () -> Boolean = { true },
     private val resolveVision: (suspend () -> VisionEnvironment)? = null,
     private val l2Client: L2ParserClient? = null,
+    /** 来源级 AI 托管防抖合批协调器；未注入时托管链路回退本地规则，不发请求。 */
+    private val hostedCoordinator: HostedDebounceCoordinator? = null,
+    /** 托管批次延迟触发排程接缝；与协调器配套，未注入时不排程。 */
+    private val hostedScheduler: HostedBatchScheduler? = null,
     private val imageDataUrlProvider: suspend (String) -> String? = { null },
 ) : NotificationCaptureSink {
 
@@ -246,6 +282,31 @@ class GroupBuyCaptureService(
                 context = triggerContext,
             )
             if (!passed) return GroupBuyCaptureOutcome.Ignored
+        }
+        // 来源级 AI 托管：命中触发闸门后进入防抖合批，窗口内连发合并为一次模型调用；
+        // 托管未配齐 / 调用失败 / 结构化结果不可用时在批处理内部降级本地兜底，通知不丢。
+        if (watch != null && watch.parseMode == ParseMode.AI_HOSTED &&
+            l2Client != null && hostedCoordinator != null && hostedScheduler != null
+        ) {
+            val wait = hostedCoordinator.offer(
+                sourceKey = groupKey,
+                message = payload.text,
+                now = epochMillis,
+            )
+            hostedScheduler.schedule(groupKey, wait) {
+                flushHostedBatch(
+                    watch = watch,
+                    groupKey = groupKey,
+                    channelTarget = channelTarget,
+                    watchType = watch.sourceType,
+                    watchMerchantId = watch.merchantId,
+                    watchSignalCreates = watch.signalCreatesActivity,
+                    watchKeywords = watch.effectiveKeywordList(),
+                    isOwnMessage = isOwnMessage,
+                    stopClosureContextText = text,
+                )
+            }
+            return GroupBuyCaptureOutcome.Ignored
         }
         return process(
             text = payload.text,
@@ -513,6 +574,227 @@ class GroupBuyCaptureService(
             reason = reasonWithHits,
             silent = silent,
             hit = result.matchedHit,
+        )
+    }
+
+    /**
+     * 托管批次落地：合并窗口内连发，构造只含结构化事实的外发载荷，经 [L2ParserClient]
+     * （AuditedL2Transport 出口，自动写审计与 Token 统计）取回结构化动作并落到既有落盘路径。
+     * 断网 / 未配齐 / 模型报错 / 结构化结果不可用 → 无感降级本地规则兜底，通知不丢。
+     */
+    /** 排程到期后取出到点批次，在当前调用方协程内执行托管落盘。 */
+    private suspend fun flushHostedBatch(
+        watch: WatchSource,
+        groupKey: String?,
+        channelTarget: String?,
+        watchType: WatchSourceType,
+        watchMerchantId: String?,
+        watchSignalCreates: Boolean,
+        watchKeywords: StoredKeywordList?,
+        isOwnMessage: Boolean,
+        stopClosureContextText: String?,
+    ) {
+        val due = hostedCoordinator?.takeDue(clock.nowEpochMillis()).orEmpty()
+        due.forEach { (sourceKey, messages) ->
+            runHostedBatch(
+                watch = watch,
+                sourceKey = sourceKey,
+                messages = messages,
+                source = CaptureLeadSource.NOTIFICATION,
+                channelTarget = channelTarget,
+                watchType = watchType,
+                watchMerchantId = watchMerchantId,
+                watchSignalCreates = watchSignalCreates,
+                watchKeywords = watchKeywords,
+                isOwnMessage = isOwnMessage,
+                stopClosureContextText = stopClosureContextText,
+            )
+        }
+    }
+
+    private suspend fun runHostedBatch(
+        watch: WatchSource,
+        sourceKey: String?,
+        messages: List<String>,
+        source: CaptureLeadSource,
+        channelTarget: String?,
+        watchType: WatchSourceType,
+        watchMerchantId: String?,
+        watchSignalCreates: Boolean,
+        watchKeywords: StoredKeywordList?,
+        isOwnMessage: Boolean,
+        stopClosureContextText: String?,
+    ) {
+        val mergedText = messages.reduceOrNull { acc, item ->
+            MessageLineDedupe.mergeDistinct(acc, item) ?: acc
+        } ?: return
+        val fallback: suspend () -> GroupBuyCaptureOutcome = {
+            process(
+                text = mergedText,
+                source = source,
+                channelTarget = channelTarget,
+                imageUri = null,
+                requireActionSignal = true,
+                watchType = watchType,
+                watchMerchantId = watchMerchantId,
+                watchSignalCreates = watchSignalCreates,
+                sourceKey = sourceKey,
+                watchKeywords = watchKeywords,
+                isOwnMessage = isOwnMessage,
+                stopClosureContextText = stopClosureContextText,
+            )
+        }
+        val profile = watchMerchantId?.let { merchants.getMerchant(it) }
+        val l2 = l2Client
+        if (profile == null || l2 == null) {
+            fallback()
+            return
+        }
+
+        val redaction = Redactor.redact(mergedText)
+        val supportedPoints = watchSources?.listSupportedPoints(watch.id).orEmpty()
+        val openActivities = groupBuyRepository.locateOpenActivities(profile.merchant.id, null, null, null)
+        val contextText = buildHostedContext(profile, supportedPoints, openActivities, redaction.redactedText)
+        // 私人备注只经 Guard 在出口兜底剔除；不进上下文拼装（ADR-0012）。
+        val privateNotes = listOfNotNull(profile.merchant.notes?.trim()).filter { it.isNotEmpty() }
+
+        val result = l2.parse(
+            ParseInput(
+                systemPrompt = HOSTED_ACTION_PROMPT,
+                text = contextText,
+                module = AiModule.NOTIFY_HOSTED,
+                sourceLabel = watch.sourceName,
+                redacted = true,
+                privateNotes = privateNotes,
+            ),
+        )
+        val action = result.getOrNull()?.let { HostedActionParser.parse(it, clock) }
+        if (result.isFailure || action == null) {
+            fallback()
+            return
+        }
+        applyHostedAction(action, profile, watch, mergedText, sourceKey, fallback)
+    }
+
+    /** 组装托管上下文：商家基本信息 + 来源常用取餐点名称 + 进行中活动精简摘要；私人备注不出现。 */
+    private fun buildHostedContext(
+        profile: MerchantProfile,
+        supportedPoints: List<PickupPoint>,
+        openActivities: List<GroupBuyActivity>,
+        redactedBody: String,
+    ): String {
+        val pointNames = supportedPoints.map { it.name }.filter { it.isNotBlank() }
+        val activityLines = openActivities.map { activity ->
+            val date = activity.mealDateEpochDay
+                ?.let { LocalDate.ofEpochDay(it) }
+                ?.toString() ?: "日期待补"
+            val slot = activity.mealSlot?.displayName.orEmpty()
+            val summary = activity.summary.ifBlank { "未填摘要" }
+            "· $date $slot：$summary"
+        }
+        return buildString {
+            append("已知商家：").append(profile.merchant.name)
+            append("（").append(profile.merchant.supplyMode.displayName).append("）\n")
+            append("常用取餐点：").append(if (pointNames.isEmpty()) "无" else pointNames.joinToString("、")).append("\n")
+            append("进行中活动：").append(if (activityLines.isEmpty()) "无" else "\n" + activityLines.joinToString("\n"))
+            append("\n群消息：\n").append(redactedBody)
+        }
+    }
+
+    /** 结构化动作落地：新建 / 合并更新 / 纯停接关单走既有仓储与关单链路；跳过不落库。 */
+    private suspend fun applyHostedAction(
+        action: HostedAction,
+        profile: MerchantProfile,
+        watch: WatchSource,
+        mergedText: String,
+        sourceKey: String?,
+        fallback: suspend () -> GroupBuyCaptureOutcome,
+    ) {
+        when (action.type) {
+            HostedActionType.SKIP -> return
+            HostedActionType.STOP_CLOSE -> {
+                val target = action.targetActivityId?.let { groupBuyRepository.getActivity(it) }
+                    ?: groupBuyRepository.locateOpenActivities(profile.merchant.id, null, null, null).singleOrNull()
+                if (target == null || target.merchantId != profile.merchant.id) {
+                    fallback()
+                    return
+                }
+                val closed = groupBuyRepository.autoCloseActivity(target.id)
+                if (closed == null) {
+                    fallback()
+                    return
+                }
+                // 与本地停接链路同一关单出口：撤回落出提醒。
+                dismissalPort.dismissActivity(closed.id)
+            }
+            HostedActionType.CREATE, HostedActionType.MERGE_UPDATE -> {
+                val draft = hostedDraft(profile, action, mergedText)
+                val activity = if (action.type == HostedActionType.MERGE_UPDATE) {
+                    val target = action.targetActivityId?.let { groupBuyRepository.getActivity(it) }
+                    if (target == null || target.merchantId != profile.merchant.id || target.isClosed) {
+                        fallback()
+                        return
+                    }
+                    groupBuyRepository.upsert(draft.copy(id = target.id))
+                } else {
+                    groupBuyRepository.upsertWatchCaptured(draft)
+                }
+                if (activity == null) {
+                    fallback()
+                    return
+                }
+                leadRepository.markAutoCaptured(activity)
+                notifyAlert(
+                    sourceKey = sourceKey,
+                    title = "开团捕获 · ${profile.merchant.name}",
+                    body = activity.summary.ifBlank { "已登记开团活动" },
+                    activityId = activity.id,
+                )
+            }
+        }
+    }
+
+    /** AI 结构化草稿：时间 / 取餐点 / 摘要回填，缺省回退商家既有值；场次归并与去重仍由仓储完成。 */
+    private fun hostedDraft(
+        profile: MerchantProfile,
+        action: HostedAction,
+        rawText: String,
+    ): GroupBuyActivityDraft {
+        val supplyMode = action.supplyMode ?: profile.merchant.supplyMode
+        val mode = GroupBuyActivityMode.fromSupplyMode(supplyMode)
+        val zone = clock.zoneId()
+        val anchor = action.openAtEpochMillis ?: action.cutoffAtEpochMillis ?: action.pickupAtEpochMillis
+        val mealDate = anchor?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay() }
+        val mealSlot = if (supplyMode.supportsMealSlot && anchor != null) {
+            when (MealSession.sessionOf(anchor, zone)) {
+                MealSession.LUNCH -> CampusMealSlot.LUNCH
+                MealSession.EVENING -> CampusMealSlot.DINNER
+            }
+        } else {
+            null
+        }
+        val summary = action.summary?.takeIf { it.isNotBlank() }
+            ?: rawText.lineSequence().firstOrNull().orEmpty()
+        return GroupBuyActivityDraft(
+            id = action.targetActivityId,
+            merchantId = profile.merchant.id,
+            activityMode = mode,
+            channelEntryId = profile.preferredChannel?.id,
+            openAtEpochMillis = action.openAtEpochMillis,
+            cutoffAtEpochMillis = action.cutoffAtEpochMillis,
+            cutoffIsEstimated = false,
+            pickupAtEpochMillis = action.pickupAtEpochMillis,
+            summary = summary,
+            pickupPointId = action.pickupPointId,
+            pickupPointRaw = action.pickupPointRaw,
+            providedPickupPointIds = listOfNotNull(action.pickupPointId),
+            timeSource = TimeSource.AI,
+            mealDateEpochDay = mealDate,
+            mealSlot = mealSlot,
+            mealDateResolved = action.openAtEpochMillis != null,
+            mealSlotResolved = supplyMode.supportsMealSlot,
+            bookingKey = BookingIdentityKey.fromText(rawText),
+            autoCaptured = true,
         )
     }
 
