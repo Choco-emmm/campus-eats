@@ -3,6 +3,7 @@ package com.campuseats.recommend
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.groupbuy.GroupBuyBookableActivityProvider
 import com.campuseats.groupbuy.GroupBuyUrgentProvider
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
@@ -15,10 +16,12 @@ import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.RecommendationPoolPolicy
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -40,6 +43,7 @@ class GroupBuyRecommendationIntegrationTest {
     private lateinit var merchants: MerchantRepository
     private lateinit var records: MealRecordRepository
     private lateinit var groupBuys: GroupBuyRepository
+    private lateinit var policyFlow: MutableStateFlow<RecommendationPoolPolicy>
     private lateinit var service: RecommendationService
 
     @Before
@@ -52,11 +56,14 @@ class GroupBuyRecommendationIntegrationTest {
         merchants = MerchantRepository(database, clock)
         records = MealRecordRepository(database, clock)
         groupBuys = GroupBuyRepository(database, clock)
+        policyFlow = MutableStateFlow(RecommendationPoolPolicy.DEFAULT)
         service = RecommendationService(
             merchantRepository = merchants,
             mealRecordRepository = records,
             urgentProvider = GroupBuyUrgentProvider(groupBuys),
             clock = clock,
+            bookableProvider = GroupBuyBookableActivityProvider(groupBuys),
+            policyFlow = policyFlow,
         )
     }
 
@@ -137,5 +144,29 @@ class GroupBuyRecommendationIntegrationTest {
 
         assertThat(ranked.first().profile.merchant.id).isEqualTo(favourite.merchant.id)
         assertThat(ranked.flatMap { it.reasons }.any { it is RecommendationReason.GroupMealClosing }).isFalse()
+    }
+
+    @Test
+    fun poolSetChangesWhenRecommendationPolicyFlips() = runTest {
+        val delivery = createMerchant("外卖商家", SupplyMode.DELIVERY)
+        val idleCampus = createMerchant("常驻团餐店", SupplyMode.CAMPUS_GROUP_MEAL)
+
+        // 默认规则：外卖开、无活动常驻团餐关 → 只有外卖进池。
+        val defaultPool = service.observeRecommendations().first()
+        assertThat(defaultPool.map { it.profile.merchant.id })
+            .containsExactly(delivery.merchant.id)
+
+        // 翻转规则：关外卖、开无活动常驻团餐 → 候选集合随之改变为团餐店。
+        policyFlow.value = RecommendationPoolPolicy(
+            includeDelivery = false,
+            includeActiveCampusGroupMeal = true,
+            includePermanentCampusGroupMealWithoutActivity = true,
+            includePantryStock = false,
+        )
+        val flippedPool = service.observeRecommendations().first()
+        assertThat(flippedPool.map { it.profile.merchant.id })
+            .containsExactly(idleCampus.merchant.id)
+        assertThat(flippedPool.map { it.profile.merchant.id })
+            .doesNotContain(delivery.merchant.id)
     }
 }

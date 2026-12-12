@@ -6,6 +6,7 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.RecommendationPoolPolicy
 import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.assignedOnly
 import com.campuseats.storage.isEligibleForDailyPool
@@ -43,12 +44,17 @@ class CandidateRecall(
         now: Long,
         todayEpochDay: Int,
         budget: TasteBudget? = null,
+        policy: RecommendationPoolPolicy = RecommendationPoolPolicy.DEFAULT,
+        bookableMeals: List<BookableMealActivity> = emptyList(),
     ): List<RecalledCandidate> {
         // 未归属餐不参与复购召回（#208）。
         val byMerchant = records.assignedOnly().groupBy { it.merchantId!! }
         val effectiveBudget = budget?.effectiveFor(slot)
+        val bookableByMerchant = bookableMeals.groupBy { it.merchantId }
         val eligible = profiles.mapNotNull { profile ->
-            if (!passesHardFilter(profile, excludedMerchantIds, todayEpochDay)) return@mapNotNull null
+            if (!passesHardFilter(profile, excludedMerchantIds, todayEpochDay, policy, bookableByMerchant)) {
+                return@mapNotNull null
+            }
             val stats = stats(profile.merchant.id, byMerchant[profile.merchant.id].orEmpty(), slot, now)
             val ageMillis = stats.lastEatenAt?.let { now - it }
             // 严格小于 72 小时才算近期吃过；恰为 72 小时或更久不触发降权。
@@ -104,12 +110,25 @@ class CandidateRecall(
         }
     }
 
-    private fun passesHardFilter(profile: MerchantProfile, excluded: Set<String>, todayEpochDay: Int): Boolean {
+    private fun passesHardFilter(
+        profile: MerchantProfile,
+        excluded: Set<String>,
+        todayEpochDay: Int,
+        policy: RecommendationPoolPolicy,
+        bookableByMerchant: Map<String, List<BookableMealActivity>>,
+    ): Boolean {
         val merchant = profile.merchant
         if (merchant.deletedAtEpochMillis != null || merchant.isArchived) return false
+        // 避雷与当日未出摊的临时出摊是硬底线，任何候选池规则组合都不能放开。
         if (merchant.stance == MerchantStance.AVOID) return false
-        if (!merchant.supplyMode.feedsDailyRecommendation) return false
         if (!merchant.isEligibleForDailyPool(todayEpochDay)) return false
+        if (!RecommendationPoolAdmission.admits(
+                merchant = merchant,
+                activities = bookableByMerchant[merchant.id].orEmpty(),
+                todayEpochDay = todayEpochDay,
+                policy = policy,
+            )
+        ) return false
         return merchant.id !in excluded
     }
 

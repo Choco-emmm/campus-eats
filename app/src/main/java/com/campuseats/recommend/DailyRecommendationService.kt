@@ -50,6 +50,7 @@ class DailyRecommendationService(
     private val pantryContext: PantryContextSource? = null,
     private val trackedContext: TrackedItemContextSource? = null,
     private val lastAiStore: LastAiRecommendationStore? = null,
+    private val bookableProvider: BookableActivityProvider = NoBookableMeals,
 ) {
     private val configResolver = ByokConfigResolver(preferencesRepository, secretStore)
 
@@ -74,8 +75,15 @@ class DailyRecommendationService(
         val profiles = merchantRepository.observeMerchants().first()
         val records = mealRecordRepository.observeAllRecords().first()
         val urgent = urgentProvider.observeUrgentCutoffs().first()
+        val policy = preferencesRepository.observePoolPolicy().first()
+        val bookableMeals = bookableProvider.observeBookableMeals().first()
         val profile = tasteProfileRepository.profile()
-        val pantryRows = pantryContext?.let { buildPantryRows(it.stockPantryItems(), profiles) }.orEmpty()
+        // 囤货现货是否进入推荐候选，由规则开关控制；关闭时严格排除，不进 Prompt 上下文。
+        val pantryRows = if (policy.includePantryStock) {
+            pantryContext?.let { buildPantryRows(it.stockPantryItems(), profiles) }.orEmpty()
+        } else {
+            emptyList()
+        }
         val trackedItems = trackedContext?.trackedItems().orEmpty()
         val trackedRows = buildTrackedRows(trackedItems, profiles)
         val knownItems = knownItemsCollector.collect(trackedItems, records, clock.nowEpochMillis())
@@ -92,6 +100,8 @@ class DailyRecommendationService(
             now = clock.nowEpochMillis(),
             todayEpochDay = todayEpochDay,
             budget = profile.userLocked.budget,
+            policy = policy,
+            bookableMeals = bookableMeals,
         )
 
         val config = configResolver.resolve()
@@ -247,7 +257,7 @@ class DailyRecommendationService(
         }
     }
 
-    private fun localFallback(
+    private suspend fun localFallback(
         profiles: List<MerchantProfile>,
         records: List<MealRecord>,
         urgent: Map<String, Long>,
@@ -255,6 +265,8 @@ class DailyRecommendationService(
         demand: String?,
         budget: TasteBudget?,
     ): DailyRecommendationResult {
+        val policy = preferencesRepository.observePoolPolicy().first()
+        val bookableMeals = bookableProvider.observeBookableMeals().first()
         val ranked = engine.rank(
             candidates = profiles,
             recordsByMerchant = records.assignedOnly().groupBy { it.merchantId!! },
@@ -263,6 +275,8 @@ class DailyRecommendationService(
             nowEpochMillis = clock.nowEpochMillis(),
             todayEpochDay = clock.today().toEpochDay().toInt(),
             antiRepeatMode = AntiRepeatMode.DOWNGRAGE,
+            policy = policy,
+            bookableMeals = bookableMeals,
         )
         val effectiveBudget = budget?.effectiveFor(slot)
         // 离线兜底同时遵守预算软参考与槽位不变量；槽位内无合法候选时退回预算内原始排序，避免空卡。

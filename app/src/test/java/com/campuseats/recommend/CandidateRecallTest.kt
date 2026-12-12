@@ -1,5 +1,6 @@
 package com.campuseats.recommend
 
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantProfile
@@ -42,6 +43,11 @@ class CandidateRecallTest {
             repeat(6) { add(profile("explore-$it", "待探店$it")) }
         }
         val urgent = profiles.associate { it.merchant.id to now + 10 * 60_000L }
+        val campusIds = profiles.filter { it.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL }
+            .map { it.merchant.id }
+        val bookableMeals = campusIds.map {
+            BookableMealActivity(it, mealDateEpochDay = 0, mealSlot = CampusMealSlot.LUNCH)
+        }
 
         val result = recall.recall(
             profiles = profiles,
@@ -52,6 +58,7 @@ class CandidateRecallTest {
             slot = null,
             now = now,
             todayEpochDay = 0,
+            bookableMeals = bookableMeals,
         )
 
         val byBucket = result.groupBy { it.bucket }
@@ -176,6 +183,13 @@ class CandidateRecallTest {
             slot = null,
             now = now,
             todayEpochDay = 0,
+            bookableMeals = listOf(
+                BookableMealActivity(
+                    merchantId = urgentCampus.merchant.id,
+                    mealDateEpochDay = 0,
+                    mealSlot = CampusMealSlot.LUNCH,
+                ),
+            ),
         )
 
         // 72h 内吃过的外卖店不再硬排除，仍可翻到，仅标记降权；今日开团校园团餐不降级。

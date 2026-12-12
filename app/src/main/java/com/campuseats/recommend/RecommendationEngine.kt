@@ -3,6 +3,7 @@ package com.campuseats.recommend
 import com.campuseats.core.Money
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealSentiment
+import com.campuseats.storage.RecommendationPoolPolicy
 import com.campuseats.storage.orderedTimedThenUntimed
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
@@ -78,12 +79,23 @@ class RecommendationEngine(
         nowEpochMillis: Long,
         todayEpochDay: Int,
         antiRepeatMode: AntiRepeatMode = AntiRepeatMode.HARD_EXCLUDE,
+        policy: RecommendationPoolPolicy = RecommendationPoolPolicy.DEFAULT,
+        bookableMeals: List<BookableMealActivity> = emptyList(),
     ): List<Recommendation> {
         val recentFrom = nowEpochMillis - recentWindowDays * MILLIS_PER_DAY
+        val bookableByMerchant = bookableMeals.groupBy { it.merchantId }
 
         return candidates.asSequence()
             .filter { it.merchant.deletedAtEpochMillis == null && !it.merchant.isArchived }
-            .filter { it.isInDailyPool(todayEpochDay) }
+            .filter { it.merchant.isEligibleForDailyPool(todayEpochDay) }
+            .filter {
+                RecommendationPoolAdmission.admits(
+                    merchant = it.merchant,
+                    activities = bookableByMerchant[it.merchant.id].orEmpty(),
+                    todayEpochDay = todayEpochDay,
+                    policy = policy,
+                )
+            }
             .filter { filters.stance == null || it.merchant.stance == filters.stance }
             .filter { filters.stance != null || it.merchant.stance != MerchantStance.AVOID }
             .filter { filters.groupId == null || it.groups.any { group -> group.id == filters.groupId } }
@@ -107,9 +119,6 @@ class RecommendationEngine(
             )
             .toList()
     }
-
-    private fun MerchantProfile.isInDailyPool(todayEpochDay: Int): Boolean =
-        merchant.supplyMode.feedsDailyRecommendation && merchant.isEligibleForDailyPool(todayEpochDay)
 
     private fun timedRecords(records: List<MealRecord>): List<MealRecord> =
         records.filter { it.eatenAtEpochMillis != null }
