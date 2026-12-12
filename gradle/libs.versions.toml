@@ -14,6 +14,7 @@ coroutines = "1.10.2"
 junit = "4.13.2"
 truth = "1.4.4"
 robolectric = "4.16.1"
+testRetry = "1.6.2"
 androidxTestCore = "1.6.1"
 androidxTestExtJunit = "1.2.1"
 mlkitTextRecognitionChinese = "16.0.1"
@@ -61,3 +62,4 @@ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+test-retry = { id = "org.gradle.test-retry", version.ref = "testRetry" }

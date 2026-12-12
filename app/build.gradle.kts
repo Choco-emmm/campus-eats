@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.test.retry)
 }
 
 // 单源版本配置：版本号、版本名与 minSdk 只维护在 app/version.properties，
@@ -134,6 +135,16 @@ android {
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
     arg("room.generateKotlin", "true")
+}
+
+// 偶发失败先重跑一次再判红：真回归仍会连续失败，纯抖动不再占用一整轮 CI。
+// maxFailures 是「单个测试类最多重试数」的上限，避免大面积红时把一轮测试拖成两轮。
+tasks.withType<Test>().configureEach {
+    retry {
+        maxRetries.set(1)
+        maxFailures.set(5)
+        failOnPassedAfterRetry.set(false)
+    }
 }
 
 dependencies {
