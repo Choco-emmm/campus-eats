@@ -4,7 +4,9 @@ import androidx.room.TypeConverter
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
 import com.campuseats.delivery.DistanceTier
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.StoredKeywordList
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CourierType
@@ -148,6 +150,20 @@ class RoomConverters {
 
     @TypeConverter
     fun toWatchSourceType(raw: String): WatchSourceType = WatchSourceType.valueOf(raw)
+
+    @TypeConverter
+    fun fromTriggerMode(value: TriggerMode): String = value.name
+
+    @TypeConverter
+    fun toTriggerMode(raw: String?): TriggerMode =
+        runCatching { TriggerMode.valueOf(raw ?: "") }.getOrDefault(TriggerMode.CONDITIONAL)
+
+    @TypeConverter
+    fun fromParseMode(value: ParseMode): String = value.name
+
+    @TypeConverter
+    fun toParseMode(raw: String?): ParseMode =
+        runCatching { ParseMode.valueOf(raw ?: "") }.getOrDefault(ParseMode.LOCAL_ONLY)
 
     @TypeConverter
     fun fromOrderItems(items: List<GroupBuyOrderItem>): String = json.encodeToString(items)

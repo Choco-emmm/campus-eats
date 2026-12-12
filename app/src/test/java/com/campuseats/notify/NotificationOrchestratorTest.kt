@@ -16,6 +16,9 @@ import com.campuseats.capture.NoOpCaptureAlertPort
 import com.campuseats.capture.NoOpGroupBuyActivitySavePort
 import com.campuseats.capture.StopClosureLocatability
 import com.campuseats.parser.LocalKeywordCategory
+import com.campuseats.parser.ParseMode
+import com.campuseats.parser.TriggerAttachmentKind
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.CampusMealSlot
@@ -647,6 +650,90 @@ class NotificationOrchestratorTest {
         assertThat(promoted.reason).isNotNull()
         assertThat(promoted.reason).isNotEmpty()
         assertThat(groupBuys.observeActivities().first()).hasSize(1)
+    }
+
+    @Test
+    fun conditionalBoundSource_dropsMessageWithoutAnyConfiguredCondition() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(
+            merchant.merchant.id,
+            "甜品福利群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerAtAll = true,
+            triggerSenders = listOf("客服小王"),
+            triggerAttachments = listOf(TriggerAttachmentKind.MINI_PROGRAM),
+            triggerKeywords = listOf("接龙"),
+        )
+
+        // 群友闲聊：无 @所有人、非指定发送人、无附件、无触发词，闸门静默丢弃。
+        val result = orchestrator.handle(
+            snap(title = "甜品福利群", text = "阿莉：这个多少钱一份", id = 80),
+        )
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+    }
+
+    @Test
+    fun conditionalBoundSource_passesWhenAtAllConditionHit() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(
+            merchant.merchant.id,
+            "甜品福利群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerAtAll = true,
+        )
+
+        val result = orchestrator.handle(
+            snap(title = "甜品福利群", text = "@所有人 明天 11:30 开团，栗子泥奶酪球", id = 81),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(auditRepository.observeLogs().first()).hasSize(1)
+    }
+
+    @Test
+    fun conditionalBoundSource_passesWhenConfiguredKeywordHit() = runTest {
+        val merchant = createMerchant("面包商家B")
+        watchSources.save(
+            merchant.merchant.id,
+            "面包群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerKeywords = listOf("开团"),
+        )
+
+        val result = orchestrator.handle(
+            snap(title = "面包群", text = "面包商家B：明天开团，火腿芝士", id = 82),
+        )
+
+        assertThat(result.outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isNotEmpty()
+    }
+
+    @Test
+    fun anyNotificationBoundSource_passesMessageIntoParseWithoutSignalDependency() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(
+            merchant.merchant.id,
+            "客服小王",
+            WatchSourceType.MERCHANT_DM,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+            parseMode = ParseMode.LOCAL_ONLY,
+        )
+
+        // 收到即触发：不依赖 @所有人 / 卡片 / 链接 / 触发词，进入本地解析路径。
+        val result = orchestrator.handle(
+            snap(title = "客服小王", text = "客服小王：明天 12:00 开团下单", id = 83),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.merchantId).isEqualTo(merchant.merchant.id)
     }
 
     @Test

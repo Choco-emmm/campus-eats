@@ -26,6 +26,8 @@ import com.campuseats.parser.StopClosureEligibility
 import com.campuseats.parser.OpenEvidence
 import com.campuseats.parser.OpenIntent
 import com.campuseats.parser.OpenIntentClassifier
+import com.campuseats.parser.SourceTriggerPolicy
+import com.campuseats.parser.TriggerContext
 import com.campuseats.parser.resolveKeywords
 import com.campuseats.parser.TimeBucket
 import com.campuseats.parser.L1ParseResult
@@ -227,6 +229,25 @@ class GroupBuyCaptureService(
             }
         ) {
             return GroupBuyCaptureOutcome.Ignored
+        }
+        // 来源级触发闸门：按来源的触发方式判定是否放行进入解析。ANY_NOTIFICATION 收到即放行；
+        // CONDITIONAL 仅勾选条件任一命中才放行，全不命中静默丢弃（本地拦截群友闲聊）。
+        // 闸门只决定是否进入解析，解析之后的下游动作保持现状。
+        if (watch != null) {
+            val triggerContext = TriggerContext(
+                body = payload.text,
+                senderName = SourceTriggerPolicy.senderFromBody(payload.text),
+                attachments = SourceTriggerPolicy.detectAttachments(payload.text),
+            )
+            val passed = SourceTriggerPolicy.shouldTrigger(
+                mode = watch.triggerMode,
+                triggerAtAll = watch.triggerAtAll,
+                triggerSenders = watch.triggerSenders,
+                triggerAttachments = watch.triggerAttachments,
+                triggerKeywords = watch.triggerKeywords,
+                context = triggerContext,
+            )
+            if (!passed) return GroupBuyCaptureOutcome.Ignored
         }
         return process(
             text = payload.text,

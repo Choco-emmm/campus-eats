@@ -2333,8 +2333,21 @@ fun CampusEatsApp(
                                     container.preferencesRepository.setAdviceNotifyEnabled(enabled)
                                 }
                             },
-                            onAddWatchSource = { merchantId, name, type, keywordList, pointIds ->
-                                watchSourceBinding.addSource(merchantId, name, type, keywordList, pointIds)
+                            onAddWatchSource = { merchantId, name, type, keywordList, pointIds,
+                                                 triggerMode, parseMode, triggerAtAll, senders, attachments, keywords ->
+                                watchSourceBinding.addSource(
+                                    merchantId = merchantId,
+                                    name = name,
+                                    type = type,
+                                    keywordList = keywordList,
+                                    pickupPointIds = pointIds,
+                                    triggerMode = triggerMode,
+                                    parseMode = parseMode,
+                                    triggerAtAll = triggerAtAll,
+                                    triggerSenders = senders,
+                                    triggerAttachments = attachments,
+                                    triggerKeywords = keywords,
+                                )
                             },
                             onRemoveWatchSource = { id ->
                                 scope.launch { container.watchSourceRepository.delete(id) }
