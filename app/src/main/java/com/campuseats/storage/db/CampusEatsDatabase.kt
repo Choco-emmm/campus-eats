@@ -31,6 +31,7 @@ import com.campuseats.storage.ChannelPlatform
         AiEgressAuditLogEntity::class,
         AiTokenUsageEntity::class,
         MerchantSuspectedRuleEntity::class,
+        DurableInboxEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
@@ -49,7 +50,8 @@ import com.campuseats.storage.ChannelPlatform
     // 发团来源补触发闸门（收到即触发 / 按条件触发）与解析方式（纯本地 / AI 托管）列，升到 28。
     // #224 新增 AI 外发审计日志表与按次 Token 用量表，升到 29。
     // #245 商家运行画像：新增商家 AI 推测规律表 + 商家发团规律说明列（锁定规则），升到 30。
-    version = 30,
+    // ADR-0017 持久化通知短期收件箱（48h TTL 队列 + 退避重试），升到 31。
+    version = 31,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -72,6 +74,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun aiEgressAuditDao(): AiEgressAuditDao
     abstract fun aiTokenUsageDao(): AiTokenUsageDao
     abstract fun merchantSuspectedRuleDao(): MerchantSuspectedRuleDao
+    abstract fun durableInboxDao(): DurableInboxDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -918,6 +921,45 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 30 → 31：新增持久化通知短期收件箱表（ADR-0017）。
+         * 新表与既有数据无关联外键，旧库原样保留；存量无历史入队记录，不回填。
+         */
+        internal val MIGRATION_30_31 = object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `durable_inbox` (
+                        `id` TEXT NOT NULL,
+                        `sourceKey` TEXT NOT NULL,
+                        `merchantId` TEXT,
+                        `rawBody` TEXT NOT NULL,
+                        `receivedAt` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `nextRetryAt` INTEGER,
+                        `expiresAt` INTEGER NOT NULL,
+                        `channelTarget` TEXT,
+                        `isOwnMessage` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_durable_inbox_sourceKey` " +
+                        "ON `durable_inbox` (`sourceKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_durable_inbox_status` " +
+                        "ON `durable_inbox` (`status`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_durable_inbox_expiresAt` " +
+                        "ON `durable_inbox` (`expiresAt`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -948,6 +990,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_27_28,
                     MIGRATION_28_29,
                     MIGRATION_29_30,
+                    MIGRATION_30_31,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

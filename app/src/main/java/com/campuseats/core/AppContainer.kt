@@ -5,7 +5,9 @@ import com.campuseats.capture.AndroidMealPhotoPort
 import com.campuseats.capture.GroupBuyActiveImportService
 import com.campuseats.capture.GroupBuyCaptureService
 import com.campuseats.capture.GroupBuyDismissalPort
+import com.campuseats.capture.CoroutineDurableInboxScheduler
 import com.campuseats.capture.CoroutineHostedBatchScheduler
+import com.campuseats.capture.DurableInboxConsumerService
 import com.campuseats.capture.HostedDebounceCoordinator
 import com.campuseats.capture.L2AssistedParseService
 import com.campuseats.capture.MealPhotoPort
@@ -74,6 +76,7 @@ import com.campuseats.storage.backup.BackupFileStore
 import com.campuseats.storage.backup.BackupService
 import com.campuseats.storage.backup.DirectoryBackupFileStore
 import com.campuseats.storage.CaptureAuditLogRepository
+import com.campuseats.storage.DurableInboxRepository
 import com.campuseats.storage.AiEgressAuditRepository
 import com.campuseats.storage.AiTokenUsageRepository
 import com.campuseats.storage.CaptureLeadRepository
@@ -420,12 +423,32 @@ open class AppContainer(
         CaptureAuditLogRepository(database, clock)
     }
 
+    /** 持久化通知短期收件箱仓储（48h TTL 队列 + 退避重试）。 */
+    val durableInboxRepository: DurableInboxRepository by lazy {
+        DurableInboxRepository(database, clock)
+    }
+
+    /** 持久化收件箱消费段：拉取到点条目回喂既有捕获链路，退避重试 / 超限降级本地兜底。 */
+    val durableInboxConsumerService: DurableInboxConsumerService by lazy {
+        val scheduler = CoroutineDurableInboxScheduler(
+            scanAction = { durableInboxConsumerService.processDue() },
+        )
+        DurableInboxConsumerService(
+            inbox = durableInboxRepository,
+            sink = groupBuyCaptureService,
+            scheduler = scheduler,
+            clock = clock,
+            auditRepository = captureAuditLogRepository,
+        )
+    }
+
     val notificationOrchestrator: NotificationCaptureOrchestrator by lazy {
         NotificationCaptureOrchestrator(
             sink = groupBuyCaptureService,
             auditRepository = captureAuditLogRepository,
             preferences = preferencesRepository,
             wakeLockPort = injectedWakeLockPort,
+            inboxEnqueuer = durableInboxConsumerService,
         )
     }
 

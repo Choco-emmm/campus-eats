@@ -60,6 +60,8 @@ import com.campuseats.parser.TriggerAttachmentKind
 import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
+import com.campuseats.storage.DurableInboxEntry
+import com.campuseats.storage.InboxStatus
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.WatchSource
@@ -122,6 +124,8 @@ fun NotifyCaptureSettingsScreen(
     globalKeywords: StoredKeywordList = StoredKeywordList(),
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
+    inboxEntries: List<DurableInboxEntry> = emptyList(),
+    onResubmitInbox: (String) -> Unit = {},
     expirySummaryEnabled: Boolean = false,
     expirySummaryHour: Int = 10,
     expirySummaryMinute: Int = 0,
@@ -254,6 +258,8 @@ fun NotifyCaptureSettingsScreen(
             AuditLogCard(
                 logs = auditLogs,
                 zoneId = zoneId,
+                inboxEntries = inboxEntries,
+                onResubmit = onResubmitInbox,
                 onClear = onClearAuditLogs,
             )
         }
@@ -1351,6 +1357,8 @@ private fun IgnoredSourcesCard(
 private fun AuditLogCard(
     logs: List<CaptureAuditLog>,
     zoneId: ZoneId,
+    inboxEntries: List<DurableInboxEntry> = emptyList(),
+    onResubmit: (String) -> Unit = {},
     onClear: () -> Unit,
 ) {
     SettingsCard(title = "捕获日志") {
@@ -1405,7 +1413,49 @@ private fun AuditLogCard(
                 }
             }
         }
+        val activeInbox = inboxEntries.filter { it.status != InboxStatus.DONE }
+        if (activeInbox.isNotEmpty()) {
+            Text(
+                "待处理队列（48h 内）",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            activeInbox.take(50).forEach { entry ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            buildString {
+                                append(formatTime(entry.receivedAt, zoneId))
+                                append(" · ").append(entry.sourceKey)
+                                append(" · ").append(inboxStatusLabel(entry.status))
+                                if (entry.retryCount > 0) append(" · 重试 ${entry.retryCount}")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            entry.rawBody.lineSequence().firstOrNull().orEmpty().take(60),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = { onResubmit(entry.id) },
+                        modifier = Modifier.testTag("inbox_resubmit_${entry.id}"),
+                    ) {
+                        Text("重新解析")
+                    }
+                }
+            }
+        }
     }
+}
+
+private fun inboxStatusLabel(status: InboxStatus): String = when (status) {
+    InboxStatus.PENDING -> "待处理"
+    InboxStatus.PROCESSING -> "处理中"
+    InboxStatus.FAILED -> "重试失败"
+    InboxStatus.DONE -> "已完成"
 }
 
 private fun outcomeLabel(outcome: String): String = when (outcome) {

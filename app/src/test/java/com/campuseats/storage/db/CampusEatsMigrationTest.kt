@@ -1282,6 +1282,49 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration30To31_addsDurableInboxTableWithoutTouchingExistingData() {
+        // 30→31：新增持久化通知短期收件箱表（48h TTL 队列 + 退避重试）；既有商家数据原样保留。
+        helper.createDatabase(DB_NAME_30_31, 30).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, schedule, " +
+                    "openOnEpochDay, isArchived, deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 'PERMANENT', " +
+                    "NULL, 0, NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_30_31,
+            31,
+            true,
+            CampusEatsDatabase.MIGRATION_30_31,
+        )
+
+        db.query("SELECT name FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+        }
+        db.query("SELECT COUNT(*) FROM durable_inbox").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        // 新表列结构可写入：插入一条待处理条目并回读状态与 TTL 时刻。
+        db.execSQL(
+            "INSERT INTO durable_inbox (id, sourceKey, merchantId, rawBody, receivedAt, status, retryCount, " +
+                "nextRetryAt, expiresAt, channelTarget, isOwnMessage) " +
+                "VALUES ('i-1', '甜品团', NULL, '开团消息', 1, 'PENDING', 0, NULL, 172800000, NULL, 0)"
+        )
+        db.query("SELECT status, retryCount, expiresAt FROM durable_inbox WHERE id = 'i-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("PENDING")
+            assertThat(cursor.getInt(1)).isEqualTo(0)
+            assertThat(cursor.getLong(2)).isEqualTo(172800000)
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -1308,5 +1351,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_27_28 = "migration-27-28-test"
         const val DB_NAME_28_29 = "migration-28-29-test"
         const val DB_NAME_29_30 = "migration-29-30-test"
+        const val DB_NAME_30_31 = "migration-30-31-test"
     }
 }
