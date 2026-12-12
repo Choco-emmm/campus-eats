@@ -8,6 +8,7 @@ import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.core.VisionSupport
 import com.campuseats.notify.NotificationCaptureSink
+import com.campuseats.parser.AiModule
 import com.campuseats.parser.CaptureAction
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.ParseInput
@@ -171,7 +172,14 @@ class GroupBuyCaptureService(
         val dataUrl = imageDataUrlProvider(imageUri)
             ?: return Result.failure(IllegalStateException("图片读取失败"))
         val text = runCatching {
-            val result = client.parse(ParseInput(systemPrompt = GROUPBUY_SYSTEM_PROMPT, imageUri = dataUrl, text = ""))
+            val result = client.parse(
+                ParseInput(
+                    systemPrompt = GROUPBUY_SYSTEM_PROMPT,
+                    imageUri = dataUrl,
+                    text = "",
+                    module = AiModule.VISION,
+                ),
+            )
             result.getOrThrow()
         }.getOrElse { return Result.failure(it) }
         return Result.success(
