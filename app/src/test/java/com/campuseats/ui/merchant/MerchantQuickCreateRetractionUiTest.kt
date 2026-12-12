@@ -2,6 +2,7 @@ package com.campuseats.ui.merchant
 
 import android.content.Context
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -21,6 +22,7 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForNode
 import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -112,7 +114,7 @@ class MerchantQuickCreateRetractionUiTest {
         composeRule.onNodeWithTag("pantry_merchant_new_confirm").performClick()
         // 快建走真实 IO 协程（创建商家 → 回传 id → 关弹窗 → 选中），waitForIdle 不等别的调度器，
         // 必须等真正落地的终态再断言，否则全量负载下会抢在回传之前。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
             composeRule.onAllNodesWithTag("pantry_merchant_selected").fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -125,15 +127,12 @@ class MerchantQuickCreateRetractionUiTest {
         assertThat(merchantsNow().map { it.merchant.name }).contains("填错的奶茶店")
 
         // 撤回入口是非阻塞 Snackbar：出现提示与「撤回」动作。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("已新建商家", substring = true)
-                .fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForNode(hasText("已新建商家", substring = true))
         composeRule.onNodeWithText("撤回").assertExists()
         composeRule.onNodeWithText("撤回").performClick()
         composeRule.waitForIdle()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
             archivedMerchantNames().contains("填错的奶茶店")
         }
         assertThat(archivedMerchantNames()).contains("填错的奶茶店")

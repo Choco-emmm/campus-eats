@@ -7,6 +7,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -51,11 +53,14 @@ fun ComposeContentTestRule.scrollAndClickTag(tag: String) {
 
 /**
  * Robolectric-friendly wait helper that pumps [waitForIdle] between polls.
+ *
+ * 默认 10 秒：CI 的 2 核 runner 上，Room Flow 首帧 / 跨页传参渲染经常晚于 3 秒，
+ * 3 秒会把「还没渲染」读成「不存在」。只在超时时间上放宽，匹配条件与断言强度不变。
  */
 fun ComposeContentTestRule.waitForNode(
     matcher: SemanticsMatcher,
     useUnmergedTree: Boolean = false,
-    timeoutMillis: Long = 3_000L,
+    timeoutMillis: Long = 10_000L,
 ) {
     val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
     while (System.nanoTime() < deadline) {
@@ -69,4 +74,14 @@ fun ComposeContentTestRule.waitForNode(
     check(onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes().isNotEmpty()) {
         "Timed out after ${timeoutMillis}ms waiting for semantics node: ${matcher.description}"
     }
+}
+
+/** [waitForNode] 的 testTag 简写，供「数据驱动的区块晚于点击才渲染」的场景使用。 */
+fun ComposeContentTestRule.waitForTag(tag: String, timeoutMillis: Long = 10_000L) {
+    waitForNode(hasTestTag(tag), timeoutMillis = timeoutMillis)
+}
+
+/** [waitForNode] 的文本简写。 */
+fun ComposeContentTestRule.waitForText(text: String, timeoutMillis: Long = 10_000L) {
+    waitForNode(hasText(text), timeoutMillis = timeoutMillis)
 }
