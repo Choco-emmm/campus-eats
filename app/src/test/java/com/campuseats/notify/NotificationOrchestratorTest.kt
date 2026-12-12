@@ -711,8 +711,10 @@ class NotificationOrchestratorTest {
             snap(title = "面包群", text = "面包商家B：明天开团，火腿芝士", id = 82),
         )
 
-        assertThat(result.outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
-        assertThat(leads.observePendingLeads().first()).isNotEmpty()
+        // 触发词命中且为已绑定来源：不再退回线索，直接落活动。
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
     }
 
     @Test

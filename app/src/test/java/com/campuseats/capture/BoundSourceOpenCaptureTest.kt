@@ -190,10 +190,10 @@ class BoundSourceOpenCaptureTest {
 
     //endregion
 
-    //region AC3：场次唯一建 / 并同场；场次不明留线索，同一条消息只提示一次
+    //region AC3：场次唯一建 / 并同场；已绑定来源缺日期 / 餐段也直接落活动，不退回线索
 
     @Test
-    fun boundUnclearSession_leadsOnce_thenClearOpenPromotesAndRetiresLead() = runTest {
+    fun boundUnclearSession_stillPromotesAndRepeatsMerge_noLead() = runTest {
         val target = createMerchant("甜品商家A")
         bindGroup(target.merchant.id, "甜品福利群")
 
@@ -201,34 +201,20 @@ class BoundSourceOpenCaptureTest {
             groupKey = "甜品福利群", messageId = "m1",
             text = "甜品商家A：开团啦，菜单看群通知", epochMillis = now,
         )
-        assertThat(first).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
-        val lead1 = first as GroupBuyCaptureOutcome.LeadCreated
-        assertThat(lead1.silent).isFalse()
-        assertThat(alerts.shown).hasSize(1)
+        assertThat(first).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.merchantId).isEqualTo(target.merchant.id)
+        // 已绑定来源命中开团词后不再退回捕获线索。
+        assertThat(leads.observePendingLeads().first()).isEmpty()
 
         clock.advanceByMillis(60_000L)
         val second = service.ingestNotification(
             groupKey = "甜品福利群", messageId = "m2",
             text = "甜品商家A：开团啦，菜单看群通知", epochMillis = now,
         )
-        assertThat(second).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
-        assertThat(leads.observePendingLeads().first()).hasSize(1)
-        // 同一条场次不明消息只提示一次。
-        assertThat(alerts.shown).hasSize(1)
-
-        clock.advanceByMillis(60_000L)
-        val promoted = service.ingestNotification(
-            groupKey = "甜品福利群", messageId = "m3",
-            text = "明天 11:30 开团，栗子泥奶酪球", epochMillis = now,
-        )
-        assertThat(promoted).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
-
-        // 同身份线索离开收件箱，原文与场次候选保留为回溯证据。
+        assertThat(second).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
         assertThat(leads.observePendingLeads().first()).isEmpty()
-        val retired = leads.observeAllLeads().first()
-        assertThat(retired).hasSize(1)
-        assertThat(retired.single().status).isEqualTo(CaptureLeadStatus.AUTO_CAPTURED)
-        assertThat(retired.single().rawText).contains("开团啦")
     }
 
     //endregion

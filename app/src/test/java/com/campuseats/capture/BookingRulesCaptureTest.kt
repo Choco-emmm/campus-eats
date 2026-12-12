@@ -179,7 +179,7 @@ class BookingRulesCaptureTest {
     }
 
     @Test
-    fun ambiguousWindowMatch_keepsLeadAndDoesNotGuessSingleSlot() = runTest {
+    fun boundTimeOnlyMessage_promotesWithBoundarySlot_noLead() = runTest {
         val target = merchant("黄焖鸡")
         watchSources.save(target.merchant.id, "黄焖鸡团购群", WatchSourceType.GROUP_CHAT)
         merchants.updateBookingWindowRules(
@@ -197,10 +197,11 @@ class BookingRulesCaptureTest {
             epochMillis = clock.nowEpochMillis(),
         )
 
-        // 午 / 晚同时命中且正文不足以消歧：不自动成场，线索保留待人工核实。
-        assertThat(outcome).isNotInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
-        assertThat(groupBuys.observeActivities().first()).isEmpty()
-        assertThat(leads.observePendingLeads().first()).isNotEmpty()
+        // 已绑定来源带具体时刻即落活动；日期回退当日，餐段按 13:00 边界推断，不再退回线索。
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
     }
 
     @Test
