@@ -46,19 +46,12 @@ import com.campuseats.capture.FavoritesImportAnalysis
 import com.campuseats.capture.ParsedBillOrder
 import com.campuseats.capture.CaptureKind
 import com.campuseats.capture.ContextHint
-import com.campuseats.capture.SmartCaptureResult
-import com.campuseats.capture.PendingCaptureInput
-import com.campuseats.capture.CaptureRedirect
-import com.campuseats.capture.asHint
-import com.campuseats.capture.GroupBuyActiveOutcome
-import com.campuseats.capture.MealCaptureResult
-import com.campuseats.order.OrderRecognition
 import com.campuseats.ui.capture.SmartCaptureSheet
 import com.campuseats.ui.capture.CaptureRedirectBanner
 import com.campuseats.ui.capture.KindPickerRow
-import androidx.core.content.FileProvider
-import java.io.File
-import java.util.UUID
+import com.campuseats.ui.capture.rememberSmartCaptureHost
+import com.campuseats.ui.merchant.NotificationSourceWizardHost
+import com.campuseats.ui.merchant.rememberNotificationSourceWizardHost
 import com.campuseats.core.AppContainer
 import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.parser.L2AssistOutcome
@@ -140,9 +133,7 @@ import com.campuseats.ui.merchant.FavoritesAiUi
 import com.campuseats.ui.merchant.FavoritesImportScreen
 import com.campuseats.ui.merchant.FavoritesImportUiState
 import com.campuseats.ui.merchant.GroupListImportDialog
-import com.campuseats.ui.merchant.NotificationSourceWizardDialog
 import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
-import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.core.ModelProbeForm
 import com.campuseats.core.BalanceProviders
@@ -170,8 +161,6 @@ import com.campuseats.ui.taste.TasteProfileEntryCard
 import com.campuseats.ui.taste.TasteProfileScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.ui.settings.ScheduleReminderSettingsScreen
-import com.campuseats.notify.ActiveNotificationSourceItem
-import com.campuseats.notify.ActiveNotificationSourceMerger
 import com.campuseats.notify.NotifySource
 import com.campuseats.notify.NotificationHealthStatus
 import com.campuseats.ui.share.ShareImportScreen
@@ -199,7 +188,6 @@ object AppRoutes {
     const val FAVORITES_IMPORT = "favorites/import"
     const val PANTRY_IMPORT = "pantry/import?uri={uri}"
     const val GROUP_LIST_IMPORT = "group-list/import?uri={uri}"
-    const val PRICE_CHECK_PLANS = "pricecheck/plans"
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
     const val MEAL_CAPTURE = "capture/meal?uri={uri}"
@@ -268,127 +256,22 @@ fun CampusEatsApp(
             }
         }
 
-        // 智能捕获路由结果：按目标类型分桶的预填草稿 / 落库结果，供对应编辑页直接消费。
-        var prefilledGroupBuy by remember { mutableStateOf<GroupBuyActiveOutcome?>(null) }
-        var prefilledMeal by remember { mutableStateOf<MealCaptureResult?>(null) }
-        var prefilledOrder by remember { mutableStateOf<OrderRecognition?>(null) }
-        var prefilledFavorites by remember { mutableStateOf<FavoritesImportAnalysis?>(null) }
-        var captureRedirect by remember { mutableStateOf<CaptureRedirect?>(null) }
-        var pendingCaptureInput by remember { mutableStateOf<PendingCaptureInput?>(null) }
-        var captureKindPickerOpen by remember { mutableStateOf(false) }
-        var smartCaptureSheetOpen by remember { mutableStateOf(false) }
-
-        fun presentCapture(result: SmartCaptureResult, input: PendingCaptureInput) {
-            when (result) {
-                is SmartCaptureResult.NeedsKindSelection -> {
-                    pendingCaptureInput = input
-                    captureKindPickerOpen = true
+        // 智能捕获协调：分桶预填 / 纠偏条 / 类型选择条 / 面板与相机状态由宿主持有。
+        val captureHost = rememberSmartCaptureHost(
+            container = container,
+            scope = scope,
+            onNavigate = { kind, input ->
+                when (kind) {
+                    CaptureKind.GROUP_BUY ->
+                        navController.navigate(AppRoutes.groupCapture(input.imageUri.orEmpty()))
+                    CaptureKind.MEAL ->
+                        navController.navigate(AppRoutes.mealCapture(input.imageUri.orEmpty()))
+                    CaptureKind.ORDER -> navController.navigate(AppRoutes.SHARE_ORDER)
+                    CaptureKind.FAVORITES -> navController.navigate(AppRoutes.FAVORITES_IMPORT)
                 }
-                is SmartCaptureResult.Routed -> {
-                    pendingCaptureInput = input
-                    captureRedirect = if (result.redirected) {
-                        CaptureRedirect(result.kind, result.originalHint)
-                    } else {
-                        null
-                    }
-                    when (result.kind) {
-                        CaptureKind.GROUP_BUY -> {
-                            prefilledGroupBuy = result.payload?.groupBuy
-                            navController.navigate(AppRoutes.groupCapture(input.imageUri.orEmpty()))
-                        }
-                        CaptureKind.MEAL -> {
-                            prefilledMeal = result.payload?.meal
-                            navController.navigate(AppRoutes.mealCapture(input.imageUri.orEmpty()))
-                        }
-                        CaptureKind.ORDER -> {
-                            prefilledOrder = result.payload?.order
-                            navController.navigate(AppRoutes.SHARE_ORDER)
-                        }
-                        CaptureKind.FAVORITES -> {
-                            prefilledFavorites = result.payload?.favorites
-                            navController.navigate(AppRoutes.FAVORITES_IMPORT)
-                        }
-                    }
-                }
-            }
-        }
-
-        fun runCaptureImage(uri: String, hint: ContextHint) {
-            scope.launch {
-                val result = runCatching { container.smartCaptureRouter.routeImage(uri, hint) }
-                withContext(Dispatchers.Main.immediate) {
-                    result.onSuccess { presentCapture(it, PendingCaptureInput(imageUri = uri)) }
-                        .onFailure { showMessage(it.message ?: "识别失败") }
-                }
-            }
-        }
-
-        fun runCaptureImages(uris: List<String>, hint: ContextHint) {
-            scope.launch {
-                val result = runCatching { container.smartCaptureRouter.routeImages(uris, hint) }
-                withContext(Dispatchers.Main.immediate) {
-                    result.onSuccess {
-                        presentCapture(
-                            it,
-                            PendingCaptureInput(imageUri = uris.firstOrNull(), imageUris = uris),
-                        )
-                    }
-                        .onFailure { showMessage(it.message ?: "识别失败") }
-                }
-            }
-        }
-
-        fun runCaptureText(text: String, hint: ContextHint) {
-            scope.launch {
-                val result = runCatching { container.smartCaptureRouter.routeText(text, hint) }
-                withContext(Dispatchers.Main.immediate) {
-                    result.onSuccess { presentCapture(it, PendingCaptureInput(text = text)) }
-                        .onFailure { showMessage(it.message ?: "识别失败") }
-                }
-            }
-        }
-
-        var cameraUri by remember { mutableStateOf<Uri?>(null) }
-        val cameraLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.TakePicture()
-        ) { success ->
-            if (success) {
-                cameraUri?.let { runCaptureImage(it.toString(), ContextHint.NONE) }
-            }
-        }
-
-        fun launchCameraCapture() {
-            runCatching {
-                val dir = File(context.filesDir, "camera").apply { mkdirs() }
-                val file = File(dir, "capture-${UUID.randomUUID()}.jpg")
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera", file)
-                cameraUri = uri
-                cameraLauncher.launch(uri)
-            }.onFailure { showMessage("相机不可用，请改用相册选择") }
-        }
-
-        /** 纠偏提示条「切回」：按先验类型重跑同一份输入。 */
-        fun recaptureAs(kind: CaptureKind) {
-            val input = pendingCaptureInput ?: return
-            captureRedirect = null
-            captureKindPickerOpen = false
-            scope.launch {
-                val result = runCatching {
-                    when {
-                        input.imageUris.size > 1 ->
-                            container.smartCaptureRouter.routeImages(input.imageUris, kind.asHint())
-                        input.isImage ->
-                            container.smartCaptureRouter.routeImage(input.imageUri!!, kind.asHint())
-                        else ->
-                            container.smartCaptureRouter.routeText(input.text!!, kind.asHint())
-                    }
-                }
-                withContext(Dispatchers.Main.immediate) {
-                    result.onSuccess { presentCapture(it, input) }
-                        .onFailure { showMessage(it.message ?: "识别失败") }
-                }
-            }
-        }
+            },
+            onShowMessage = ::showMessage,
+        )
 
 
         val activeMerchants by container.merchantRepository.observeMerchants()
@@ -556,21 +439,6 @@ fun CampusEatsApp(
             onMessage = { showMessage(it) },
         )
 
-        var sourceWizardOpen by remember { mutableStateOf(false) }
-        var sourceWizardCandidates by remember { mutableStateOf<List<ActiveNotificationSourceItem>>(emptyList()) }
-        LaunchedEffect(sourceWizardOpen, auditLogs, watchSources) {
-            if (!sourceWizardOpen) return@LaunchedEffect
-            val systemSessions = runCatching { container.activeNotificationSource.activeSessions() }
-                .getOrDefault(emptyList())
-            sourceWizardCandidates = ActiveNotificationSourceMerger.merge(
-                systemSessions = systemSessions,
-                localLogs = auditLogs,
-                boundNames = watchSources.map { it.sourceName }.toSet(),
-                ignoredSources = preferences.ignoredSources.toSet(),
-                clock = container.clock,
-            )
-        }
-
         val provincePicker = rememberProvincePickerController(
             locator = container.provinceLocatorPort,
             preferences = container.preferencesRepository,
@@ -720,7 +588,7 @@ fun CampusEatsApp(
         // 系统分享文本：无先验，直接交智能捕获路由判别意图。
         LaunchedEffect(sharedText) {
             if (!sharedText.isNullOrBlank()) {
-                runCaptureText(sharedText, ContextHint.NONE)
+                captureHost.runCaptureText(sharedText, ContextHint.NONE)
             }
         }
         val incomingSharedUris = remember(sharedImageUris) {
@@ -729,7 +597,7 @@ fun CampusEatsApp(
         // 系统分享图片：无先验，直接交智能捕获路由判别意图；不再弹 4 选 1 前置弹窗。
         LaunchedEffect(incomingSharedUris) {
             if (incomingSharedUris.isNotEmpty()) {
-                runCaptureImages(incomingSharedUris, ContextHint.NONE)
+                captureHost.runCaptureImages(incomingSharedUris, ContextHint.NONE)
             }
         }
 
@@ -738,14 +606,14 @@ fun CampusEatsApp(
         val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 // 今日 Tab 快捷识图：先验「用餐记录」，底层统一走智能捕获路由。
-                runCaptureImage(uri.toString(), ContextHint.MEAL)
+                captureHost.runCaptureImage(uri.toString(), ContextHint.MEAL)
             }
         }
 
         val groupImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 // 开团 Tab 快捷识图：先验「开团活动」，底层统一走智能捕获路由。
-                runCaptureImage(uri.toString(), ContextHint.GROUP_BUY)
+                captureHost.runCaptureImage(uri.toString(), ContextHint.GROUP_BUY)
             }
         }
 
@@ -755,6 +623,23 @@ fun CampusEatsApp(
             }
         }
 
+        // 冷启动导群向导：候选合并 / 勾选归属 / 批量建源确认状态由宿主持有。
+        val wizardHost = rememberNotificationSourceWizardHost(
+            container = container,
+            scope = scope,
+            activeMerchants = activeMerchants,
+            auditLogs = auditLogs,
+            watchSources = watchSources,
+            preferences = preferences,
+            onQuickCreateMerchant = quickCreateMerchant,
+            onOpenScreenshotImport = {
+                groupListImportPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
+            onShowMessage = ::showMessage,
+        )
+
         var favoritesImportUris by remember { mutableStateOf<List<String>>(emptyList()) }
         val favoritesImportPicker = rememberLauncherForActivityResult(
             ActivityResultContracts.PickMultipleVisualMedia(9)
@@ -762,7 +647,7 @@ fun CampusEatsApp(
             if (uris.isNotEmpty()) {
                 favoritesImportUris = uris.map { it.toString() }
                 // 商家 Tab 收藏清单导入：先验「店铺收藏」，底层统一走智能捕获路由。
-                runCaptureImages(favoritesImportUris, ContextHint.FAVORITES)
+                captureHost.runCaptureImages(favoritesImportUris, ContextHint.FAVORITES)
             }
         }
 
@@ -1448,7 +1333,7 @@ fun CampusEatsApp(
                 onParse = { text ->
                     showQuickImportDialog = false
                     // 粘贴文本先验由入口决定（今日快捷入库 = 店铺收藏；全局 + = 无先验）。
-                    runCaptureText(text, quickImportHint)
+                    captureHost.runCaptureText(text, quickImportHint)
                 },
                 onCreateManually = {
                     showQuickImportDialog = false
@@ -1458,24 +1343,24 @@ fun CampusEatsApp(
         }
 
         // 顶栏全局「+」面板：选图 / 拍照 / 粘贴群文本。
-        if (smartCaptureSheetOpen) {
+        if (captureHost.smartCaptureSheetOpen) {
             SmartCaptureSheet(
                 onPickImage = {
-                    smartCaptureSheetOpen = false
+                    captureHost.closeSheet()
                     imagePicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
                 onCaptureCamera = {
-                    smartCaptureSheetOpen = false
-                    launchCameraCapture()
+                    captureHost.closeSheet()
+                    captureHost.launchCameraCapture()
                 },
                 onPasteText = {
-                    smartCaptureSheetOpen = false
+                    captureHost.closeSheet()
                     quickImportHint = ContextHint.NONE
                     showQuickImportDialog = true
                 },
-                onDismiss = { smartCaptureSheetOpen = false },
+                onDismiss = captureHost::closeSheet,
             )
         }
 
@@ -1510,31 +1395,7 @@ fun CampusEatsApp(
             )
         }
 
-        if (sourceWizardOpen) {
-            NotificationSourceWizardDialog(
-                candidates = sourceWizardCandidates,
-                merchants = activeMerchants,
-                zoneId = container.clock.zoneId(),
-                onQuickCreateMerchant = quickCreateMerchant,
-                onConfirm = { drafts ->
-                    scope.launch {
-                        runCatching {
-                            container.watchSourceRepository.bindGroupListSources(drafts, preferences.globalKeywords)
-                        }.onSuccess { saved ->
-                            sourceWizardOpen = false
-                            showMessage("已绑定 ${saved.size} 个发团来源")
-                        }.onFailure { showMessage(it.message ?: "批量建源失败") }
-                    }
-                },
-                onDismiss = { sourceWizardOpen = false },
-                onOpenScreenshotImport = {
-                    sourceWizardOpen = false
-                    groupListImportPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                },
-            )
-        }
+        NotificationSourceWizardHost(wizardHost)
 
         if (showPoolRules) {
             RecommendationPoolRulesSheet(
@@ -1559,15 +1420,15 @@ fun CampusEatsApp(
                     .padding(outerPadding),
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    captureRedirect?.let { redirect ->
+                    captureHost.captureRedirect?.let { redirect ->
                         CaptureRedirectBanner(
                             redirect = redirect,
-                            onSwitchBack = { recaptureAs(redirect.target) },
-                            onDismiss = { captureRedirect = null },
+                            onSwitchBack = { captureHost.recaptureAs(redirect.target) },
+                            onDismiss = captureHost::dismissRedirect,
                         )
                     }
-                    if (captureKindPickerOpen) {
-                        KindPickerRow(onPick = { recaptureAs(it) })
+                    if (captureHost.captureKindPickerOpen) {
+                        KindPickerRow(onPick = { captureHost.recaptureAs(it) })
                     }
                     NavHost(
                         navController = navController,
@@ -1601,7 +1462,7 @@ fun CampusEatsApp(
                                 provincePicker.open(preferences.defaultProvince)
                             },
                             onOpenMealLedger = { navController.navigate(AppRoutes.MEAL_LEDGER) },
-                            onOpenSmartCapture = { smartCaptureSheetOpen = true },
+                            onOpenSmartCapture = captureHost::openSheet,
                             onOpenPoolRules = { showPoolRules = true },
                             pantryUrgent = pantryTracked.urgent,
                             pantryStock = pantryTracked.stock,
@@ -1655,7 +1516,7 @@ fun CampusEatsApp(
                     composable(AppRoutes.FAVORITES_IMPORT) {
                         var retryToken by remember { mutableStateOf(0) }
                         val imageUris = favoritesImportUris
-                        val prefilled = prefilledFavorites
+                        val prefilled = captureHost.prefilledFavorites
                         val baseState by produceState<FavoritesImportUiState>(
                             initialValue = FavoritesImportUiState.Loading,
                             imageUris,
@@ -1688,7 +1549,7 @@ fun CampusEatsApp(
                                 )
                             }
                         }
-                        LaunchedEffect(baseState) { prefilledFavorites = null }
+                        LaunchedEffect(baseState) { captureHost.clearPrefillFavorites() }
                         var aiItems by remember(imageUris) {
                             mutableStateOf<List<com.campuseats.capture.FavoritesImportPreviewItem>>(emptyList())
                         }
@@ -2187,7 +2048,7 @@ fun CampusEatsApp(
                     ) { backStackEntry ->
                         val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
                         var retryToken by remember { mutableStateOf(0) }
-                        val prefilled = prefilledMeal
+                        val prefilled = captureHost.prefilledMeal
                         val state by produceState<MealCaptureUiState>(
                             initialValue = MealCaptureUiState.Loading,
                             imageUri,
@@ -2220,7 +2081,7 @@ fun CampusEatsApp(
                                     )
                             }
                         }
-                        LaunchedEffect(state) { prefilledMeal = null }
+                        LaunchedEffect(state) { captureHost.clearPrefillMeal() }
 
                         LaunchedEffect(imageUri, retryToken) { mealL2State = MealL2AssistUi.Idle }
 
@@ -2284,7 +2145,7 @@ fun CampusEatsApp(
                         val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
                         var retryToken by remember { mutableStateOf(0) }
                         val activeImportScope = rememberCoroutineScope()
-                        val prefilled = prefilledGroupBuy
+                        val prefilled = captureHost.prefilledGroupBuy
                         val groupState by produceState<GroupBuyCaptureUiState>(
                             initialValue = GroupBuyCaptureUiState.Loading,
                             imageUri,
@@ -2317,7 +2178,7 @@ fun CampusEatsApp(
                                     )
                             }
                         }
-                        LaunchedEffect(groupState) { prefilledGroupBuy = null }
+                        LaunchedEffect(groupState) { captureHost.clearPrefillGroupBuy() }
 
                         GroupBuyCaptureScreen(
                             state = groupState,
@@ -2391,7 +2252,8 @@ fun CampusEatsApp(
                                 defaultDestinationProvince = preferences.defaultProvince,
                                 photoPort = container.mealPhotoPort,
                                 recognition = container.orderRecognitionService,
-                                initialPrefill = prefilledOrder?.aiPrefill ?: prefilledOrder?.offline,
+                                initialPrefill = captureHost.prefilledOrder?.aiPrefill
+                                    ?: captureHost.prefilledOrder?.offline,
                                 aiConfigured = preferences.l2BaseUrl.isNotBlank() &&
                                     preferences.l2ModelName.isNotBlank() &&
                                     container.l2SecretStore.read() != null,
@@ -2399,7 +2261,7 @@ fun CampusEatsApp(
                                 onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                                 onDismiss = {
                                     pickedActivity = null
-                                    prefilledOrder = null
+                                    captureHost.clearPrefillOrder()
                                 },
                                 pickupSupportedPoints = offeredPickupPoints(activity),
                                 rememberedPickupPointId = pickupMemory(activity)?.lastPickupPointId,
@@ -2826,7 +2688,7 @@ fun CampusEatsApp(
                             onClearAuditLogs = {
                                 scope.launch { container.captureAuditLogRepository.clearAll() }
                             },
-                            onOpenSourceWizard = { sourceWizardOpen = true },
+                            onOpenSourceWizard = wizardHost::open,
                             onOpenScreenshotImport = {
                                 groupListImportPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -2927,24 +2789,6 @@ fun CampusEatsApp(
                                 scope.launch {
                                     container.preferencesRepository.markNewDefaultKeywordHintShown()
                                     seedHintAcknowledged = true
-                                }
-                            },
-                        )
-                    }
-
-                    composable(AppRoutes.PRICE_CHECK_PLANS) {
-                        PriceCheckPlanListScreen(
-                            plans = priceCheckPlans,
-                            onBack = { navController.popBackStack() },
-                            onCreatePlan = { navController.navigate(AppRoutes.PRICE_CHECK_NEW) },
-                            onOpenPlan = { plan -> navController.navigate(AppRoutes.priceCheckEdit(plan.id)) },
-                            onTogglePlan = { plan, enabled ->
-                                scope.launch {
-                                    runCatching {
-                                        container.priceCheckPlanRepository.setEnabled(plan.id, enabled)
-                                        container.priceCheckScheduler.onPlanSaved(plan.id)
-                                    }
-                                        .onFailure { showMessage(it.message ?: "保存失败") }
                                 }
                             },
                         )
