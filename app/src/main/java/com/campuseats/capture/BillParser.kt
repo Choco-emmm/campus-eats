@@ -57,7 +57,7 @@ object BillParser {
     private val LABELED_PAID = Regex("""(?:实付|实付款|合计|到手价|价格|金额)\s*[:：]?\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)""")
     private val PAID_ANCHOR = Regex("""实付\s*[¥￥:：]?\s*(\d+(?:\.\d{1,2})?)""")
     private val TOTAL_ANCHOR = Regex("""合计\s*[¥￥:：]?\s*(\d+(?:\.\d{1,2})?)""")
-    private val DISCOUNT = Regex("""(总优惠|满减|神券)\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)""")
+    private val DISCOUNT = Regex("""(总优惠|满减|神券)\s*[:：]?\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)""")
     private val ANY_AMOUNT = Regex("""[¥￥]\s*(\d+(?:\.\d{1,2})?)""")
     private val MERCHANT_ARROW = Regex("""^(.*?)\s*[>›》]+\s*$""")
     private val BRANCH_SUFFIX = Regex("""([（(][^（）()]{1,12}[）)])""")
