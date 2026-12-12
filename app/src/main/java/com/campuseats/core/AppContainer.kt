@@ -10,6 +10,7 @@ import com.campuseats.capture.HostedDebounceCoordinator
 import com.campuseats.capture.L2AssistedParseService
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
+import com.campuseats.capture.MerchantOperatingProfileService
 import com.campuseats.capture.MerchantShareImporter
 import com.campuseats.capture.MlKitChineseOcrEngine
 import com.campuseats.capture.NoOpOcrEngine
@@ -80,6 +81,7 @@ import com.campuseats.storage.GroupBuyOrderRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantSuspectedRuleRepository
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PriceCheckPlanRepository
 import com.campuseats.storage.PickupPointRepository
@@ -231,6 +233,21 @@ open class AppContainer(
         TasteProfileRepository(database, clock)
     }
 
+    /** 商家 AI 推测规律仓库（#245 商家运行画像 AI 推测区）。 */
+    val merchantSuspectedRuleRepository: MerchantSuspectedRuleRepository by lazy {
+        MerchantSuspectedRuleRepository(database, clock)
+    }
+
+    /** 商家运行画像编排：锁定规则读取、推测升格 / 屏蔽与双区上下文组装。 */
+    val merchantOperatingProfileService: MerchantOperatingProfileService by lazy {
+        MerchantOperatingProfileService(
+            merchants = merchantRepository,
+            watchSources = watchSourceRepository,
+            suspectedRules = merchantSuspectedRuleRepository,
+            pickupPoints = pickupPointRepository,
+        )
+    }
+
     val tasteProfileService: com.campuseats.taste.TasteProfileService by lazy {
         com.campuseats.taste.TasteProfileService(
             profileRepository = tasteProfileRepository,
@@ -374,6 +391,7 @@ open class AppContainer(
             hostedCoordinator = hostedCoordinator,
             hostedScheduler = hostedScheduler,
             imageDataUrlProvider = { imageDataUrlProvider(it) },
+            operatingProfile = merchantOperatingProfileService,
         )
     }
 
@@ -392,6 +410,7 @@ open class AppContainer(
                     groupBuyReminderScheduler.onActivitySaved(activityId)
                 }
             },
+            operatingProfile = merchantOperatingProfileService,
         )
     }
 

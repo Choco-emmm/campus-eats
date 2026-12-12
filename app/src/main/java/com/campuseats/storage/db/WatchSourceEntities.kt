@@ -99,6 +99,9 @@ interface WatchSourceDao {
     @Query("SELECT * FROM watch_sources WHERE enabled = 1")
     suspend fun listEnabled(): List<WatchSourceEntity>
 
+    @Query("SELECT * FROM watch_sources WHERE merchantId = :merchantId")
+    suspend fun listForMerchant(merchantId: String): List<WatchSourceEntity>
+
     @Query("SELECT * FROM watch_sources")
     suspend fun getAll(): List<WatchSourceEntity>
 
