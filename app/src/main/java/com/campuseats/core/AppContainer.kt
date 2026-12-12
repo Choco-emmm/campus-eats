@@ -5,6 +5,8 @@ import com.campuseats.capture.AndroidMealPhotoPort
 import com.campuseats.capture.GroupBuyActiveImportService
 import com.campuseats.capture.GroupBuyCaptureService
 import com.campuseats.capture.GroupBuyDismissalPort
+import com.campuseats.capture.CoroutineHostedBatchScheduler
+import com.campuseats.capture.HostedDebounceCoordinator
 import com.campuseats.capture.L2AssistedParseService
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
@@ -88,6 +90,9 @@ import com.campuseats.storage.PreferencesVisionProbeCache
 import com.campuseats.storage.ReplenishmentListProvider
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 
 /**
@@ -334,6 +339,10 @@ open class AppContainer(
     }
 
     val groupBuyCaptureService: GroupBuyCaptureService by lazy {
+        val hostedCoordinator = HostedDebounceCoordinator(clock = clock)
+        val hostedScheduler = CoroutineHostedBatchScheduler(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
         GroupBuyCaptureService(
             ocrEngine = ocrEngine,
             merchants = merchantRepository,
@@ -360,6 +369,8 @@ open class AppContainer(
             },
             resolveVision = { visionEnvironmentResolver.current() },
             l2Client = l2Client,
+            hostedCoordinator = hostedCoordinator,
+            hostedScheduler = hostedScheduler,
             imageDataUrlProvider = { imageDataUrlProvider(it) },
         )
     }
