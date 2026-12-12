@@ -296,7 +296,7 @@ class CampusEatsUiTest {
     }
 
     @Test
-    fun sharedImage_opensFourWayChooserAndRoutesToMealRecordOcr() {
+    fun sharedImage_offlineShowsKindPickerAndRoutesMealRecordOcr() {
         val ocr = FakeOcrEngine(text = "")
         val imageContainer = AppContainer(
             clock = clock,
@@ -314,12 +314,11 @@ class CampusEatsUiTest {
 
         sharedImages = listOf("content://demo/meal-order.png")
 
-        // 分享图片不再直连记一餐，而是先给四选一分流。
+        // 离线 / 无先验：不弹 4 选 1 前置弹窗，显示紧凑类型切换条。
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("capture_kind_picker")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("这 1 张图用来做什么？").assertIsDisplayed()
-        composeRule.onNodeWithTag("share_intent_MEAL").performClick()
+        composeRule.onNodeWithTag("capture_kind_meal").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodes(hasTestTag("capture_no_orders")).fetchSemanticsNodes().isNotEmpty()
@@ -348,10 +347,9 @@ class CampusEatsUiTest {
         sharedImages = listOf("content://demo/fav-1.png", "content://demo/fav-2.png")
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("capture_kind_picker")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("这 2 张图用来做什么？").assertIsDisplayed()
-        composeRule.onNodeWithTag("share_intent_FAVORITES").performScrollTo().performClick()
+        composeRule.onNodeWithTag("capture_kind_favorites").performClick()
 
         composeRule.waitUntil(timeoutMillis = 8_000L) {
             composeRule.onAllNodes(hasTestTag("favorites_summary")).fetchSemanticsNodes().isNotEmpty()
@@ -363,7 +361,7 @@ class CampusEatsUiTest {
     }
 
     @Test
-    fun sharedImageOrderIntent_opensActivityPickerWithoutOcr() {
+    fun sharedImageOrderIntentOpensActivityPickerFromKindPicker() {
         val ocr = FakeOcrEngine(text = "")
         val imageContainer = AppContainer(
             clock = clock,
@@ -382,46 +380,26 @@ class CampusEatsUiTest {
         sharedImages = listOf("content://demo/paid-order.png")
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("capture_kind_picker")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("share_intent_ORDER").performScrollTo().performClick()
+        composeRule.onNodeWithTag("capture_kind_order").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("还没有进行中的开团活动").fetchSemanticsNodes().isNotEmpty()
         }
-        assertThat(ocr.requestedUris).isEmpty()
     }
 
     @Test
-    fun sharedImagePantryImportIntentRoutesToImportDialogWithoutRePicking() {
-        val ocr = FakeOcrEngine(text = "")
-        val imageContainer = AppContainer(
-            clock = clock,
-            database = database,
-            preferencesRepository = container.preferencesRepository,
-            externalLaunchPort = launchPort,
-            ocrEngine = ocr,
-        )
-        var sharedImages by mutableStateOf<List<String>>(emptyList())
-
+    fun topBarSmartCaptureEntry_opensActionSheet() {
         composeRule.setContent {
-            CampusEatsApp(container = imageContainer, sharedImageUris = sharedImages)
+            CampusEatsApp(container = container)
         }
-        composeRule.waitForIdle()
 
-        sharedImages = listOf("content://demo/order-screenshot.png")
-
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText("这 1 张图用来做什么？").assertIsDisplayed()
-        composeRule.onNodeWithTag("share_intent_PANTRY_IMPORT").performScrollTo().performClick()
-
-        // 直接进入囤货入库确认表单，不再弹系统选图器。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("pantry_import_cancel")).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText("跟团订单截图识别入库").assertIsDisplayed()
+        // 顶栏常驻全局「+」：选图 / 拍照 / 粘贴群文本，不再走 4 选 1 前置弹窗。
+        composeRule.onNodeWithTag("topbar_smart_capture").performClick()
+        composeRule.onNodeWithTag("smart_capture_pick").assertIsDisplayed()
+        composeRule.onNodeWithTag("smart_capture_camera").assertIsDisplayed()
+        composeRule.onNodeWithTag("smart_capture_paste").assertIsDisplayed()
     }
 
     @Test

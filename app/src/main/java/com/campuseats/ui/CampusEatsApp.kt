@@ -44,6 +44,21 @@ import com.campuseats.capture.ShareTextParser
 import com.campuseats.capture.toLearningSnapshot
 import com.campuseats.capture.FavoritesImportAnalysis
 import com.campuseats.capture.ParsedBillOrder
+import com.campuseats.capture.CaptureKind
+import com.campuseats.capture.ContextHint
+import com.campuseats.capture.SmartCaptureResult
+import com.campuseats.capture.PendingCaptureInput
+import com.campuseats.capture.CaptureRedirect
+import com.campuseats.capture.asHint
+import com.campuseats.capture.GroupBuyActiveOutcome
+import com.campuseats.capture.MealCaptureResult
+import com.campuseats.order.OrderRecognition
+import com.campuseats.ui.capture.SmartCaptureSheet
+import com.campuseats.ui.capture.CaptureRedirectBanner
+import com.campuseats.ui.capture.KindPickerRow
+import androidx.core.content.FileProvider
+import java.io.File
+import java.util.UUID
 import com.campuseats.core.AppContainer
 import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.parser.L2AssistOutcome
@@ -159,8 +174,6 @@ import com.campuseats.notify.ActiveNotificationSourceItem
 import com.campuseats.notify.ActiveNotificationSourceMerger
 import com.campuseats.notify.NotifySource
 import com.campuseats.notify.NotificationHealthStatus
-import com.campuseats.ui.share.ShareImageChooserSheet
-import com.campuseats.ui.share.ShareImageIntent
 import com.campuseats.ui.share.ShareImportScreen
 import com.campuseats.ui.share.ShareOrderPickScreen
 import com.campuseats.ui.theme.CampusEatsTheme
@@ -248,6 +261,135 @@ fun CampusEatsApp(
         }
 
         var mealPrefill by remember { mutableStateOf<MealRecordDraft?>(null) }
+
+        fun showMessage(message: String) {
+            scope.launch {
+                snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+            }
+        }
+
+        // 智能捕获路由结果：按目标类型分桶的预填草稿 / 落库结果，供对应编辑页直接消费。
+        var prefilledGroupBuy by remember { mutableStateOf<GroupBuyActiveOutcome?>(null) }
+        var prefilledMeal by remember { mutableStateOf<MealCaptureResult?>(null) }
+        var prefilledOrder by remember { mutableStateOf<OrderRecognition?>(null) }
+        var prefilledFavorites by remember { mutableStateOf<FavoritesImportAnalysis?>(null) }
+        var captureRedirect by remember { mutableStateOf<CaptureRedirect?>(null) }
+        var pendingCaptureInput by remember { mutableStateOf<PendingCaptureInput?>(null) }
+        var captureKindPickerOpen by remember { mutableStateOf(false) }
+        var smartCaptureSheetOpen by remember { mutableStateOf(false) }
+
+        fun presentCapture(result: SmartCaptureResult, input: PendingCaptureInput) {
+            when (result) {
+                is SmartCaptureResult.NeedsKindSelection -> {
+                    pendingCaptureInput = input
+                    captureKindPickerOpen = true
+                }
+                is SmartCaptureResult.Routed -> {
+                    pendingCaptureInput = input
+                    captureRedirect = if (result.redirected) {
+                        CaptureRedirect(result.kind, result.originalHint)
+                    } else {
+                        null
+                    }
+                    when (result.kind) {
+                        CaptureKind.GROUP_BUY -> {
+                            prefilledGroupBuy = result.payload?.groupBuy
+                            navController.navigate(AppRoutes.groupCapture(input.imageUri.orEmpty()))
+                        }
+                        CaptureKind.MEAL -> {
+                            prefilledMeal = result.payload?.meal
+                            navController.navigate(AppRoutes.mealCapture(input.imageUri.orEmpty()))
+                        }
+                        CaptureKind.ORDER -> {
+                            prefilledOrder = result.payload?.order
+                            navController.navigate(AppRoutes.SHARE_ORDER)
+                        }
+                        CaptureKind.FAVORITES -> {
+                            prefilledFavorites = result.payload?.favorites
+                            navController.navigate(AppRoutes.FAVORITES_IMPORT)
+                        }
+                    }
+                }
+            }
+        }
+
+        fun runCaptureImage(uri: String, hint: ContextHint) {
+            scope.launch {
+                val result = runCatching { container.smartCaptureRouter.routeImage(uri, hint) }
+                withContext(Dispatchers.Main.immediate) {
+                    result.onSuccess { presentCapture(it, PendingCaptureInput(imageUri = uri)) }
+                        .onFailure { showMessage(it.message ?: "识别失败") }
+                }
+            }
+        }
+
+        fun runCaptureImages(uris: List<String>, hint: ContextHint) {
+            scope.launch {
+                val result = runCatching { container.smartCaptureRouter.routeImages(uris, hint) }
+                withContext(Dispatchers.Main.immediate) {
+                    result.onSuccess {
+                        presentCapture(
+                            it,
+                            PendingCaptureInput(imageUri = uris.firstOrNull(), imageUris = uris),
+                        )
+                    }
+                        .onFailure { showMessage(it.message ?: "识别失败") }
+                }
+            }
+        }
+
+        fun runCaptureText(text: String, hint: ContextHint) {
+            scope.launch {
+                val result = runCatching { container.smartCaptureRouter.routeText(text, hint) }
+                withContext(Dispatchers.Main.immediate) {
+                    result.onSuccess { presentCapture(it, PendingCaptureInput(text = text)) }
+                        .onFailure { showMessage(it.message ?: "识别失败") }
+                }
+            }
+        }
+
+        var cameraUri by remember { mutableStateOf<Uri?>(null) }
+        val cameraLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.TakePicture()
+        ) { success ->
+            if (success) {
+                cameraUri?.let { runCaptureImage(it.toString(), ContextHint.NONE) }
+            }
+        }
+
+        fun launchCameraCapture() {
+            runCatching {
+                val dir = File(context.filesDir, "camera").apply { mkdirs() }
+                val file = File(dir, "capture-${UUID.randomUUID()}.jpg")
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera", file)
+                cameraUri = uri
+                cameraLauncher.launch(uri)
+            }.onFailure { showMessage("相机不可用，请改用相册选择") }
+        }
+
+        /** 纠偏提示条「切回」：按先验类型重跑同一份输入。 */
+        fun recaptureAs(kind: CaptureKind) {
+            val input = pendingCaptureInput ?: return
+            captureRedirect = null
+            captureKindPickerOpen = false
+            scope.launch {
+                val result = runCatching {
+                    when {
+                        input.imageUris.size > 1 ->
+                            container.smartCaptureRouter.routeImages(input.imageUris, kind.asHint())
+                        input.isImage ->
+                            container.smartCaptureRouter.routeImage(input.imageUri!!, kind.asHint())
+                        else ->
+                            container.smartCaptureRouter.routeText(input.text!!, kind.asHint())
+                    }
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    result.onSuccess { presentCapture(it, input) }
+                        .onFailure { showMessage(it.message ?: "识别失败") }
+                }
+            }
+        }
+
 
         val activeMerchants by container.merchantRepository.observeMerchants()
             .collectAsState(initial = emptyList())
@@ -356,6 +498,8 @@ fun CampusEatsApp(
             }.getOrNull()
         var quickImportText by rememberSaveable { mutableStateOf<String?>(null) }
         var showQuickImportDialog by rememberSaveable { mutableStateOf(false) }
+        // 粘贴弹窗的先验：今日 Tab 快捷入库默认「店铺收藏」，顶栏全局「+」粘贴为无先验。
+        var quickImportHint by rememberSaveable { mutableStateOf(ContextHint.FAVORITES) }
         var mealMerchantPickerVisible by rememberSaveable { mutableStateOf(false) }
         var batteryOptimizationIgnored by remember {
             mutableStateOf(container.batteryOptimizationPort.isIgnoringBatteryOptimizations())
@@ -386,12 +530,6 @@ fun CampusEatsApp(
                 // 规则变更后立即失效缓存并重算推荐候选。
                 dailyHost.markDirty()
                 dailyHost.coordinator.load(forceRefresh = true)
-            }
-        }
-
-        fun showMessage(message: String) {
-            scope.launch {
-                snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
             }
         }
 
@@ -579,19 +717,19 @@ fun CampusEatsApp(
             )
         }
 
+        // 系统分享文本：无先验，直接交智能捕获路由判别意图。
         LaunchedEffect(sharedText) {
             if (!sharedText.isNullOrBlank()) {
-                navController.navigate(AppRoutes.SHARE_IMPORT)
+                runCaptureText(sharedText, ContextHint.NONE)
             }
         }
-        var shareChooserUris by remember { mutableStateOf<List<String>>(emptyList()) }
         val incomingSharedUris = remember(sharedImageUris) {
             sharedImageUris.filter { it.isNotBlank() }.distinct()
         }
+        // 系统分享图片：无先验，直接交智能捕获路由判别意图；不再弹 4 选 1 前置弹窗。
         LaunchedEffect(incomingSharedUris) {
             if (incomingSharedUris.isNotEmpty()) {
-                // 分享图片统一四选一分流（识团 / 录跟团订单 / 记一餐 / 批量导入收藏）。
-                shareChooserUris = incomingSharedUris
+                runCaptureImages(incomingSharedUris, ContextHint.NONE)
             }
         }
 
@@ -599,13 +737,15 @@ fun CampusEatsApp(
 
         val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
-                navController.navigate(AppRoutes.mealCapture(uri.toString()))
+                // 今日 Tab 快捷识图：先验「用餐记录」，底层统一走智能捕获路由。
+                runCaptureImage(uri.toString(), ContextHint.MEAL)
             }
         }
 
         val groupImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
-                navController.navigate(AppRoutes.groupCapture(uri.toString()))
+                // 开团 Tab 快捷识图：先验「开团活动」，底层统一走智能捕获路由。
+                runCaptureImage(uri.toString(), ContextHint.GROUP_BUY)
             }
         }
 
@@ -621,7 +761,8 @@ fun CampusEatsApp(
         ) { uris ->
             if (uris.isNotEmpty()) {
                 favoritesImportUris = uris.map { it.toString() }
-                navController.navigate(AppRoutes.FAVORITES_IMPORT)
+                // 商家 Tab 收藏清单导入：先验「店铺收藏」，底层统一走智能捕获路由。
+                runCaptureImages(favoritesImportUris, ContextHint.FAVORITES)
             }
         }
 
@@ -890,7 +1031,10 @@ fun CampusEatsApp(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    onQuickImport = { showQuickImportDialog = true },
+                    onQuickImport = {
+                        quickImportHint = ContextHint.FAVORITES
+                        showQuickImportDialog = true
+                    },
                 )
             },
             urgentBanner = urgentBannerSlot,
@@ -1303,13 +1447,35 @@ fun CampusEatsApp(
                 onDismiss = { showQuickImportDialog = false },
                 onParse = { text ->
                     showQuickImportDialog = false
-                    quickImportText = text
-                    navController.navigate(AppRoutes.SHARE_IMPORT)
+                    // 粘贴文本先验由入口决定（今日快捷入库 = 店铺收藏；全局 + = 无先验）。
+                    runCaptureText(text, quickImportHint)
                 },
                 onCreateManually = {
                     showQuickImportDialog = false
                     navController.navigate(AppRoutes.newMerchant(SupplyMode.DELIVERY))
                 },
+            )
+        }
+
+        // 顶栏全局「+」面板：选图 / 拍照 / 粘贴群文本。
+        if (smartCaptureSheetOpen) {
+            SmartCaptureSheet(
+                onPickImage = {
+                    smartCaptureSheetOpen = false
+                    imagePicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onCaptureCamera = {
+                    smartCaptureSheetOpen = false
+                    launchCameraCapture()
+                },
+                onPasteText = {
+                    smartCaptureSheetOpen = false
+                    quickImportHint = ContextHint.NONE
+                    showQuickImportDialog = true
+                },
+                onDismiss = { smartCaptureSheetOpen = false },
             )
         }
 
@@ -1392,10 +1558,22 @@ fun CampusEatsApp(
                     .fillMaxSize()
                     .padding(outerPadding),
             ) {
-                NavHost(
-                    navController = navController,
-                    startDestination = AppRoutes.HOME,
-                ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    captureRedirect?.let { redirect ->
+                        CaptureRedirectBanner(
+                            redirect = redirect,
+                            onSwitchBack = { recaptureAs(redirect.target) },
+                            onDismiss = { captureRedirect = null },
+                        )
+                    }
+                    if (captureKindPickerOpen) {
+                        KindPickerRow(onPick = { recaptureAs(it) })
+                    }
+                    NavHost(
+                        navController = navController,
+                        startDestination = AppRoutes.HOME,
+                        modifier = Modifier.weight(1f),
+                    ) {
                     composable(AppRoutes.HOME) {
                         HomeScreen(
                             merchants = activeMerchants,
@@ -1423,6 +1601,7 @@ fun CampusEatsApp(
                                 provincePicker.open(preferences.defaultProvince)
                             },
                             onOpenMealLedger = { navController.navigate(AppRoutes.MEAL_LEDGER) },
+                            onOpenSmartCapture = { smartCaptureSheetOpen = true },
                             onOpenPoolRules = { showPoolRules = true },
                             pantryUrgent = pantryTracked.urgent,
                             pantryStock = pantryTracked.stock,
@@ -1476,30 +1655,40 @@ fun CampusEatsApp(
                     composable(AppRoutes.FAVORITES_IMPORT) {
                         var retryToken by remember { mutableStateOf(0) }
                         val imageUris = favoritesImportUris
+                        val prefilled = prefilledFavorites
                         val baseState by produceState<FavoritesImportUiState>(
                             initialValue = FavoritesImportUiState.Loading,
                             imageUris,
                             retryToken,
                         ) {
                             value = FavoritesImportUiState.Loading
-                            value = container.favoritesImportService.analyze(imageUris).fold(
-                                onSuccess = { analysis ->
-                                    FavoritesImportUiState.Ready(
-                                        items = container.favoritesImportService.buildPreview(analysis),
-                                        warnings = analysis.warnings,
-                                        rawText = analysis.rawText,
-                                        fallbackHint = analysis.fallbackHint,
-                                    )
-                                },
-                                onFailure = { error ->
-                                    when (error) {
-                                        is VisionEntryDisabledException ->
-                                            FavoritesImportUiState.Disabled(visionDisabledMessage(error.reason))
-                                        else -> FavoritesImportUiState.Failed(error.message ?: "识别失败")
-                                    }
-                                },
-                            )
+                            value = when {
+                                prefilled != null -> FavoritesImportUiState.Ready(
+                                    items = container.favoritesImportService.buildPreview(prefilled),
+                                    warnings = prefilled.warnings,
+                                    rawText = prefilled.rawText,
+                                    fallbackHint = prefilled.fallbackHint,
+                                )
+                                else -> container.favoritesImportService.analyze(imageUris).fold(
+                                    onSuccess = { analysis ->
+                                        FavoritesImportUiState.Ready(
+                                            items = container.favoritesImportService.buildPreview(analysis),
+                                            warnings = analysis.warnings,
+                                            rawText = analysis.rawText,
+                                            fallbackHint = analysis.fallbackHint,
+                                        )
+                                    },
+                                    onFailure = { error ->
+                                        when (error) {
+                                            is VisionEntryDisabledException ->
+                                                FavoritesImportUiState.Disabled(visionDisabledMessage(error.reason))
+                                            else -> FavoritesImportUiState.Failed(error.message ?: "识别失败")
+                                        }
+                                    },
+                                )
+                            }
                         }
+                        LaunchedEffect(baseState) { prefilledFavorites = null }
                         var aiItems by remember(imageUris) {
                             mutableStateOf<List<com.campuseats.capture.FavoritesImportPreviewItem>>(emptyList())
                         }
@@ -1998,35 +2187,40 @@ fun CampusEatsApp(
                     ) { backStackEntry ->
                         val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
                         var retryToken by remember { mutableStateOf(0) }
+                        val prefilled = prefilledMeal
                         val state by produceState<MealCaptureUiState>(
                             initialValue = MealCaptureUiState.Loading,
                             imageUri,
                             retryToken,
                         ) {
                             value = MealCaptureUiState.Loading
-                            value = runCatching { container.mealCaptureService.analyze(imageUri) }
-                                .fold(
-                                    onSuccess = { result ->
-                                        result.fold(
-                                            onSuccess = { MealCaptureUiState.Ready(it) },
-                                            onFailure = { error ->
-                                                when (error) {
-                                                    is VisionEntryDisabledException ->
-                                                        MealCaptureUiState.Disabled(visionDisabledMessage(error.reason))
-                                                    else -> MealCaptureUiState.Failed(error.message ?: "识别失败")
-                                                }
-                                            },
-                                        )
-                                    },
-                                    onFailure = { error ->
-                                        when (error) {
-                                            is VisionEntryDisabledException ->
-                                                MealCaptureUiState.Disabled(visionDisabledMessage(error.reason))
-                                            else -> MealCaptureUiState.Failed(error.message ?: "识别失败")
-                                        }
-                                    },
-                                )
+                            value = when {
+                                prefilled != null -> MealCaptureUiState.Ready(prefilled)
+                                else -> runCatching { container.mealCaptureService.analyze(imageUri) }
+                                    .fold(
+                                        onSuccess = { result ->
+                                            result.fold(
+                                                onSuccess = { MealCaptureUiState.Ready(it) },
+                                                onFailure = { error ->
+                                                    when (error) {
+                                                        is VisionEntryDisabledException ->
+                                                            MealCaptureUiState.Disabled(visionDisabledMessage(error.reason))
+                                                        else -> MealCaptureUiState.Failed(error.message ?: "识别失败")
+                                                    }
+                                                },
+                                            )
+                                        },
+                                        onFailure = { error ->
+                                            when (error) {
+                                                is VisionEntryDisabledException ->
+                                                    MealCaptureUiState.Disabled(visionDisabledMessage(error.reason))
+                                                else -> MealCaptureUiState.Failed(error.message ?: "识别失败")
+                                            }
+                                        },
+                                    )
+                            }
                         }
+                        LaunchedEffect(state) { prefilledMeal = null }
 
                         LaunchedEffect(imageUri, retryToken) { mealL2State = MealL2AssistUi.Idle }
 
@@ -2090,35 +2284,40 @@ fun CampusEatsApp(
                         val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
                         var retryToken by remember { mutableStateOf(0) }
                         val activeImportScope = rememberCoroutineScope()
+                        val prefilled = prefilledGroupBuy
                         val groupState by produceState<GroupBuyCaptureUiState>(
                             initialValue = GroupBuyCaptureUiState.Loading,
                             imageUri,
                             retryToken,
                         ) {
                             value = GroupBuyCaptureUiState.Loading
-                            value = runCatching { container.groupBuyActiveImportService.analyzeImage(imageUri) }
-                                .fold(
-                                    onSuccess = { result ->
-                                        result.fold(
-                                            onSuccess = { outcome -> GroupBuyCaptureUiState.ActiveImport(outcome) },
-                                            onFailure = { error ->
-                                                when (error) {
-                                                    is VisionEntryDisabledException ->
-                                                        GroupBuyCaptureUiState.Disabled(visionDisabledMessage(error.reason))
-                                                    else -> GroupBuyCaptureUiState.Failed(error.message ?: "识别失败")
-                                                }
-                                            },
-                                        )
-                                    },
-                                    onFailure = { error ->
-                                        when (error) {
-                                            is VisionEntryDisabledException ->
-                                                GroupBuyCaptureUiState.Disabled(visionDisabledMessage(error.reason))
-                                            else -> GroupBuyCaptureUiState.Failed(error.message ?: "识别失败")
-                                        }
-                                    },
-                                )
+                            value = when {
+                                prefilled != null -> GroupBuyCaptureUiState.ActiveImport(prefilled)
+                                else -> runCatching { container.groupBuyActiveImportService.analyzeImage(imageUri) }
+                                    .fold(
+                                        onSuccess = { result ->
+                                            result.fold(
+                                                onSuccess = { outcome -> GroupBuyCaptureUiState.ActiveImport(outcome) },
+                                                onFailure = { error ->
+                                                    when (error) {
+                                                        is VisionEntryDisabledException ->
+                                                            GroupBuyCaptureUiState.Disabled(visionDisabledMessage(error.reason))
+                                                        else -> GroupBuyCaptureUiState.Failed(error.message ?: "识别失败")
+                                                    }
+                                                },
+                                            )
+                                        },
+                                        onFailure = { error ->
+                                            when (error) {
+                                                is VisionEntryDisabledException ->
+                                                    GroupBuyCaptureUiState.Disabled(visionDisabledMessage(error.reason))
+                                                else -> GroupBuyCaptureUiState.Failed(error.message ?: "识别失败")
+                                            }
+                                        },
+                                    )
+                            }
                         }
+                        LaunchedEffect(groupState) { prefilledGroupBuy = null }
 
                         GroupBuyCaptureScreen(
                             state = groupState,
@@ -2192,12 +2391,16 @@ fun CampusEatsApp(
                                 defaultDestinationProvince = preferences.defaultProvince,
                                 photoPort = container.mealPhotoPort,
                                 recognition = container.orderRecognitionService,
+                                initialPrefill = prefilledOrder?.aiPrefill ?: prefilledOrder?.offline,
                                 aiConfigured = preferences.l2BaseUrl.isNotBlank() &&
                                     preferences.l2ModelName.isNotBlank() &&
                                     container.l2SecretStore.read() != null,
                                 visionDecision = visionDecision,
                                 onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
-                                onDismiss = { pickedActivity = null },
+                                onDismiss = {
+                                    pickedActivity = null
+                                    prefilledOrder = null
+                                },
                                 pickupSupportedPoints = offeredPickupPoints(activity),
                                 rememberedPickupPointId = pickupMemory(activity)?.lastPickupPointId,
                                 onAddPickupFavorite = { name -> addPickupFavorite(name) },
@@ -2968,6 +3171,7 @@ fun CampusEatsApp(
                         }
                     }
                 }
+            }
 
                 if (mealMerchantPickerVisible) {
                     MerchantPickerSheet(
@@ -2988,37 +3192,6 @@ fun CampusEatsApp(
                     )
                 }
 
-                if (shareChooserUris.isNotEmpty()) {
-                    ShareImageChooserSheet(
-                        imageCount = shareChooserUris.size,
-                        onDismiss = { shareChooserUris = emptyList() },
-                        onPick = { intent ->
-                            val uris = shareChooserUris
-                            shareChooserUris = emptyList()
-                            when (intent) {
-                                ShareImageIntent.GROUP_CAPTURE ->
-                                    navController.navigate(AppRoutes.groupCapture(uris.first()))
-                                ShareImageIntent.MEAL ->
-                                    navController.navigate(AppRoutes.mealCapture(uris.first()))
-                                ShareImageIntent.ORDER ->
-                                    navController.navigate(AppRoutes.SHARE_ORDER)
-                                ShareImageIntent.FAVORITES -> {
-                                    favoritesImportUris = uris
-                                    navController.navigate(AppRoutes.FAVORITES_IMPORT)
-                                }
-                                ShareImageIntent.PANTRY_IMPORT ->
-                                    navController.navigate(AppRoutes.pantryImport(uris.first()))
-                            }
-                            if (uris.size > 1 &&
-                                (intent == ShareImageIntent.GROUP_CAPTURE ||
-                                    intent == ShareImageIntent.MEAL ||
-                                    intent == ShareImageIntent.PANTRY_IMPORT)
-                            ) {
-                                showMessage("本次先识别第 1 张，其余图片可再分享一次")
-                            }
-                        },
-                    )
-                }
             }
         }
     }
