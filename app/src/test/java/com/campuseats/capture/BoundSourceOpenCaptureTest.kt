@@ -3,6 +3,7 @@ package com.campuseats.capture
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.CampusMealSlot
@@ -110,10 +111,16 @@ class BoundSourceOpenCaptureTest {
     )
 
     private suspend fun bindGroup(merchantId: String, name: String) =
-        watchSources.save(merchantId, name, WatchSourceType.GROUP_CHAT)
+        watchSources.save(
+            merchantId, name, WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+        )
 
     private suspend fun bindDm(merchantId: String, name: String) =
-        watchSources.save(merchantId, name, WatchSourceType.MERCHANT_DM)
+        watchSources.save(
+            merchantId, name, WatchSourceType.MERCHANT_DM,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+        )
 
     //region AC1：绑定来源单独 @ / 通用卡片 / 宽泛弱词暂缓等待正文，不建活动、不提醒
 

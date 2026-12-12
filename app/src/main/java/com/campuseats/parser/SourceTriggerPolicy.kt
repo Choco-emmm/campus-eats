@@ -15,8 +15,8 @@ data class TriggerContext(
  *
  * 判定顺序：
  * 1. [TriggerMode.ANY_NOTIFICATION]：收到即放行，不依赖关键词 / 信号命中；
- * 2. [TriggerMode.CONDITIONAL]：勾选的条件任一命中即放行；一条都没勾选时视为迁移前旧来源，
- *    保持既有行为原样放行（零行为突变），由用户在来源设置里显式配置条件后再做本地拦截。
+ * 2. [TriggerMode.CONDITIONAL]：勾选的条件任一命中即放行；一条都没勾选时静默丢弃——
+ *    不解析、不建活动、不调 AI，纯本地与 AI 托管一视同仁。空条件只能由用户主动取消全部勾选产生。
  */
 object SourceTriggerPolicy {
 
@@ -61,8 +61,8 @@ object SourceTriggerPolicy {
             triggerSenders.isNotEmpty() ||
             triggerAttachments.isNotEmpty() ||
             triggerKeywords.isNotEmpty()
-        // 旧来源迁移后条件为空：保持既有放行行为，避免突然吞掉原本能落线索 / 活动的消息。
-        if (!configuredConditions) return true
+        // 未勾选任何条件：显式关闭该来源，静默丢弃（不解析、不建活动、不调 AI）。
+        if (!configuredConditions) return false
 
         if (triggerAtAll && WatchSignals.isAtAll(context.body)) return true
 

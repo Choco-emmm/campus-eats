@@ -269,13 +269,14 @@ class WatchSourceRepositoryTest {
     }
 
     @Test
-    fun newlySavedSource_defaultsToConditionalAndLocalOnly() = runTest {
+    fun newlySavedSource_defaultsToAnyNotificationAndLocalOnly() = runTest {
         seedMerchant("m-1")
 
         val saved = repository.save("m-1", "午团群", WatchSourceType.GROUP_CHAT)
         val source = repository.observeAll().first().single()
 
-        assertThat(source.triggerMode).isEqualTo(TriggerMode.CONDITIONAL)
+        // 新建来源默认收到即触发；空条件静默丢弃只会来自用户在条件配置里主动取消全部勾选。
+        assertThat(source.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
         assertThat(source.triggerAtAll).isFalse()
         assertThat(source.triggerSenders).isEmpty()
         assertThat(source.triggerAttachments).isEmpty()

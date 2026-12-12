@@ -86,6 +86,17 @@ typealias WatchSourceAddCallback = (
     triggerKeywords: List<String>,
 ) -> Unit
 
+/** 回写既有来源的触发闸门与解析方式配置。 */
+typealias WatchSourceTriggerConfigCallback = (
+    id: String,
+    triggerMode: TriggerMode,
+    parseMode: ParseMode,
+    triggerAtAll: Boolean,
+    triggerSenders: List<String>,
+    triggerAttachments: List<TriggerAttachmentKind>,
+    triggerKeywords: List<String>,
+) -> Unit
+
 /**
  * 通知捕获设置页：权限引导、发团来源、已屏蔽来源管理、识别词表入口、7 天捕获日志查看与一键清空。
  * 系统交互全部经端口，本页只做动作分发。
@@ -102,6 +113,7 @@ fun NotifyCaptureSettingsScreen(
     captureAlertsEnabled: Boolean = true,
     onToggleCaptureAlerts: (Boolean) -> Unit = {},
     onAddWatchSource: WatchSourceAddCallback = { _, _, _, _, _, _, _, _, _, _, _ -> },
+    onUpdateWatchTriggerConfig: WatchSourceTriggerConfigCallback = { _, _, _, _, _, _, _ -> },
     onRemoveWatchSource: (String) -> Unit = {},
     onToggleWatchSource: (String, Boolean) -> Unit = { _, _ -> },
     onUpdateWatchKeywords: (String, StoredKeywordList) -> Unit = { _, _ -> },
@@ -221,6 +233,7 @@ fun NotifyCaptureSettingsScreen(
                 auditLogs = auditLogs,
                 onToggleCaptureAlerts = onToggleCaptureAlerts,
                 onAddWatchSource = onAddWatchSource,
+                onUpdateWatchTriggerConfig = onUpdateWatchTriggerConfig,
                 onRemoveWatchSource = onRemoveWatchSource,
                 onToggleWatchSource = onToggleWatchSource,
                 onUpdateWatchKeywords = onUpdateWatchKeywords,
@@ -629,6 +642,7 @@ private fun WatchSourceCard(
     auditLogs: List<CaptureAuditLog>,
     onToggleCaptureAlerts: (Boolean) -> Unit,
     onAddWatchSource: WatchSourceAddCallback,
+    onUpdateWatchTriggerConfig: WatchSourceTriggerConfigCallback,
     onRemoveWatchSource: (String) -> Unit,
     onToggleWatchSource: (String, Boolean) -> Unit,
     onUpdateWatchKeywords: (String, StoredKeywordList) -> Unit,
@@ -647,6 +661,7 @@ private fun WatchSourceCard(
     var keywordsDraft by remember { mutableStateOf("") }
     var editingKeywordsFor by remember { mutableStateOf<WatchSource?>(null) }
     var editingPointsFor by remember { mutableStateOf<WatchSource?>(null) }
+    var editingTriggerFor by remember { mutableStateOf<WatchSource?>(null) }
 
     // 最近来源：只取捕获日志里的会话名元数据（不落正文 / 私聊内容），排除已绑定来源，供向导一键带入。
     val recentSources = remember(auditLogs, watchSources) {
@@ -700,6 +715,17 @@ private fun WatchSourceCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (source.hasEmptyCondition) {
+                        Text(
+                            "未设置触发条件 · 暂不解析",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .clickable { editingTriggerFor = source }
+                                .testTag("watch_empty_condition_${source.id.hashCode()}"),
+                        )
+                    }
                 }
                 TextButton(
                     onClick = { editingKeywordsFor = source },
@@ -1067,6 +1093,123 @@ private fun WatchSourceCard(
             },
             dismissButton = {
                 TextButton(onClick = { editingPointsFor = null }) { Text("取消") }
+            },
+        )
+    }
+
+    editingTriggerFor?.let { source ->
+        var draftMode by remember(source.id) { mutableStateOf(source.triggerMode) }
+        var draftParse by remember(source.id) { mutableStateOf(source.parseMode) }
+        var draftAtAll by remember(source.id) { mutableStateOf(source.triggerAtAll) }
+        var draftSenders by remember(source.id) { mutableStateOf(source.triggerSenders.joinToString("，")) }
+        var draftAttachments by remember(source.id) { mutableStateOf(source.triggerAttachments.toSet()) }
+        var draftKeywords by remember(source.id) { mutableStateOf(source.triggerKeywords.joinToString("，")) }
+        AlertDialog(
+            onDismissRequest = { editingTriggerFor = null },
+            title = { Text("「${source.sourceName}」的触发条件") },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        "按条件触发时，一项都不勾选会暂不解析该来源的通知；显式取消全部勾选即进入此态。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("触发方式", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TriggerMode.entries.forEach { option ->
+                            FilterChip(
+                                selected = draftMode == option,
+                                onClick = { draftMode = option },
+                                label = { Text(option.displayName) },
+                                modifier = Modifier.testTag("watch_trigger_edit_mode_${option.name}"),
+                            )
+                        }
+                    }
+                    Text("解析方式", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ParseMode.entries.forEach { option ->
+                            FilterChip(
+                                selected = draftParse == option,
+                                onClick = { draftParse = option },
+                                label = { Text(option.displayName) },
+                                modifier = Modifier.testTag("watch_trigger_edit_parse_${option.name}"),
+                            )
+                        }
+                    }
+                    if (draftMode == TriggerMode.CONDITIONAL) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = draftAtAll,
+                                onCheckedChange = { draftAtAll = it },
+                                modifier = Modifier.testTag("watch_trigger_edit_at_all"),
+                            )
+                            Text("@所有人 全员消息", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedTextField(
+                            value = draftSenders,
+                            onValueChange = { draftSenders = it },
+                            label = { Text("放行发送人昵称（逗号分隔）") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("watch_trigger_edit_senders"),
+                        )
+                        Text("附件载体", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TriggerAttachmentKind.entries.forEach { option ->
+                                FilterChip(
+                                    selected = option in draftAttachments,
+                                    onClick = {
+                                        draftAttachments = if (option in draftAttachments) {
+                                            draftAttachments - option
+                                        } else {
+                                            draftAttachments + option
+                                        }
+                                    },
+                                    label = { Text(option.displayName) },
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .testTag("watch_trigger_edit_attachment_${option.name}"),
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = draftKeywords,
+                            onValueChange = { draftKeywords = it },
+                            label = { Text("触发词（逗号分隔）") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("watch_trigger_edit_keywords"),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateWatchTriggerConfig(
+                            source.id,
+                            draftMode,
+                            draftParse,
+                            draftAtAll,
+                            parseWatchKeywords(draftSenders),
+                            draftAttachments.toList(),
+                            parseWatchKeywords(draftKeywords),
+                        )
+                        editingTriggerFor = null
+                    },
+                    modifier = Modifier.testTag("watch_trigger_edit_save"),
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingTriggerFor = null }) { Text("取消") }
             },
         )
     }
