@@ -727,7 +727,10 @@ class GroupBuyCaptureService(
                         fallback()
                         return
                     }
+                    // 目标合法但跨场次（同日不同餐段 / 不同接龙）：不并入错误场次，也不丢 AI 解析结果，
+                    // 清掉指向错误目标的 id 后按新建走既有去重链路，落到本场次或按作用域新建。
                     groupBuyRepository.mergeCapturedActivity(target.id, draft)
+                        ?: groupBuyRepository.upsertWatchCaptured(draft.copy(id = null))
                 } else {
                     groupBuyRepository.upsertWatchCaptured(draft)
                 }

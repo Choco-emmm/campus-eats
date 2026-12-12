@@ -589,12 +589,19 @@ class GroupBuyRepository(
     }
 
     /**
-     * 托管合并更新：目标不存在 / 跨商家返回 null；命中人工保护（manuallyEdited / JOINED / SKIPPED）
-     * 的既有活动原样返回，不改动手工字段；其余按场次归并补缺规则合并，模型未回传的时刻不被覆写。
+     * 托管合并更新：目标不存在 / 跨商家 / 跨场次作用域返回 null；命中人工保护
+     * （manuallyEdited / JOINED / SKIPPED）的既有活动原样返回，不改动手工字段；
+     * 其余按场次归并补缺规则合并，模型未回传的时刻不被覆写。
+     *
+     * 作用域校验不可省：模型可能把明晚的新团指到明午的既有活动上，只校验商家会让
+     * 错误 target 直接污染另一场次（覆盖摘要、把取餐点并到别的餐段）。与去重 / 人工保护
+     * 共用 [matchesScope]，保证「合并目标」和「归场规则」是同一套判定。
      */
     suspend fun mergeCapturedActivity(targetId: String, draft: GroupBuyActivityDraft): GroupBuyActivity? {
         val existing = activityDao.getById(targetId)?.toDomainWithLinks() ?: return null
         if (existing.merchantId != draft.merchantId) return null
+        val mode = draft.activityMode ?: existing.activityMode
+        if (!matchesScope(draft, mode, existing, clock.zoneId())) return null
         return mergeCaptured(existing, draft)
     }
 
