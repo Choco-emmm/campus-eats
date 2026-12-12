@@ -33,6 +33,7 @@ import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -177,6 +178,7 @@ class TrackedItemsUiTest {
         }
         composeRule.onNodeWithTag("detail_tracked_section").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("detail_tracked_add").performScrollTo().performClick()
+        composeRule.waitForTag("tracked_name_input")
 
         composeRule.onNodeWithTag("tracked_name_input").performTextInput("常回购年糕")
         composeRule.onNodeWithTag("tracked_tag_STAPLE").performClick()
