@@ -95,6 +95,8 @@ data class UserPreferences(
     val keepAliveNotificationEnabled: Boolean = false,
     /** 最近一次监听断连重绑的时间戳（毫秒），未重绑过为 null。 */
     val lastNotifyRebindEpochMillis: Long? = null,
+    /** 发往 AI 前是否在本机做本地脱敏（默认开启）；关闭后外发原文，由用户自行取舍隐私与解析完整度。 */
+    val aiRedactBeforeSend: Boolean = true,
 )
 
 class UserPreferencesRepository(
@@ -149,6 +151,7 @@ class UserPreferencesRepository(
             notifyGuideSeen = prefs[KEY_NOTIFY_GUIDE_SEEN] ?: false,
             keepAliveNotificationEnabled = prefs[KEY_KEEP_ALIVE_NOTIFICATION_ENABLED] ?: false,
             lastNotifyRebindEpochMillis = prefs[KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS],
+            aiRedactBeforeSend = prefs[KEY_AI_REDACT_BEFORE_SEND] ?: true,
         )
     }
 
@@ -533,6 +536,11 @@ class UserPreferencesRepository(
         dataStore.edit { it[KEY_KEEP_ALIVE_NOTIFICATION_ENABLED] = enabled }
     }
 
+    /** 「发往 AI 前本地脱敏」开关：关闭后外发原文，隐私边界由用户自行承担。 */
+    suspend fun setAiRedactBeforeSend(enabled: Boolean) {
+        dataStore.edit { it[KEY_AI_REDACT_BEFORE_SEND] = enabled }
+    }
+
     /** 记录最近一次监听断连重绑时间。 */
     suspend fun setLastNotifyRebindEpochMillis(epochMillis: Long) {
         dataStore.edit { it[KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS] = epochMillis }
@@ -682,6 +690,7 @@ class UserPreferencesRepository(
         private val KEY_LAST_EXPIRY_SUMMARY_EPOCH_DAY = intPreferencesKey("last_expiry_summary_epoch_day")
         private val KEY_NOTIFY_GUIDE_SEEN = booleanPreferencesKey("notify_guide_seen")
         private val KEY_KEEP_ALIVE_NOTIFICATION_ENABLED = booleanPreferencesKey("keep_alive_notification_enabled")
+        private val KEY_AI_REDACT_BEFORE_SEND = booleanPreferencesKey("ai_redact_before_send")
         private val KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS = longPreferencesKey("last_notify_rebind_epoch_millis")
         private val KEY_SUPPRESSED_AUTO_SESSIONS = stringSetPreferencesKey("suppressed_auto_capture_sessions")
         private val KEY_NOTIFY_HEALTH_RECORDS_JSON = stringPreferencesKey("notify_health_records_json")

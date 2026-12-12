@@ -31,6 +31,10 @@ class OpenAiCompatibleL2Client(
             systemPrompt = input.systemPrompt ?: SYSTEM_PROMPT,
             userText = input.text,
             imageDataUrl = input.imageUri,
+            module = input.module,
+            sourceLabel = input.sourceLabel,
+            redacted = input.redacted,
+            privateNotes = input.privateNotes,
         )
         return transport.postChatCompletion(request).mapCatching { body -> extractContent(body) }
     }

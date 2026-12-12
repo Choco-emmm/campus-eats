@@ -32,6 +32,14 @@ data class L2ChatRequest(
     val userText: String,
     /** 多模态直传图片 data URL；仅在用户开启开关并手动触发识图时非空。 */
     val imageDataUrl: String? = null,
+    /** 功能模块维度，供审计日志与 Token 统计拆分。 */
+    val module: AiModule = AiModule.MANUAL_TEXT,
+    /** 本次外发的来源标识（如发团来源名、导入场景），可空。 */
+    val sourceLabel: String? = null,
+    /** 外发前是否已在本机脱敏；关闭开关直发原文时为 false。 */
+    val redacted: Boolean = false,
+    /** 不得外发的商家私人备注原文（ADR-0012），出口兜底剔除并排除出审计摘要。 */
+    val privateNotes: List<String> = emptyList(),
 )
 
 /** 外网调用薄端口：测试注入 Fake 断言 URL / 模型 / 调用计数；真机实现用 HttpURLConnection。 */

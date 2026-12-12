@@ -15,6 +15,7 @@ import com.campuseats.groupbuy.GroupBuyOrderFulfillmentService
 import com.campuseats.groupbuy.GroupBuyUrgentProvider
 import com.campuseats.parser.AndroidSecretStore
 import com.campuseats.parser.ByokConfig
+import com.campuseats.parser.AuditedL2Transport
 import com.campuseats.parser.HttpUrlConnectionL2Transport
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.L2Transport
@@ -69,6 +70,8 @@ import com.campuseats.storage.backup.BackupFileStore
 import com.campuseats.storage.backup.BackupService
 import com.campuseats.storage.backup.DirectoryBackupFileStore
 import com.campuseats.storage.CaptureAuditLogRepository
+import com.campuseats.storage.AiEgressAuditRepository
+import com.campuseats.storage.AiTokenUsageRepository
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyOrderRepository
 import com.campuseats.storage.GroupBuyRepository
@@ -440,8 +443,23 @@ open class AppContainer(
         injectedSecretStore ?: MemoryOnlySecretStore()
     }
 
+    /** AI 外发审计日志仓储（7 天滚动，设置页可查看 / 一键清空）。 */
+    val aiEgressAuditRepository: AiEgressAuditRepository by lazy {
+        AiEgressAuditRepository(database, clock)
+    }
+
+    /** 本地 Token 用量统计仓储（今日 / 本月 × 功能维度）。 */
+    val aiTokenUsageRepository: AiTokenUsageRepository by lazy {
+        AiTokenUsageRepository(database, clock)
+    }
+
     private val l2Transport: L2Transport by lazy {
-        injectedL2Transport ?: HttpUrlConnectionL2Transport()
+        injectedL2Transport ?: AuditedL2Transport(
+            delegate = HttpUrlConnectionL2Transport(),
+            auditRepository = aiEgressAuditRepository,
+            usageRepository = aiTokenUsageRepository,
+            clock = clock,
+        )
     }
 
     val l2Client: L2ParserClient by lazy {

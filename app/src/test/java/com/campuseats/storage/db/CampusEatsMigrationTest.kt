@@ -1167,6 +1167,55 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration28To29_addsEgressAuditAndTokenUsageTablesWithoutTouchingExistingData() {
+        // 28→29：新增 AI 外发审计日志表（7 天滚动）与按次 Token 用量表；既有商家 / 来源数据原样保留。
+        helper.createDatabase(DB_NAME_28_29, 28).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, schedule, " +
+                    "openOnEpochDay, isArchived, deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 'PERMANENT', " +
+                    "NULL, 0, NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_28_29,
+            29,
+            true,
+            CampusEatsDatabase.MIGRATION_28_29,
+        )
+
+        db.query("SELECT name FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+        }
+        db.query("SELECT COUNT(*) FROM ai_egress_audit_logs").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        db.query("SELECT COUNT(*) FROM ai_token_usage_records").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        // 新表列结构可写入：审计行与用量行各插一条。
+        db.execSQL(
+            "INSERT INTO ai_egress_audit_logs (id, createdAtEpochMillis, module, sourceLabel, redacted, " +
+                "summary, outcome, modelResult, promptTokens, completionTokens, totalTokens) " +
+                "VALUES ('a-1', 1, 'MANUAL_TEXT', '手动导入', 1, '摘要', 'SUCCESS', 'RECOMMEND', 3, 2, 5)"
+        )
+        db.execSQL(
+            "INSERT INTO ai_token_usage_records (id, epochMillis, module, promptTokens, completionTokens, totalTokens) " +
+                "VALUES ('u-1', 1, 'MANUAL_TEXT', 3, 2, 5)"
+        )
+        db.query("SELECT totalTokens FROM ai_token_usage_records WHERE id = 'u-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(5)
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -1191,5 +1240,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_21_25_CHAIN = "migration-21-25-chain-test"
         const val DB_NAME_26_27 = "migration-26-27-test"
         const val DB_NAME_27_28 = "migration-27-28-test"
+        const val DB_NAME_28_29 = "migration-28-29-test"
     }
 }
