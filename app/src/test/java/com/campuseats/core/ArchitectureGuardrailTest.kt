@@ -5,6 +5,8 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Test
 import java.io.File
+import java.nio.ByteBuffer
+import java.util.Base64
 
 /**
  * Fast, deterministic JVM guardrails catching mechanical codebase violations.
@@ -286,6 +288,73 @@ class ArchitectureGuardrailTest {
             "Compose tests reference testTag literals not declared in src/main/java:\n" +
                 dangling.joinToString("\n"),
         ).that(dangling).isEmpty()
+    }
+
+    @Test
+    fun embeddedVisionProbeImage_isDecodablePngOfUsableSize() {
+        val appDir = resolveAppDir()
+        val probeFile = File(appDir, "src/main/java/com/campuseats/core/ModelSettingsProbe.kt")
+        assertWithMessage("ModelSettingsProbe.kt not found at ${probeFile.path}").that(probeFile.isFile).isTrue()
+        val source = probeFile.readText()
+
+        val declaration = Regex(
+            """PROBE_IMAGE_DATA_URL\s*=\s*((?:"[^"]*"\s*\+?\s*)+)""",
+        ).find(source)?.groupValues?.get(1)
+        assertWithMessage("PROBE_IMAGE_DATA_URL declaration missing").that(declaration).isNotNull()
+        val dataUrl = Regex("\"([^\"]*)\"").findAll(declaration!!)
+            .joinToString(separator = "") { it.groupValues[1] }
+        assertWithMessage("PROBE_IMAGE_DATA_URL must be a data:image/png;base64 URL")
+            .that(dataUrl).startsWith("data:image/png;base64,")
+
+        // 1×1 / 截断的 base64 会被真实模型判 invalid image，再经探测缓存放大成「不支持识图」。
+        val decoded = runCatching {
+            Base64.getDecoder().decode(dataUrl.removePrefix("data:image/png;base64,"))
+        }.getOrElse { error ->
+            throw AssertionError("PROBE_IMAGE_DATA_URL base64 is not decodable: ${error.message}")
+        }
+
+        val signature = decoded.take(8).map { it.toInt() and 0xFF }
+        assertWithMessage("Probe image is too short to be a valid PNG (${decoded.size} bytes)")
+            .that(decoded.size).isAtLeast(32)
+        assertWithMessage("Probe image must start with the PNG signature")
+            .that(signature).containsExactly(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A).inOrder()
+        assertWithMessage("Probe image must carry an IHDR chunk")
+            .that(String(decoded, 12, 4, Charsets.US_ASCII)).isEqualTo("IHDR")
+        // PNG IHDR: width / height 为紧随其后的两个大端 32 位整数。
+        val width = ByteBuffer.wrap(decoded, 16, 4).int
+        val height = ByteBuffer.wrap(decoded, 20, 4).int
+        assertWithMessage("Probe image must be at least 16×16 to be accepted by vision models, got ${width}×$height")
+            .that(width).isAtLeast(16)
+        assertWithMessage("Probe image must be at least 16×16 to be accepted by vision models, got ${width}×$height")
+            .that(height).isAtLeast(16)
+        assertWithMessage("Probe image is truncated: IEND chunk missing")
+            .that(String(decoded, decoded.size - 12, 12, Charsets.US_ASCII)).contains("IEND")
+    }
+
+    @Test
+    fun visionUnsupportedMarkers_doNotUseBareWordsThatMisfire() {
+        val appDir = resolveAppDir()
+        val probeFile = File(appDir, "src/main/java/com/campuseats/core/ModelSettingsProbe.kt")
+        assertWithMessage("ModelSettingsProbe.kt not found at ${probeFile.path}").that(probeFile.isFile).isTrue()
+        val source = probeFile.readText()
+
+        val block = source.substringAfter("VISION_UNSUPPORTED_MARKERS = listOf(", missingDelimiterValue = "")
+        assertWithMessage("VISION_UNSUPPORTED_MARKERS declaration missing").that(block).isNotEmpty()
+        val markers = Regex("\"([^\"]+)\"").findAll(block)
+            .map { it.groupValues[1].trim().lowercase() }
+            .toSet()
+        assertWithMessage("VISION_UNSUPPORTED_MARKERS must contain at least one explicit phrase")
+            .that(markers).isNotEmpty()
+
+        // 裸词会在任意「图片描述 / 视觉能力说明」里命中，把可用模型误判成 NOT_SUPPORTED 并永久缓存。
+        val bareWords = setOf(
+            "image", "vision", "photo", "picture",
+            "图片", "图像", "视觉", "识图",
+        )
+        assertWithMessage(
+            "VISION_UNSUPPORTED_MARKERS must use explicit unsupported-capability phrases, " +
+                "not bare words (bare words misfire on ordinary image text):\n" + (markers intersect bareWords),
+        ).that(markers intersect bareWords).isEmpty()
     }
 
     @Test
