@@ -11,7 +11,9 @@ import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -371,5 +373,44 @@ class WatchSourceRepositoryTest {
         assertThat(source.triggerAttachments).containsExactly(TriggerAttachmentKind.MINI_PROGRAM)
         assertThat(source.triggerKeywords).containsExactly("开团")
         assertThat(source.parseMode).isEqualTo(ParseMode.AI_HOSTED)
+    }
+
+    @Test
+    fun concurrentRenameAndTriggerConfigSave_keepBothEdits() = runTest {
+        seedMerchant("m-1")
+        val saved = repository.save("m-1", "午团群", WatchSourceType.GROUP_CHAT)
+        val block = StoredKeywordList(block = listOf("外卖红包"))
+
+        // 界面上「保存来源」与「保存触发条件」是两次独立调用：并发回写时后写的一方不得带回旧快照。
+        repeat(20) { round ->
+            val name = "晚团群$round"
+            val barrier = CompletableDeferred<Unit>()
+            val rename = launch {
+                barrier.await()
+                repository.updateSource(saved.id, name, block)
+            }
+            val trigger = launch {
+                barrier.await()
+                repository.updateTriggerConfig(
+                    id = saved.id,
+                    triggerMode = TriggerMode.CONDITIONAL,
+                    parseMode = ParseMode.AI_HOSTED,
+                    triggerAtAll = false,
+                    triggerSenders = listOf("客服小王"),
+                    triggerAttachments = emptyList(),
+                    triggerKeywords = listOf("开团"),
+                )
+            }
+            barrier.complete(Unit)
+            rename.join()
+            trigger.join()
+
+            val source = repository.observeAll().first().single()
+            assertThat(source.sourceName).isEqualTo(name)
+            assertThat(source.keywordList.block).containsExactly("外卖红包")
+            assertThat(source.parseMode).isEqualTo(ParseMode.AI_HOSTED)
+            assertThat(source.triggerSenders).containsExactly("客服小王")
+            assertThat(source.triggerKeywords).containsExactly("开团")
+        }
     }
 }

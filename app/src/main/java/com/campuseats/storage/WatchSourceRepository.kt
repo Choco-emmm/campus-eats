@@ -11,6 +11,8 @@ import com.campuseats.storage.db.SourcePickupPointEntity
 import com.campuseats.storage.db.WatchSourceEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 发团来源：把某个微信群 / 商家私聊名称绑定到商家，命中后放宽动作信号要求。
@@ -60,6 +62,13 @@ class WatchSourceRepository(
     private val dao = database.watchSourceDao()
     private val linkDao = database.sourcePickupPointDao()
     private val pickupDao = database.pickupPointDao()
+
+    /**
+     * 先读整行再回写的写操作（改名 + 词表、启停、信号开关、触发配置）共用同一把锁：
+     * 界面上「保存来源」与「保存触发条件」是两次独立调用，并发时后写的一方若带着旧快照回写，
+     * 会把手改的字段冲掉（表现为改名没保存）。加锁后每次读-改-写串行，后执行的一方一定读到最新行。
+     */
+    private val writeLock = Mutex()
 
     fun observeAll(): Flow<List<WatchSource>> = dao.observeAll().map { entities ->
         entities.map { it.toDomain(linkDao.listPointIdsForSource(it.id)) }
@@ -160,8 +169,8 @@ class WatchSourceRepository(
         sourceName: String,
         keywordList: StoredKeywordList,
         pickupPointIds: List<String> = emptyList(),
-    ) {
-        val existing = dao.get(id) ?: return
+    ) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
         dao.upsert(
             existing.copy(
                 sourceName = sourceName.trim(),
@@ -171,14 +180,14 @@ class WatchSourceRepository(
         replaceSupportedPointIds(id, pickupPointIds)
     }
 
-    suspend fun setEnabled(id: String, enabled: Boolean) {
-        val existing = dao.get(id) ?: return
+    suspend fun setEnabled(id: String, enabled: Boolean) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
         dao.upsert(existing.copy(enabled = enabled))
     }
 
     /** 切换来源级「信号即开团」开关。 */
-    suspend fun setSignalCreatesActivity(id: String, enabled: Boolean) {
-        val existing = dao.get(id) ?: return
+    suspend fun setSignalCreatesActivity(id: String, enabled: Boolean) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
         dao.upsert(existing.copy(signalCreatesActivity = enabled))
     }
 
@@ -191,8 +200,8 @@ class WatchSourceRepository(
         triggerSenders: List<String>,
         triggerAttachments: List<TriggerAttachmentKind>,
         triggerKeywords: List<String>,
-    ) {
-        val existing = dao.get(id) ?: return
+    ) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
         dao.upsert(
             existing.copy(
                 triggerMode = triggerMode,
