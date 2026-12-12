@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +101,8 @@ fun GroupBuyOrderEditorDialog(
     defaultDestinationProvince: String? = null,
     photoPort: MealPhotoPort? = null,
     recognition: OrderRecognitionService? = null,
+    /** 智能捕获路由已识别出的订单预填；为空时保持既有手动截图识别流程。 */
+    initialPrefill: OrderPrefill? = null,
     aiConfigured: Boolean = false,
     visionDecision: VisionDecision? = null,
     onOpenAiSettings: () -> Unit = {},
@@ -165,6 +168,10 @@ fun GroupBuyOrderEditorDialog(
         prefill.shipDateEpochDay?.let { shipDateEpochDay = it }
         prefill.courier?.let { courier = it }
         prefill.origin?.let { origin = it }
+    }
+
+    LaunchedEffect(initialPrefill) {
+        initialPrefill?.let(::applyPrefill)
     }
 
     val pickScreenshot = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
