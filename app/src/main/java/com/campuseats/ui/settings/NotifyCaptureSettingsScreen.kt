@@ -695,72 +695,87 @@ private fun WatchSourceCard(
         }
 
         watchSources.forEach { source ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(source.sourceName, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "${source.sourceType.displayName} · ${
-                            merchants.firstOrNull { it.merchant.id == source.merchantId }?.merchant?.name ?: "商家已删除"
-                        }",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        source.keywordListSummary(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        source.pickupPointSummary(points),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (source.hasEmptyCondition) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(source.sourceName, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "未设置触发条件 · 暂不解析",
+                            "${source.sourceType.displayName} · ${
+                                merchants.firstOrNull { it.merchant.id == source.merchantId }?.merchant?.name ?: "商家已删除"
+                            }",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier
-                                .clickable { editingTriggerFor = source }
-                                .testTag("watch_empty_condition_${source.id.hashCode()}"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            source.keywordListSummary(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            source.pickupPointSummary(points),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            source.triggerParseSummary(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (source.hasEmptyCondition) {
+                            Text(
+                                "未设置触发条件 · 暂不解析",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier
+                                    .clickable { editingTriggerFor = source }
+                                    .testTag("watch_empty_condition_${source.id.hashCode()}"),
+                            )
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Checkbox(
+                            checked = source.enabled,
+                            onCheckedChange = { onToggleWatchSource(source.id, it) },
+                            modifier = Modifier.testTag("watch_toggle_${source.id.hashCode()}"),
+                        )
+                        Text("启用", style = MaterialTheme.typography.labelSmall)
+                    }
+                    IconButton(
+                        onClick = { onOpenMerchant(source.merchantId) },
+                        modifier = Modifier.testTag("watch_open_${source.id.hashCode()}"),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "查看商家 ${source.sourceName}",
                         )
                     }
+                    IconButton(
+                        onClick = { onRemoveWatchSource(source.id) },
+                        modifier = Modifier.testTag("watch_remove_${source.id.hashCode()}"),
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = "移除发团来源 ${source.sourceName}")
+                    }
                 }
-                TextButton(
-                    onClick = { editingKeywordsFor = source },
-                    modifier = Modifier.testTag("watch_keywords_${source.id.hashCode()}"),
-                ) {
-                    Text("词表")
-                }
-                TextButton(
-                    onClick = { editingPointsFor = source },
-                    modifier = Modifier.testTag("watch_points_${source.id.hashCode()}"),
-                ) {
-                    Text("取餐点")
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Checkbox(
-                        checked = source.enabled,
-                        onCheckedChange = { onToggleWatchSource(source.id, it) },
-                        modifier = Modifier.testTag("watch_toggle_${source.id.hashCode()}"),
-                    )
-                    Text("启用", style = MaterialTheme.typography.labelSmall)
-                }
-                IconButton(
-                    onClick = { onOpenMerchant(source.merchantId) },
-                    modifier = Modifier.testTag("watch_open_${source.id.hashCode()}"),
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "查看商家 ${source.sourceName}",
-                    )
-                }
-                IconButton(
-                    onClick = { onRemoveWatchSource(source.id) },
-                    modifier = Modifier.testTag("watch_remove_${source.id.hashCode()}"),
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = "移除发团来源 ${source.sourceName}")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = { editingTriggerFor = source },
+                        modifier = Modifier.testTag("watch_trigger_${source.id.hashCode()}"),
+                    ) {
+                        Text("触发")
+                    }
+                    TextButton(
+                        onClick = { editingKeywordsFor = source },
+                        modifier = Modifier.testTag("watch_keywords_${source.id.hashCode()}"),
+                    ) {
+                        Text("词表")
+                    }
+                    TextButton(
+                        onClick = { editingPointsFor = source },
+                        modifier = Modifier.testTag("watch_points_${source.id.hashCode()}"),
+                    ) {
+                        Text("取餐点")
+                    }
                 }
             }
         }
@@ -1227,6 +1242,33 @@ private fun WatchSource.keywordListSummary(): String {
     val list = keywordList
     if (list.totalCount() == 0) return "词表：继承全局"
     return "群词表：开团 ${list.open.size} · 停接 ${list.stop.size} · 屏蔽 ${list.block.size}"
+}
+
+/**
+ * 来源行触发 / 解析摘要：不点开弹窗也能判断该群会不会解析。
+ * 空条件来源另有「未设置触发条件 · 暂不解析」红字单独标出，这里不猜命中词数。
+ */
+internal fun WatchSource.triggerParseSummary(): String {
+    val triggerLabel = when (triggerMode) {
+        TriggerMode.ANY_NOTIFICATION -> "收到即触发"
+        TriggerMode.CONDITIONAL -> "按条件"
+    }
+    val parseLabel = when (parseMode) {
+        ParseMode.LOCAL_ONLY -> "纯本地"
+        ParseMode.AI_HOSTED -> "AI 托管"
+    }
+    val segments = mutableListOf(triggerLabel)
+    if (triggerMode == TriggerMode.CONDITIONAL) {
+        val conditionParts = buildList {
+            if (triggerKeywords.isNotEmpty()) add("命中 ${triggerKeywords.size} 词")
+            if (triggerSenders.isNotEmpty()) add("放行 ${triggerSenders.size} 人")
+            if (triggerAttachments.isNotEmpty()) add("附件 ${triggerAttachments.size} 类")
+            if (triggerAtAll) add("@所有人")
+        }
+        segments.add(if (conditionParts.isEmpty()) "条件未配置" else conditionParts.joinToString(" · "))
+    }
+    segments.add(parseLabel)
+    return segments.joinToString(" · ")
 }
 
 @Composable

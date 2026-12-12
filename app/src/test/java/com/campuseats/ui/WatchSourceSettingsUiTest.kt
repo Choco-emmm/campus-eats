@@ -1,5 +1,6 @@
 package com.campuseats.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +23,7 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.WatchSource
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.ui.settings.WatchSourceTriggerConfigCallback
 import com.google.common.truth.Truth.assertThat
@@ -449,5 +451,98 @@ class WatchSourceSettingsUiTest {
         )
         render(watchSources = listOf(paused), merchants = listOf(profile("m-1", "吐司店")))
         composeRule.onNodeWithText("未设置触发条件 · 暂不解析").assertExists()
+    }
+
+    @Test
+    fun configuredSource_triggerButtonOpensDialog_savingAnyNotificationWritesBackAndSummaryUpdates() {
+        // 已配置来源点「触发」打开既有弹窗；改选收到即触发保存后回写仓储，行摘要同步切换。
+        val target = WatchSource(
+            id = "w-6",
+            merchantId = "m-1",
+            sourceName = "吐司店团购群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            enabled = true,
+            triggerMode = TriggerMode.CONDITIONAL,
+            parseMode = ParseMode.LOCAL_ONLY,
+            triggerKeywords = listOf("开团"),
+            createdAtEpochMillis = now,
+        )
+        var submitted: Recorded? = null
+        val rendered = mutableStateOf(listOf(target))
+
+        composeRule.setContent {
+            NotifyCaptureSettingsScreen(
+                permissionGranted = true,
+                ignoredSources = emptyList(),
+                watchSources = rendered.value,
+                merchants = listOf(profile("m-1", "吐司店")),
+                pickupPoints = emptyList(),
+                globalKeywords = StoredKeywordList(),
+                captureAlertsEnabled = true,
+                onToggleCaptureAlerts = {},
+                onAddWatchSource = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                onRemoveWatchSource = {},
+                onToggleWatchSource = { _, _ -> },
+                onUpdateWatchKeywords = { _, _ -> },
+                onUpdateWatchSupportedPoints = { _, _ -> },
+                onUpdateWatchTriggerConfig = { id, mode, parse, atAll, senders, attachments, keywords ->
+                    submitted = Recorded(id, "吐司店团购群", mode, parse, atAll, senders, attachments, keywords)
+                    rendered.value = rendered.value.map { source ->
+                        if (source.id == id) {
+                            source.copy(
+                                triggerMode = mode,
+                                parseMode = parse,
+                                triggerAtAll = atAll,
+                                triggerSenders = senders,
+                                triggerAttachments = attachments,
+                                triggerKeywords = keywords,
+                            )
+                        } else {
+                            source
+                        }
+                    }
+                },
+                onOpenMerchant = {},
+                auditLogs = emptyList(),
+                zoneId = ZoneId.of("Asia/Shanghai"),
+                onBack = {},
+                onOpenPermissionSettings = {},
+                onRemoveIgnoredSource = {},
+                onClearAuditLogs = {},
+            )
+        }
+
+        composeRule.onNodeWithText("按条件 · 命中 1 词 · 纯本地").performScrollTo()
+        composeRule.onNodeWithTag("watch_trigger_${"w-6".hashCode()}").performScrollTo().performClick()
+        composeRule.onNodeWithText("「吐司店团购群」的触发条件").assertExists()
+        composeRule.onNodeWithTag("watch_trigger_edit_mode_ANY_NOTIFICATION").performClick()
+        composeRule.onNodeWithTag("watch_trigger_edit_save").performClick()
+
+        assertThat(submitted?.merchantId).isEqualTo("w-6")
+        assertThat(submitted?.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
+        assertThat(submitted?.parseMode).isEqualTo(ParseMode.LOCAL_ONLY)
+        assertThat(submitted?.keywords).containsExactly("开团")
+        composeRule.waitForText("收到即触发 · 纯本地")
+        composeRule.onNodeWithText("按条件 · 命中 1 词 · 纯本地").assertDoesNotExist()
+    }
+
+    @Test
+    fun emptyConditionSource_redBadgeStillOpensTriggerDialog() {
+        // 空条件红字入口保留：新「触发」按钮不取代红字，红字仍可点开同一弹窗。
+        val paused = WatchSource(
+            id = "w-7",
+            merchantId = "m-1",
+            sourceName = "空条件群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            enabled = true,
+            triggerMode = TriggerMode.CONDITIONAL,
+            createdAtEpochMillis = now,
+        )
+        render(watchSources = listOf(paused), merchants = listOf(profile("m-1", "吐司店")))
+
+        composeRule.onNodeWithTag("watch_empty_condition_${"w-7".hashCode()}")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithText("「空条件群」的触发条件").assertExists()
     }
 }
