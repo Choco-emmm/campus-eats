@@ -33,37 +33,41 @@ class RedactorTest {
     }
 
     @Test
-    fun redact_replacesBuildingAndRoomDoorplate() {
+    fun redact_masksRoomNumberButKeepsCampusBuildingPickupPoint() {
         val raw = "送到 3栋302室 楼下取餐"
 
         val result = Redactor.redact(raw)
 
-        assertThat(result.redactedText).doesNotContain("3栋")
+        // 具体房间号隐藏；楼栋（校园取餐点）原样保留。
         assertThat(result.redactedText).doesNotContain("302室")
+        assertThat(result.redactedText).contains("3栋")
         assertThat(result.redactedText).contains(Redactor.ADDRESS_MASK)
         assertThat(result.redactedText).contains("楼下取餐")
-        assertThat(result.fields.count { it.category == "address" }).isAtLeast(2)
+        assertThat(result.fields.map { it.category }).contains("address")
     }
 
     @Test
-    fun redact_dormitoryLabeledAddressIsMasked() {
-        val raw = "面包商家B 宿舍A栋 自取"
+    fun redact_keepsBuildingDormitoryAndApartmentLabelsAsPickupPoints() {
+        val raw = "面包商家B 宿舍A栋 自取；三饭3号楼；公寓2栋"
 
         val result = Redactor.redact(raw)
 
-        assertThat(result.redactedText).doesNotContain("宿舍A栋")
-        assertThat(result.redactedText).contains(Redactor.ADDRESS_MASK)
-        assertThat(result.redactedText).contains("面包商家B")
+        // xx号楼 / xx栋 / 宿舍 / 公寓 这类校园取餐点不得再被抹成住址占位符。
+        assertThat(result.redactedText).contains("宿舍A栋")
+        assertThat(result.redactedText).contains("三饭3号楼")
+        assertThat(result.redactedText).contains("公寓2栋")
+        assertThat(result.redactedText).doesNotContain(Redactor.ADDRESS_MASK)
+        assertThat(result.fields).isEmpty()
     }
 
     @Test
-    fun redact_combinedSampleMasksAllThreeCategoriesPreservingBusinessText() {
-        val raw = "甜品商家A 招牌菜A 明天11:30自取 联系 13812345678；订单号 2024120812345678901；送到 宿舍A栋 302室"
+    fun redact_combinedSampleMasksPhoneOrderRoomKeepsBuilding() {
+        val raw = "甜品商家A 招牌菜A 明天11:30自取 联系 13812345678；订单号 2024120812345678901；送到 3栋 302室"
 
         val result = Redactor.redact(raw)
 
         assertThat(result.redactedText).isEqualTo(
-            "甜品商家A 招牌菜A 明天11:30自取 联系 [手机号已隐藏]；订单号 [订单号已隐藏]；送到[住址已隐藏] [住址已隐藏]",
+            "甜品商家A 招牌菜A 明天11:30自取 联系 [手机号已隐藏]；订单号 [订单号已隐藏]；送到 3栋 [住址已隐藏]",
         )
     }
 
@@ -75,7 +79,8 @@ class RedactorTest {
 
         assertThat(result.redactedText).doesNotContain("文三路100号")
         assertThat(result.redactedText).contains(Redactor.ADDRESS_MASK)
-        // 发货地只有城市，不是门牌，保留给 AI 判断距离档位
+        // 校园楼栋取餐点保留；发货地只有城市，不是门牌，保留给 AI 判断距离档位。
+        assertThat(result.redactedText).contains("3号楼")
         assertThat(result.redactedText).contains("发货地：杭州")
     }
 

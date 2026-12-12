@@ -106,7 +106,8 @@ class L2AssistedParseServiceTest {
         // 外发载荷不含原文敏感字段
         assertThat(sent).doesNotContain("13812345678")
         assertThat(sent).doesNotContain("2024120812345678901")
-        assertThat(sent).doesNotContain("3栋")
+        // 校园楼栋取餐点（3 栋）按新契约原样保留，仅隐藏房间号 302 室。
+        assertThat(sent).contains("3栋")
         assertThat(sent).doesNotContain("302室")
         // 业务文本保留
         assertThat(sent).contains("甜品商家A")
@@ -115,6 +116,22 @@ class L2AssistedParseServiceTest {
         assertThat(outcome.draft.merchantName).isEqualTo("甜品商家A")
         assertThat(outcome.draft.paidPriceCents).isEqualTo(850)
         assertThat(outcome.draft.itemNames).contains("招牌菜A")
+    }
+
+    @Test
+    fun redactionDisabled_sendsRawTextWithoutRedaction() = runTest {
+        configure()
+        preferences.setAiRedactBeforeSend(false)
+        l2Client.response = Result.success("商家：甜品商家A")
+        val raw = "送到 3栋302室 联系 13812345678 订单号 2024120812345678901 甜品商家A"
+
+        val result = service().assist(raw)
+
+        assertThat(result.isSuccess).isTrue()
+        val sent = l2Client.calls.single()
+        // 开关关闭时直发原文，不做本地脱敏；审计侧标记为未脱敏。
+        assertThat(sent.text).isEqualTo(raw)
+        assertThat(sent.redacted).isFalse()
     }
 
     @Test

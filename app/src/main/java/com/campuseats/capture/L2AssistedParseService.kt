@@ -1,6 +1,7 @@
 package com.campuseats.capture
 
 import com.campuseats.core.Clock
+import com.campuseats.parser.AiModule
 import com.campuseats.parser.ByokConfig
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2NotConfiguredException
@@ -48,14 +49,24 @@ class L2AssistedParseService(
                 L2NotConfiguredException("尚未配置 BYOK L2 端点、模型名或 API Key"),
             )
         }
-        // 脱敏必须发生在构造请求之前：进入 [L2ParserClient] 的文本已不含原文敏感字段。
-        val redaction = Redactor.redact(rawText)
-        val result = l2Client.parse(ParseInput(redaction.redactedText, imageUri))
+        val prefs = preferences.observePreferences().first()
+        // 脱敏必须发生在构造请求之前：进入 [L2ParserClient] 的文本已不含原文敏感字段；
+        // 开关关闭时直发原文，由用户自行承担隐私边界。
+        val redaction = if (prefs.aiRedactBeforeSend) Redactor.redact(rawText) else null
+        val outboundText = redaction?.redactedText ?: rawText
+        val result = l2Client.parse(
+            ParseInput(
+                outboundText,
+                imageUri,
+                module = AiModule.MANUAL_TEXT,
+                redacted = prefs.aiRedactBeforeSend,
+            ),
+        )
         return result.mapCatching { content ->
             L2AssistOutcome(
                 draft = L2ResultParser.parse(content, clock),
-                redactedPreview = redaction.redactedText,
-                redactedFieldCount = redaction.replacedCount,
+                redactedPreview = redaction?.redactedText ?: rawText,
+                redactedFieldCount = redaction?.replacedCount ?: 0,
             )
         }
     }

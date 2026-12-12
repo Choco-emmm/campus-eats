@@ -6,6 +6,7 @@ import com.campuseats.core.VisionDecision
 import com.campuseats.core.VisionEntryDisabledException
 import com.campuseats.core.VisionEnvironment
 import com.campuseats.core.VisionRecognitionPolicy
+import com.campuseats.parser.AiModule
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.ParseInput
 import com.campuseats.parser.Redactor
@@ -51,7 +52,13 @@ class OrderRecognitionService(
         val env = resolveVision()
         if (!env.configured) return Result.failure(IllegalStateException("尚未配置 AI 辅助解析"))
         return runCatching {
-            val result = l2Client.parse(ParseInput(systemPrompt = ORDER_SYSTEM_PROMPT, text = redactedText))
+            val result = l2Client.parse(
+                ParseInput(
+                    systemPrompt = ORDER_SYSTEM_PROMPT,
+                    text = redactedText,
+                    module = AiModule.MANUAL_TEXT,
+                ),
+            )
             OrderAiResultParser.parse(result.getOrThrow(), clock.today())
                 ?: throw IllegalStateException("AI 没有返回可识别的订单字段")
         }
@@ -79,7 +86,12 @@ class OrderRecognitionService(
             ?: return@withContext Result.failure(OrderScreenshotParseFailure("图片读取失败"))
         val aiResult = runCatching {
             val result = l2Client.parse(
-                ParseInput(systemPrompt = ORDER_SYSTEM_PROMPT, imageUri = dataUrl, text = VISION_PROMPT),
+                ParseInput(
+                    systemPrompt = ORDER_SYSTEM_PROMPT,
+                    imageUri = dataUrl,
+                    text = VISION_PROMPT,
+                    module = AiModule.VISION,
+                ),
             )
             OrderAiResultParser.parse(result.getOrThrow(), clock.today())
         }

@@ -28,6 +28,8 @@ import com.campuseats.storage.ChannelPlatform
         PickupPointEntity::class,
         SourcePickupPointEntity::class,
         ActivityPickupPointEntity::class,
+        AiEgressAuditLogEntity::class,
+        AiTokenUsageEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
@@ -44,7 +46,8 @@ import com.campuseats.storage.ChannelPlatform
     // #213 绑定来源补「信号即开团」标记列，升到 26；#215 本群词表覆盖列将并入同一迁移。
     // F 批收口：线索补归入活动关联列（自动捕获 / 抑制 / 人工转化时写入），升到 27。
     // 发团来源补触发闸门（收到即触发 / 按条件触发）与解析方式（纯本地 / AI 托管）列，升到 28。
-    version = 28,
+    // #224 新增 AI 外发审计日志表与按次 Token 用量表，升到 29。
+    version = 29,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -64,6 +67,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun pickupPointDao(): PickupPointDao
     abstract fun sourcePickupPointDao(): SourcePickupPointDao
     abstract fun activityPickupPointDao(): ActivityPickupPointDao
+    abstract fun aiEgressAuditDao(): AiEgressAuditDao
+    abstract fun aiTokenUsageDao(): AiTokenUsageDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -824,6 +829,58 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 28 → 29：#224 新增 AI 外发审计日志表（7 天滚动）与按次 Token 用量表（按功能维度聚合今日 / 本月）。
+         * 两张新表与既有数据无关联外键，旧库原样保留；存量无历史外发记录，不回填。
+         */
+        internal val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_egress_audit_logs` (
+                        `id` TEXT NOT NULL,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `module` TEXT NOT NULL,
+                        `sourceLabel` TEXT,
+                        `redacted` INTEGER NOT NULL,
+                        `summary` TEXT,
+                        `outcome` TEXT NOT NULL,
+                        `modelResult` TEXT,
+                        `promptTokens` INTEGER NOT NULL,
+                        `completionTokens` INTEGER NOT NULL,
+                        `totalTokens` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_egress_audit_logs_createdAtEpochMillis` " +
+                        "ON `ai_egress_audit_logs` (`createdAtEpochMillis`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_token_usage_records` (
+                        `id` TEXT NOT NULL,
+                        `epochMillis` INTEGER NOT NULL,
+                        `module` TEXT NOT NULL,
+                        `promptTokens` INTEGER NOT NULL,
+                        `completionTokens` INTEGER NOT NULL,
+                        `totalTokens` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_token_usage_records_epochMillis` " +
+                        "ON `ai_token_usage_records` (`epochMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_token_usage_records_module` " +
+                        "ON `ai_token_usage_records` (`module`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -852,6 +909,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_25_26,
                     MIGRATION_26_27,
                     MIGRATION_27_28,
+                    MIGRATION_28_29,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

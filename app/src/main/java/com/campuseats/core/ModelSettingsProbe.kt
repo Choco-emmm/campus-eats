@@ -1,5 +1,6 @@
 package com.campuseats.core
 
+import com.campuseats.parser.AiModule
 import com.campuseats.parser.L2ChatRequest
 import com.campuseats.parser.L2HttpException
 import com.campuseats.parser.L2Transport
@@ -151,6 +152,7 @@ class ModelSettingsProbeService(
             systemPrompt = CONNECTION_SYSTEM_PROMPT,
             userText = CONNECTION_USER_TEXT,
             imageDataUrl = null,
+            module = AiModule.MANUAL_TEXT,
         )
 
         val startedNano = System.nanoTime()
@@ -184,6 +186,7 @@ class ModelSettingsProbeService(
             systemPrompt = VISION_SYSTEM_PROMPT,
             userText = VISION_USER_TEXT,
             imageDataUrl = PROBE_IMAGE_DATA_URL,
+            module = AiModule.VISION,
         )
 
         val result = transport.postChatCompletion(request)

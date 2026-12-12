@@ -19,10 +19,11 @@ data class RedactionResult(
 }
 
 /**
- * 纯 Kotlin 本地隐私脱敏器（ADR-0002）。
+ * 纯 Kotlin 本地隐私脱敏器（ADR-0002 / ADR-0012）。
  *
- * 在「构造任何外网请求之前」执行：自动替换 11 位手机号、长串订单号与常见楼栋 / 宿舍 / 门牌，
- * 其余业务文本（商家名、品名、时间、金额）原样保留。本类无 Android 依赖，可 JVM 直跑单测。
+ * 在「构造任何外网请求之前」执行：只替换 11 位手机号、12 位及以上长订单号、具体房间号与
+ * 街道门牌号；校园取餐点（`xx号楼` / `xx栋` / 宿舍 / 公寓 / 学苑楼栋标签）作为业务线索原样保留，
+ * 其余商家名、品名、时间、金额等业务文本也原样保留。本类无 Android 依赖，可 JVM 直跑单测。
  *
  * 注意：脱敏器只做规则兜底，不承诺覆盖所有地址写法；发送前界面会展示脱敏预览供人工确认。
  */
@@ -41,14 +42,9 @@ object Redactor {
     /** 房间号：3~4 位数字 + 室。 */
     private val ROOM = Regex("""(?<!\d)\d{3,4}\s*室""")
 
-    /** 街道门牌：xx路/街/大道/巷/弄 + 门牌号，常出现在收货地址里。 */
+    /** 街道门牌：xx路/街/大道/巷/弄 + 门牌号，常出现在收货地址里；后缀只吃室/层，不吞楼栋标签。 */
     private val STREET = Regex(
-        """[一-龥]{2,15}(?:路|街|大道|巷|弄)\s*\d{1,4}\s*号(?:\s*[一-龥A-Za-z0-9]{1,10}\s*(?:室|楼|层))?""",
-    )
-
-    /** 楼栋 / 单元：可选宿舍 / 公寓 / 学苑前缀 + 1~3 位汉字字母数字 + 栋 / 号楼 / 单元。 */
-    private val BUILDING = Regex(
-        """(?:宿舍|寝室|公寓|学苑|校区)?\s*[一-龥A-Za-z0-9]{1,3}\s*(?:号楼|栋|单元)""",
+        """[一-龥]{2,15}(?:路|街|大道|巷|弄)\s*\d{1,4}\s*号(?:\s*[一-龥A-Za-z0-9]{1,10}\s*(?:室|层))?""",
     )
 
     fun redact(text: String): RedactionResult {
@@ -70,10 +66,6 @@ object Redactor {
             ADDRESS_MASK
         }
         current = ROOM.replace(current) {
-            fields += RedactedField("address", ADDRESS_MASK)
-            ADDRESS_MASK
-        }
-        current = BUILDING.replace(current) {
             fields += RedactedField("address", ADDRESS_MASK)
             ADDRESS_MASK
         }

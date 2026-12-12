@@ -260,6 +260,15 @@ fun CampusEatsApp(
         val auditLogs by remember {
             container.captureAuditLogRepository.observeLogs()
         }.collectAsState(initial = emptyList())
+        val aiAuditLogs by remember {
+            container.aiEgressAuditRepository.observeLogs()
+        }.collectAsState(initial = emptyList())
+        val todayUsage by remember {
+            container.aiTokenUsageRepository.observeTodayByModule()
+        }.collectAsState(initial = emptyMap())
+        val monthUsage by remember {
+            container.aiTokenUsageRepository.observeMonthByModule()
+        }.collectAsState(initial = emptyMap())
         val urgentActivities by remember {
             container.groupBuyRepository.observeUrgentActivities()
         }.collectAsState(initial = emptyList())
@@ -2277,6 +2286,21 @@ fun CampusEatsApp(
                                     )
                                 }
                             },
+                            initialAiRedactBeforeSend = preferences.aiRedactBeforeSend,
+                            onSetAiRedactBeforeSend = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setAiRedactBeforeSend(enabled)
+                                }
+                            },
+                            aiAuditLogs = aiAuditLogs,
+                            onClearAiAudit = {
+                                scope.launch {
+                                    container.aiEgressAuditRepository.clearAll()
+                                    showMessage("已清空 AI 外发审计记录")
+                                }
+                            },
+                            todayUsage = todayUsage,
+                            monthUsage = monthUsage,
                         )
                     }
 

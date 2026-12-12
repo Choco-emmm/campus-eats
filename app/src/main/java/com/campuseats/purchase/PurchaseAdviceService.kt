@@ -2,6 +2,7 @@ package com.campuseats.purchase
 
 import com.campuseats.core.ByokConfigResolver
 import com.campuseats.core.Clock
+import com.campuseats.parser.AiModule
 import com.campuseats.parser.L2ChatRequest
 import com.campuseats.parser.L2Transport
 import com.campuseats.parser.ModelResponseCleaner
@@ -67,12 +68,15 @@ class PurchaseAdviceService(
         return runCatching {
             val assembly = builder.build(context)
             val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
+            val redactBeforeSend = preferencesRepository.observePreferences().first().aiRedactBeforeSend
             val request = L2ChatRequest(
                 endpoint = endpoint,
                 apiKey = config.apiKey ?: "",
                 model = config.modelName.trim(),
                 systemPrompt = assembly.systemPrompt,
                 userText = assembly.userText,
+                module = AiModule.PURCHASE_ADVICE,
+                redacted = redactBeforeSend,
             )
             val body = transport.postChatCompletion(request).getOrThrow()
             val content = extractContent(body)

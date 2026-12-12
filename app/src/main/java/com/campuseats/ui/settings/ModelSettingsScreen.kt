@@ -48,6 +48,12 @@ import com.campuseats.core.ModelServicePresets
 import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionProbeOutcome
 import com.campuseats.core.VisionSupport
+import com.campuseats.parser.AiModule
+import com.campuseats.parser.TokenUsage
+import com.campuseats.storage.db.AiEgressAuditLog
+import com.campuseats.storage.db.AiEgressOutcome
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * AI 模型设置页：选择服务商预设、填写接口地址 / 模型名 / API Key，
@@ -89,6 +95,12 @@ fun ModelSettingsScreen(
         apiKey: String?,
         support: VisionSupport?,
     ) -> Unit = { _, _, _, _ -> },
+    initialAiRedactBeforeSend: Boolean = true,
+    onSetAiRedactBeforeSend: (Boolean) -> Unit = {},
+    aiAuditLogs: List<AiEgressAuditLog> = emptyList(),
+    onClearAiAudit: () -> Unit = {},
+    todayUsage: Map<AiModule, TokenUsage> = emptyMap(),
+    monthUsage: Map<AiModule, TokenUsage> = emptyMap(),
 ) {
     var baseUrl by remember { mutableStateOf(initialBaseUrl) }
     var modelName by remember { mutableStateOf(initialModelName) }
@@ -101,6 +113,7 @@ fun ModelSettingsScreen(
     var visionMode by remember { mutableStateOf(initialVisionMode) }
     var pendingMode by remember { mutableStateOf<VisionMode?>(null) }
     var showVisionPrivacy by remember { mutableStateOf(false) }
+    var aiRedactBeforeSend by remember { mutableStateOf(initialAiRedactBeforeSend) }
 
     var selectedPresetId by remember { mutableStateOf(ModelServicePresets.CUSTOM_ID) }
 
@@ -165,6 +178,43 @@ fun ModelSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "发往 AI 前本地脱敏",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(
+                            checked = aiRedactBeforeSend,
+                            onCheckedChange = {
+                                aiRedactBeforeSend = it
+                                onSetAiRedactBeforeSend(it)
+                            },
+                            modifier = Modifier.testTag("ai_redact_switch"),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (aiRedactBeforeSend) {
+                                "已开启：手机号、12 位以上长订单号、房间号/门牌在本机隐藏后再外发；" +
+                                    "校园楼栋取餐点（如 3 号楼、A 栋）原样保留。"
+                            } else {
+                                "已关闭：将直发原文，请自行确认隐私边界。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
@@ -322,15 +372,6 @@ fun ModelSettingsScreen(
                     .testTag("model_key"),
             )
 
-            errorMessage?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("model_error"),
-                )
-            }
-
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
@@ -469,6 +510,94 @@ fun ModelSettingsScreen(
                 )
             }
 
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "AI 外发审计（近 7 天）",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (aiAuditLogs.isEmpty()) {
+                        Text(
+                            "暂无外发记录",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        aiAuditLogs.take(20).forEach { log ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "${log.module.label} · ${if (log.redacted) "已脱敏" else "直发原文"} · ${outcomeLabel(log.outcome)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    log.summary ?: "（无摘要）",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    "Token ${log.usage.totalTokens} · ${formatAuditTime(log.createdAtEpochMillis)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onClearAiAudit,
+                        modifier = Modifier.testTag("ai_audit_clear"),
+                    ) { Text("一键清空审计记录") }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Token 用量",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "今日合计 ${todayUsage.values.sumOf { it.totalTokens }} · 本月合计 ${monthUsage.values.sumOf { it.totalTokens }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    AiModule.entries.forEach { module ->
+                        val today = todayUsage[module]
+                        val month = monthUsage[module]
+                        if (today != null || month != null) {
+                            Text(
+                                "${module.label}：今日 ${today?.totalTokens ?: 0} · 本月 ${month?.totalTokens ?: 0}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            errorMessage?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("model_error"),
+                )
+            }
+
             Button(
                 onClick = {
                     if (baseUrl.isBlank() || modelName.isBlank()) {
@@ -514,4 +643,15 @@ private fun visionLabel(support: VisionSupport): String = when (support) {
     VisionSupport.SUPPORTED -> "支持识图"
     VisionSupport.NOT_SUPPORTED -> "不支持识图"
     VisionSupport.UNKNOWN -> "识图能力未知"
+}
+
+private fun outcomeLabel(outcome: AiEgressOutcome): String = when (outcome) {
+    AiEgressOutcome.SUCCESS -> "成功"
+    AiEgressOutcome.FAILURE -> "失败"
+}
+
+private fun formatAuditTime(epochMillis: Long): String {
+    val dt = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDateTime()
+    val minute = String.format("%02d", dt.minute)
+    return "${dt.monthValue}-${dt.dayOfMonth} ${dt.hour}:$minute"
 }
