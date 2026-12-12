@@ -54,7 +54,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.notify.NotificationHealthStatus
 import com.campuseats.notify.sourceAppDisplayName
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.StoredKeywordList
+import com.campuseats.parser.TriggerAttachmentKind
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
 import com.campuseats.storage.MerchantProfile
@@ -64,6 +67,24 @@ import com.campuseats.storage.parseWatchKeywords
 import com.campuseats.ui.theme.LocalSemanticColors
 import java.time.Instant
 import java.time.ZoneId
+
+/**
+ * 绑定向导提交回调：归属商家、精准群名、来源类型、群词表、常用取餐点，以及触发方式、
+ * 解析方式与按条件触发的条件配置。调用方只负责把这份草稿落到来源仓库。
+ */
+typealias WatchSourceAddCallback = (
+    merchantId: String,
+    sourceName: String,
+    type: WatchSourceType,
+    keywordList: StoredKeywordList,
+    pickupPointIds: List<String>,
+    triggerMode: TriggerMode,
+    parseMode: ParseMode,
+    triggerAtAll: Boolean,
+    triggerSenders: List<String>,
+    triggerAttachments: List<TriggerAttachmentKind>,
+    triggerKeywords: List<String>,
+) -> Unit
 
 /**
  * 通知捕获设置页：权限引导、发团来源、已屏蔽来源管理、识别词表入口、7 天捕获日志查看与一键清空。
@@ -80,7 +101,7 @@ fun NotifyCaptureSettingsScreen(
     pickupPoints: List<PickupPoint> = emptyList(),
     captureAlertsEnabled: Boolean = true,
     onToggleCaptureAlerts: (Boolean) -> Unit = {},
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
+    onAddWatchSource: WatchSourceAddCallback = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onRemoveWatchSource: (String) -> Unit = {},
     onToggleWatchSource: (String, Boolean) -> Unit = { _, _ -> },
     onUpdateWatchKeywords: (String, StoredKeywordList) -> Unit = { _, _ -> },
@@ -197,6 +218,7 @@ fun NotifyCaptureSettingsScreen(
                 points = pickupPoints,
                 captureAlertsEnabled = captureAlertsEnabled,
                 globalKeywords = globalKeywords,
+                auditLogs = auditLogs,
                 onToggleCaptureAlerts = onToggleCaptureAlerts,
                 onAddWatchSource = onAddWatchSource,
                 onRemoveWatchSource = onRemoveWatchSource,
@@ -604,8 +626,9 @@ private fun WatchSourceCard(
     points: List<PickupPoint>,
     captureAlertsEnabled: Boolean,
     globalKeywords: StoredKeywordList,
+    auditLogs: List<CaptureAuditLog>,
     onToggleCaptureAlerts: (Boolean) -> Unit,
-    onAddWatchSource: (merchantId: String, sourceName: String, type: WatchSourceType, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit,
+    onAddWatchSource: WatchSourceAddCallback,
     onRemoveWatchSource: (String) -> Unit,
     onToggleWatchSource: (String, Boolean) -> Unit,
     onUpdateWatchKeywords: (String, StoredKeywordList) -> Unit,
@@ -616,8 +639,26 @@ private fun WatchSourceCard(
     var merchantId by remember { mutableStateOf<String?>(null) }
     var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
     var selectedPointIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var triggerMode by remember { mutableStateOf(TriggerMode.CONDITIONAL) }
+    var parseMode by remember { mutableStateOf(ParseMode.LOCAL_ONLY) }
+    var triggerAtAll by remember { mutableStateOf(false) }
+    var sendersDraft by remember { mutableStateOf("") }
+    var attachmentsDraft by remember { mutableStateOf<Set<TriggerAttachmentKind>>(emptySet()) }
+    var keywordsDraft by remember { mutableStateOf("") }
     var editingKeywordsFor by remember { mutableStateOf<WatchSource?>(null) }
     var editingPointsFor by remember { mutableStateOf<WatchSource?>(null) }
+
+    // 最近来源：只取捕获日志里的会话名元数据（不落正文 / 私聊内容），排除已绑定来源，供向导一键带入。
+    val recentSources = remember(auditLogs, watchSources) {
+        val boundNames = watchSources.map { it.sourceName.trim() }.toSet()
+        auditLogs
+            .asSequence()
+            .mapNotNull { it.title?.trim()?.takeIf { name -> name.isNotEmpty() && name !in boundNames } }
+            .distinct()
+            .toList()
+            .takeLast(6)
+            .reversed()
+    }
 
     SettingsCard(title = "发团来源") {
         Text(
@@ -706,6 +747,24 @@ private fun WatchSourceCard(
         }
 
         Text("添加来源", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        if (recentSources.isNotEmpty()) {
+            Text(
+                "最近来源（仅本地会话名，不含聊天正文）",
+                style = MaterialTheme.typography.labelMedium,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                recentSources.forEach { recent ->
+                    FilterChip(
+                        selected = sourceName == recent,
+                        onClick = { sourceName = recent },
+                        label = { Text(recent) },
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .testTag("watch_recent_${recent.hashCode()}"),
+                    )
+                }
+            }
+        }
         OutlinedTextField(
             value = sourceName,
             onValueChange = { sourceName = it },
@@ -724,6 +783,77 @@ private fun WatchSourceCard(
                     modifier = Modifier.testTag("watch_type_${option.name}"),
                 )
             }
+        }
+
+        Text("触发方式", style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TriggerMode.entries.forEach { option ->
+                FilterChip(
+                    selected = triggerMode == option,
+                    onClick = { triggerMode = option },
+                    label = { Text(option.displayName) },
+                    modifier = Modifier.testTag("watch_trigger_mode_${option.name}"),
+                )
+            }
+        }
+        Text("解析方式", style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ParseMode.entries.forEach { option ->
+                FilterChip(
+                    selected = parseMode == option,
+                    onClick = { parseMode = option },
+                    label = { Text(option.displayName) },
+                    modifier = Modifier.testTag("watch_parse_mode_${option.name}"),
+                )
+            }
+        }
+
+        if (triggerMode == TriggerMode.CONDITIONAL) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = triggerAtAll,
+                    onCheckedChange = { triggerAtAll = it },
+                    modifier = Modifier.testTag("watch_trigger_at_all"),
+                )
+                Text("@所有人 全员消息", style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedTextField(
+                value = sendersDraft,
+                onValueChange = { sendersDraft = it },
+                label = { Text("放行发送人昵称（逗号分隔）") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("watch_trigger_senders"),
+            )
+            Text("附件载体", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TriggerAttachmentKind.entries.forEach { option ->
+                    FilterChip(
+                        selected = option in attachmentsDraft,
+                        onClick = {
+                            attachmentsDraft = if (option in attachmentsDraft) {
+                                attachmentsDraft - option
+                            } else {
+                                attachmentsDraft + option
+                            }
+                        },
+                        label = { Text(option.displayName) },
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .testTag("watch_trigger_attachment_${option.name}"),
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = keywordsDraft,
+                onValueChange = { keywordsDraft = it },
+                label = { Text("触发词（逗号分隔）") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("watch_trigger_keywords"),
+            )
         }
         Text(
             "绑定商家",
@@ -783,9 +913,25 @@ private fun WatchSourceCard(
                 val target = merchantId
                 if (name.isNotEmpty() && target != null) {
                     // 绑定即复制当前全局词表快照，可在该群的词表弹窗里再改。
-                    onAddWatchSource(target, name, type, globalKeywords, selectedPointIds.toList())
+                    onAddWatchSource(
+                        target,
+                        name,
+                        type,
+                        globalKeywords,
+                        selectedPointIds.toList(),
+                        triggerMode,
+                        parseMode,
+                        triggerAtAll,
+                        sendersDraft.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                        attachmentsDraft.toList(),
+                        keywordsDraft.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                    )
                     sourceName = ""
                     selectedPointIds = emptySet()
+                    triggerAtAll = false
+                    sendersDraft = ""
+                    attachmentsDraft = emptySet()
+                    keywordsDraft = ""
                 }
             },
             modifier = Modifier.testTag("watch_add"),

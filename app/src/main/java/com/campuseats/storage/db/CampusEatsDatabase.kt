@@ -43,7 +43,8 @@ import com.campuseats.storage.ChannelPlatform
     // 用餐记录放宽商家引用并补商家名快照（未归属餐）+ 商家出摊节奏与当日出摊标记，合并升到 25。
     // #213 绑定来源补「信号即开团」标记列，升到 26；#215 本群词表覆盖列将并入同一迁移。
     // F 批收口：线索补归入活动关联列（自动捕获 / 抑制 / 人工转化时写入），升到 27。
-    version = 27,
+    // 发团来源补触发闸门（收到即触发 / 按条件触发）与解析方式（纯本地 / AI 托管）列，升到 28。
+    version = 28,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -775,6 +776,35 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 27 → 28：发团来源补触发闸门与解析方式配置。
+         *
+         * 存量来源一律回填为「按条件触发 + 纯本地识别」：触发条件列表为空，闸门保持既有放行行为，
+         * 不突然吞掉原本能落线索 / 活动的消息；解析方式纯本地，零外发。AI 托管调用链后续单独落地。
+         */
+        internal val MIGRATION_27_28 = object : Migration(27, 28) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerMode` TEXT NOT NULL DEFAULT 'CONDITIONAL'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerAtAll` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerSenders` TEXT NOT NULL DEFAULT '[]'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerAttachments` TEXT NOT NULL DEFAULT '[]'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerKeywords` TEXT NOT NULL DEFAULT '[]'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `parseMode` TEXT NOT NULL DEFAULT 'LOCAL_ONLY'"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -802,6 +832,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_24_25,
                     MIGRATION_25_26,
                     MIGRATION_26_27,
+                    MIGRATION_27_28,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

@@ -9,7 +9,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Upsert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.StoredKeywordList
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import kotlinx.coroutines.flow.Flow
 
@@ -44,6 +46,18 @@ data class WatchSourceEntity(
     val keywordList: StoredKeywordList = StoredKeywordList(),
     /** 信号即开团：打开后该来源任何通知都走自动成场，不要求关键词 / 日期时刻；默认关。 */
     val signalCreatesActivity: Boolean = false,
+    /** 触发闸门：收到即触发 / 按条件触发；迁移旧来源默认按条件触发。 */
+    val triggerMode: TriggerMode = TriggerMode.CONDITIONAL,
+    /** 按条件触发时是否勾选「@所有人」。 */
+    val triggerAtAll: Boolean = false,
+    /** 按条件触发时放行的发送人昵称列表（精确匹配，忽略大小写）。 */
+    val triggerSenders: List<String> = emptyList(),
+    /** 按条件触发时放行的附件载体类型名（见 [com.campuseats.parser.TriggerAttachmentKind]）。 */
+    val triggerAttachments: List<String> = emptyList(),
+    /** 按条件触发时放行的自定义触发词列表。 */
+    val triggerKeywords: List<String> = emptyList(),
+    /** 解析方式：纯本地识别 / AI 托管；迁移旧来源默认纯本地，零外发。 */
+    val parseMode: ParseMode = ParseMode.LOCAL_ONLY,
     /** 该来源上次选择的取餐点 id；仅作记忆，预选时需仍在支持集合内才采用。 */
     val lastPickupPointId: String? = null,
     val createdAtEpochMillis: Long,
