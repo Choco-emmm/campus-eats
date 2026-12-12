@@ -4,7 +4,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.campuseats.capture.GroupBuyActiveOutcome
 import com.campuseats.capture.GroupBuyCaptureOutcome
+import com.campuseats.capture.ParseOrigin
+import com.campuseats.parser.GroupBuyActiveDraft
+import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
 import com.google.common.truth.Truth.assertThat
@@ -52,5 +56,49 @@ class GroupBuyCaptureScreenUiTest {
         }
 
         composeRule.onNodeWithTag("group_capture_fallback_hint").assertIsDisplayed()
+    }
+
+    @Test
+    fun newMerchantPending_showsPrefilledConfirmCardAndConfirmsWithNewMerchant() {
+        val draft = GroupBuyActiveDraft(
+            merchantName = "酷奇KUQI",
+            supplyMode = SupplyMode.ONLINE_BAKERY,
+            openAtEpochMillis = null,
+            cutoffAtEpochMillis = 1_765_713_600_000L,
+            pickupAtEpochMillis = null,
+            itemNames = listOf("栗子泥奶酪球"),
+            summary = "栗子泥奶酪球 特价 9.9",
+            priceCents = 990L,
+        )
+        val pending = GroupBuyActiveOutcome.NewMerchantPending(
+            draft = draft,
+            candidates = emptyList(),
+            origin = ParseOrigin.ai(),
+        )
+        var confirmedFor: GroupBuyActiveOutcome.NewMerchantPending? = null
+        var confirmedMerchantId: String? = "stale"
+
+        composeRule.setContent {
+            GroupBuyCaptureScreen(
+                state = GroupBuyCaptureUiState.ActiveImport(pending),
+                onBack = {},
+                onRetry = {},
+                onConfirmPending = { p, merchantId ->
+                    confirmedFor = p
+                    confirmedMerchantId = merchantId
+                },
+            )
+        }
+
+        composeRule.onNodeWithTag("active_import_origin").assertIsDisplayed()
+        composeRule.onNodeWithTag("active_import_merchant_name").assertIsDisplayed()
+        composeRule.onNodeWithTag("active_import_supply_mode").assertIsDisplayed()
+        composeRule.onNodeWithTag("active_import_choice_new").assertIsDisplayed()
+        composeRule.onNodeWithTag("active_import_confirm").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("active_import_confirm").performClick()
+
+        assertThat(confirmedFor?.draft?.merchantName).isEqualTo("酷奇KUQI")
+        assertThat(confirmedMerchantId).isNull()
     }
 }

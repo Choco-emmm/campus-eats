@@ -2,6 +2,7 @@ package com.campuseats.core
 
 import android.content.Context
 import com.campuseats.capture.AndroidMealPhotoPort
+import com.campuseats.capture.GroupBuyActiveImportService
 import com.campuseats.capture.GroupBuyCaptureService
 import com.campuseats.capture.GroupBuyDismissalPort
 import com.campuseats.capture.L2AssistedParseService
@@ -357,6 +358,24 @@ open class AppContainer(
             resolveVision = { visionEnvironmentResolver.current() },
             l2Client = l2Client,
             imageDataUrlProvider = { imageDataUrlProvider(it) },
+        )
+    }
+
+    /** 主动识图 / 主动文本导入：AI 直出结构化字段，命中熟店直接落活动，新店走确认卡。 */
+    val groupBuyActiveImportService: GroupBuyActiveImportService by lazy {
+        GroupBuyActiveImportService(
+            ocrEngine = ocrEngine,
+            merchants = merchantRepository,
+            groupBuys = groupBuyRepository,
+            clock = clock,
+            resolveVision = { visionEnvironmentResolver.current() },
+            l2Client = l2Client,
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
+            activitySavedPort = object : com.campuseats.capture.GroupBuyActivitySavePort {
+                override suspend fun onActivitySaved(activityId: String) {
+                    groupBuyReminderScheduler.onActivitySaved(activityId)
+                }
+            },
         )
     }
 

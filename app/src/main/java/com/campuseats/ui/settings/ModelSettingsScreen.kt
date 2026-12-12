@@ -213,13 +213,15 @@ fun ModelSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        "AI 识图",
+                        "解析偏好（识图 / 文本导入）",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "自动：联网且模型支持图片时直传 AI，失败 / 离线 / 不支持回退离线 OCR；仅离线 OCR：不发起 AI 请求；" +
-                            "仅 AI 直传：不走离线 OCR，未配置或模型不支持时入口禁用并引导去配置。任何模式都不会后台静默请求。",
+                        "主动识图与主动文本导入共用这套偏好：自动——联网且模型支持图片时直传 AI，失败 / 离线 / 不支持回退本地规则；" +
+                            "仅本地——只走离线 OCR 与本地规则，不发起 AI 请求；" +
+                            "仅 AI——不走本地规则，能力未知仍尝试直传，未配置或模型明确不支持时入口禁用并引导去配置。" +
+                            "任何模式都不会后台静默请求。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

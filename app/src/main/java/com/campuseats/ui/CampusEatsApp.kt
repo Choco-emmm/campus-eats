@@ -1951,17 +1951,18 @@ fun CampusEatsApp(
                     ) { backStackEntry ->
                         val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
                         var retryToken by remember { mutableStateOf(0) }
+                        val activeImportScope = rememberCoroutineScope()
                         val groupState by produceState<GroupBuyCaptureUiState>(
                             initialValue = GroupBuyCaptureUiState.Loading,
                             imageUri,
                             retryToken,
                         ) {
                             value = GroupBuyCaptureUiState.Loading
-                            value = runCatching { container.groupBuyCaptureService.analyzeScreenshot(imageUri) }
+                            value = runCatching { container.groupBuyActiveImportService.analyzeImage(imageUri) }
                                 .fold(
                                     onSuccess = { result ->
                                         result.fold(
-                                            onSuccess = { GroupBuyCaptureUiState.Ready(it.outcome, it.fallbackHint) },
+                                            onSuccess = { outcome -> GroupBuyCaptureUiState.ActiveImport(outcome) },
                                             onFailure = { error ->
                                                 when (error) {
                                                     is VisionEntryDisabledException ->
@@ -1986,6 +1987,14 @@ fun CampusEatsApp(
                             onBack = { navController.popBackStack() },
                             onRetry = { retryToken += 1 },
                             onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onConfirmPending = { pending, merchantId ->
+                                activeImportScope.launch {
+                                    runCatching {
+                                        container.groupBuyActiveImportService.confirmPending(pending, merchantId)
+                                    }
+                                    retryToken += 1
+                                }
+                            },
                         )
                     }
 
