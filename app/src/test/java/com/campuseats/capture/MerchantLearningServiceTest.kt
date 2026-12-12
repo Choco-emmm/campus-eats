@@ -1,0 +1,333 @@
+package com.campuseats.capture
+
+import android.content.Context
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.okio.OkioStorage
+import androidx.datastore.preferences.core.PreferencesSerializer
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.storage.ActivitySnapshot
+import com.campuseats.storage.ChannelEntryDraft
+import com.campuseats.storage.LearningSampleEvent
+import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantSuspectedRuleRepository
+import com.campuseats.storage.PickupPointRepository
+import com.campuseats.storage.SuspectedRuleCandidate
+import com.campuseats.storage.SuspectedRuleCategory
+import com.campuseats.storage.SuspectedRuleStatus
+import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.UserPreferencesRepository
+import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.storage.db.CampusEatsDatabase
+import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.FakeL2ParserClient
+import com.campuseats.testutil.FakeSecretStore
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.runTest
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MerchantLearningServiceTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var database: CampusEatsDatabase
+    private lateinit var clock: FakeClock
+    private lateinit var secretStore: FakeSecretStore
+    private lateinit var l2Client: FakeL2ParserClient
+    private lateinit var prefsScope: CoroutineScope
+    private lateinit var preferences: UserPreferencesRepository
+    private lateinit var merchants: MerchantRepository
+    private lateinit var watchSources: WatchSourceRepository
+    private lateinit var points: PickupPointRepository
+    private lateinit var suspected: MerchantSuspectedRuleRepository
+    private lateinit var operatingProfile: MerchantOperatingProfileService
+    private lateinit var samples: com.campuseats.storage.MerchantLearningSampleRepository
+    private lateinit var service: MerchantLearningService
+
+    private val now = 1_760_000_000_000L
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, CampusEatsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        clock = FakeClock(now)
+        secretStore = FakeSecretStore()
+        l2Client = FakeL2ParserClient()
+        prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val prefsDir = tempFolder.newFolder("learning_prefs")
+        val dataStore = DataStoreFactory.create(
+            storage = OkioStorage(
+                fileSystem = FileSystem.SYSTEM,
+                serializer = PreferencesSerializer,
+                producePath = { File(prefsDir, "prefs.pb").toOkioPath() },
+            ),
+            scope = prefsScope,
+        )
+        preferences = UserPreferencesRepository(dataStore)
+        merchants = MerchantRepository(database, clock)
+        watchSources = WatchSourceRepository(database, clock)
+        points = PickupPointRepository(database, clock)
+        suspected = MerchantSuspectedRuleRepository(database, clock)
+        operatingProfile = MerchantOperatingProfileService(
+            merchants = merchants,
+            watchSources = watchSources,
+            suspectedRules = suspected,
+            pickupPoints = points,
+        )
+        samples = com.campuseats.storage.MerchantLearningSampleRepository(database, clock)
+        service = MerchantLearningService(
+            samples = samples,
+            operatingProfile = operatingProfile,
+            preferences = preferences,
+            secretStore = secretStore,
+            l2Client = l2Client,
+            clock = clock,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        prefsScope.cancel()
+        database.close()
+    }
+
+    private suspend fun configure() {
+        preferences.updateL2Config(baseUrl = "https://api.example.com/v1", modelName = "demo-model")
+        secretStore.write("sk-test-key")
+    }
+
+    private suspend fun seedMerchant(ruleNote: String? = null): String {
+        val merchant = merchants.createQuickMerchant("家常小馆", SupplyMode.DELIVERY)
+        if (ruleNote != null) {
+            val existing = requireNotNull(merchants.getMerchant(merchant.merchant.id))
+            merchants.updateMerchant(
+                MerchantDraft(
+                    id = merchant.merchant.id,
+                    name = existing.merchant.name,
+                    supplyMode = existing.merchant.supplyMode,
+                    stance = existing.merchant.stance,
+                    ruleNote = ruleNote,
+                    bookingWindowRules = existing.merchant.bookingWindowRules,
+                    channels = existing.channels.map { entry ->
+                        ChannelEntryDraft(
+                            id = entry.id,
+                            platform = entry.platform,
+                            label = entry.label,
+                            rawTarget = entry.rawTarget,
+                            isPreferred = entry.isPreferred,
+                        )
+                    },
+                ),
+            )
+        }
+        return merchant.merchant.id
+    }
+
+    private fun snapshot(summary: String = "AI 摘要", pickupRaw: String? = "三饭") = ActivitySnapshot(
+        summary = summary,
+        openAtEpochMillis = now - 60_000,
+        cutoffAtEpochMillis = now,
+        pickupPointRaw = pickupRaw,
+        tags = listOf("面包"),
+        timeSource = "AI",
+    )
+
+    @Test
+    fun allFiveEventTypes_enqueueWithWeightFlagsAndStayUnconsumed() = runTest {
+        val merchantId = seedMerchant()
+
+        service.recordEditCorrection(merchantId, snapshot(), "用户最终摘要", "截单时间改为 12:30")
+        service.recordVerifyCompleted(merchantId, snapshot(), "补全午餐场次")
+        service.recordVerifyConfirmed(merchantId, snapshot(), "确认无误")
+        service.recordFalsePositiveDelete(merchantId, snapshot(), "误判删除")
+        service.recordActivityLanded(merchantId, snapshot(), "常规落团")
+
+        val pending = samples.listUnconsumed(merchantId)
+        assertThat(pending.map { it.eventType }).containsExactly(
+            LearningSampleEvent.USER_EDIT_CORRECTION,
+            LearningSampleEvent.VERIFY_COMPLETED,
+            LearningSampleEvent.VERIFY_CONFIRMED,
+            LearningSampleEvent.FALSE_POSITIVE_DELETE,
+            LearningSampleEvent.ACTIVITY_LANDED,
+        )
+        val byType = pending.associateBy { it.eventType }
+        assertThat(byType.getValue(LearningSampleEvent.USER_EDIT_CORRECTION).highWeight).isTrue()
+        assertThat(byType.getValue(LearningSampleEvent.VERIFY_COMPLETED).highWeight).isTrue()
+        assertThat(byType.getValue(LearningSampleEvent.VERIFY_CONFIRMED).highWeight).isFalse()
+        assertThat(byType.getValue(LearningSampleEvent.FALSE_POSITIVE_DELETE).highWeight).isTrue()
+        assertThat(byType.getValue(LearningSampleEvent.ACTIVITY_LANDED).highWeight).isFalse()
+        pending.forEach { assertThat(it.consumed).isFalse() }
+        assertThat(byType.getValue(LearningSampleEvent.USER_EDIT_CORRECTION).diffSummary).contains("截单")
+    }
+
+    @Test
+    fun highWeightFastDistill_mergesCandidateAndMarksConsumed() = runTest {
+        val merchantId = seedMerchant()
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"OPEN_CUTOFF_PACE","text":"每天傍晚 6 点开团"}]}""",
+        )
+
+        val outcome = service.recordEditCorrection(merchantId, snapshot(), "用户最终摘要", "时间修正")
+
+        assertThat(outcome).isEqualTo(MerchantLearningService.DistillOutcome.Success)
+        val active = suspected.listActive(merchantId)
+        assertThat(active.map { it.text }).contains("每天傍晚 6 点开团")
+        assertThat(samples.listUnconsumed(merchantId)).isEmpty()
+    }
+
+    @Test
+    fun normalSamples_belowWatermark_doNotCallClient() = runTest {
+        val merchantId = seedMerchant()
+        configure()
+
+        service.recordActivityLanded(merchantId, snapshot(), "落团 1")
+        val second = service.recordActivityLanded(merchantId, snapshot(), "落团 2")
+
+        assertThat(second).isEqualTo(MerchantLearningService.DistillOutcome.DeferredWatermark)
+        assertThat(l2Client.callCount).isEqualTo(0)
+        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(2)
+    }
+
+    @Test
+    fun normalSamples_reachThirdWatermark_triggerDistill() = runTest {
+        val merchantId = seedMerchant()
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"PICKUP_POINT","text":"三饭天台自取"}]}""",
+        )
+
+        service.recordActivityLanded(merchantId, snapshot(), "落团 1")
+        service.recordActivityLanded(merchantId, snapshot(), "落团 2")
+        val third = service.recordActivityLanded(merchantId, snapshot(), "落团 3")
+
+        assertThat(third).isEqualTo(MerchantLearningService.DistillOutcome.Success)
+        assertThat(l2Client.callCount).isEqualTo(1)
+        assertThat(suspected.listActive(merchantId).map { it.text }).contains("三饭天台自取")
+        assertThat(samples.listUnconsumed(merchantId)).isEmpty()
+    }
+
+    @Test
+    fun notConfigured_samplesRetainedWithoutTokenOrError() = runTest {
+        val merchantId = seedMerchant()
+
+        val outcome = service.recordEditCorrection(merchantId, snapshot(), "用户最终摘要", "差值")
+
+        assertThat(outcome).isEqualTo(MerchantLearningService.DistillOutcome.SkippedNotConfigured)
+        assertThat(l2Client.callCount).isEqualTo(0)
+        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(1)
+    }
+
+    @Test
+    fun lockedRule_isNotRewrittenByDistill() = runTest {
+        val merchantId = seedMerchant(ruleNote = "锁定规律：每天中午 12 点开团")
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"OPEN_CUTOFF_PACE","text":"傍晚 6 点开团"}]}""",
+        )
+
+        service.recordEditCorrection(merchantId, snapshot(), "用户最终摘要", "差值")
+
+        val stored = requireNotNull(merchants.getMerchant(merchantId))
+        assertThat(stored.merchant.ruleNote).isEqualTo("锁定规律：每天中午 12 点开团")
+        // 锁定段原文仍在上下文最前，AI 推测规律另起一段。
+        val context = operatingProfile.buildContextText(merchantId)
+        assertThat(context.indexOf("锁定规律：每天中午 12 点开团")).isLessThan(
+            context.indexOf("傍晚 6 点开团"),
+        )
+    }
+
+    @Test
+    fun ignoredRule_isNotRevivedByDistill() = runTest {
+        val merchantId = seedMerchant()
+        val seeded = suspected.mergeCandidates(
+            merchantId,
+            listOf(SuspectedRuleCandidate(SuspectedRuleCategory.COMMAND_NOISE, "口令含「今天的团」")),
+        )
+        operatingProfile.ignoreRule(merchantId, seeded.single().id)
+        configure()
+        // 模型再次推回同一条被屏蔽的噪音规律。
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"COMMAND_NOISE","text":"口令含「今天的团」"}]}""",
+        )
+
+        service.recordFalsePositiveDelete(merchantId, snapshot(), "误判删除")
+
+        assertThat(suspected.listActive(merchantId)).isEmpty()
+        val ignored = requireNotNull(suspected.get(merchantId, seeded.single().id))
+        assertThat(ignored.status).isEqualTo(SuspectedRuleStatus.IGNORED)
+    }
+
+    @Test
+    fun distilledRule_entersNextRoundContext() = runTest {
+        val merchantId = seedMerchant()
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"WEEKDAY","text":"周三不出摊"}]}""",
+        )
+
+        service.recordVerifyCompleted(merchantId, snapshot(), "补全天数")
+
+        val context = operatingProfile.buildContextText(merchantId)
+        assertThat(context).contains("周三不出摊")
+    }
+
+    @Test
+    fun highWeightWithinDebounce_defersSecondThenTriggersAfterWindow() = runTest {
+        val merchantId = seedMerchant()
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"OPEN_CUTOFF_PACE","text":"傍晚 6 点开团"}]}""",
+        )
+
+        val first = service.recordEditCorrection(merchantId, snapshot(), "摘要一", "差值一")
+        val second = service.recordEditCorrection(merchantId, snapshot(), "摘要二", "差值二")
+
+        assertThat(first).isEqualTo(MerchantLearningService.DistillOutcome.Success)
+        assertThat(second).isEqualTo(MerchantLearningService.DistillOutcome.DeferredDebounce)
+        assertThat(l2Client.callCount).isEqualTo(1)
+
+        clock.advanceByMillis(4_000L)
+        val afterWindow = service.maybeDistill(merchantId)
+
+        assertThat(afterWindow).isEqualTo(MerchantLearningService.DistillOutcome.Success)
+        assertThat(l2Client.callCount).isEqualTo(2)
+    }
+
+    @Test
+    fun unparseableResponse_keepsExistingProfileAndSamplesUnconsumed() = runTest {
+        val merchantId = seedMerchant()
+        suspected.mergeCandidates(
+            merchantId,
+            listOf(SuspectedRuleCandidate(SuspectedRuleCategory.WEEKDAY, "周三不出摊")),
+        )
+        configure()
+        l2Client.response = Result.success("抱歉，我无法分析这段内容")
+
+        val outcome = service.recordEditCorrection(merchantId, snapshot(), "摘要", "差值")
+
+        assertThat(outcome).isInstanceOf(MerchantLearningService.DistillOutcome.Failed::class.java)
+        assertThat(suspected.listActive(merchantId).map { it.text }).contains("周三不出摊")
+        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(1)
+    }
+}

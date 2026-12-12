@@ -379,6 +379,8 @@ data class GroupBuyActivityDraft(
     val bookingKey: String? = null,
     /** 接受预订状态；UNKNOWN 时仓储沿用既有活动状态，新建默认正在接单。 */
     val bookingState: BookingState = BookingState.UNKNOWN,
+    /** 待核实标记：低置信度 / 缺关键时间的 AI 直落活动，持久化保留 UNKNOWN 待人工补全，不默认正在接单。 */
+    val pendingVerification: Boolean = false,
     /** 关注标记；新建预告默认未关注，复用既有活动时沿用既有关注状态。 */
     val followed: Boolean = false,
     /** 绝对提醒时刻；null 表示跟随相对提前分钟数。 */

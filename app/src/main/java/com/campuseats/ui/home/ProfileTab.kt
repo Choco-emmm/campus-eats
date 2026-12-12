@@ -38,6 +38,7 @@ fun ProfileTabBody(
     onOpenPickupPoints: () -> Unit = {},
     onOpenPriceCheckPlans: () -> Unit = {},
     onOpenMealLedger: () -> Unit = {},
+    onOpenPoolRules: () -> Unit = {},
     updateEntry: (@Composable () -> Unit)? = null,
     tasteProfileEntry: @Composable () -> Unit = {},
     copyGuideDirectJump: Boolean = false,
@@ -82,6 +83,12 @@ fun ProfileTabBody(
             description = "宿舍、工位、三饭、南门等自提点与匹配别名，仅记自提点不记外卖地址。",
             tag = "profile_pickup_points",
             onClick = onOpenPickupPoints,
+        )
+        ProfileEntryCard(
+            title = "推荐候选池规则",
+            description = "开关外卖 / 校园团餐 / 无活动常驻团餐 / 囤货现货，设定团餐取餐窗口。",
+            tag = "profile_pool_rules",
+            onClick = onOpenPoolRules,
         )
         Text(
             "自动捕获与解析",

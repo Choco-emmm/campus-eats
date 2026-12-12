@@ -110,6 +110,18 @@ class GroupBuyRepository(
                 .sortedBy { it.cutoffAtEpochMillis }
         }
 
+    /**
+     * 此刻可订中的全部开团活动：阶段派生为 [ActivityStage.BOOKABLE]，供推荐候选池实时准入。
+     * 与「30 分钟内临期」口径正交：这里不限临期窗口，只要尚未截单 / 停接 / 结束即纳入。
+     */
+    fun observeBookableActivities(): Flow<List<GroupBuyActivity>> =
+        activityDao.observeAll().map { rows ->
+            val now = clock.nowEpochMillis()
+            rows.toDomainWithLinks().filter {
+                ActivityStageRules.derive(it, now) == ActivityStage.BOOKABLE
+            }
+        }
+
     fun GroupBuyActivity.isUrgentAt(now: Long): Boolean {
         if (activityMode != GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return false
         if (!acceptsReminders) return false
@@ -166,13 +178,18 @@ class GroupBuyRepository(
                     draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
                 )
             }
-        // 预告（开订时刻在未来）在确认接单前保持 UNKNOWN，不默认成正在接单。
+        // 预告（开订时刻在未来）在确认接单前保持 UNKNOWN，不默认成正在接单；
+        // 待核实活动（低置信度 / 缺关键时间）同样保留 UNKNOWN，交人工补全。
         val isFuturePreview = draft.openAtEpochMillis != null &&
             draft.openAtEpochMillis > now &&
             draft.bookingState != BookingState.ACCEPTING
         val bookingState = draft.bookingState.takeIf { it != BookingState.UNKNOWN }
             ?: existing?.bookingState
-            ?: if (isFuturePreview) BookingState.UNKNOWN else BookingState.ACCEPTING
+            ?: when {
+                draft.pendingVerification -> BookingState.UNKNOWN
+                isFuturePreview -> BookingState.UNKNOWN
+                else -> BookingState.ACCEPTING
+            }
         val providedIds = draft.providedPickupPointIds
             .mapNotNull { it.trim().ifEmpty { null } }
             .distinct()

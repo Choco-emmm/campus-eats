@@ -12,7 +12,10 @@ import com.campuseats.capture.HostedDebounceCoordinator
 import com.campuseats.capture.L2AssistedParseService
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
+import com.campuseats.capture.MerchantLearningSamplePort
+import com.campuseats.capture.MerchantLearningService
 import com.campuseats.capture.MerchantOperatingProfileService
+import com.campuseats.capture.toLearningSnapshot
 import com.campuseats.capture.MerchantShareImporter
 import com.campuseats.capture.MlKitChineseOcrEngine
 import com.campuseats.capture.NoOpOcrEngine
@@ -80,10 +83,12 @@ import com.campuseats.storage.DurableInboxRepository
 import com.campuseats.storage.AiEgressAuditRepository
 import com.campuseats.storage.AiTokenUsageRepository
 import com.campuseats.storage.CaptureLeadRepository
+import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyOrderRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantLearningSampleRepository
 import com.campuseats.storage.MerchantSuspectedRuleRepository
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PriceCheckPlanRepository
@@ -193,6 +198,11 @@ open class AppContainer(
         injectedUrgentProvider ?: GroupBuyUrgentProvider(groupBuyRepository)
     }
 
+    /** 此刻可订中团餐摘要来源：推荐候选池按取餐窗口实时准入。 */
+    val bookableActivityProvider: com.campuseats.recommend.BookableActivityProvider by lazy {
+        com.campuseats.groupbuy.GroupBuyBookableActivityProvider(groupBuyRepository)
+    }
+
     val merchantRepository: MerchantRepository by lazy {
         MerchantRepository(database, clock)
     }
@@ -241,6 +251,11 @@ open class AppContainer(
         MerchantSuspectedRuleRepository(database, clock)
     }
 
+    /** 商家学习反馈样本仓库（#246 纠偏 / 核实 / 确认 / 误判 / 落库佐证）。 */
+    val merchantLearningSampleRepository: MerchantLearningSampleRepository by lazy {
+        MerchantLearningSampleRepository(database, clock)
+    }
+
     /** 商家运行画像编排：锁定规则读取、推测升格 / 屏蔽与双区上下文组装。 */
     val merchantOperatingProfileService: MerchantOperatingProfileService by lazy {
         MerchantOperatingProfileService(
@@ -248,6 +263,18 @@ open class AppContainer(
             watchSources = watchSourceRepository,
             suspectedRules = merchantSuspectedRuleRepository,
             pickupPoints = pickupPointRepository,
+        )
+    }
+
+    /** 商家学习反馈编排：样本入队、高权重快速提炼 / 水位线静默提炼，合并出口走运行画像服务。 */
+    val merchantLearningService: MerchantLearningService by lazy {
+        MerchantLearningService(
+            samples = merchantLearningSampleRepository,
+            operatingProfile = merchantOperatingProfileService,
+            preferences = preferencesRepository,
+            secretStore = l2SecretStore,
+            l2Client = l2Client,
+            clock = clock,
         )
     }
 
@@ -270,6 +297,8 @@ open class AppContainer(
             urgentProvider = urgentGroupMealProvider,
             clock = clock,
             engine = RecommendationEngine(),
+            bookableProvider = bookableActivityProvider,
+            policyFlow = preferencesRepository.observePoolPolicy(),
         )
     }
 
@@ -295,6 +324,7 @@ open class AppContainer(
             pantryContext = pantryRepository,
             trackedContext = trackedItemRepository,
             lastAiStore = lastAiRecommendationStore,
+            bookableProvider = bookableActivityProvider,
         )
     }
 
@@ -395,6 +425,15 @@ open class AppContainer(
             hostedScheduler = hostedScheduler,
             imageDataUrlProvider = { imageDataUrlProvider(it) },
             operatingProfile = merchantOperatingProfileService,
+            learningSamplePort = object : MerchantLearningSamplePort {
+                override suspend fun onActivityLanded(activity: GroupBuyActivity) {
+                    merchantLearningService.recordActivityLanded(
+                        activity.merchantId,
+                        activity.toLearningSnapshot(),
+                        activity.summary,
+                    )
+                }
+            },
         )
     }
 
@@ -439,6 +478,7 @@ open class AppContainer(
             scheduler = scheduler,
             clock = clock,
             auditRepository = captureAuditLogRepository,
+            watchSources = watchSourceRepository,
         )
     }
 

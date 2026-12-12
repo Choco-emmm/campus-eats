@@ -80,6 +80,18 @@ class DurableInboxRepository(
     suspend fun findById(id: String): DurableInboxEntry? =
         dao.findById(id)?.toDomain()
 
+    /**
+     * 来源级滑动上下文窗口：该来源最近 [windowMillis] 内尚未过期、按时间正序的最多 [limit] 条。
+     * 消费段拼托管上下文时排除本次批次自身条目后作为「历史上下文」注入。
+     */
+    suspend fun listRecentBySource(
+        sourceKey: String,
+        now: Long,
+        windowMillis: Long = CONTEXT_WINDOW_MILLIS,
+        limit: Int = CONTEXT_MAX_MESSAGES,
+    ): List<DurableInboxEntry> =
+        dao.listRecentBySource(sourceKey, now - windowMillis, now, limit).map { it.toDomain() }
+
     suspend fun markProcessing(id: String) {
         dao.updateStatus(id, InboxStatus.PROCESSING.name, 0, null)
     }
@@ -134,5 +146,11 @@ class DurableInboxRepository(
         /** 原始正文保留 48 小时（2 天）；过期整行删除，脱敏审计摘要另存不受影响。 */
         const val INBOX_TTL_MILLIS: Long = 2 * DAY_MILLIS
         const val BATCH_LIMIT = 20
+
+        /** 托管滑动上下文窗口：近 30 分钟内历史通知参与拼上下文。 */
+        const val CONTEXT_WINDOW_MILLIS: Long = 30 * 60_000L
+
+        /** 单次托管上下文最多纳入的历史通知条数。 */
+        const val CONTEXT_MAX_MESSAGES = 8
     }
 }

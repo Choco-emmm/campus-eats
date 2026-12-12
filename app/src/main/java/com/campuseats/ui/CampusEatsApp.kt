@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -29,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -38,6 +41,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.campuseats.capture.ShareTextParser
+import com.campuseats.capture.toLearningSnapshot
 import com.campuseats.capture.FavoritesImportAnalysis
 import com.campuseats.capture.ParsedBillOrder
 import com.campuseats.capture.CaptureKind
@@ -93,9 +97,12 @@ import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.capture.MealL2AssistUi
 import com.campuseats.ui.eat.DailyRecommendationSection
+import com.campuseats.ui.eat.RecommendationPoolRulesSheet
 import com.campuseats.ui.eat.WhatToEatSection
 import com.campuseats.ui.eat.rememberDailyRecommendationHost
 import com.campuseats.ui.groupbuy.ActivityPickupMemory
+import com.campuseats.ui.groupbuy.activityChanged
+import com.campuseats.ui.groupbuy.activityDiffSummary
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
@@ -509,6 +516,17 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyList())
 
         val dailyHost = rememberDailyRecommendationHost(container)
+
+        var showPoolRules by rememberSaveable { mutableStateOf(false) }
+
+        fun updatePoolPolicy(policy: com.campuseats.storage.RecommendationPoolPolicy) {
+            scope.launch {
+                container.preferencesRepository.updatePoolPolicy(policy)
+                // 规则变更后立即失效缓存并重算推荐候选。
+                dailyHost.markDirty()
+                dailyHost.coordinator.load(forceRefresh = true)
+            }
+        }
 
         val guide = rememberChannelGuideCoordinator(
             launcher = container.channelLauncher,
@@ -1038,8 +1056,14 @@ fun CampusEatsApp(
                             zoneId = container.clock.zoneId(),
                         )
                     },
-                    // 「推荐候选池规则」配置入口由后续工单挂入此槽位，当前留空。
-                    rulesAction = {},
+                    rulesAction = {
+                        TextButton(
+                            onClick = { showPoolRules = true },
+                            modifier = Modifier.testTag("pool_rules_entry"),
+                        ) {
+                            Text("规则")
+                        }
+                    },
                 )
             },
             groupQuickCapture = {
@@ -1064,6 +1088,7 @@ fun CampusEatsApp(
                     nowEpochMillis = container.clock.nowEpochMillis(),
                     onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource, rememberAlias ->
                         scope.launch {
+                            var manuallyCompleted = false
                             runCatching {
                                 val targetId = merchantIdOverride ?: lead.merchantId
                                     ?: error("请先为这条线索指定商家")
@@ -1080,10 +1105,29 @@ fun CampusEatsApp(
                                         LeadSlotSelection(it.toLeadSlot(), timeSource = TimeSource.AI)
                                     } ?: emptyList()
                                 }
-                                if (effectiveSelections.isEmpty()) {
-                                    container.captureLeadRepository.convertSingle(lead.id, targetId)
+                                val createdActivities = if (effectiveSelections.isEmpty()) {
+                                    listOf(container.captureLeadRepository.convertSingle(lead.id, targetId))
                                 } else {
                                     container.captureLeadRepository.convert(lead.id, targetId, effectiveSelections, summary)
+                                }
+                                // 学习反馈样本：人工补全了时间 / 场次记核实补全（高权重）；未改动直接确认记正向样本。
+                                manuallyCompleted = effectiveSelections.any { it.manualTimes.isNotEmpty() }
+                                createdActivities.forEach { activity ->
+                                    runCatching {
+                                        if (manuallyCompleted) {
+                                            container.merchantLearningService.recordVerifyCompleted(
+                                                activity.merchantId,
+                                                activity.toLearningSnapshot(),
+                                                activity.summary,
+                                            )
+                                        } else {
+                                            container.merchantLearningService.recordVerifyConfirmed(
+                                                activity.merchantId,
+                                                activity.toLearningSnapshot(),
+                                                activity.summary,
+                                            )
+                                        }
+                                    }
                                 }
                                 if (bindAsSource) {
                                     val sourceName = leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }
@@ -1098,7 +1142,10 @@ fun CampusEatsApp(
                             }
                                 .onSuccess {
                                     container.groupBuyReminderScheduler.rescheduleAll()
-                                    showMessage("已生成开团活动")
+                                    showMessage(
+                                        if (manuallyCompleted) "已记住本次核实，下次落团自动参考"
+                                        else "已生成开团活动",
+                                    )
                                 }
                                 .onFailure { showMessage(it.message ?: "转化失败") }
                         }
@@ -1146,9 +1193,19 @@ fun CampusEatsApp(
                     },
                     onDeleteActivity = { activity ->
                         scope.launch {
+                            // 误判删除负样本：仅记录 AI / 本地规则自动落库的活动；人工改过的活动删除不进样本。
+                            runCatching {
+                                if (!activity.manuallyEdited) {
+                                    container.merchantLearningService.recordFalsePositiveDelete(
+                                        activity.merchantId,
+                                        activity.toLearningSnapshot(),
+                                        activity.summary,
+                                    )
+                                }
+                            }
                             container.groupBuyReminderScheduler.onActivityDeleted(activity)
                             container.groupBuyRepository.delete(activity.id)
-                            showMessage("已删除该开团活动")
+                            showMessage("已记录误判，后续同类消息会跳过")
                         }
                     },
                     onFollow = { activity, followed ->
@@ -1433,6 +1490,14 @@ fun CampusEatsApp(
             )
         }
 
+        if (showPoolRules) {
+            RecommendationPoolRulesSheet(
+                policy = preferences.poolPolicy,
+                onUpdate = ::updatePoolPolicy,
+                onDismiss = { showPoolRules = false },
+            )
+        }
+
         Scaffold(
             contentWindowInsets = WindowInsets(0.dp),
             snackbarHost = {
@@ -1491,6 +1556,7 @@ fun CampusEatsApp(
                             },
                             onOpenMealLedger = { navController.navigate(AppRoutes.MEAL_LEDGER) },
                             onOpenSmartCapture = { smartCaptureSheetOpen = true },
+                            onOpenPoolRules = { showPoolRules = true },
                             pantryUrgent = pantryTracked.urgent,
                             pantryStock = pantryTracked.stock,
                             pantryMerchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name },
@@ -2970,8 +3036,27 @@ fun CampusEatsApp(
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
+                                        val original = currentActivity!!
+                                        val changed = activityChanged(original, draft)
                                         runCatching { container.groupBuyRepository.upsert(draft) }
                                             .onSuccess { saved ->
+                                                // 学习反馈样本：被用户改动记编辑修正（高权重）；未改动直接确认记正向样本。
+                                                runCatching {
+                                                    if (changed) {
+                                                        container.merchantLearningService.recordEditCorrection(
+                                                            merchantId = draft.merchantId,
+                                                            original = original.toLearningSnapshot(),
+                                                            finalSummary = draft.summary,
+                                                            diffSummary = activityDiffSummary(original, draft),
+                                                        )
+                                                    } else {
+                                                        container.merchantLearningService.recordVerifyConfirmed(
+                                                            merchantId = draft.merchantId,
+                                                            snapshot = original.toLearningSnapshot(),
+                                                            finalSummary = draft.summary,
+                                                        )
+                                                    }
+                                                }
                                                 sourceIdForMerchant(draft.merchantId)?.let { sid ->
                                                     container.watchSourceRepository.setLastPickupPointId(
                                                         sid,
@@ -2982,19 +3067,33 @@ fun CampusEatsApp(
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
                                                 }
-                                                showMessage("已更新开团活动")
+                                                showMessage(
+                                                    if (changed) "已记住本次修正，下次落团自动参考"
+                                                    else "已更新开团活动",
+                                                )
                                             }
                                             .onFailure { showMessage(it.message ?: "保存失败") }
                                     }
                                 },
                                 onDelete = { id ->
                                     scope.launch {
-                                        container.groupBuyReminderScheduler.onActivityDeleted(currentActivity!!)
+                                        val current = currentActivity!!
+                                        // 误判删除负样本：仅记录 AI / 本地规则自动落库的活动。
+                                        runCatching {
+                                            if (!current.manuallyEdited) {
+                                                container.merchantLearningService.recordFalsePositiveDelete(
+                                                    current.merchantId,
+                                                    current.toLearningSnapshot(),
+                                                    current.summary,
+                                                )
+                                            }
+                                        }
+                                        container.groupBuyReminderScheduler.onActivityDeleted(current)
                                         container.groupBuyRepository.delete(id)
                                         withContext(Dispatchers.Main.immediate) {
                                             navController.popBackStack()
                                         }
-                                        showMessage("已删除该开团活动")
+                                        showMessage("已记录误判，后续同类消息会跳过")
                                     }
                                 },
                             )

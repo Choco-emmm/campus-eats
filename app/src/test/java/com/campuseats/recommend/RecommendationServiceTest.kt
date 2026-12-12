@@ -3,6 +3,7 @@ package com.campuseats.recommend
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MealRecordRepository
@@ -31,6 +32,11 @@ private class FakeUrgentProvider : UrgentGroupMealProvider {
     override fun observeUrgentCutoffs() = cutoffs
 }
 
+private class FakeBookableProvider : BookableActivityProvider {
+    val meals = MutableStateFlow<List<BookableMealActivity>>(emptyList())
+    override fun observeBookableMeals() = meals
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class RecommendationServiceTest {
@@ -40,6 +46,7 @@ class RecommendationServiceTest {
     private lateinit var merchants: MerchantRepository
     private lateinit var records: MealRecordRepository
     private lateinit var urgent: FakeUrgentProvider
+    private lateinit var bookable: FakeBookableProvider
     private lateinit var service: RecommendationService
 
     private val day = 86_400_000L
@@ -55,12 +62,29 @@ class RecommendationServiceTest {
         merchants = MerchantRepository(database, clock)
         records = MealRecordRepository(database, clock)
         urgent = FakeUrgentProvider()
-        service = RecommendationService(merchants, records, urgent, clock)
+        bookable = FakeBookableProvider()
+        service = RecommendationService(
+            merchants,
+            records,
+            urgent,
+            clock,
+            bookableProvider = bookable,
+        )
     }
 
     @After
     fun tearDown() {
         database.close()
+    }
+
+    private fun bookableToday(merchantId: String) {
+        bookable.meals.value = listOf(
+            BookableMealActivity(
+                merchantId = merchantId,
+                mealDateEpochDay = clock.today().toEpochDay(),
+                mealSlot = CampusMealSlot.LUNCH,
+            ),
+        )
     }
 
     private suspend fun merchant(
@@ -92,6 +116,7 @@ class RecommendationServiceTest {
         val avoided = merchant("避雷商家B", stance = MerchantStance.AVOID)
         val bakery = merchant("面包商家C", mode = SupplyMode.ONLINE_BAKERY)
         val campus = merchant("团餐商家D", mode = SupplyMode.CAMPUS_GROUP_MEAL)
+        bookableToday(campus.merchant.id)
 
         val result = service.observeRecommendations().first()
 
@@ -207,6 +232,7 @@ class RecommendationServiceTest {
             mode = SupplyMode.CAMPUS_GROUP_MEAL,
         )
         urgent.cutoffs.value = mapOf(urgentCampus.merchant.id to clock.nowEpochMillis() + 12 * 60_000L)
+        bookableToday(urgentCampus.merchant.id)
 
         val result = service.observeRecommendations().first()
 
@@ -227,6 +253,7 @@ class RecommendationServiceTest {
             )
         )
         urgent.cutoffs.value = mapOf(campus.merchant.id to clock.nowEpochMillis() + 20 * 60_000L)
+        bookableToday(campus.merchant.id)
 
         val result = service.observeRecommendations().first()
         assertThat(result.map { it.merchantName }).containsExactly("临期团餐L")
