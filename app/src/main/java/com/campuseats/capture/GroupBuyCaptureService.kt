@@ -161,6 +161,8 @@ class GroupBuyCaptureService(
     private val imageDataUrlProvider: suspend (String) -> String? = { null },
     /** 商家运行画像（锁定规则 + ACTIVE 推测规律）双区上下文；未注入时不附加画像段。 */
     private val operatingProfile: MerchantOperatingProfileService? = null,
+    /** 落库样本接缝：活动成功落地后追加 ACTIVITY_LANDED 样本；未注入时不落样本。 */
+    private val learningSamplePort: MerchantLearningSamplePort? = null,
 ) : NotificationCaptureSink {
 
     /** 同来源 30 秒内的重复横幅合并，避免群消息连发刷屏。 */
@@ -492,6 +494,7 @@ class GroupBuyCaptureService(
             )
             if (activity != null) {
                 leadRepository.markAutoCaptured(activity)
+                learningSamplePort?.onActivityLanded(activity)
                 notifyAlert(
                     sourceKey = sourceKey,
                     title = "预告捕获 · ${target.profile.merchant.name}",
@@ -544,6 +547,7 @@ class GroupBuyCaptureService(
             if (activities.isNotEmpty()) {
                 // 同身份、同用餐日的待核实线索随成场转为已自动捕获，离开收件箱但保留回溯证据。
                 activities.forEach { leadRepository.markAutoCaptured(it) }
+                activities.forEach { learningSamplePort?.onActivityLanded(it) }
                 // 同场补说明 / 重复通知只更新同场摘要、不新增活动；提醒横幅按 30 秒冷却去重。
                 notifyAlert(
                     sourceKey = sourceKey,
@@ -743,6 +747,7 @@ class GroupBuyCaptureService(
                     return
                 }
                 leadRepository.markAutoCaptured(activity)
+                learningSamplePort?.onActivityLanded(activity)
                 notifyAlert(
                     sourceKey = sourceKey,
                     title = "开团捕获 · ${profile.merchant.name}",

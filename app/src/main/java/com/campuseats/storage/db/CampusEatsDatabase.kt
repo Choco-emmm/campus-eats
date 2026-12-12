@@ -31,6 +31,7 @@ import com.campuseats.storage.ChannelPlatform
         AiEgressAuditLogEntity::class,
         AiTokenUsageEntity::class,
         MerchantSuspectedRuleEntity::class,
+        MerchantLearningSampleEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
@@ -49,7 +50,8 @@ import com.campuseats.storage.ChannelPlatform
     // 发团来源补触发闸门（收到即触发 / 按条件触发）与解析方式（纯本地 / AI 托管）列，升到 28。
     // #224 新增 AI 外发审计日志表与按次 Token 用量表，升到 29。
     // #245 商家运行画像：新增商家 AI 推测规律表 + 商家发团规律说明列（锁定规则），升到 30。
-    version = 30,
+    // #246 商家学习反馈样本表（纠偏 / 核实 / 确认 / 误判 / 落库佐证），升到 31。
+    version = 31,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -72,6 +74,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun aiEgressAuditDao(): AiEgressAuditDao
     abstract fun aiTokenUsageDao(): AiTokenUsageDao
     abstract fun merchantSuspectedRuleDao(): MerchantSuspectedRuleDao
+    abstract fun merchantLearningSampleDao(): MerchantLearningSampleDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -918,6 +921,45 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 30 → 31：#246 商家学习反馈样本表。
+         * - 新增样本表：编辑修正 / 核实补全 / 确认无误 / 误判删除 / 常规落库五类事件，
+         *   携带 AI 原始快照 JSON、用户最终值或摘要、高权重与消费标记；
+         * - 样本只做累积与消费记录，规律结论统一写入 `merchant_suspected_rules`；
+         * - 既有商家 / 活动 / 规律等数据原样保留，不回填、不猜测。
+         */
+        internal val MIGRATION_30_31 = object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `merchant_learning_samples` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `aiSnapshotJson` TEXT NOT NULL,
+                        `finalSummary` TEXT,
+                        `diffSummary` TEXT,
+                        `highWeight` INTEGER NOT NULL DEFAULT 0,
+                        `consumed` INTEGER NOT NULL DEFAULT 0,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_merchant_learning_samples_merchantId` " +
+                        "ON `merchant_learning_samples` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_merchant_learning_samples_consumed` " +
+                        "ON `merchant_learning_samples` (`consumed`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -948,6 +990,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_27_28,
                     MIGRATION_28_29,
                     MIGRATION_29_30,
+                    MIGRATION_30_31,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

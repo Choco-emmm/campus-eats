@@ -18,4 +18,7 @@ enum class AiModule(val label: String) {
 
     /** AI 采购建议。 */
     PURCHASE_ADVICE("采购建议"),
+
+    /** 商家规律提炼（反馈样本增量归纳，写入 AI 推测规律区）。 */
+    MERCHANT_LEARNING("规律提炼"),
 }
