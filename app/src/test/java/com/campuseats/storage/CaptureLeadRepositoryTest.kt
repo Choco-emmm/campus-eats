@@ -419,6 +419,120 @@ class CaptureLeadRepositoryTest {
     }
 
     @Test
+    fun createLead_boundSameThreadSameBookingKey_mergesIntoSinglePendingLead() = runTest {
+        val merchant = createMerchant("二饭团")
+        val first = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "二饭团：明天午餐 11:10 取餐 #小程序://群接龙/demoToken",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 11 * 60, mealSlot = CampusMealSlot.LUNCH)),
+        )
+
+        val second = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "二饭团：明天午餐 11:10 取餐 #小程序://群接龙/demoToken 追加奶油卷",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 11 * 60, mealSlot = CampusMealSlot.LUNCH)),
+        )
+
+        val pending = repository.observePendingLeads().first()
+        assertThat(pending).hasSize(1)
+        assertThat(second.id).isEqualTo(first.id)
+        assertThat(pending.single().slots.single().mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+    }
+
+    @Test
+    fun createLead_distinctBookingKeySameDaySlot_staysSeparateLeads() = runTest {
+        val merchant = createMerchant("二饭团")
+        repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "二饭团：明天午餐 11:10 取餐 #小程序://群接龙/tokenA",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 11 * 60, mealSlot = CampusMealSlot.LUNCH)),
+        )
+        val second = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "二饭团：明天午餐 11:10 取餐 #小程序://群接龙/tokenB",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 11 * 60, mealSlot = CampusMealSlot.LUNCH)),
+        )
+
+        val pending = repository.observePendingLeads().first()
+        assertThat(pending).hasSize(2)
+        assertThat(second.merchantId).isEqualTo(merchant.merchant.id)
+    }
+
+    @Test
+    fun createLead_differentMealSlotSameDay_staysSeparateLeads() = runTest {
+        val merchant = createMerchant("二饭团")
+        repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "二饭团：明天午餐 11:10 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 11 * 60, mealSlot = CampusMealSlot.LUNCH)),
+        )
+        val second = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "二饭团：明天晚餐 18:10 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60, mealSlot = CampusMealSlot.DINNER)),
+        )
+
+        val pending = repository.observePendingLeads().first()
+        assertThat(pending).hasSize(2)
+        assertThat(second.slots.single().mealSlot).isEqualTo(CampusMealSlot.DINNER)
+    }
+
+    @Test
+    fun createLead_convertedLead_isNotMergedAgain() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val first = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+        repository.convertSingle(first.id)
+        assertThat(repository.getLead(first.id)?.status).isEqualTo(CaptureLeadStatus.CONVERTED)
+
+        val second = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "17:00 截单，别错过",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, cutoffMinuteOfDay = 17 * 60)),
+        )
+
+        // 已处置线索不参与再次归并：新线索独立落库，原 CONVERTED 线索保持不变。
+        assertThat(second.id).isNotEqualTo(first.id)
+        val pending = repository.observePendingLeads().first()
+        assertThat(pending).hasSize(1)
+        assertThat(pending.single().id).isEqualTo(second.id)
+        assertThat(repository.getLead(first.id)?.status).isEqualTo(CaptureLeadStatus.CONVERTED)
+    }
+
+    @Test
+    fun createLead_differentMerchantSameCandidateName_staysSeparateLeads() = runTest {
+        val merchantA = createMerchant("甜品商家A")
+        val merchantB = createMerchant("甜品商家B")
+        repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐",
+            merchantId = merchantA.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+        val second = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐",
+            merchantId = merchantB.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+
+        val pending = repository.observePendingLeads().first()
+        assertThat(pending).hasSize(2)
+        assertThat(second.merchantId).isEqualTo(merchantB.merchant.id)
+    }
+
+    @Test
     fun convert_requiresAtLeastOneCheckedSlot() = runTest {
         val merchant = createMerchant("甜品商家A")
         val lead = repository.createLead(

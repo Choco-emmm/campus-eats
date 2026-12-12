@@ -560,7 +560,7 @@ class GroupBuyCaptureServiceTest {
     fun aggregatesCardAndBodyWithinNinetySecondsIntoSingleLead() = runTest {
         createMerchant("甜品商家A")
 
-        service.ingestNotification(
+        val card = service.ingestNotification(
             groupKey = "group-c",
             messageId = "card",
             text = "本店精选55件口碑好物，快来进店选购吧！",
@@ -574,9 +574,11 @@ class GroupBuyCaptureServiceTest {
         )
 
         val leads = leadRepository.observePendingLeads().first()
-        // 卡片片段先被忽略；正文到达后两条消息合并为一条线索，文本同时包含卡片与正文。
+        // #210 隐私边界：未命中开团 / 接龙 / 截单特征的卡片片段先被忽略、不进滑动窗口；
+        // 特征正文到达后独立落一条线索，正文只保留特征消息本身。
+        assertThat(card).isEqualTo(GroupBuyCaptureOutcome.Ignored)
         assertThat(leads).hasSize(1)
-        assertThat(leads.first().rawText).contains("本店精选55件")
+        assertThat(leads.first().rawText).doesNotContain("本店精选55件")
         assertThat(leads.first().rawText).contains("11:30—11:45")
         assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
     }
