@@ -166,13 +166,18 @@ class GroupBuyRepository(
                     draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
                 )
             }
-        // 预告（开订时刻在未来）在确认接单前保持 UNKNOWN，不默认成正在接单。
+        // 预告（开订时刻在未来）在确认接单前保持 UNKNOWN，不默认成正在接单；
+        // 待核实活动（低置信度 / 缺关键时间）同样保留 UNKNOWN，交人工补全。
         val isFuturePreview = draft.openAtEpochMillis != null &&
             draft.openAtEpochMillis > now &&
             draft.bookingState != BookingState.ACCEPTING
         val bookingState = draft.bookingState.takeIf { it != BookingState.UNKNOWN }
             ?: existing?.bookingState
-            ?: if (isFuturePreview) BookingState.UNKNOWN else BookingState.ACCEPTING
+            ?: when {
+                draft.pendingVerification -> BookingState.UNKNOWN
+                isFuturePreview -> BookingState.UNKNOWN
+                else -> BookingState.ACCEPTING
+            }
         val providedIds = draft.providedPickupPointIds
             .mapNotNull { it.trim().ifEmpty { null } }
             .distinct()

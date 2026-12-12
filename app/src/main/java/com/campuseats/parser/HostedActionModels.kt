@@ -3,6 +3,7 @@ package com.campuseats.parser
 import com.campuseats.core.Clock
 import com.campuseats.storage.SupplyMode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -17,6 +18,12 @@ import java.time.format.DateTimeFormatter
 enum class HostedActionType { CREATE, MERGE_UPDATE, STOP_CLOSE, SKIP }
 
 /**
+ * 模型对本次动作结论的置信度：[HIGH] 字段与时间判断可靠；[LOW] 存疑或缺关键时间，
+ * 落地时直落「待核实」开团活动，不再分流捕获线索。
+ */
+enum class HostedConfidence { HIGH, LOW }
+
+/**
  * 模型严格结构化返回：动作 + 回填字段。字段缺失为 null，落地时回退商家既有值与本地规则。
  *
  * @param targetActivityId [MERGE_UPDATE] / [STOP_CLOSE] 指向的既有活动 id；为空时按商家与作用域定位。
@@ -27,6 +34,7 @@ enum class HostedActionType { CREATE, MERGE_UPDATE, STOP_CLOSE, SKIP }
  * @param pickupPointId 命中的常用取餐点 id；未命中为 null。
  * @param pickupPointRaw 原文取餐点描述；未识别到为 null。
  * @param summary 一句话摘要；未识别到为 null。
+ * @param confidence 结论置信度；缺省按 [HIGH] 处理。
  */
 data class HostedAction(
     val type: HostedActionType,
@@ -38,6 +46,7 @@ data class HostedAction(
     val pickupPointId: String? = null,
     val pickupPointRaw: String? = null,
     val summary: String? = null,
+    val confidence: HostedConfidence = HostedConfidence.HIGH,
 )
 
 /**
@@ -54,12 +63,25 @@ object HostedActionParser {
         DateTimeFormatter.ISO_LOCAL_DATE_TIME,
     )
 
-    /** 解析 AI 原始返回为结构化动作；内容不可用（非 JSON / 动作缺失 / 全空）时返回 null。 */
-    fun parse(raw: String?, clock: Clock): HostedAction? {
-        val body = extractJsonObject(raw) ?: return null
-        val element = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return null
-        val obj = element as? JsonObject ?: return null
+    /** 解析 AI 原始返回为结构化动作列表；内容不可用（非 JSON / 全空）时返回空列表。 */
+    fun parseActions(raw: String?, clock: Clock): List<HostedAction> {
+        val body = extractJsonObject(raw) ?: return emptyList()
+        val element = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
+        val root = element as? JsonObject ?: return emptyList()
 
+        val actionsArray = root["actions"] as? JsonArray
+        if (actionsArray != null) {
+            return actionsArray.mapNotNull { item ->
+                (item as? JsonObject)?.let { parseActionObject(it, clock) }
+            }
+        }
+        return listOfNotNull(parseActionObject(root, clock))
+    }
+
+    /** 兼容单动作返回：取动作列表首条；不可用时返回 null。 */
+    fun parse(raw: String?, clock: Clock): HostedAction? = parseActions(raw, clock).firstOrNull()
+
+    private fun parseActionObject(obj: JsonObject, clock: Clock): HostedAction? {
         val actionText = obj.text("action") ?: return null
         val type = runCatching { HostedActionType.valueOf(actionText.trim().uppercase()) }
             .getOrNull() ?: return null
@@ -73,6 +95,9 @@ object HostedActionParser {
         val pickupPointId = obj.text("pickupPointId")?.takeIf { it.isNotBlank() }
         val pickupPointRaw = obj.text("pickupPointRaw", "pickupPoint")?.takeIf { it.isNotBlank() }
         val summary = obj.text("summary", "note", "description", "remark")
+        val confidence = obj.text("confidence")?.let { label ->
+            runCatching { HostedConfidence.valueOf(label.trim().uppercase()) }.getOrNull()
+        } ?: HostedConfidence.HIGH
 
         return HostedAction(
             type = type,
@@ -84,6 +109,7 @@ object HostedActionParser {
             pickupPointId = pickupPointId,
             pickupPointRaw = pickupPointRaw,
             summary = summary,
+            confidence = confidence,
         )
     }
 

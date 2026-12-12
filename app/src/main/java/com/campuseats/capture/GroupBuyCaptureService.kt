@@ -7,12 +7,15 @@ import com.campuseats.core.VisionEnvironment
 import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.core.VisionSupport
+import com.campuseats.notify.HostedBatchMessage
+import com.campuseats.notify.HostedBatchRequest
 import com.campuseats.notify.NotificationCaptureSink
 import com.campuseats.parser.AiModule
 import com.campuseats.parser.CaptureAction
 import com.campuseats.parser.HostedAction
 import com.campuseats.parser.HostedActionType
 import com.campuseats.parser.HostedActionParser
+import com.campuseats.parser.HostedConfidence
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.ParseInput
 import com.campuseats.parser.ParseMode
@@ -59,6 +62,7 @@ import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.PickupPoint
+import com.campuseats.storage.WatchSource
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.ChannelEntryDraft
 import kotlinx.coroutines.flow.first
@@ -107,14 +111,17 @@ data class GroupBuyCaptureResult(
 
 /**
  * 托管动作结构化输出契约：模型只回宽容 JSON，动作枚举与回填字段固定，禁止解释与 Markdown。
+ * 单次响应可在 `actions[]` 中按顺序给出多条动作（先关旧场、再开午晚两场）。
  */
 private val HOSTED_ACTION_PROMPT = """
-你是团购公告的结构化决策助手。根据群消息与已知商家信息判断本次消息应执行的动作，只输出宽容 JSON，不要解释、不要 Markdown。
+你是团购公告的结构化决策助手。根据群消息、历史上下文与已知商家信息判断本次消息应执行的动作，只输出宽容 JSON，不要解释、不要 Markdown。
 动作枚举：CREATE 新建活动；MERGE_UPDATE 合并更新到指定既有活动；STOP_CLOSE 关闭指定既有活动；SKIP 跳过不处理。
-字段：
+单次响应可在 actions 数组中按顺序给出多条动作，例如先关闭旧场次，再新建明日午场与晚场。
+每条动作字段：
 {
   "action": "CREATE | MERGE_UPDATE | STOP_CLOSE | SKIP",
   "targetActivityId": "MERGE_UPDATE / STOP_CLOSE 指向的既有活动 id，没有则空字符串",
+  "confidence": "HIGH | LOW",
   "supplyMode": "CAMPUS_GROUP_MEAL | ONLINE_BAKERY | DELIVERY | RETAIL_BRAND",
   "openAt": "yyyy-M-d HH:mm 或空",
   "cutoffAt": "yyyy-M-d HH:mm 或空",
@@ -123,7 +130,7 @@ private val HOSTED_ACTION_PROMPT = """
   "pickupPointRaw": "原文取餐点描述",
   "summary": "一句话摘要"
 }
-只能依据消息与已知事实；不要编造价格、时间或商家名；无法判定就 SKIP。
+结论存疑或缺关键时间时 confidence 标 LOW；只能依据消息、历史上下文与已知事实，不要编造价格、时间或商家名；无法判定就 SKIP。
 """.trimIndent()
 
 /**
@@ -599,25 +606,45 @@ class GroupBuyCaptureService(
     /** 排程到期后取出到点批次，按各批次入队时绑定的来源快照在当前调用方协程内落地。 */
     private suspend fun flushHostedBatch() {
         val due = hostedCoordinator?.takeDue(clock.nowEpochMillis()).orEmpty()
-        due.forEach { entry -> runHostedBatch(entry) }
+        due.forEach { entry ->
+            val messages = entry.messages.mapIndexed { index, text ->
+                HostedBatchMessage(
+                    id = "${entry.sourceKey}-$index",
+                    text = text,
+                    epochMillis = 0L,
+                    channelTarget = entry.context.channelTarget,
+                    isOwnMessage = entry.context.isOwnMessage,
+                )
+            }
+            executeHostedBatch(entry.context.watch, messages, emptyList())
+        }
     }
 
-    private suspend fun runHostedBatch(entry: HostedBatchEntry) {
-        val watch = entry.context.watch
+    /** 持久化收件箱消费段入口：已绑定 AI 托管来源的批次在此组装滑动上下文并执行 `actions[]` 多动作。 */
+    override suspend fun ingestHostedBatch(request: HostedBatchRequest): GroupBuyCaptureOutcome {
+        val bound = watchSources?.resolveBound(request.sourceKey) ?: return GroupBuyCaptureOutcome.Ignored
+        val watch = (bound as? BoundSourceMatch.Bound)?.source ?: return GroupBuyCaptureOutcome.Ignored
+        if (watch.parseMode != ParseMode.AI_HOSTED) return GroupBuyCaptureOutcome.Ignored
+        return executeHostedBatch(watch, request.current, request.history)
+    }
+
+    private suspend fun executeHostedBatch(
+        watch: WatchSource,
+        current: List<HostedBatchMessage>,
+        history: List<HostedBatchMessage>,
+    ): GroupBuyCaptureOutcome {
         val watchType = watch.sourceType
         val watchMerchantId = watch.merchantId
         val watchSignalCreates = watch.signalCreatesActivity
         val watchKeywords = watch.effectiveKeywordList()
-        val isOwnMessage = entry.context.isOwnMessage
-        val sourceKey = entry.sourceKey
-        val channelTarget = entry.context.channelTarget
+        val sourceKey = watch.sourceName
+        val channelTarget = current.firstOrNull()?.channelTarget
+        val isOwnMessage = current.any { it.isOwnMessage }
 
-        val mergedText = entry.messages.reduceOrNull { acc, item ->
-            MessageLineDedupe.mergeDistinct(acc, item) ?: acc
-        } ?: return
+        val mergedCurrent = mergeBatchText(current)
         val fallback: suspend () -> GroupBuyCaptureOutcome = {
             process(
-                text = mergedText,
+                text = mergedCurrent,
                 source = CaptureLeadSource.NOTIFICATION,
                 channelTarget = channelTarget,
                 imageUri = null,
@@ -628,21 +655,23 @@ class GroupBuyCaptureService(
                 sourceKey = sourceKey,
                 watchKeywords = watchKeywords,
                 isOwnMessage = isOwnMessage,
-                stopClosureContextText = mergedText,
+                stopClosureContextText = mergedCurrent,
             )
         }
         val profile = watchMerchantId?.let { merchants.getMerchant(it) }
         val l2 = l2Client
         if (profile == null || l2 == null) {
-            fallback()
-            return
+            return fallback()
         }
 
-        val redaction = Redactor.redact(mergedText)
+        val redactedCurrent = Redactor.redact(mergedCurrent).redactedText
+        val redactedHistory = history.joinToString("\n") { Redactor.redact(it.text).redactedText }
         val supportedPoints = watchSources?.listSupportedPoints(watch.id).orEmpty()
         val openActivities = groupBuyRepository.locateOpenActivities(profile.merchant.id, null, null, null)
         val profileContext = operatingProfile?.buildContextText(profile.merchant.id).orEmpty()
-        val contextText = buildHostedContext(profile, supportedPoints, openActivities, redaction.redactedText, profileContext)
+        val contextText = buildHostedContext(
+            profile, supportedPoints, openActivities, redactedHistory, redactedCurrent, profileContext,
+        )
         // 私人备注只经 Guard 在出口兜底剔除；不进上下文拼装（ADR-0012）。
         val privateNotes = listOfNotNull(profile.merchant.notes?.trim()).filter { it.isNotEmpty() }
 
@@ -656,19 +685,25 @@ class GroupBuyCaptureService(
                 privateNotes = privateNotes,
             ),
         )
-        val action = result.getOrNull()?.let { HostedActionParser.parse(it, clock) }
-        if (result.isFailure || action == null) {
-            fallback()
-            return
+        val actions = result.getOrNull()?.let { HostedActionParser.parseActions(it, clock) }.orEmpty()
+        if (result.isFailure || actions.isEmpty()) {
+            return fallback()
         }
-        applyHostedAction(action, profile, mergedText, sourceKey, openActivities, fallback)
+        return applyHostedActions(actions, profile, mergedCurrent, sourceKey, openActivities, fallback)
     }
 
-    /** 组装托管上下文：商家基本信息 + 来源常用取餐点名称 + 进行中活动精简摘要；私人备注不出现。 */
+    /** 合并批次内连发消息：按行指纹去重，保留互补的菜单 / 卡片 / 取餐点片段。 */
+    private fun mergeBatchText(messages: List<HostedBatchMessage>): String =
+        messages.map { it.text }
+            .reduceOrNull { acc, item -> MessageLineDedupe.mergeDistinct(acc, item) ?: acc }
+            .orEmpty()
+
+    /** 组装托管上下文：商家基本信息 + 来源常用取餐点 + 画像规律 + 进行中活动摘要；历史上下文与本次新消息分段标注；私人备注不出现。 */
     private fun buildHostedContext(
         profile: MerchantProfile,
         supportedPoints: List<PickupPoint>,
         openActivities: List<GroupBuyActivity>,
+        redactedHistory: String,
         redactedBody: String,
         profileContext: String = "",
     ): String {
@@ -689,75 +724,91 @@ class GroupBuyCaptureService(
                 append(profileContext).append("\n")
             }
             append("进行中活动：").append(if (activityLines.isEmpty()) "无" else "\n" + activityLines.joinToString("\n"))
-            append("\n群消息：\n").append(redactedBody)
+            if (redactedHistory.isNotBlank()) {
+                append("\n历史上下文（此前通知，仅供参考）：\n").append(redactedHistory)
+            }
+            append("\n本次待处理新消息：\n").append(redactedBody)
         }
     }
 
-    /** 结构化动作落地：新建 / 合并更新 / 纯停接关单走既有仓储与关单链路；跳过不落库。 */
-    private suspend fun applyHostedAction(
-        action: HostedAction,
+    /**
+     * 按顺序原子执行托管动作列表：新建 / 合并更新 / 纯停接关单走既有仓储与关单链路；跳过不落库。
+     * 同一批次内按目标活动 id 与归场键去重；重复消费 / 重试由仓储作用域归并兜底，不产生重复开团活动。
+     */
+    private suspend fun applyHostedActions(
+        actions: List<HostedAction>,
         profile: MerchantProfile,
         mergedText: String,
         sourceKey: String?,
         openActivities: List<GroupBuyActivity>,
         fallback: suspend () -> GroupBuyCaptureOutcome,
-    ) {
+    ): GroupBuyCaptureOutcome {
         val knownIds = openActivities.map { it.id }.toSet()
-        when (action.type) {
-            HostedActionType.SKIP -> return
-            HostedActionType.STOP_CLOSE -> {
-                // 回指目标只接受上下文中出现过的进行中活动 id；缺失时按唯一定位兜底。
-                val target = action.targetActivityId?.let { id ->
-                    groupBuyRepository.getActivity(id)?.takeIf { it.id in knownIds }
-                } ?: openActivities.singleOrNull()
-                if (target == null || target.merchantId != profile.merchant.id) {
-                    fallback()
-                    return
+        val landed = mutableListOf<GroupBuyActivity>()
+        val closed = mutableListOf<GroupBuyActivity>()
+        val appliedTargets = mutableSetOf<String>()
+
+        for (action in actions) {
+            when (action.type) {
+                HostedActionType.SKIP -> continue
+                HostedActionType.STOP_CLOSE -> {
+                    // 回指目标只接受上下文中出现过的进行中活动 id；缺失时按唯一定位兜底。
+                    val target = action.targetActivityId?.let { id ->
+                        groupBuyRepository.getActivity(id)?.takeIf { it.id in knownIds }
+                    } ?: openActivities.singleOrNull()
+                    if (target == null || target.merchantId != profile.merchant.id) return fallback()
+                    if (!appliedTargets.add(target.id)) continue
+                    val closedActivity = groupBuyRepository.autoCloseActivity(target.id) ?: return fallback()
+                    // 与本地停接链路同一关单出口：撤回落出提醒。
+                    dismissalPort.dismissActivity(closedActivity.id)
+                    closed += closedActivity
                 }
-                val closed = groupBuyRepository.autoCloseActivity(target.id)
-                if (closed == null) {
-                    fallback()
-                    return
-                }
-                // 与本地停接链路同一关单出口：撤回落出提醒。
-                dismissalPort.dismissActivity(closed.id)
-            }
-            HostedActionType.CREATE, HostedActionType.MERGE_UPDATE -> {
-                val draft = hostedDraft(profile, action, mergedText)
-                val activity = if (action.type == HostedActionType.MERGE_UPDATE) {
-                    val targetId = action.targetActivityId
-                    val target = targetId?.let { groupBuyRepository.getActivity(it) }
-                    // 未知 / 跨商家 / 已关闭 / 不在上下文内的目标 id 一律视为非法，回退本地兜底。
-                    if (targetId == null || target == null ||
-                        target.merchantId != profile.merchant.id || target.isClosed || target.id !in knownIds
-                    ) {
-                        fallback()
-                        return
+                HostedActionType.CREATE, HostedActionType.MERGE_UPDATE -> {
+                    val verificationPending = action.type == HostedActionType.CREATE &&
+                        (action.confidence == HostedConfidence.LOW || action.hasNoKeyTime())
+                    val draft = hostedDraft(profile, action, mergedText, verificationPending)
+                    val activity = if (action.type == HostedActionType.MERGE_UPDATE) {
+                        val targetId = action.targetActivityId
+                        val target = targetId?.let { groupBuyRepository.getActivity(it) }
+                        // 未知 / 跨商家 / 已关闭 / 不在上下文内的目标 id 一律视为非法，回退本地兜底。
+                        if (targetId == null || target == null ||
+                            target.merchantId != profile.merchant.id || target.isClosed || target.id !in knownIds
+                        ) return fallback()
+                        if (!appliedTargets.add(target.id)) continue
+                        groupBuyRepository.mergeCapturedActivity(target.id, draft)
+                    } else {
+                        groupBuyRepository.upsertWatchCaptured(draft)
                     }
-                    groupBuyRepository.mergeCapturedActivity(target.id, draft)
-                } else {
-                    groupBuyRepository.upsertWatchCaptured(draft)
+                    if (activity == null) return fallback()
+                    leadRepository.markAutoCaptured(activity)
+                    notifyAlert(
+                        sourceKey = sourceKey,
+                        title = "开团捕获 · ${profile.merchant.name}",
+                        body = activity.summary.ifBlank { "已登记开团活动" },
+                        activityId = activity.id,
+                    )
+                    landed += activity
+                    appliedTargets += activity.id
                 }
-                if (activity == null) {
-                    fallback()
-                    return
-                }
-                leadRepository.markAutoCaptured(activity)
-                notifyAlert(
-                    sourceKey = sourceKey,
-                    title = "开团捕获 · ${profile.merchant.name}",
-                    body = activity.summary.ifBlank { "已登记开团活动" },
-                    activityId = activity.id,
-                )
             }
         }
+        return when {
+            landed.isNotEmpty() -> GroupBuyCaptureOutcome.AutoPromoted(landed)
+            closed.isNotEmpty() -> GroupBuyCaptureOutcome.ClosedExisting(closed)
+            else -> GroupBuyCaptureOutcome.Ignored
+        }
     }
+
+    /** CREATE 动作是否缺关键时间：开团 / 截单 / 取餐三个时刻均未识别到。 */
+    private fun HostedAction.hasNoKeyTime(): Boolean =
+        openAtEpochMillis == null && cutoffAtEpochMillis == null && pickupAtEpochMillis == null
 
     /** AI 结构化草稿：时间 / 取餐点 / 摘要回填，缺省回退商家既有值；场次归并与去重仍由仓储完成。 */
     private fun hostedDraft(
         profile: MerchantProfile,
         action: HostedAction,
         rawText: String,
+        verificationPending: Boolean = false,
     ): GroupBuyActivityDraft {
         val supplyMode = action.supplyMode ?: profile.merchant.supplyMode
         val mode = GroupBuyActivityMode.fromSupplyMode(supplyMode)
@@ -772,8 +823,10 @@ class GroupBuyCaptureService(
         } else {
             null
         }
-        val summary = action.summary?.takeIf { it.isNotBlank() }
+        val rawSummary = action.summary?.takeIf { it.isNotBlank() }
             ?: rawText.lineSequence().firstOrNull().orEmpty()
+        // 低置信度 / 缺关键时间直落待核实活动：摘要带「AI 推测·待核实」标记，场次归属保留待人工补全。
+        val summary = if (verificationPending) "AI 推测·待核实：$rawSummary" else rawSummary
         return GroupBuyActivityDraft(
             id = action.targetActivityId,
             merchantId = profile.merchant.id,
@@ -791,8 +844,10 @@ class GroupBuyCaptureService(
             mealDateEpochDay = mealDate,
             mealSlot = mealSlot,
             mealDateResolved = action.openAtEpochMillis != null,
-            mealSlotResolved = supplyMode.supportsMealSlot,
+            mealSlotResolved = supplyMode.supportsMealSlot && anchor != null,
             bookingKey = BookingIdentityKey.fromText(rawText),
+            bookingState = BookingState.UNKNOWN,
+            pendingVerification = verificationPending,
             autoCaptured = true,
         )
     }
