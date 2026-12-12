@@ -24,7 +24,6 @@ import com.campuseats.parser.OrderStatusTemplate
 import com.campuseats.parser.ParsedSlot
 import com.campuseats.parser.StopClosureEligibility
 import com.campuseats.parser.OpenEvidence
-import com.campuseats.parser.OpenIntent
 import com.campuseats.parser.OpenIntentClassifier
 import com.campuseats.parser.SourceTriggerPolicy
 import com.campuseats.parser.TriggerContext
@@ -222,7 +221,6 @@ class GroupBuyCaptureService(
         }
         val bound = watchSources?.resolveBound(groupKey) ?: BoundSourceMatch.Unbound
         val watch = (bound as? BoundSourceMatch.Bound)?.source
-        val ambiguous = bound is BoundSourceMatch.Ambiguous
         // 发团来源可配置屏蔽词（群词表 block + 历史 ignoredKeywords）：命中即静默丢弃，不再进入关键词与模型识别。
         if (watch != null && watch.effectiveKeywordList().block.any { keyword ->
                 keyword.isNotBlank() && payload.text.contains(keyword, ignoreCase = true)
@@ -258,7 +256,6 @@ class GroupBuyCaptureService(
             watchType = watch?.sourceType,
             watchMerchantId = watch?.merchantId,
             watchSignalCreates = watch?.signalCreatesActivity == true,
-            watchAmbiguous = ambiguous,
             sourceKey = groupKey,
             watchKeywords = watch?.effectiveKeywordList(),
             isOwnMessage = isOwnMessage,
@@ -275,7 +272,6 @@ class GroupBuyCaptureService(
         watchType: WatchSourceType? = null,
         watchMerchantId: String? = null,
         watchSignalCreates: Boolean = false,
-        watchAmbiguous: Boolean = false,
         sourceKey: String? = null,
         watchKeywords: StoredKeywordList? = null,
         isOwnMessage: Boolean = false,
@@ -320,8 +316,6 @@ class GroupBuyCaptureService(
             explicitDate = result.explicitDate,
             specificTime = result.specificTime,
         )
-        val intent = OpenIntentClassifier.classify(evidence)
-
         // 主动导入不做停接判定；通知链路里带开团词 / 价格商品 / 时间结构 / 时间字段标签的消息
         // 也不算纯状态停接短句。两类都不进入停接联动，停接词不作为线索命中类别落库。
         val eligibilityText = stopClosureContextText ?: text
@@ -408,10 +402,6 @@ class GroupBuyCaptureService(
             )
         }
 
-        val sessionResolvable = sessionResolvable(result.slots, result.explicitDate)
-        // 校园团餐逐场判定：正文能唯一定位每个候选的用餐日 / 餐段即可成场；
-        // 多场分属不同用餐日 / 餐段时各自独立成场，不再要求整条消息同属一天。
-        val campusSlotsLocatable = result.slots.isNotEmpty() && result.slots.all { campusSlotLocatable(it) }
         val previewSlot = futurePreviewSlot(result.slots)
         val previewPromotable = effectiveMatch != null &&
             supportsActivity(effectiveMatch) &&
@@ -441,54 +431,40 @@ class GroupBuyCaptureService(
             }
         }
 
-        // 标准自动晋升：只对已绑定来源生效；未绑定来源即使正文精确命中商家也只静默留线索（AC7）。
-        // 开订动作由解析器 / 意图分类给出，不强制再命中开团词；弱信号（仅 @ / 卡片 / 宽泛词）已在上方闸门拦截。
-        val standardPromotable = watchType != null &&
-            effectiveMatch != null &&
-            supportsActivity(effectiveMatch) &&
-            effectiveMatch.autoPromotable &&
-            result.action == CaptureAction.OPEN &&
-            result.explicitDate &&
-            result.specificTime &&
-            result.slots.size == 1
-
-        // 第一层（默认、无需开关）：已绑定来源 + 命中生效开团词，场次可归属即自动成场。
-        val boundKeywordPromotable = watchType != null &&
+        // 已绑定发团来源：命中触发且非噪声后，不再被「场次可定位 / 槽位数 / 含糊归属」挡回线索。
+        // 默认层要求命中生效开团词；「信号即开团」开关层不要求关键词。未绑定来源即使正文精确命中
+        // 商家也只静默留线索；供给形态不支持活动、模糊命中或商家依旧不一致的只留线索。
+        val merchantConsistent = watchMerchantId == null ||
+            effectiveMatch?.profile?.merchant?.id == watchMerchantId
+        val keywordPromotable = watchType != null &&
             effectiveMatch != null &&
             supportsActivity(effectiveMatch) &&
             effectiveMatch.autoPromotable &&
             hasOpenKeyword &&
-            (watchMerchantId == null || effectiveMatch.profile.merchant.id == watchMerchantId) &&
-            (isOnlineSupply(effectiveMatch) || campusSlotsLocatable)
-
-        // 第二层（「信号即开团」开关，默认关）：打开后该来源任何通知都成场，
-        // 不要求关键词 / 日期时刻；缺时间由建稿沿用同场次历史并标注，仍去重、仍受人工保护。
-        // 连日期和时刻都推不出时落「今日 + 待补时间」兜底，同日只保留一条，后续闲聊走合并更新。
+            merchantConsistent
         val signalPromotable = watchSignalCreates &&
             watchType != null &&
             effectiveMatch != null &&
             supportsActivity(effectiveMatch) &&
             effectiveMatch.autoPromotable &&
-            (watchMerchantId == null || effectiveMatch.profile.merchant.id == watchMerchantId)
+            merchantConsistent
+        // 具体时刻锚定的强证据层：不再要求明确日期 / 单槽位 / 场次可定位；
+        // 日期缺失时草稿回退当日、餐段按 13:00 边界推断，多槽位各自归场。
+        val evidencePromotable = watchType != null &&
+            effectiveMatch != null &&
+            supportsActivity(effectiveMatch) &&
+            effectiveMatch.autoPromotable &&
+            merchantConsistent &&
+            result.specificTime
+        val boundPromotable = keywordPromotable || signalPromotable || evidencePromotable
 
-        val watchPromotable = boundKeywordPromotable || signalPromotable
-        val promotable = (standardPromotable || watchPromotable) && !watchAmbiguous
-
-        if (promotable) {
+        if (boundPromotable) {
             val target = effectiveMatch!!
             // 多餐段按「日期 + 餐段」（线上团购只按日期）分组，每组各建 / 各并一条；
             // 同组内多个候选由仓储合并补缺、估算→精确单向升级、截单取最早。
-            val drafts = if (watchPromotable) {
-                watchDrafts(target, result.slots, text, signalFallback = signalPromotable)
-            } else {
-                autoDrafts(target, result.slots, text)
-            }
+            val drafts = watchDrafts(target, result.slots, text, signalFallback = signalPromotable)
             val activities = drafts.mapNotNull { draft ->
-                if (watchPromotable) {
-                    groupBuyRepository.upsertWatchCaptured(draft)
-                } else {
-                    groupBuyRepository.upsertAutoCaptured(draft)
-                }
+                groupBuyRepository.upsertWatchCaptured(draft)
             }
             if (activities.isNotEmpty()) {
                 // 同身份、同用餐日的待核实线索随成场转为已自动捕获，离开收件箱但保留回溯证据。
@@ -508,7 +484,6 @@ class GroupBuyCaptureService(
             }
         }
 
-        val confirmedOpen = result.action == CaptureAction.OPEN || intent == OpenIntent.CONFIRMED_OPEN
         // 未绑定来源（即使正文精确命中商家）静默留线索，由既有核实流程确认归属后再绑定来源。
         val silent = watchType == null || effectiveMatch == null || !effectiveMatch.autoPromotable
         val beforeLeadIds = leadRepository.observePendingLeads().first().map { it.id }.toSet()
@@ -518,18 +493,13 @@ class GroupBuyCaptureService(
         )
         val isNewLead = lead.id !in beforeLeadIds
         val reason = when {
-            watchAmbiguous ->
-                "同一群名登记到多个发团来源，归属含糊：已留线索，请先去重绑定，期间不会自动建场"
-            confirmedOpen && !sessionResolvable && effectiveMatch?.autoPromotable == true ->
-                "待确认场次：正文明确开订，但未给出可唯一定位的用餐日或餐段，请回群核对"
             silent ->
                 "未绑定到已收录商家：暂归线索收件箱，可就地绑定发团来源；商家别名需手动确认后写入"
             else -> evidence.describe()
         }
         val reasonWithHits = reason + hitClue(openHit)
         // 未绑定 / 模糊命中的明确开团消息静默留线索；绑定商家的待确认线索只在新建时提示一次。
-        // 归属含糊（重复登记）即使商家命中也提示一次，避免被静默取第一条。
-        if ((!silent || watchAmbiguous) && isNewLead) {
+        if (!silent && isNewLead) {
             notifyAlert(
                 sourceKey = sourceKey,
                 title = "新捕获线索",
@@ -726,24 +696,11 @@ class GroupBuyCaptureService(
         )
     }
 
-    /**
-     * 校园团餐单个候选场次是否可唯一定位：必须带明确用餐日，再带餐段桶或具体时刻之一；
-     * 只有餐段 / 时刻、缺用餐日时不自动归场，留待核实。
-     */
-    private fun campusSlotLocatable(slot: ParsedSlot): Boolean =
-        slot.hasExplicitDate && (slot.bucket != TimeBucket.ALL_DAY || slot.hasSpecificTime)
-
-    /** 场次是否可唯一定位：非空且同属一个用餐日，并带明确日期 / 餐段 / 具体时刻之一。 */
-    private fun sessionResolvable(slots: List<ParsedSlot>, explicitDate: Boolean): Boolean {
-        if (slots.isEmpty()) return explicitDate
-        val anchor = slots.first()
-        val sameSessionDay = slots.all { it.dateEpochDay == anchor.dateEpochDay }
-        return sameSessionDay &&
-            (explicitDate || anchor.bucket != TimeBucket.ALL_DAY || anchor.hasSpecificTime)
-    }
-
     private fun isOnlineSupply(match: MerchantMatch): Boolean =
         !match.profile.merchant.supplyMode.supportsMealSlot
+
+    private fun MealSession.toMealSlot(): CampusMealSlot =
+        if (this == MealSession.LUNCH) CampusMealSlot.LUNCH else CampusMealSlot.DINNER
 
     /** 仅「校园团餐 / 线上团购」形态可成场；常驻外卖、零售品牌只落线索。 */
     private fun supportsActivity(match: MerchantMatch): Boolean =
@@ -793,8 +750,14 @@ class GroupBuyCaptureService(
         val reuse = slot == null ||
             (slot.openMinuteOfDay == null && slot.cutoffMinuteOfDay == null && slot.pickupMinuteOfDay == null)
 
+        // 缺明确餐段时刻时以 13:00 为界推午 / 晚场；历史沿用按推断出的同餐段场次查找。
+        val inferredMealSlot = if (isCampusMeal) {
+            slot?.bucket?.toMealSlot() ?: MealSession.sessionOf(clock.nowEpochMillis(), zone).toMealSlot()
+        } else null
         val history = if (isCampusMeal && reuse) {
-            val session = MealSession.sessionOf(clock.nowEpochMillis(), zone)
+            val session = inferredMealSlot?.let {
+                if (it == CampusMealSlot.LUNCH) MealSession.LUNCH else MealSession.EVENING
+            } ?: MealSession.sessionOf(clock.nowEpochMillis(), zone)
             groupBuyRepository.latestActivityForMerchantInSession(merchant.id, session)
         } else null
 
@@ -852,7 +815,7 @@ class GroupBuyCaptureService(
             timeSource = source,
             // 线上团购：取餐时刻与餐段恒空，日期只作分组 / 去重键，不是「用餐日期」语义。
             mealDateEpochDay = resolvedDate,
-            mealSlot = if (isCampusMeal) slot?.bucket?.toMealSlot() else null,
+            mealSlot = inferredMealSlot,
             mealDateResolved = slot?.hasExplicitDate == true,
             mealSlotResolved = isCampusMeal && slot?.bucket != TimeBucket.ALL_DAY,
             bookingKey = BookingIdentityKey.fromText(rawText),
@@ -888,13 +851,6 @@ class GroupBuyCaptureService(
             hitCategory = hit?.category?.name,
         )
     }
-
-    private fun autoDrafts(
-        match: MerchantMatch,
-        slots: List<ParsedSlot>,
-        rawText: String,
-    ): List<GroupBuyActivityDraft> = groupSlots(match, slots)
-        .map { group -> buildDraft(match, representativeSlot(group), rawText) }
 
     private suspend fun watchDrafts(
         match: MerchantMatch,
@@ -945,33 +901,6 @@ class GroupBuyCaptureService(
             return activities.first().summary.ifBlank { "已创建今日开团活动，点开看时间与截单" }
         }
         return "已登记 ${activities.size} 场开团，点开核对时间与截单"
-    }
-
-    private fun buildDraft(
-        match: MerchantMatch,
-        slot: ParsedSlot,
-        rawText: String,
-    ): GroupBuyActivityDraft {
-        val zone = clock.zoneId()
-        val isCampusMeal = GroupBuyActivityMode.fromSupplyMode(match.profile.merchant.supplyMode) ==
-            GroupBuyActivityMode.CAMPUS_GROUP_MEAL
-        val pickup = slot.pickupMinuteOfDay?.let { slot.millis(zone, it) }
-        val explicitCutoff = slot.cutoffMinuteOfDay?.let { slot.millis(zone, it) }
-        // 线上团购不写取餐时刻，也不由取餐反推截单。
-        val pickupAt = if (isCampusMeal) pickup else null
-        val cutoff = explicitCutoff ?: pickupAt?.minus(ESTIMATED_CUTOFF_LEAD_MILLIS)
-        val cutoffEstimated = explicitCutoff == null && cutoff != null
-        return GroupBuyActivityDraft(
-            merchantId = match.profile.merchant.id,
-            channelEntryId = match.profile.preferredChannel?.id,
-            openAtEpochMillis = slot.openMinuteOfDay?.let { slot.millis(zone, it) },
-            cutoffAtEpochMillis = cutoff,
-            cutoffIsEstimated = cutoffEstimated,
-            pickupAtEpochMillis = pickupAt,
-            summary = rawText.lineSequence().firstOrNull().orEmpty(),
-            timeSource = if (cutoffEstimated) TimeSource.ESTIMATE else TimeSource.LOCAL_RULE,
-            bookingKey = BookingIdentityKey.fromText(rawText),
-        )
     }
 
     /** 待开团预告场次：日期在未来，或同日但开订时刻仍在当前之后。 */

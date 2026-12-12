@@ -170,7 +170,7 @@ class BoundSourceAutoIntakeRepositoryTest {
     }
 
     @Test
-    fun differentDaySameMerchant_doesNotMergeAcrossDays() = runTest {
+    fun onlineCrossDayOpenActivity_mergesIntoContinuation() = runTest {
         val merchant = createMerchant("线上吐司")
         val today = clock.today().toEpochDay()
 
@@ -182,6 +182,34 @@ class BoundSourceAutoIntakeRepositoryTest {
                 autoCaptured = true,
             )
         )
+        // 跨天续报：活动仍在进行中（未过截单），并入同一场，不重复建单。
+        repository.upsertWatchCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                mealDateEpochDay = today + 1,
+                summary = "明天的团",
+                autoCaptured = true,
+            )
+        )
+
+        assertThat(repository.observeActivities().first()).hasSize(1)
+    }
+
+    @Test
+    fun onlinePastCutoffActivity_doesNotMergeCrossDay() = runTest {
+        val merchant = createMerchant("线上吐司")
+        val today = clock.today().toEpochDay()
+
+        repository.upsertWatchCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                mealDateEpochDay = today,
+                cutoffAtEpochMillis = now - 60 * 60_000L,
+                summary = "已截单的团",
+                autoCaptured = true,
+            )
+        )
+        // 上一场已过截单，不算进行中：跨天新单独立成场。
         repository.upsertWatchCaptured(
             GroupBuyActivityDraft(
                 merchantId = merchant.merchant.id,
