@@ -36,7 +36,7 @@ fun ProfileTabBody(
     onOpenNotifySettings: () -> Unit,
     onOpenByokSettings: () -> Unit,
     onOpenPickupPoints: () -> Unit = {},
-    onOpenPriceCheckPlans: () -> Unit = {},
+    onOpenScheduleReminder: () -> Unit = {},
     onOpenMealLedger: () -> Unit = {},
     onOpenPoolRules: () -> Unit = {},
     updateEntry: (@Composable () -> Unit)? = null,
@@ -110,15 +110,15 @@ fun ProfileTabBody(
             onClick = onOpenByokSettings,
         )
         Text(
-            "比价提醒",
+            "定时与提醒",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         ProfileEntryCard(
-            title = "查价计划",
-            description = "周期比价提醒与神券入口管理；到点提醒，当餐已打卡自动静默。",
-            tag = "profile_price_check",
-            onClick = onOpenPriceCheckPlans,
+            title = "定时与提醒",
+            description = "临期汇总、每日 AI 采购建议与查价计划统一在这里管理。",
+            tag = "profile_schedule_reminder",
+            onClick = onOpenScheduleReminder,
         )
         Card(
             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),

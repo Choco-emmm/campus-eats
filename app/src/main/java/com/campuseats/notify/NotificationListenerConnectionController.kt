@@ -15,11 +15,22 @@ class NotificationListenerConnectionController(
     private val clock: Clock,
 ) {
 
+    /** 进程内最近一次连接状态；只供顶部健康条判断「监听是否断连」，不落盘。 */
+    @Volatile
+    private var connected: Boolean = false
+
+    /** 当前监听服务是否处于已绑定状态。 */
+    val isConnected: Boolean
+        get() = connected
+
     /** 服务正常绑定回调：无需重绑，也不记录重绑时间。 */
-    fun onConnected() = Unit
+    fun onConnected() {
+        connected = true
+    }
 
     /** 服务断连回调：经端口请求系统重新绑定；成功发出后才记录本次重绑时间。 */
     suspend fun onDisconnected(component: ComponentName) {
+        connected = false
         val rebound = reconnectPort.requestRebind(component)
         if (rebound) {
             preferences.setLastNotifyRebindEpochMillis(clock.nowEpochMillis())
