@@ -30,11 +30,14 @@ import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.L2Transport
 import com.campuseats.parser.OpenAiCompatibleL2Client
 import com.campuseats.parser.SecretStore
+import com.campuseats.notify.ActiveNotificationSource
+import com.campuseats.notify.AndroidActiveNotificationSource
 import com.campuseats.notify.AndroidNotificationGateway
 import com.campuseats.notify.AndroidKeepAlivePort
 import com.campuseats.notify.AndroidNotificationReconnectPort
 import com.campuseats.notify.AndroidWakeLockPort
 import com.campuseats.notify.KeepAlivePort
+import com.campuseats.notify.NoOpActiveNotificationSource
 import com.campuseats.notify.NoOpKeepAlivePort
 import com.campuseats.notify.NoOpNotificationGateway
 import com.campuseats.notify.NoOpNotificationReconnectPort
@@ -139,6 +142,7 @@ open class AppContainer(
     wakeLockPort: WakeLockPort = NoOpWakeLockPort,
     reconnectPort: NotificationReconnectPort = NoOpNotificationReconnectPort,
     keepAlivePort: KeepAlivePort = NoOpKeepAlivePort,
+    activeNotificationSource: ActiveNotificationSource = NoOpActiveNotificationSource,
     appUpdateTransportOverride: com.campuseats.update.AppUpdateTransport? = null,
     accountBalanceTransportOverride: AccountBalanceTransport? = null,
     val apkInstallerPort: com.campuseats.update.ApkInstallerPort =
@@ -150,6 +154,7 @@ open class AppContainer(
     private val injectedWakeLockPort: WakeLockPort = wakeLockPort
     private val injectedReconnectPort: NotificationReconnectPort = reconnectPort
     private val injectedKeepAlivePort: KeepAlivePort = keepAlivePort
+    private val injectedActiveNotificationSource: ActiveNotificationSource = activeNotificationSource
     private val injectedAppUpdateTransport = appUpdateTransportOverride
     private val injectedAccountBalanceTransport = accountBalanceTransportOverride
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
@@ -502,6 +507,10 @@ open class AppContainer(
     val keepAlivePort: KeepAlivePort
         get() = injectedKeepAlivePort
 
+    /** 通知栏活跃会话读取端口（冷启动导群双来源之一）。 */
+    val activeNotificationSource: ActiveNotificationSource
+        get() = injectedActiveNotificationSource
+
     val orderRecognitionService: com.campuseats.order.OrderRecognitionService by lazy {
         com.campuseats.order.OrderRecognitionService(
             ocrEngine = ocrEngine,
@@ -744,6 +753,7 @@ open class AppContainer(
                 wakeLockPort = AndroidWakeLockPort(appContext),
                 reconnectPort = AndroidNotificationReconnectPort(),
                 keepAlivePort = AndroidKeepAlivePort(appContext),
+                activeNotificationSource = AndroidActiveNotificationSource(),
                 apkInstallerPort = com.campuseats.update.AndroidApkInstallerPort(appContext),
                 updatesDir = java.io.File(appContext.cacheDir, "updates"),
             )

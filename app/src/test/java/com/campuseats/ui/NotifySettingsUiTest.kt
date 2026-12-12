@@ -182,18 +182,15 @@ class NotifySettingsUiTest {
     }
 
     @Test
-    fun expirySummaryCard_showsTimeRow_whenEnabled_andTogglesCallback() {
-        var toggled: Boolean? = null
+    fun migratedScheduleSettings_areNotShownOnNotifyPage() {
         composeRule.setContent {
             NotifyCaptureSettingsScreen(
-                permissionGranted = false,
+                permissionGranted = true,
+                listenerConnected = true,
+                batteryOptimizationIgnored = true,
                 ignoredSources = emptyList(),
                 auditLogs = emptyList(),
                 zoneId = ZoneId.of("Asia/Shanghai"),
-                expirySummaryEnabled = true,
-                expirySummaryHour = 10,
-                expirySummaryMinute = 0,
-                onToggleExpirySummary = { toggled = it },
                 onBack = {},
                 onOpenPermissionSettings = {},
                 onRemoveIgnoredSource = {},
@@ -201,82 +198,8 @@ class NotifySettingsUiTest {
             )
         }
 
-        composeRule.onNodeWithTag("expiry_summary_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("expiry_summary_time_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("expiry_summary_switch").performClick()
-        assertThat(toggled).isFalse()
-    }
-
-    @Test
-    fun expirySummaryCard_hidesTimeRow_whenDisabled() {
-        composeRule.setContent {
-            NotifyCaptureSettingsScreen(
-                permissionGranted = false,
-                ignoredSources = emptyList(),
-                auditLogs = emptyList(),
-                zoneId = ZoneId.of("Asia/Shanghai"),
-                expirySummaryEnabled = false,
-                onBack = {},
-                onOpenPermissionSettings = {},
-                onRemoveIgnoredSource = {},
-                onClearAuditLogs = {},
-            )
-        }
-
-        composeRule.onNodeWithTag("expiry_summary_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("expiry_summary_time_button").assertDoesNotExist()
-    }
-
-    @Test
-    fun adviceCard_showsTimeAndNotifyRow_whenEnabled_andTogglesCallback() {
-        var toggled: Boolean? = null
-        var notifyToggled: Boolean? = null
-        composeRule.setContent {
-            NotifyCaptureSettingsScreen(
-                permissionGranted = false,
-                ignoredSources = emptyList(),
-                auditLogs = emptyList(),
-                zoneId = ZoneId.of("Asia/Shanghai"),
-                adviceAutoGenerateEnabled = true,
-                adviceDailyHour = 20,
-                adviceDailyMinute = 0,
-                adviceNotifyEnabled = true,
-                onToggleAdviceAutoGenerate = { toggled = it },
-                onToggleAdviceNotify = { notifyToggled = it },
-                onBack = {},
-                onOpenPermissionSettings = {},
-                onRemoveIgnoredSource = {},
-                onClearAuditLogs = {},
-            )
-        }
-
-        composeRule.onNodeWithTag("advice_auto_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("advice_time_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("advice_notify_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("advice_auto_switch").performClick()
-        assertThat(toggled).isFalse()
-        composeRule.onNodeWithTag("advice_notify_switch").performClick()
-        assertThat(notifyToggled).isFalse()
-    }
-
-    @Test
-    fun adviceCard_hidesTimeAndNotifyRow_whenDisabled() {
-        composeRule.setContent {
-            NotifyCaptureSettingsScreen(
-                permissionGranted = false,
-                ignoredSources = emptyList(),
-                auditLogs = emptyList(),
-                zoneId = ZoneId.of("Asia/Shanghai"),
-                adviceAutoGenerateEnabled = false,
-                onBack = {},
-                onOpenPermissionSettings = {},
-                onRemoveIgnoredSource = {},
-                onClearAuditLogs = {},
-            )
-        }
-
-        composeRule.onNodeWithTag("advice_auto_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("advice_time_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("expiry_summary_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("advice_auto_switch").assertDoesNotExist()
         composeRule.onNodeWithTag("advice_notify_switch").assertDoesNotExist()
     }
 

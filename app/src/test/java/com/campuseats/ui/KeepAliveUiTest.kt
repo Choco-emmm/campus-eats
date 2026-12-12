@@ -79,7 +79,7 @@ class KeepAliveUiTest {
     }
 
     @Test
-    fun profile_priceCheckEntryFiresCallback() {
+    fun profile_scheduleReminderEntryFiresCallback() {
         var opened = false
 
         composeRule.setContent {
@@ -88,11 +88,11 @@ class KeepAliveUiTest {
                 onOpenBackup = {},
                 onOpenNotifySettings = {},
                 onOpenByokSettings = {},
-                onOpenPriceCheckPlans = { opened = true },
+                onOpenScheduleReminder = { opened = true },
             )
         }
 
-        composeRule.onNodeWithTag("profile_price_check").performScrollTo().performClick()
+        composeRule.onNodeWithTag("profile_schedule_reminder").performScrollTo().performClick()
         assertThat(opened).isTrue()
     }
 

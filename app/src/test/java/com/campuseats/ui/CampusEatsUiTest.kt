@@ -511,9 +511,9 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
-        // 「我的」进入查价计划管理：列表、新建入口、启停开关都在。
+        // 「我的」进入「定时与提醒」：查价计划列表、新建入口、启停开关都在。
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
-        composeRule.onNodeWithTag("profile_price_check").performScrollTo().performClick()
+        composeRule.onNodeWithTag("profile_schedule_reminder").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodes(hasTestTag("plan_list_create_button")).fetchSemanticsNodes().isNotEmpty()
         }

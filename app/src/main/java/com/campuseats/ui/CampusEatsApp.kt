@@ -125,6 +125,7 @@ import com.campuseats.ui.merchant.FavoritesAiUi
 import com.campuseats.ui.merchant.FavoritesImportScreen
 import com.campuseats.ui.merchant.FavoritesImportUiState
 import com.campuseats.ui.merchant.GroupListImportDialog
+import com.campuseats.ui.merchant.NotificationSourceWizardDialog
 import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
 import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
@@ -153,6 +154,9 @@ import com.campuseats.ui.update.ProfileUpdateEntry
 import com.campuseats.ui.taste.TasteProfileEntryCard
 import com.campuseats.ui.taste.TasteProfileScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
+import com.campuseats.ui.settings.ScheduleReminderSettingsScreen
+import com.campuseats.notify.ActiveNotificationSourceItem
+import com.campuseats.notify.ActiveNotificationSourceMerger
 import com.campuseats.notify.NotifySource
 import com.campuseats.notify.NotificationHealthStatus
 import com.campuseats.ui.share.ShareImageChooserSheet
@@ -190,6 +194,7 @@ object AppRoutes {
     const val BACKUP = "settings/backup"
     const val BYOK_SETTINGS = "settings/l2"
     const val SETTINGS_NOTIFY = "settings/notify"
+    const val SETTINGS_SCHEDULE = "settings/schedule"
     const val SETTINGS_PICKUP_POINTS = "settings/pickup-points"
     const val SETTINGS_KEYWORDS = "settings/keywords"
     const val UPDATE = "settings/update"
@@ -412,6 +417,21 @@ fun CampusEatsApp(
             scope = scope,
             onMessage = { showMessage(it) },
         )
+
+        var sourceWizardOpen by remember { mutableStateOf(false) }
+        var sourceWizardCandidates by remember { mutableStateOf<List<ActiveNotificationSourceItem>>(emptyList()) }
+        LaunchedEffect(sourceWizardOpen, auditLogs, watchSources) {
+            if (!sourceWizardOpen) return@LaunchedEffect
+            val systemSessions = runCatching { container.activeNotificationSource.activeSessions() }
+                .getOrDefault(emptyList())
+            sourceWizardCandidates = ActiveNotificationSourceMerger.merge(
+                systemSessions = systemSessions,
+                localLogs = auditLogs,
+                boundNames = watchSources.map { it.sourceName }.toSet(),
+                ignoredSources = preferences.ignoredSources.toSet(),
+                clock = container.clock,
+            )
+        }
 
         val provincePicker = rememberProvincePickerController(
             locator = container.provinceLocatorPort,
@@ -1324,6 +1344,32 @@ fun CampusEatsApp(
             )
         }
 
+        if (sourceWizardOpen) {
+            NotificationSourceWizardDialog(
+                candidates = sourceWizardCandidates,
+                merchants = activeMerchants,
+                zoneId = container.clock.zoneId(),
+                onQuickCreateMerchant = quickCreateMerchant,
+                onConfirm = { drafts ->
+                    scope.launch {
+                        runCatching {
+                            container.watchSourceRepository.bindGroupListSources(drafts, preferences.globalKeywords)
+                        }.onSuccess { saved ->
+                            sourceWizardOpen = false
+                            showMessage("已绑定 ${saved.size} 个发团来源")
+                        }.onFailure { showMessage(it.message ?: "批量建源失败") }
+                    }
+                },
+                onDismiss = { sourceWizardOpen = false },
+                onOpenScreenshotImport = {
+                    sourceWizardOpen = false
+                    groupListImportPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
+            )
+        }
+
         if (showPoolRules) {
             RecommendationPoolRulesSheet(
                 policy = preferences.poolPolicy,
@@ -1363,7 +1409,7 @@ fun CampusEatsApp(
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                             onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
                             onOpenPickupPoints = { navController.navigate(AppRoutes.SETTINGS_PICKUP_POINTS) },
-                            onOpenPriceCheckPlans = { navController.navigate(AppRoutes.PRICE_CHECK_PLANS) },
+                            onOpenScheduleReminder = { navController.navigate(AppRoutes.SETTINGS_SCHEDULE) },
                             keepAlivePending = keepAlivePending,
                             defaultProvince = preferences.defaultProvince,
                             copyGuideDirectJump = preferences.copyGuideDirectJump,
@@ -2474,6 +2520,7 @@ fun CampusEatsApp(
                     composable(AppRoutes.SETTINGS_NOTIFY) {
                         NotifyCaptureSettingsScreen(
                             permissionGranted = container.notificationGateway.isPermissionGranted(),
+                            listenerConnected = container.notificationListenerConnectionController.isConnected,
                             batteryOptimizationIgnored = batteryOptimizationIgnored,
                             ignoredSources = preferences.ignoredSources,
                             watchSources = watchSources,
@@ -2482,21 +2529,6 @@ fun CampusEatsApp(
                             captureAlertsEnabled = preferences.captureAlertsEnabled,
                             onToggleCaptureAlerts = { enabled ->
                                 scope.launch { container.preferencesRepository.setCaptureAlertsEnabled(enabled) }
-                            },
-                            expirySummaryEnabled = preferences.expirySummaryEnabled,
-                            expirySummaryHour = preferences.expirySummaryHour,
-                            expirySummaryMinute = preferences.expirySummaryMinute,
-                            onToggleExpirySummary = { enabled ->
-                                scope.launch {
-                                    container.preferencesRepository.setExpirySummaryEnabled(enabled)
-                                    container.expiryReminderScheduler.onEnabledToggled(enabled)
-                                }
-                            },
-                            onSetExpirySummaryTime = { hour, minute ->
-                                scope.launch {
-                                    container.preferencesRepository.setExpirySummaryTime(hour, minute)
-                                    container.expiryReminderScheduler.onTimeChanged()
-                                }
                             },
                             notifyGuideSeen = preferences.notifyGuideSeen,
                             onGuideDismissed = {
@@ -2512,21 +2544,6 @@ fun CampusEatsApp(
                             notificationHealth = notificationHealth,
                             onClearNotificationHealth = {
                                 scope.launch { container.preferencesRepository.clearNotificationHealth() }
-                            },
-                            adviceAutoGenerateEnabled = preferences.adviceAutoGenerateEnabled,
-                            adviceDailyHour = preferences.adviceDailyHour,
-                            adviceDailyMinute = preferences.adviceDailyMinute,
-                            adviceNotifyEnabled = preferences.adviceNotifyEnabled,
-                            onToggleAdviceAutoGenerate = { enabled ->
-                                purchaseHost.toggleAutoGenerate(enabled)
-                            },
-                            onSetAdviceTime = { hour, minute ->
-                                purchaseHost.setDailyTime(hour, minute)
-                            },
-                            onToggleAdviceNotify = { enabled ->
-                                scope.launch {
-                                    container.preferencesRepository.setAdviceNotifyEnabled(enabled)
-                                }
                             },
                             onAddWatchSource = { merchantId, name, type, keywordList, pointIds,
                                                  triggerMode, parseMode, triggerAtAll, senders, attachments, keywords ->
@@ -2606,6 +2623,60 @@ fun CampusEatsApp(
                             onClearAuditLogs = {
                                 scope.launch { container.captureAuditLogRepository.clearAll() }
                             },
+                            onOpenSourceWizard = { sourceWizardOpen = true },
+                            onOpenScreenshotImport = {
+                                groupListImportPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                        )
+                    }
+
+                    composable(AppRoutes.SETTINGS_SCHEDULE) {
+                        ScheduleReminderSettingsScreen(
+                            expirySummaryEnabled = preferences.expirySummaryEnabled,
+                            expirySummaryHour = preferences.expirySummaryHour,
+                            expirySummaryMinute = preferences.expirySummaryMinute,
+                            onToggleExpirySummary = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setExpirySummaryEnabled(enabled)
+                                    container.expiryReminderScheduler.onEnabledToggled(enabled)
+                                }
+                            },
+                            onSetExpirySummaryTime = { hour, minute ->
+                                scope.launch {
+                                    container.preferencesRepository.setExpirySummaryTime(hour, minute)
+                                    container.expiryReminderScheduler.onTimeChanged()
+                                }
+                            },
+                            adviceAutoGenerateEnabled = preferences.adviceAutoGenerateEnabled,
+                            adviceDailyHour = preferences.adviceDailyHour,
+                            adviceDailyMinute = preferences.adviceDailyMinute,
+                            adviceNotifyEnabled = preferences.adviceNotifyEnabled,
+                            onToggleAdviceAutoGenerate = { enabled ->
+                                purchaseHost.toggleAutoGenerate(enabled)
+                            },
+                            onSetAdviceTime = { hour, minute ->
+                                purchaseHost.setDailyTime(hour, minute)
+                            },
+                            onToggleAdviceNotify = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setAdviceNotifyEnabled(enabled)
+                                }
+                            },
+                            plans = priceCheckPlans,
+                            onCreatePlan = { navController.navigate(AppRoutes.PRICE_CHECK_NEW) },
+                            onOpenPlan = { plan -> navController.navigate(AppRoutes.priceCheckEdit(plan.id)) },
+                            onTogglePlan = { plan, enabled ->
+                                scope.launch {
+                                    runCatching {
+                                        container.priceCheckPlanRepository.setEnabled(plan.id, enabled)
+                                        container.priceCheckScheduler.onPlanSaved(plan.id)
+                                    }
+                                        .onFailure { showMessage(it.message ?: "保存失败") }
+                                }
+                            },
+                            onBack = { navController.popBackStack() },
                         )
                     }
 
