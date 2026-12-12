@@ -453,7 +453,7 @@ class GroupBuyHostedCaptureTest {
         val auditRepo = AiEgressAuditRepository(database, clock)
         val usageRepo = AiTokenUsageRepository(database, clock)
         val delegate = FakeL2Transport()
-        val transport = AuditedL2Transport(delegate, auditRepo, usageRepo, clock)
+        val transport = AuditedL2Transport(delegate, auditRepo, usageRepo, clock, redactBeforeSend = { true })
         val client = OpenAiCompatibleL2Client(
             configProvider = { ByokConfig(baseUrl = "", modelName = "", apiKey = null) },
             transport = transport,
@@ -506,7 +506,7 @@ class GroupBuyHostedCaptureTest {
         val delegate = FakeL2Transport(
             Result.success("""{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}}"""),
         )
-        val transport = AuditedL2Transport(delegate, auditRepo, usageRepo, clock)
+        val transport = AuditedL2Transport(delegate, auditRepo, usageRepo, clock, redactBeforeSend = { true })
         val client = OpenAiCompatibleL2Client(
             configProvider = { ByokConfig("https://api.example.com", "demo-model", "sk-test-key") },
             transport = transport,
@@ -537,7 +537,7 @@ class GroupBuyHostedCaptureTest {
                 """{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":14,"completion_tokens":9,"total_tokens":23}}""",
             ),
         )
-        val transport = AuditedL2Transport(delegate, auditRepo, usageRepo, clock)
+        val transport = AuditedL2Transport(delegate, auditRepo, usageRepo, clock, redactBeforeSend = { true })
         val client = OpenAiCompatibleL2Client(
             configProvider = { ByokConfig("https://api.example.com", "demo-model", "sk-test-key") },
             transport = transport,
@@ -595,3 +595,4 @@ class GroupBuyHostedCaptureTest {
 
     //endregion
 }
+
