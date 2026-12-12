@@ -36,5 +36,8 @@ Thumbs.db
 .workbuddy/
 prototypes/
 
+# Machine-private agent notes (device IPs, relay addresses, local install paths)
+docs/agents/*.local.md
+
 # Generated release output (manifest + APK served locally, see docs/release.md)
 /dist/
