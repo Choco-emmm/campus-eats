@@ -1,6 +1,8 @@
 package com.campuseats.ui.home
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -10,19 +12,20 @@ import androidx.compose.ui.unit.height
 import com.campuseats.recommend.Recommendation
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.recommend.RecommendationReason
+import com.campuseats.storage.BookingState
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.GroupBuyOrder
+import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
-import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.SupplyMode
-import com.campuseats.ui.capture.EatQuickCaptureBar
 import com.campuseats.ui.eat.EatDecisionSection
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
-import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
 import org.junit.Test
@@ -32,7 +35,8 @@ import org.robolectric.annotation.Config
 import java.time.ZoneId
 
 /**
- * 「今天吃什么」首屏垂直顺序：紧急截单条（仅在存在时）→ 翻牌主卡 / 空态引导 → 次级快捷区 → 查价计划。
+ * 今日行动台首屏垂直顺序（ADR-0017）：紧急状态条（仅在存在时）→ 此刻能跟的团 → 今日待办 → 下一顿吃什么；
+ * 无团时可跟团区块折叠为单行，无事项时待办整区隐藏。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h1900dp")
@@ -98,9 +102,9 @@ class HomeHierarchyUiTest {
         urgentCutoffAtEpochMillis = null,
     )
 
-    private fun urgentActivity(): GroupBuyActivity = GroupBuyActivity(
-        id = "act-1",
-        merchantId = "m-a",
+    private fun bookableActivity(id: String, merchantId: String): GroupBuyActivity = GroupBuyActivity(
+        id = id,
+        merchantId = merchantId,
         channelEntryId = null,
         openAtEpochMillis = now - 3_600_000L,
         cutoffAtEpochMillis = now + 20 * 60_000L,
@@ -112,11 +116,39 @@ class HomeHierarchyUiTest {
         manuallyEdited = false,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
+        activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+        mealDateEpochDay = now / 86_400_000L,
+        mealSlot = CampusMealSlot.DINNER,
+        bookingState = BookingState.ACCEPTING,
     )
+
+    private fun pendingEntry(merchantId: String, merchantName: String): PendingPickupEntry {
+        val activity = bookableActivity("pending-$merchantId", merchantId).copy(
+            bookingState = BookingState.CLOSED,
+            isClosed = true,
+            disposition = GroupBuyDisposition.JOINED,
+            cutoffAtEpochMillis = now - 3_600_000L,
+        )
+        val order = GroupBuyOrder(
+            id = "order-$merchantId",
+            activityId = activity.id,
+            items = listOf(GroupBuyOrderItem("双拼饭", 1, 1380)),
+            totalPaidCents = null,
+            totalManuallyOverridden = false,
+            shipDateEpochDay = null,
+            courier = null,
+            origin = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        return PendingPickupEntry(activity, order, merchantName)
+    }
 
     private fun mountHome(
         merchants: List<MerchantProfile>,
-        withUrgentCutoff: Boolean,
+        bookable: List<GroupBuyActivity> = emptyList(),
+        pending: List<PendingPickupEntry> = emptyList(),
+        withUrgentCutoff: Boolean = false,
         decisionContent: (@Composable (List<MerchantProfile>) -> Unit)? = { pool ->
             EatDecisionSection(
                 recommendations = pool.map(::recommendation),
@@ -138,7 +170,7 @@ class HomeHierarchyUiTest {
                     urgentBanner = if (withUrgentCutoff) {
                         {
                             UrgentGroupMealBanner(
-                                activities = listOf(urgentActivity()),
+                                activities = listOf(bookableActivity("urgent-1", "m-a")),
                                 merchantNames = mapOf("m-a" to "一号食堂"),
                                 zoneId = zone,
                                 nowEpochMillis = now,
@@ -148,31 +180,7 @@ class HomeHierarchyUiTest {
                     } else {
                         null
                     },
-                    eatQuickCapture = { EatQuickCaptureBar(onPickImage = {}) },
                     eatDecisionContent = decisionContent,
-                    priceCheckSection = {
-                        PriceCheckSection(
-                            plans = listOf(
-                                PriceCheckPlan(
-                                    id = "plan-1",
-                                    name = "晚饭前比价",
-                                    triggerMinuteOfDay = 18 * 60,
-                                    repeatDays = emptySet(),
-                                    groupId = null,
-                                    merchantIds = emptyList(),
-                                    silentWhenLogged = true,
-                                    enabled = true,
-                                    couponUrl = null,
-                                    createdAtEpochMillis = now,
-                                    updatedAtEpochMillis = now,
-                                ),
-                            ),
-                            zoneId = zone,
-                            nowEpochMillis = now,
-                            onLaunchPlan = {},
-                            onOpenCoupon = {},
-                        )
-                    },
                 ),
                 onOpenMerchants = {},
                 onCreateMerchant = {},
@@ -182,6 +190,9 @@ class HomeHierarchyUiTest {
                 onOpenBackup = {},
                 onOpenByokSettings = {},
                 onOpenNotifySettings = {},
+                bookableActivities = bookable,
+                pendingPickupEntries = pending,
+                homeMerchantNames = mapOf("m-a" to "一号食堂", "m-b" to "二号面包房"),
             )
         }
     }
@@ -195,12 +206,41 @@ class HomeHierarchyUiTest {
     }
 
     @Test
-    fun whatToEat_rendersFlipCardAboveQuickCaptureAndPriceCheckPlan() {
-        mountHome(merchants = listOf(profile("m-a", "一号食堂"), profile("m-b", "二号面包房")), withUrgentCutoff = false)
+    fun actionHome_placesBookableAboveTodoAboveEatDecision() {
+        mountHome(
+            merchants = listOf(profile("m-a", "一号食堂"), profile("m-b", "二号面包房")),
+            bookable = listOf(bookableActivity("act-1", "m-a")),
+            pending = listOf(pendingEntry("m-a", "一号食堂")),
+        )
 
-        composeRule.onNodeWithTag("urgent_banner").assertDoesNotExist()
-        assertRenderedAbove("eat_recommendation_card", "eat_quick_capture")
-        assertRenderedAbove("eat_quick_capture", "price_check_section")
+        composeRule.onNodeWithTag("home_bookable_meals").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_today_todos").assertIsDisplayed()
+        composeRule.onNodeWithTag("eat_recommendation_card").assertIsDisplayed()
+        assertRenderedAbove("home_bookable_meals", "home_today_todos")
+        assertRenderedAbove("home_today_todos", "eat_recommendation_card")
+    }
+
+    @Test
+    fun actionHome_hidesTodoZoneWhenNoPendingAndNoPantry() {
+        mountHome(
+            merchants = listOf(profile("m-a", "一号食堂")),
+            bookable = listOf(bookableActivity("act-1", "m-a")),
+            pending = emptyList(),
+        )
+
+        composeRule.onNodeWithTag("home_today_todos").assertDoesNotExist()
+    }
+
+    @Test
+    fun actionHome_foldsBookableSectionIntoSingleLineWhenNoGroup() {
+        mountHome(
+            merchants = listOf(profile("m-a", "一号食堂")),
+            bookable = emptyList(),
+            pending = emptyList(),
+        )
+
+        composeRule.onNodeWithTag("home_bookable_meals_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_bookable_meals").assertDoesNotExist()
     }
 
     @Test
@@ -209,70 +249,25 @@ class HomeHierarchyUiTest {
 
         composeRule.onNodeWithTag("urgent_banner").assertExists()
         assertRenderedAbove("urgent_banner", "eat_recommendation_card")
-        assertRenderedAbove("eat_recommendation_card", "eat_quick_capture")
     }
 
     @Test
-    fun whatToEat_emptyMerchantPoolShowsGuideAboveQuickCapture() {
+    fun whatToEat_emptyMerchantPoolShowsGuide() {
         mountHome(merchants = emptyList(), withUrgentCutoff = false)
 
         composeRule.onNodeWithTag("eat_recommendation_card").assertDoesNotExist()
-        assertRenderedAbove("eat_empty_guide", "eat_quick_capture")
+        composeRule.onNodeWithTag("eat_empty_guide").assertIsDisplayed()
     }
 
     @Test
     fun homeCard_zeroChannelShowsSupplementButton_channelShowsDirectLaunch() {
         mountHome(
             merchants = listOf(profile("m-zero", "无入口店"), profileWithChannel("m-ch", "有入口店")),
-            withUrgentCutoff = false,
             decisionContent = null,
         )
 
         composeRule.onNodeWithTag("add_channel_button").assertExists()
         composeRule.onNodeWithTag("launch_preferred_button").assertExists()
-    }
-
-    @Test
-    fun home_rendersTodayCampusMealsAboveEatDecision() {
-        composeRule.setContent {
-            HomeScreen(
-                merchants = listOf(profile("m-a", "一号食堂")),
-                slots = HomeScreenSlots(
-                    todayCampusMeals = {
-                        TodayCampusMealsSection(
-                            activities = listOf(urgentActivity().copy(activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL)),
-                            merchantNames = mapOf("m-a" to "一号食堂"),
-                            zoneId = zone,
-                            onOpenActivity = {},
-                        )
-                    },
-                    eatDecisionContent = { pool ->
-                        EatDecisionSection(
-                            recommendations = pool.map(::recommendation),
-                            groups = emptyList(),
-                            filters = RecommendationFilters(),
-                            merchants = pool,
-                            onFiltersChange = {},
-                            onLaunch = {},
-                            onOpenMerchant = {},
-                            onAddMerchant = {},
-                            onOpenMerchantList = {},
-                        )
-                    },
-                ),
-                onOpenMerchants = {},
-                onCreateMerchant = {},
-                onOpenMerchantDetail = {},
-                onLaunchPreferred = {},
-                onEditMerchant = {},
-                onOpenBackup = {},
-                onOpenByokSettings = {},
-                onOpenNotifySettings = {},
-            )
-        }
-
-        composeRule.onNodeWithTag("today_campus_meals").assertExists()
-        assertRenderedAbove("today_campus_meals", "eat_recommendation_card")
     }
 
     @Test

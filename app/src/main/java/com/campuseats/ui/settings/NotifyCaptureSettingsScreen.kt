@@ -1,13 +1,11 @@
 package com.campuseats.ui.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -20,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,8 +34,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -48,23 +43,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.notify.NotificationHealthStatus
-import com.campuseats.notify.sourceAppDisplayName
 import com.campuseats.parser.ParseMode
 import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.TriggerAttachmentKind
 import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CaptureAuditLog
+import com.campuseats.storage.DurableInboxEntry
+import com.campuseats.storage.InboxStatus
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.parseWatchKeywords
-import com.campuseats.ui.theme.LocalSemanticColors
 import java.time.Instant
 import java.time.ZoneId
 
@@ -105,6 +99,7 @@ typealias WatchSourceTriggerConfigCallback = (
 @Composable
 fun NotifyCaptureSettingsScreen(
     permissionGranted: Boolean,
+    listenerConnected: Boolean = true,
     batteryOptimizationIgnored: Boolean = false,
     ignoredSources: List<String>,
     watchSources: List<WatchSource> = emptyList(),
@@ -122,24 +117,14 @@ fun NotifyCaptureSettingsScreen(
     globalKeywords: StoredKeywordList = StoredKeywordList(),
     auditLogs: List<CaptureAuditLog>,
     zoneId: ZoneId,
-    expirySummaryEnabled: Boolean = false,
-    expirySummaryHour: Int = 10,
-    expirySummaryMinute: Int = 0,
-    onToggleExpirySummary: (Boolean) -> Unit = {},
-    onSetExpirySummaryTime: (hour: Int, minute: Int) -> Unit = { _, _ -> },
+    inboxEntries: List<DurableInboxEntry> = emptyList(),
+    onResubmitInbox: (String) -> Unit = {},
     notifyGuideSeen: Boolean = false,
     onGuideDismissed: () -> Unit = {},
     keepAliveNotificationEnabled: Boolean = false,
     onToggleKeepAlive: (Boolean) -> Unit = {},
     notificationHealth: NotificationHealthStatus = NotificationHealthStatus.EMPTY,
     onClearNotificationHealth: () -> Unit = {},
-    adviceAutoGenerateEnabled: Boolean = false,
-    adviceDailyHour: Int = 20,
-    adviceDailyMinute: Int = 0,
-    adviceNotifyEnabled: Boolean = true,
-    onToggleAdviceAutoGenerate: (Boolean) -> Unit = {},
-    onSetAdviceTime: (hour: Int, minute: Int) -> Unit = { _, _ -> },
-    onToggleAdviceNotify: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onRequestBatteryOptimization: () -> Unit = {},
@@ -148,6 +133,8 @@ fun NotifyCaptureSettingsScreen(
     onRemoveIgnoredSource: (String) -> Unit,
     onOpenKeywordLexicon: () -> Unit = {},
     onClearAuditLogs: () -> Unit,
+    onOpenSourceWizard: () -> Unit = {},
+    onOpenScreenshotImport: () -> Unit = {},
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -179,50 +166,54 @@ fun NotifyCaptureSettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            PermissionCard(
-                granted = permissionGranted,
-                onOpenSettings = onOpenPermissionSettings,
-            )
-
-            if (!notifyGuideSeen) {
-                NotifyGuideCard(onDismiss = onGuideDismissed)
-            }
-
-            BatteryKeepAliveCard(
-                ignoredBatteryOptimizations = batteryOptimizationIgnored,
+            NotificationHealthBanner(
+                permissionGranted = permissionGranted,
+                listenerConnected = listenerConnected,
+                batteryOptimizationIgnored = batteryOptimizationIgnored,
+                notifyGuideSeen = notifyGuideSeen,
+                keepAliveNotificationEnabled = keepAliveNotificationEnabled,
+                notificationHealth = notificationHealth,
+                zoneId = zoneId,
+                onOpenPermissionSettings = onOpenPermissionSettings,
                 onRequestBatteryOptimization = onRequestBatteryOptimization,
                 onOpenAppSettings = onOpenAppSettings,
-                onRefresh = onRefreshBatteryStatus,
+                onRefreshBatteryStatus = onRefreshBatteryStatus,
+                onGuideDismissed = onGuideDismissed,
+                onToggleKeepAlive = onToggleKeepAlive,
+                onClearNotificationHealth = onClearNotificationHealth,
             )
 
-            ExpirySummaryCard(
-                enabled = expirySummaryEnabled,
-                hour = expirySummaryHour,
-                minute = expirySummaryMinute,
-                onToggle = onToggleExpirySummary,
-                onSetTime = onSetExpirySummaryTime,
-            )
-
-            KeepAliveNotificationCard(
-                enabled = keepAliveNotificationEnabled,
-                onToggle = onToggleKeepAlive,
-            )
-
-            NotificationHealthCard(
-                health = notificationHealth,
-                zoneId = zoneId,
-                onClear = onClearNotificationHealth,
-            )
-
-            AdviceAutoGenerateCard(
-                enabled = adviceAutoGenerateEnabled,
-                hour = adviceDailyHour,
-                minute = adviceDailyMinute,
-                notifyEnabled = adviceNotifyEnabled,
-                onToggle = onToggleAdviceAutoGenerate,
-                onSetTime = onSetAdviceTime,
-                onToggleNotify = onToggleAdviceNotify,
-            )
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "发团来源",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "从通知栏 / 最近群聊勾选会话批量建源；也可以上传微信群列表截图导入。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = onOpenSourceWizard,
+                            modifier = Modifier.testTag("source_wizard_entry"),
+                        ) { Text("从通知栏 / 最近群聊选择") }
+                        OutlinedButton(
+                            onClick = onOpenScreenshotImport,
+                            modifier = Modifier.testTag("source_screenshot_entry"),
+                        ) { Text("上传微信群列表截图") }
+                    }
+                }
+            }
 
             WatchSourceCard(
                 watchSources = watchSources,
@@ -254,6 +245,8 @@ fun NotifyCaptureSettingsScreen(
             AuditLogCard(
                 logs = auditLogs,
                 zoneId = zoneId,
+                inboxEntries = inboxEntries,
+                onResubmit = onResubmitInbox,
                 onClear = onClearAuditLogs,
             )
         }
@@ -265,9 +258,7 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("notify_settings_card_${title.hashCode()}"),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -279,354 +270,6 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
             )
             content()
-        }
-    }
-}
-
-@Composable
-private fun PermissionCard(
-    granted: Boolean,
-    onOpenSettings: () -> Unit,
-) {
-    SettingsCard(title = "通知使用权") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Default.Notifications,
-                contentDescription = null,
-                modifier = Modifier.width(20.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-        Text(
-            if (granted) "已开启通知捕获：微信、企业微信、微店弹窗命中开团关键词即落入捕获线索，普通私聊直接丢弃。"
-            else "尚未授予通知监听权限：需在系统设置中允许本应用读取通知。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FilledTonalButton(
-            onClick = onOpenSettings,
-            modifier = Modifier.testTag("notify_permission_button"),
-        ) {
-            Text(if (granted) "重新检查通知使用权" else "打开系统通知使用权设置")
-        }
-    }
-}
-
-@Composable
-private fun NotifyGuideCard(onDismiss: () -> Unit) {
-    SettingsCard(title = "通知监听三步引导") {
-        Text(
-            "按下面三步设置，锁屏和后台才能正常收到微信群消息：",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "① 微信通知显示消息详情：在微信「我 → 设置 → 新消息通知」打开「通知显示消息详情」，锁屏也能看到群消息正文。",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(
-            "② 系统锁屏显示通知内容：在系统通知设置里允许在锁屏上显示通知内容。",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(
-            "③ 电池与后台：允许后台运行、不受电池优化限制，消息才不会被系统清掉。",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        FilledTonalButton(
-            onClick = onDismiss,
-            modifier = Modifier.testTag("notify_guide_dismiss"),
-        ) {
-            Text("我知道了")
-        }
-    }
-}
-
-@Composable
-private fun KeepAliveNotificationCard(
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-) {
-    SettingsCard(title = "后台常驻保活通知") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "开启后显示一条常驻通知，保持后台监听微信群消息；不想被通知打扰时可以随时关闭。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle,
-                modifier = Modifier.testTag("keep_alive_switch"),
-            )
-        }
-    }
-}
-
-@Composable
-private fun NotificationHealthCard(
-    health: NotificationHealthStatus,
-    zoneId: ZoneId,
-    onClear: () -> Unit,
-) {
-    val semanticColors = LocalSemanticColors.current
-    SettingsCard(title = "通知健康卡") {
-        Text(
-            "只记录最近 20 条或 7 天内通知的元数据：时间、来源 App、正文长度、是否有正文；不保存标题、正文和群名。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (health.isEmpty) {
-            Text(
-                "尚未收到通知；消息到达后这里会显示最近通知的元数据。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                health.records.forEach { record ->
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            "${formatTime(record.epochMillis, zoneId)} · 来源：${sourceAppDisplayName(record.sourceAppPackage)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            "正文长度：${record.bodyLength} 字 · ${if (record.bodyPresent) "有正文" else "无正文"}",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
-            if (health.needsVisibilityHint) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(semanticColors.amberContainer)
-                        .padding(12.dp)
-                        .testTag("notify_health_warning"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        "标题或正文为空：通知详情可能被隐藏。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = semanticColors.amber,
-                    )
-                    Text(
-                        "请到微信「我 → 设置 → 新消息通知」打开「通知显示消息详情」，并在系统通知设置里允许锁屏显示通知内容。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                FilledTonalButton(
-                    onClick = onClear,
-                    modifier = Modifier.testTag("notify_health_clear_button"),
-                ) {
-                    Text("清空健康卡")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BatteryKeepAliveCard(
-    ignoredBatteryOptimizations: Boolean,
-    onRequestBatteryOptimization: () -> Unit,
-    onOpenAppSettings: () -> Unit,
-    onRefresh: () -> Unit,
-) {
-    SettingsCard(title = "后台保活") {
-        Text(
-            "开团提醒、跟团发货与查价都靠本地闹钟。系统清理后台会吞掉提醒，建议两步都做完：",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Text(
-            "① 不限制电池：${if (ignoredBatteryOptimizations) "已完成" else "待设置"}",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("battery_step_one_status"),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(
-                onClick = onRequestBatteryOptimization,
-                modifier = Modifier.testTag("battery_opt_button"),
-            ) {
-                Text(if (ignoredBatteryOptimizations) "调整电池设置" else "去设置不限制电池")
-            }
-            OutlinedButton(
-                onClick = onRefresh,
-                modifier = Modifier.testTag("battery_opt_refresh"),
-            ) { Text("重新检查") }
-        }
-
-        Text(
-            "② 允许自启动：厂商系统（MIUI / ColorOS / EMUI 等）需在应用详情里手动打开自启动与后台运行。",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("autostart_step_status"),
-        )
-        OutlinedButton(
-            onClick = onOpenAppSettings,
-            modifier = Modifier.testTag("autostart_settings_button"),
-        ) {
-            Text("打开应用详情设置")
-        }
-    }
-}
-
-/** 偏好开关行：左侧说明文案，右侧开关；临期汇总与采购建议卡片共用同一行口径。 */
-@Composable
-private fun PreferenceToggleRow(
-    description: String,
-    checked: Boolean,
-    onToggle: (Boolean) -> Unit,
-    switchTag: String,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onToggle,
-            modifier = Modifier.testTag(switchTag),
-        )
-    }
-}
-
-/** 偏好时刻选择行：触发时刻按钮 + TimePicker 弹窗；两张卡片共用同一套交互。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PreferenceTimeRow(
-    hour: Int,
-    minute: Int,
-    onSetTime: (hour: Int, minute: Int) -> Unit,
-    buttonTag: String,
-    confirmTag: String,
-    dialogTitle: String,
-) {
-    var showTimePicker by remember { mutableStateOf(false) }
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "触发时刻",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-        OutlinedButton(
-            onClick = { showTimePicker = true },
-            modifier = Modifier.testTag(buttonTag),
-        ) {
-            Text("%02d:%02d".format(hour, minute))
-        }
-    }
-
-    if (showTimePicker) {
-        val pickerState = rememberTimePickerState(
-            initialHour = hour,
-            initialMinute = minute,
-            is24Hour = true,
-        )
-        AlertDialog(
-            onDismissRequest = { showTimePicker = false },
-            title = { Text(dialogTitle) },
-            text = { TimePicker(state = pickerState) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSetTime(pickerState.hour, pickerState.minute)
-                        showTimePicker = false
-                    },
-                    modifier = Modifier.testTag(confirmTag),
-                ) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) { Text("取消") }
-            },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ExpirySummaryCard(
-    enabled: Boolean,
-    hour: Int,
-    minute: Int,
-    onToggle: (Boolean) -> Unit,
-    onSetTime: (hour: Int, minute: Int) -> Unit,
-) {
-    SettingsCard(title = "每日临期汇总通知") {
-        PreferenceToggleRow(
-            description = "每天固定时刻汇总当天临期 / 已过期的囤货条目，只发一条；仅记生产日期、没有到期日的条目不会误报。",
-            checked = enabled,
-            onToggle = onToggle,
-            switchTag = "expiry_summary_switch",
-        )
-        if (enabled) {
-            PreferenceTimeRow(
-                hour = hour,
-                minute = minute,
-                onSetTime = onSetTime,
-                buttonTag = "expiry_summary_time_button",
-                confirmTag = "expiry_summary_time_confirm",
-                dialogTitle = "选择每日提醒时刻",
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AdviceAutoGenerateCard(
-    enabled: Boolean,
-    hour: Int,
-    minute: Int,
-    notifyEnabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-    onSetTime: (hour: Int, minute: Int) -> Unit,
-    onToggleNotify: (Boolean) -> Unit,
-) {
-    SettingsCard(title = "每日定时自动生成 AI 采购建议") {
-        PreferenceToggleRow(
-            description = "每天固定时刻比对本地囤货、关注单品与团购活动，确有新变化才生成一次采购建议；没有实质变化不会打扰你。",
-            checked = enabled,
-            onToggle = onToggle,
-            switchTag = "advice_auto_switch",
-        )
-        if (enabled) {
-            PreferenceTimeRow(
-                hour = hour,
-                minute = minute,
-                onSetTime = onSetTime,
-                buttonTag = "advice_time_button",
-                confirmTag = "advice_time_confirm",
-                dialogTitle = "选择每日生成时刻",
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "生成后发送通知",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(
-                    checked = notifyEnabled,
-                    onCheckedChange = onToggleNotify,
-                    modifier = Modifier.testTag("advice_notify_switch"),
-                )
-            }
         }
     }
 }
@@ -1351,6 +994,8 @@ private fun IgnoredSourcesCard(
 private fun AuditLogCard(
     logs: List<CaptureAuditLog>,
     zoneId: ZoneId,
+    inboxEntries: List<DurableInboxEntry> = emptyList(),
+    onResubmit: (String) -> Unit = {},
     onClear: () -> Unit,
 ) {
     SettingsCard(title = "捕获日志") {
@@ -1405,7 +1050,49 @@ private fun AuditLogCard(
                 }
             }
         }
+        val activeInbox = inboxEntries.filter { it.status != InboxStatus.DONE }
+        if (activeInbox.isNotEmpty()) {
+            Text(
+                "待处理队列（48h 内）",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            activeInbox.take(50).forEach { entry ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            buildString {
+                                append(formatTime(entry.receivedAt, zoneId))
+                                append(" · ").append(entry.sourceKey)
+                                append(" · ").append(inboxStatusLabel(entry.status))
+                                if (entry.retryCount > 0) append(" · 重试 ${entry.retryCount}")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            entry.rawBody.lineSequence().firstOrNull().orEmpty().take(60),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = { onResubmit(entry.id) },
+                        modifier = Modifier.testTag("inbox_resubmit_${entry.id}"),
+                    ) {
+                        Text("重新解析")
+                    }
+                }
+            }
+        }
     }
+}
+
+private fun inboxStatusLabel(status: InboxStatus): String = when (status) {
+    InboxStatus.PENDING -> "待处理"
+    InboxStatus.PROCESSING -> "处理中"
+    InboxStatus.FAILED -> "重试失败"
+    InboxStatus.DONE -> "已完成"
 }
 
 private fun outcomeLabel(outcome: String): String = when (outcome) {

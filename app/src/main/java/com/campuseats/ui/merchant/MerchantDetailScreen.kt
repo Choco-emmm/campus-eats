@@ -21,6 +21,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
@@ -72,7 +74,10 @@ import com.campuseats.storage.NoteKind
 import com.campuseats.storage.OnSiteState
 import com.campuseats.storage.onSiteState
 import com.campuseats.storage.PickupPoint
+import com.campuseats.storage.SuspectedRule
+import com.campuseats.storage.SuspectedRuleCategory
 import com.campuseats.storage.WatchSource
+import com.campuseats.capture.LockedRuleEntry
 import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.parseWatchKeywords
@@ -121,6 +126,12 @@ fun MerchantDetailScreen(
     recordsSlot: @Composable (String) -> Unit = {},
     pantrySlot: @Composable (String) -> Unit = {},
     trackedSlot: @Composable (String) -> Unit = {},
+    /** AI 推测规律（ACTIVE）；锁定规则由商家资料与来源常用取餐点只读汇总。 */
+    suspectedRules: List<SuspectedRule> = emptyList(),
+    /** 升格：把某条推测规律写入对应锁定字段 / 追加进发团规律说明并移出推测区。 */
+    onPromoteSuspectedRule: (String) -> Unit = {},
+    /** 划掉屏蔽：置为 IGNORED，后续提炼不得复活同一条。 */
+    onIgnoreSuspectedRule: (String) -> Unit = {},
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showArchiveConfirm by remember { mutableStateOf(false) }
@@ -310,6 +321,14 @@ fun MerchantDetailScreen(
                     }
                 }
             }
+
+            // 商家运行画像双区：上方锁定规则（只读、最高权威），下方 AI 推测规律。
+            OperatingProfileSection(
+                lockedRules = buildLockedRules(profile, watchSources, pickupPoints),
+                suspectedRules = suspectedRules,
+                onPromote = onPromoteSuspectedRule,
+                onIgnore = onIgnoreSuspectedRule,
+            )
 
             // 常用预订窗口：日 / 周 / 月重复规则，辅助通知归属场次；可增 / 改 / 删。
             Text(
@@ -1148,6 +1167,174 @@ private fun WatchSourceEditDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+}
+
+@Composable
+private fun OperatingProfileSection(
+    lockedRules: List<LockedRuleEntry>,
+    suspectedRules: List<SuspectedRule>,
+    onPromote: (String) -> Unit,
+    onIgnore: (String) -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("detail_locked_rules_section"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "锁定规则",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "只读 · AI 不得覆盖",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (lockedRules.isEmpty()) {
+                Text(
+                    "暂无锁定规则；可在预订窗口、常用取餐点或编辑商家中补充发团规律说明。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                lockedRules.forEach { entry ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            entry.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(entry.text, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("detail_suspected_rules_section"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "AI 推测规律",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "仅供参考 · 可能被锁定规则修正",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (suspectedRules.isEmpty()) {
+                Text(
+                    "暂无 AI 推测规律；提炼结果出现后会先放在这里，确认无误再锁定。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                suspectedRules.forEach { rule ->
+                    SuspectedRuleRow(rule, onPromote, onIgnore)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuspectedRuleRow(
+    rule: SuspectedRule,
+    onPromote: (String) -> Unit,
+    onIgnore: (String) -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("detail_suspected_rule_${rule.id}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusPill(
+                    text = rule.category.displayName,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = { onPromote(rule.id) },
+                    modifier = Modifier.testTag("detail_suspected_promote_${rule.id}"),
+                ) {
+                    Icon(Icons.Default.Check, contentDescription = "锁定为规则")
+                }
+                IconButton(
+                    onClick = { onIgnore(rule.id) },
+                    modifier = Modifier.testTag("detail_suspected_ignore_${rule.id}"),
+                ) {
+                    Icon(Icons.Default.Block, contentDescription = "划掉屏蔽")
+                }
+            }
+            Text(rule.text, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+private fun buildLockedRules(
+    profile: MerchantProfile,
+    watchSources: List<WatchSource>,
+    pickupPoints: List<PickupPoint>,
+): List<LockedRuleEntry> {
+    val locked = mutableListOf<LockedRuleEntry>()
+    profile.merchant.ruleNote?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        locked += LockedRuleEntry("发团规律说明", it)
+    }
+    windowSummary(profile.merchant.bookingWindowRules).let {
+        if (it.isNotEmpty()) locked += LockedRuleEntry("预订窗口", it)
+    }
+    val pointNames = watchSources.flatMap { it.pickupPointIds }.distinct()
+        .mapNotNull { id -> pickupPoints.firstOrNull { p -> p.id == id }?.name }
+    if (pointNames.isNotEmpty()) locked += LockedRuleEntry("常用取餐点", pointNames.joinToString("、"))
+    return locked
+}
+
+private fun windowSummary(rules: List<BookingWindowRule>): String {
+    if (rules.isEmpty()) return ""
+    return rules.joinToString("；") { rule ->
+        val open = MealBookingWindow.formatMinute(rule.openMinuteOfDay)
+        val cutoff = MealBookingWindow.formatMinute(rule.cutoffMinuteOfDay)
+        buildString {
+            append(rule.slot.displayName)
+            if (open.isNotEmpty()) append(" ").append(open).append(" 开订")
+            if (cutoff.isNotEmpty()) append(" ").append(cutoff).append(" 截单")
+        }
+    }
 }
 
 private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {

@@ -22,6 +22,7 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PantryStorageType
+import com.campuseats.storage.RecommendationPoolPolicy
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TrackedItemDraft
 import com.campuseats.storage.TrackedItemRepository
@@ -194,6 +195,9 @@ class DailyRecommendationServiceTest {
     @Test
     fun aiRequestCarriesPantryStockAndTrackedItemsWithInsertionConstraints() = runTest {
         configureByok()
+        preferences.updatePoolPolicy(
+            RecommendationPoolPolicy.DEFAULT.copy(includePantryStock = true),
+        )
         val m = merchant("泡面店")
         val today = clock.today().toEpochDay().toInt()
         pantry.upsert(
@@ -234,6 +238,40 @@ class DailyRecommendationServiceTest {
         assertThat(body).contains("卤蛋")
         assertThat(body).contains("想买")
         assertThat(body).contains("2 元以内")
+    }
+
+    @Test
+    fun pantryStockIsStrictlyExcludedUnderDefaultPolicyWhileTrackedItemsRemain() = runTest {
+        configureByok()
+        val m = merchant("泡面店")
+        val today = clock.today().toEpochDay().toInt()
+        pantry.upsert(
+            PantryItemDraft(
+                merchantId = m.merchant.id,
+                itemName = "红烧泡面",
+                quantity = 2,
+                unit = "桶",
+                storageType = PantryStorageType.ROOM_TEMP,
+                expiresOnEpochDay = today + 3,
+            ),
+        )
+        tracked.upsert(
+            TrackedItemDraft(
+                merchantId = m.merchant.id,
+                itemName = "卤蛋",
+                tag = TrackedItemTag.WANT_TO_TRY,
+                targetPriceNote = "2 元以内",
+            ),
+        )
+        transport.response = aiResponse("M1", "SAFE", "回购")
+
+        svc.recommend(slot = null, oneShotDemand = null)
+
+        val request = transport.requests.single()
+        val body = request.systemPrompt + "\n" + request.userText
+        // 默认关闭囤货现货：现货条目不进上下文；关注单品不受影响。
+        assertThat(body).doesNotContain("红烧泡面")
+        assertThat(body).contains("卤蛋")
     }
 
     @Test

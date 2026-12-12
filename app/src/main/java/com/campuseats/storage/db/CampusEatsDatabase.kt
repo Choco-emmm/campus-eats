@@ -30,6 +30,9 @@ import com.campuseats.storage.ChannelPlatform
         ActivityPickupPointEntity::class,
         AiEgressAuditLogEntity::class,
         AiTokenUsageEntity::class,
+        MerchantSuspectedRuleEntity::class,
+        DurableInboxEntity::class,
+        MerchantLearningSampleEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
@@ -47,7 +50,10 @@ import com.campuseats.storage.ChannelPlatform
     // F 批收口：线索补归入活动关联列（自动捕获 / 抑制 / 人工转化时写入），升到 27。
     // 发团来源补触发闸门（收到即触发 / 按条件触发）与解析方式（纯本地 / AI 托管）列，升到 28。
     // #224 新增 AI 外发审计日志表与按次 Token 用量表，升到 29。
-    version = 29,
+    // #245 商家运行画像：新增商家 AI 推测规律表 + 商家发团规律说明列（锁定规则），升到 30。
+    // ADR-0017 持久化通知短期收件箱（48h TTL 队列 + 退避重试），升到 31。
+    // #246 商家学习反馈样本表（纠偏 / 核实 / 确认 / 误判 / 落库佐证），升到 32。
+    version = 32,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -69,6 +75,9 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun activityPickupPointDao(): ActivityPickupPointDao
     abstract fun aiEgressAuditDao(): AiEgressAuditDao
     abstract fun aiTokenUsageDao(): AiTokenUsageDao
+    abstract fun merchantSuspectedRuleDao(): MerchantSuspectedRuleDao
+    abstract fun durableInboxDao(): DurableInboxDao
+    abstract fun merchantLearningSampleDao(): MerchantLearningSampleDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -881,6 +890,118 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 29 → 30：#245 商家运行画像。
+         * - 新增「商家 AI 推测规律」表：按商家存结构化推测规律（类别 / 可读文本 / ACTIVE·IGNORED /
+         *   上次提炼水位线）；`IGNORED` 为永久屏蔽项，后续提炼不得复活。
+         * - 商家表追加可空「发团规律说明」列（锁定规则）；旧库为空，读取按 null 处理。
+         * 既有商家 / 活动 / 订单 / 来源等数据原样保留，不回填、不猜测。
+         */
+        internal val MIGRATION_29_30 = object : Migration(29, 30) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `merchants` ADD COLUMN `ruleNote` TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `merchant_suspected_rules` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `text` TEXT NOT NULL,
+                        `status` TEXT NOT NULL DEFAULT 'ACTIVE',
+                        `watermarkEpochMillis` INTEGER,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_merchant_suspected_rules_merchantId` " +
+                        "ON `merchant_suspected_rules` (`merchantId`)"
+                )
+            }
+        }
+
+        /**
+         * 30 → 31：新增持久化通知短期收件箱表（ADR-0017）。
+         * 新表与既有数据无关联外键，旧库原样保留；存量无历史入队记录，不回填。
+         */
+        internal val MIGRATION_30_31 = object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `durable_inbox` (
+                        `id` TEXT NOT NULL,
+                        `sourceKey` TEXT NOT NULL,
+                        `merchantId` TEXT,
+                        `rawBody` TEXT NOT NULL,
+                        `receivedAt` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `nextRetryAt` INTEGER,
+                        `expiresAt` INTEGER NOT NULL,
+                        `channelTarget` TEXT,
+                        `isOwnMessage` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_durable_inbox_sourceKey` " +
+                        "ON `durable_inbox` (`sourceKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_durable_inbox_status` " +
+                        "ON `durable_inbox` (`status`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_durable_inbox_expiresAt` " +
+                        "ON `durable_inbox` (`expiresAt`)"
+                )
+            }
+        }
+
+        /**
+         * 31 → 32：#246 商家学习反馈样本表。
+         * - 新增样本表：编辑修正 / 核实补全 / 确认无误 / 误判删除 / 常规落库五类事件，
+         *   携带 AI 原始快照 JSON、用户最终值或摘要、高权重与消费标记；
+         * - 样本只做累积与消费记录，规律结论统一写入 `merchant_suspected_rules`；
+         * - 既有商家 / 活动 / 规律等数据原样保留，不回填、不猜测。
+         */
+        internal val MIGRATION_31_32 = object : Migration(31, 32) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `merchant_learning_samples` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `aiSnapshotJson` TEXT NOT NULL,
+                        `finalSummary` TEXT,
+                        `diffSummary` TEXT,
+                        `highWeight` INTEGER NOT NULL DEFAULT 0,
+                        `consumed` INTEGER NOT NULL DEFAULT 0,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_merchant_learning_samples_merchantId` " +
+                        "ON `merchant_learning_samples` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_merchant_learning_samples_consumed` " +
+                        "ON `merchant_learning_samples` (`consumed`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -910,6 +1031,9 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_26_27,
                     MIGRATION_27_28,
                     MIGRATION_28_29,
+                    MIGRATION_29_30,
+                    MIGRATION_30_31,
+                    MIGRATION_31_32,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

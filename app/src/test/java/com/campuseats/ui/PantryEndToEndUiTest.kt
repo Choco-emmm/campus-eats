@@ -140,11 +140,11 @@ class PantryEndToEndUiTest {
     }
 
     @Test
-    fun secondTab_keepsFiveBottomTabs_andDualSubtabsSwitch() {
+    fun secondTab_keepsFourBottomTabs_andDualSubtabsSwitch() {
         composeRule.setContent { CampusEatsApp(container = container) }
 
-        // 仍是 5 个一级底部 Tab，未新增第 6 个。
-        listOf("tab_HOME", "tab_GROUP_BUYS", "tab_MERCHANTS", "tab_MEALS", "tab_PROFILE")
+        // 四 Tab：今日 / 开团·囤货 / 商家 / 我的。
+        listOf("tab_TODAY", "tab_GROUP_BUYS", "tab_MERCHANTS", "tab_PROFILE")
             .forEach { composeRule.onNodeWithTag(it).assertIsDisplayed() }
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()

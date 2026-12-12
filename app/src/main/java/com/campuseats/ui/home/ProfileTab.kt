@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 「我的」Tab：只保留设置与数据动作（备份、默认省份、捕获设置、AI 辅助、关于）。
- * 商家库在一级「商家」Tab，用餐记录在一级「用餐记录」Tab，避免与「我的」重复。
+ * 商家库在一级「商家」Tab；用餐记录通过本页「用餐复盘」卡片与今日顶栏图标双入口进入。
  */
 @Composable
 fun ProfileTabBody(
@@ -36,7 +36,9 @@ fun ProfileTabBody(
     onOpenNotifySettings: () -> Unit,
     onOpenByokSettings: () -> Unit,
     onOpenPickupPoints: () -> Unit = {},
-    onOpenPriceCheckPlans: () -> Unit = {},
+    onOpenScheduleReminder: () -> Unit = {},
+    onOpenMealLedger: () -> Unit = {},
+    onOpenPoolRules: () -> Unit = {},
     updateEntry: (@Composable () -> Unit)? = null,
     tasteProfileEntry: @Composable () -> Unit = {},
     copyGuideDirectJump: Boolean = false,
@@ -58,6 +60,12 @@ fun ProfileTabBody(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         ProfileEntryCard(
+            title = "用餐复盘",
+            description = "回看全部用餐记录，补录价格、体感与照片。",
+            tag = "profile_meal_ledger",
+            onClick = onOpenMealLedger,
+        )
+        ProfileEntryCard(
             title = "备份与同校分享",
             description = "导出 / 导入本地 JSON，换机或分享给同学。",
             tag = "profile_backup",
@@ -75,6 +83,12 @@ fun ProfileTabBody(
             description = "宿舍、工位、三饭、南门等自提点与匹配别名，仅记自提点不记外卖地址。",
             tag = "profile_pickup_points",
             onClick = onOpenPickupPoints,
+        )
+        ProfileEntryCard(
+            title = "推荐候选池规则",
+            description = "开关外卖 / 校园团餐 / 无活动常驻团餐 / 囤货现货，设定团餐取餐窗口。",
+            tag = "profile_pool_rules",
+            onClick = onOpenPoolRules,
         )
         Text(
             "自动捕获与解析",
@@ -96,15 +110,15 @@ fun ProfileTabBody(
             onClick = onOpenByokSettings,
         )
         Text(
-            "比价提醒",
+            "定时与提醒",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         ProfileEntryCard(
-            title = "查价计划",
-            description = "周期比价提醒与神券入口管理；到点提醒，当餐已打卡自动静默。",
-            tag = "profile_price_check",
-            onClick = onOpenPriceCheckPlans,
+            title = "定时与提醒",
+            description = "临期汇总、每日 AI 采购建议与查价计划统一在这里管理。",
+            tag = "profile_schedule_reminder",
+            onClick = onOpenScheduleReminder,
         )
         Card(
             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 仅暴露应用私有 files 下的 camera/ 子目录，供系统相机写入临时截图。 -->
+    <files-path
+        name="camera"
+        path="camera/" />
+</paths>

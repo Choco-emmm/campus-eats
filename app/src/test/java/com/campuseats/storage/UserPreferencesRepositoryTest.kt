@@ -5,6 +5,8 @@ import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
 import com.campuseats.core.VisionSupport
 import com.campuseats.parser.LocalKeywordCategory
+import com.campuseats.storage.CampusPickupWindow
+import com.campuseats.storage.RecommendationPoolPolicy
 import com.campuseats.storage.backup.LocalKeywordDto
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -63,6 +65,41 @@ class UserPreferencesRepositoryTest {
         assertThat(updated.l2ModelName).isEqualTo("demo-model")
 
         dataStoreScope.cancel()
+    }
+
+    @Test
+    fun poolPolicy_providesDefaultsPersistsAllFieldsAndToleratesUnknownWindow() = runTest {
+        val (repository, scope) = buildRepository()
+
+        val defaults = repository.observePoolPolicy().first()
+        assertThat(defaults.includeDelivery).isTrue()
+        assertThat(defaults.includeActiveCampusGroupMeal).isTrue()
+        assertThat(defaults.includePermanentCampusGroupMealWithoutActivity).isFalse()
+        assertThat(defaults.includePantryStock).isFalse()
+        assertThat(defaults.campusPickupWindow).isEqualTo(CampusPickupWindow.TODAY_AND_TOMORROW)
+        assertThat(defaults.tomorrowLunch).isTrue()
+        assertThat(defaults.tomorrowDinner).isTrue()
+
+        val updated = RecommendationPoolPolicy(
+            includeDelivery = false,
+            includeActiveCampusGroupMeal = false,
+            includePermanentCampusGroupMealWithoutActivity = true,
+            includePantryStock = true,
+            campusPickupWindow = CampusPickupWindow.TODAY_ONLY,
+            tomorrowLunch = false,
+            tomorrowDinner = true,
+        )
+        repository.updatePoolPolicy(updated)
+
+        val persisted = repository.observePoolPolicy().first()
+        assertThat(persisted).isEqualTo(updated)
+
+        // 旧库 / 非法窗口编码回落默认档，不抛错。
+        assertThat(CampusPickupWindow.fromCode(null)).isEqualTo(CampusPickupWindow.TODAY_AND_TOMORROW)
+        assertThat(CampusPickupWindow.fromCode("NO_SUCH_WINDOW"))
+            .isEqualTo(CampusPickupWindow.TODAY_AND_TOMORROW)
+
+        scope.cancel()
     }
 
     private fun buildRepository(): Pair<UserPreferencesRepository, TestScope> {

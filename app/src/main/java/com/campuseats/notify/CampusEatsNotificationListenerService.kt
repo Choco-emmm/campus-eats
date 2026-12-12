@@ -20,6 +20,13 @@ class CampusEatsNotificationListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    companion object {
+        /** 当前已绑定的监听服务实例；断连 / 解绑时清空。读取通知栏活跃会话只能经由本实例。 */
+        @Volatile
+        var boundService: CampusEatsNotificationListenerService? = null
+            private set
+    }
+
     /**
      * 读取 MessagingStyle 消息列表与多行文本。
      * 消息原始值兼容数组 / 列表 / 单条对象 / 纯文本；类型不符的元素跳过，
@@ -60,11 +67,13 @@ class CampusEatsNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        boundService = this
         val container = (application as? CampusEatsApplication)?.container ?: return
         container.notificationListenerConnectionController.onConnected()
     }
 
     override fun onListenerDisconnected() {
+        boundService = null
         val container = (application as? CampusEatsApplication)?.container ?: return
         val component = ComponentName(packageName, javaClass.name)
         scope.launch {

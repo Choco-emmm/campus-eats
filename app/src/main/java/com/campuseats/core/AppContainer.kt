@@ -5,11 +5,15 @@ import com.campuseats.capture.AndroidMealPhotoPort
 import com.campuseats.capture.GroupBuyActiveImportService
 import com.campuseats.capture.GroupBuyCaptureService
 import com.campuseats.capture.GroupBuyDismissalPort
-import com.campuseats.capture.CoroutineHostedBatchScheduler
-import com.campuseats.capture.HostedDebounceCoordinator
+import com.campuseats.capture.CoroutineDurableInboxScheduler
+import com.campuseats.capture.DurableInboxConsumerService
 import com.campuseats.capture.L2AssistedParseService
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
+import com.campuseats.capture.MerchantLearningSamplePort
+import com.campuseats.capture.MerchantLearningService
+import com.campuseats.capture.MerchantOperatingProfileService
+import com.campuseats.capture.toLearningSnapshot
 import com.campuseats.capture.MerchantShareImporter
 import com.campuseats.capture.MlKitChineseOcrEngine
 import com.campuseats.capture.NoOpOcrEngine
@@ -24,11 +28,14 @@ import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.L2Transport
 import com.campuseats.parser.OpenAiCompatibleL2Client
 import com.campuseats.parser.SecretStore
+import com.campuseats.notify.ActiveNotificationSource
+import com.campuseats.notify.AndroidActiveNotificationSource
 import com.campuseats.notify.AndroidNotificationGateway
 import com.campuseats.notify.AndroidKeepAlivePort
 import com.campuseats.notify.AndroidNotificationReconnectPort
 import com.campuseats.notify.AndroidWakeLockPort
 import com.campuseats.notify.KeepAlivePort
+import com.campuseats.notify.NoOpActiveNotificationSource
 import com.campuseats.notify.NoOpKeepAlivePort
 import com.campuseats.notify.NoOpNotificationGateway
 import com.campuseats.notify.NoOpNotificationReconnectPort
@@ -73,13 +80,17 @@ import com.campuseats.storage.backup.BackupFileStore
 import com.campuseats.storage.backup.BackupService
 import com.campuseats.storage.backup.DirectoryBackupFileStore
 import com.campuseats.storage.CaptureAuditLogRepository
+import com.campuseats.storage.DurableInboxRepository
 import com.campuseats.storage.AiEgressAuditRepository
 import com.campuseats.storage.AiTokenUsageRepository
 import com.campuseats.storage.CaptureLeadRepository
+import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyOrderRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.MerchantLearningSampleRepository
+import com.campuseats.storage.MerchantSuspectedRuleRepository
 import com.campuseats.storage.PantryRepository
 import com.campuseats.storage.PriceCheckPlanRepository
 import com.campuseats.storage.PickupPointRepository
@@ -90,9 +101,6 @@ import com.campuseats.storage.PreferencesVisionProbeCache
 import com.campuseats.storage.ReplenishmentListProvider
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 
 /**
@@ -129,6 +137,7 @@ open class AppContainer(
     wakeLockPort: WakeLockPort = NoOpWakeLockPort,
     reconnectPort: NotificationReconnectPort = NoOpNotificationReconnectPort,
     keepAlivePort: KeepAlivePort = NoOpKeepAlivePort,
+    activeNotificationSource: ActiveNotificationSource = NoOpActiveNotificationSource,
     appUpdateTransportOverride: com.campuseats.update.AppUpdateTransport? = null,
     accountBalanceTransportOverride: AccountBalanceTransport? = null,
     val apkInstallerPort: com.campuseats.update.ApkInstallerPort =
@@ -140,6 +149,7 @@ open class AppContainer(
     private val injectedWakeLockPort: WakeLockPort = wakeLockPort
     private val injectedReconnectPort: NotificationReconnectPort = reconnectPort
     private val injectedKeepAlivePort: KeepAlivePort = keepAlivePort
+    private val injectedActiveNotificationSource: ActiveNotificationSource = activeNotificationSource
     private val injectedAppUpdateTransport = appUpdateTransportOverride
     private val injectedAccountBalanceTransport = accountBalanceTransportOverride
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
@@ -188,6 +198,11 @@ open class AppContainer(
         injectedUrgentProvider ?: GroupBuyUrgentProvider(groupBuyRepository)
     }
 
+    /** 此刻可订中团餐摘要来源：推荐候选池按取餐窗口实时准入。 */
+    val bookableActivityProvider: com.campuseats.recommend.BookableActivityProvider by lazy {
+        com.campuseats.groupbuy.GroupBuyBookableActivityProvider(groupBuyRepository)
+    }
+
     val merchantRepository: MerchantRepository by lazy {
         MerchantRepository(database, clock)
     }
@@ -231,6 +246,38 @@ open class AppContainer(
         TasteProfileRepository(database, clock)
     }
 
+    /** 商家 AI 推测规律仓库（#245 商家运行画像 AI 推测区）。 */
+    val merchantSuspectedRuleRepository: MerchantSuspectedRuleRepository by lazy {
+        MerchantSuspectedRuleRepository(database, clock)
+    }
+
+    /** 商家学习反馈样本仓库（#246 纠偏 / 核实 / 确认 / 误判 / 落库佐证）。 */
+    val merchantLearningSampleRepository: MerchantLearningSampleRepository by lazy {
+        MerchantLearningSampleRepository(database, clock)
+    }
+
+    /** 商家运行画像编排：锁定规则读取、推测升格 / 屏蔽与双区上下文组装。 */
+    val merchantOperatingProfileService: MerchantOperatingProfileService by lazy {
+        MerchantOperatingProfileService(
+            merchants = merchantRepository,
+            watchSources = watchSourceRepository,
+            suspectedRules = merchantSuspectedRuleRepository,
+            pickupPoints = pickupPointRepository,
+        )
+    }
+
+    /** 商家学习反馈编排：样本入队、高权重快速提炼 / 水位线静默提炼，合并出口走运行画像服务。 */
+    val merchantLearningService: MerchantLearningService by lazy {
+        MerchantLearningService(
+            samples = merchantLearningSampleRepository,
+            operatingProfile = merchantOperatingProfileService,
+            preferences = preferencesRepository,
+            secretStore = l2SecretStore,
+            l2Client = l2Client,
+            clock = clock,
+        )
+    }
+
     val tasteProfileService: com.campuseats.taste.TasteProfileService by lazy {
         com.campuseats.taste.TasteProfileService(
             profileRepository = tasteProfileRepository,
@@ -250,6 +297,8 @@ open class AppContainer(
             urgentProvider = urgentGroupMealProvider,
             clock = clock,
             engine = RecommendationEngine(),
+            bookableProvider = bookableActivityProvider,
+            policyFlow = preferencesRepository.observePoolPolicy(),
         )
     }
 
@@ -275,6 +324,7 @@ open class AppContainer(
             pantryContext = pantryRepository,
             trackedContext = trackedItemRepository,
             lastAiStore = lastAiRecommendationStore,
+            bookableProvider = bookableActivityProvider,
         )
     }
 
@@ -341,10 +391,6 @@ open class AppContainer(
     }
 
     val groupBuyCaptureService: GroupBuyCaptureService by lazy {
-        val hostedCoordinator = HostedDebounceCoordinator(clock = clock)
-        val hostedScheduler = CoroutineHostedBatchScheduler(
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-        )
         GroupBuyCaptureService(
             ocrEngine = ocrEngine,
             merchants = merchantRepository,
@@ -371,9 +417,17 @@ open class AppContainer(
             },
             resolveVision = { visionEnvironmentResolver.current() },
             l2Client = l2Client,
-            hostedCoordinator = hostedCoordinator,
-            hostedScheduler = hostedScheduler,
             imageDataUrlProvider = { imageDataUrlProvider(it) },
+            operatingProfile = merchantOperatingProfileService,
+            learningSamplePort = object : MerchantLearningSamplePort {
+                override suspend fun onActivityLanded(activity: GroupBuyActivity) {
+                    merchantLearningService.recordActivityLanded(
+                        activity.merchantId,
+                        activity.toLearningSnapshot(),
+                        activity.summary,
+                    )
+                }
+            },
         )
     }
 
@@ -392,6 +446,7 @@ open class AppContainer(
                     groupBuyReminderScheduler.onActivitySaved(activityId)
                 }
             },
+            operatingProfile = merchantOperatingProfileService,
         )
     }
 
@@ -401,12 +456,33 @@ open class AppContainer(
         CaptureAuditLogRepository(database, clock)
     }
 
+    /** 持久化通知短期收件箱仓储（48h TTL 队列 + 退避重试）。 */
+    val durableInboxRepository: DurableInboxRepository by lazy {
+        DurableInboxRepository(database, clock)
+    }
+
+    /** 持久化收件箱消费段：拉取到点条目回喂既有捕获链路，退避重试 / 超限降级本地兜底。 */
+    val durableInboxConsumerService: DurableInboxConsumerService by lazy {
+        val scheduler = CoroutineDurableInboxScheduler(
+            scanAction = { durableInboxConsumerService.processDue() },
+        )
+        DurableInboxConsumerService(
+            inbox = durableInboxRepository,
+            sink = groupBuyCaptureService,
+            scheduler = scheduler,
+            clock = clock,
+            auditRepository = captureAuditLogRepository,
+            watchSources = watchSourceRepository,
+        )
+    }
+
     val notificationOrchestrator: NotificationCaptureOrchestrator by lazy {
         NotificationCaptureOrchestrator(
             sink = groupBuyCaptureService,
             auditRepository = captureAuditLogRepository,
             preferences = preferencesRepository,
             wakeLockPort = injectedWakeLockPort,
+            inboxEnqueuer = durableInboxConsumerService,
         )
     }
 
@@ -421,6 +497,10 @@ open class AppContainer(
     val keepAlivePort: KeepAlivePort
         get() = injectedKeepAlivePort
 
+    /** 通知栏活跃会话读取端口（冷启动导群双来源之一）。 */
+    val activeNotificationSource: ActiveNotificationSource
+        get() = injectedActiveNotificationSource
+
     val orderRecognitionService: com.campuseats.order.OrderRecognitionService by lazy {
         com.campuseats.order.OrderRecognitionService(
             ocrEngine = ocrEngine,
@@ -428,6 +508,21 @@ open class AppContainer(
             clock = clock,
             resolveVision = { visionEnvironmentResolver.current() },
             imageDataUrlProvider = { path -> imageDataUrlProvider(path) },
+        )
+    }
+
+    /**
+     * 统一智能捕获意图路由：顶栏全局「+」与各 Tab 快捷识图入口共用；
+     * 四类结构化解析分别委托既有服务，路由只做意图判别、先验纠偏与离线降级。
+     */
+    val smartCaptureRouter: com.campuseats.capture.SmartCaptureRouter by lazy {
+        com.campuseats.capture.SmartCaptureRouter(
+            groupBuyService = groupBuyActiveImportService,
+            mealService = mealCaptureService,
+            orderService = orderRecognitionService,
+            favoritesService = favoritesImportService,
+            l2Client = l2Client,
+            resolveVision = { visionEnvironmentResolver.current() },
         )
     }
 
@@ -663,6 +758,7 @@ open class AppContainer(
                 wakeLockPort = AndroidWakeLockPort(appContext),
                 reconnectPort = AndroidNotificationReconnectPort(),
                 keepAlivePort = AndroidKeepAlivePort(appContext),
+                activeNotificationSource = AndroidActiveNotificationSource(),
                 apkInstallerPort = com.campuseats.update.AndroidApkInstallerPort(appContext),
                 updatesDir = java.io.File(appContext.cacheDir, "updates"),
             )
