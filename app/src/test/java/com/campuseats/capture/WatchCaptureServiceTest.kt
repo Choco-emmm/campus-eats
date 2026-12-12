@@ -143,13 +143,31 @@ class WatchCaptureServiceTest {
     }
 
     @Test
-    fun ordinaryGroupWithoutOpenKeywordStaysIgnored() = runTest {
+    fun ordinaryGroupWithoutOpenKeyword_landsLeadButNoActivityOrAlert() = runTest {
         merchant("甜品商家A")
 
         val outcome = service.ingestNotification(
             groupKey = "随便一个宿舍群",
             messageId = "m1",
             text = "甜品商家A：@所有人 今晚 20:00 取餐，先到先得",
+            epochMillis = now,
+        )
+
+        // 未绑定来源的 @所有人 有召集意图：只落线索供人工处理（#210 入口闸门口径），
+        // 不自动建活动、不推送提醒；纯闲聊（无特征、无 @所有人）仍被静默丢弃。
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(alerts.shown).isEmpty()
+    }
+
+    @Test
+    fun ordinaryGroupChatterWithoutFeatureStaysIgnored() = runTest {
+        merchant("甜品商家A")
+
+        val outcome = service.ingestNotification(
+            groupKey = "随便一个宿舍群",
+            messageId = "m1",
+            text = "甜品商家A：今天好热啊，你们吃了吗",
             epochMillis = now,
         )
 
