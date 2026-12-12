@@ -148,7 +148,15 @@ class TrackedItemsUiTest {
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
         composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
 
+        // 囤货子页的待补货卡片来自 Room Flow 首帧，慢机上晚于点击渲染：
+        // 等真实终态出现再断言，避免把「还没渲染」读成「没显示」。
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodes(hasTestTag("replenishment_header")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("replenishment_header").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodesWithText(WISH_NAME).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText(WISH_NAME).performScrollTo().assertIsDisplayed()
 
         composeRule.onAllNodesWithText("去购买").onFirst().performClick()
@@ -163,6 +171,10 @@ class TrackedItemsUiTest {
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
         composeRule.onNodeWithText("辛拉面品牌").performScrollTo().performClick()
 
+        // 商家详情与关注单品区块同样依赖异步加载：等区块真实出现再滚动断言。
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodes(hasTestTag("detail_tracked_section")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("detail_tracked_section").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("detail_tracked_add").performScrollTo().performClick()
 
