@@ -1325,6 +1325,84 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration31To32_addsLearningSampleTableWithoutTouchingExistingData() {
+        // 31→32：新增商家学习反馈样本表（五类事件 / AI 快照 JSON / 最终值摘要 / 高权重 / 消费标记）；
+        // 既有商家、AI 推测规律与持久化收件箱原样保留，不回填、不猜测。
+        helper.createDatabase(DB_NAME_31_32, 31).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, schedule, " +
+                    "openOnEpochDay, isArchived, deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 'PERMANENT', " +
+                    "NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO merchant_suspected_rules (id, merchantId, category, text, status, " +
+                    "watermarkEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('r-1', 'm-1', 'WEEKDAY', '周三不出摊', 'ACTIVE', 1760000000000, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_31_32,
+            32,
+            true,
+            CampusEatsDatabase.MIGRATION_31_32,
+        )
+
+        // 既有商家与推测规律原样保留。
+        db.query("SELECT name FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+        }
+        db.query("SELECT text FROM merchant_suspected_rules WHERE id = 'r-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("周三不出摊")
+        }
+        db.query("SELECT COUNT(*) FROM merchant_learning_samples").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        // 新表可写入：编辑修正样本携带高权重与未消费标记。
+        db.execSQL(
+            "INSERT INTO merchant_learning_samples (id, merchantId, eventType, aiSnapshotJson, finalSummary, " +
+                "diffSummary, highWeight, consumed, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('s-1', 'm-1', 'USER_EDIT_CORRECTION', '{\"summary\":\"AI 摘要\"}', '用户最终摘要', " +
+                "'截单时间', 1, 0, 1, 1)"
+        )
+        db.query(
+            "SELECT eventType, finalSummary, diffSummary, highWeight, consumed FROM merchant_learning_samples WHERE id = 's-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("USER_EDIT_CORRECTION")
+            assertThat(cursor.getString(1)).isEqualTo("用户最终摘要")
+            assertThat(cursor.getString(2)).isEqualTo("截单时间")
+            assertThat(cursor.getInt(3)).isEqualTo(1)
+            assertThat(cursor.getInt(4)).isEqualTo(0)
+        }
+        // 列齐全与可空性：最终值 / 差值可空，其余业务列非空。
+        val columns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`merchant_learning_samples`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                columns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(columns.keys).containsExactly(
+            "id", "merchantId", "eventType", "aiSnapshotJson", "finalSummary", "diffSummary",
+            "highWeight", "consumed", "createdAtEpochMillis", "updatedAtEpochMillis",
+        )
+        listOf("id", "merchantId", "eventType", "aiSnapshotJson", "highWeight", "consumed",
+            "createdAtEpochMillis", "updatedAtEpochMillis").forEach { column ->
+            assertThat(columns[column]).isTrue()
+        }
+        assertThat(columns["finalSummary"]).isFalse()
+        assertThat(columns["diffSummary"]).isFalse()
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -1352,5 +1430,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_28_29 = "migration-28-29-test"
         const val DB_NAME_29_30 = "migration-29-30-test"
         const val DB_NAME_30_31 = "migration-30-31-test"
+        const val DB_NAME_31_32 = "migration-31-32-test"
     }
 }
