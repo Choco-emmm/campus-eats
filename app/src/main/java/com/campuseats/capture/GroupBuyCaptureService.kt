@@ -249,6 +249,18 @@ class GroupBuyCaptureService(
             aggregator.evict(groupKey)
             return GroupBuyCaptureOutcome.Ignored
         }
+        val bound = watchSources?.resolveBound(groupKey) ?: BoundSourceMatch.Unbound
+        val watch = (bound as? BoundSourceMatch.Bound)?.source
+        // #210 隐私边界：未绑定来源的通知，只有本条正文命中开团 / 接龙 / 截单（停接 / 倒计时）
+        // 特征才进入捕获链路；纯闲聊不进滑动聚合窗口、不落线索、不写捕获日志。判定复用既有 L1
+        // 动作解析与生效词表，不另造一套词表；未绑定来源这条路径不触达任何 AI 客户端。
+        if (watch == null) {
+            val entryKeywords = resolveKeywords(globalKeywordsProvider(), null)
+            val entryAction = parser.parse(text, clock, entryKeywords, null).action
+            if (entryAction == CaptureAction.NEUTRAL) {
+                return GroupBuyCaptureOutcome.Ignored
+            }
+        }
         val payload = aggregator.ingest(
             MessageAggregator.IncomingMessage(
                 groupKey = groupKey,
@@ -261,8 +273,6 @@ class GroupBuyCaptureService(
             aggregator.evict(groupKey)
             return GroupBuyCaptureOutcome.Ignored
         }
-        val bound = watchSources?.resolveBound(groupKey) ?: BoundSourceMatch.Unbound
-        val watch = (bound as? BoundSourceMatch.Bound)?.source
         // 发团来源可配置屏蔽词（群词表 block + 历史 ignoredKeywords）：命中即静默丢弃，不再进入关键词与模型识别。
         if (watch != null && watch.effectiveKeywordList().block.any { keyword ->
                 keyword.isNotBlank() && payload.text.contains(keyword, ignoreCase = true)

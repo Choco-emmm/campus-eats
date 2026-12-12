@@ -1519,6 +1519,74 @@ class NotificationOrchestratorTest {
         assertThat(logs).hasSize(1)
     }
 
+    @Test
+    fun unboundChatWithoutFeature_afterOpenLead_isIgnoredWithoutLeadTextOrAuditLog_zeroAi() = runTest {
+        val l2 = FakeL2ParserClient()
+        val aiSink = GroupBuyCaptureService(
+            ocrEngine = FakeOcrEngine(),
+            merchants = merchants,
+            leadRepository = leads,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            globalKeywordsProvider = { preferences.observePreferences().first().globalKeywords },
+            watchSources = watchSources,
+            l2Client = l2,
+        )
+        val aiOrchestrator = NotificationCaptureOrchestrator(
+            sink = aiSink,
+            auditRepository = auditRepository,
+            preferences = preferences,
+        )
+
+        val open = aiOrchestrator.handle(
+            snap(text = "甜品商家A：明天 11:40 开团下单", id = 1),
+        )
+        assertThat(open.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+
+        clock.advanceByMillis(14_000L)
+        val chat = aiOrchestrator.handle(
+            snap(text = "[T3] 今天天气不错哈哈哈", id = 2),
+        )
+
+        // 未命中开团 / 接龙 / 截单特征的闲聊：不落第二条线索、不追加进既有线索正文、不写捕获日志。
+        assertThat(chat.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        val pending = leads.observePendingLeads().first()
+        assertThat(pending).hasSize(1)
+        assertThat(pending.single().rawText).doesNotContain("天气")
+        assertThat(pending.single().rawText).doesNotContain("哈哈")
+        assertThat(auditRepository.observeLogs().first()).hasSize(1)
+        assertThat(l2.callCount).isEqualTo(0)
+    }
+
+    @Test
+    fun plainChatAlone_isIgnoredWithoutLeadAuditLogOrAiCall() = runTest {
+        val l2 = FakeL2ParserClient()
+        val aiSink = GroupBuyCaptureService(
+            ocrEngine = FakeOcrEngine(),
+            merchants = merchants,
+            leadRepository = leads,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            globalKeywordsProvider = { preferences.observePreferences().first().globalKeywords },
+            watchSources = watchSources,
+            l2Client = l2,
+        )
+        val aiOrchestrator = NotificationCaptureOrchestrator(
+            sink = aiSink,
+            auditRepository = auditRepository,
+            preferences = preferences,
+        )
+
+        val result = aiOrchestrator.handle(
+            snap(text = "[T3] 今天天气不错哈哈哈", id = 1),
+        )
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+        assertThat(l2.callCount).isEqualTo(0)
+    }
+
     private class RecordingSavePort : GroupBuyActivitySavePort {
         val saved = mutableListOf<String>()
         override suspend fun onActivitySaved(activityId: String) { saved += activityId }
