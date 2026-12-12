@@ -77,6 +77,10 @@ class WatchSourceRepository(
     suspend fun listEnabled(): List<WatchSource> = dao.listEnabled()
         .map { it.toDomain(linkDao.listPointIdsForSource(it.id)) }
 
+    /** 某商家绑定的全部发团来源（含未启用），用于商家运行画像读取常用取餐点。 */
+    suspend fun listForMerchant(merchantId: String): List<WatchSource> =
+        dao.listForMerchant(merchantId).map { it.toDomain(linkDao.listPointIdsForSource(it.id)) }
+
     suspend fun save(
         merchantId: String,
         sourceName: String,

@@ -208,6 +208,8 @@ data class Merchant(
     val noteUrl: String?,
     /** 纯文本商家备注（口味避坑 / 包邮门槛 / 上新规律）。 */
     val notes: String? = null,
+    /** 发团规律说明（锁定规则，专发给 AI 托管与 AI 识图；只读，不被提炼结果改写）。 */
+    val ruleNote: String? = null,
     /** 午餐常用预订窗口；未配置时为空窗口，不参与场次推断。 */
     val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
     /** 晚餐常用预订窗口；未配置时为空窗口，不参与场次推断。 */
@@ -314,6 +316,8 @@ data class MerchantDraft(
     val schedule: MerchantSchedule? = null,
     val noteUrl: String? = null,
     val notes: String? = null,
+    /** 发团规律说明（锁定规则）；为空时沿用既有值（捕获链路只改其他字段时不清空）。 */
+    val ruleNote: String? = null,
     val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
     val dinnerBookingWindow: MealBookingWindow = MealBookingWindow(),
     /** 常用预订窗口规则集合；为空时退回旧午 / 晚窗口兼容转换。 */

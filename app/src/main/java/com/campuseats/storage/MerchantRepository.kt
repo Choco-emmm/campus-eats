@@ -129,6 +129,9 @@ class MerchantRepository(
         val cleanedAliases = normalizeAliases(draft.aliases)
         val cleanedNoteUrl = draft.noteUrl?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedNotes = draft.notes?.trim()?.takeIf { it.isNotEmpty() }
+        // 发团规律说明：草稿为 null 时沿用既有值（捕获链路只改其他字段时不清空）；空串清空。
+        val cleanedRuleNote = draft.ruleNote?.trim()?.takeIf { it.isNotEmpty() }
+            ?: existing.merchant.ruleNote
 
         val incomingRules = draft.draftBookingRules()
         val existingRules = existing.toDomain().merchant.bookingWindowRules
@@ -147,6 +150,7 @@ class MerchantRepository(
             schedule = draft.schedule ?: existing.merchant.schedule,
             noteUrl = cleanedNoteUrl,
             notes = cleanedNotes,
+            ruleNote = cleanedRuleNote,
             lunchBookingWindow = BookingWindowRulesEnvelope(mergedRules),
             dinnerBookingWindow = null,
             updatedAtEpochMillis = now,
@@ -286,6 +290,7 @@ class MerchantRepository(
         val cleanedAliases = normalizeAliases(draft.aliases)
         val cleanedNoteUrl = draft.noteUrl?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedNotes = draft.notes?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanedRuleNote = draft.ruleNote?.trim()?.takeIf { it.isNotEmpty() }
 
         val merchantEntity = MerchantEntity(
             id = merchantId,
@@ -295,6 +300,7 @@ class MerchantRepository(
             stance = draft.stance,
             noteUrl = cleanedNoteUrl,
             notes = cleanedNotes,
+            ruleNote = cleanedRuleNote,
             lunchBookingWindow = BookingWindowRulesEnvelope(draft.draftBookingRules()),
             dinnerBookingWindow = null,
             schedule = draft.schedule ?: MerchantSchedule.PERMANENT,
@@ -353,6 +359,7 @@ class MerchantRepository(
             stance = stance,
             noteUrl = null,
             notes = null,
+            ruleNote = null,
             lunchBookingWindow = null,
             dinnerBookingWindow = null,
             schedule = MerchantSchedule.PERMANENT,

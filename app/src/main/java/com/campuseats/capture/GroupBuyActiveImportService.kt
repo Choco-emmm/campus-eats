@@ -72,6 +72,8 @@ class GroupBuyActiveImportService(
     private val imageDataUrlProvider: suspend (String) -> String? = { null },
     private val activitySavedPort: GroupBuyActivitySavePort = NoOpGroupBuyActivitySavePort,
     private val localParser: GroupBuyL1Parser = GroupBuyL1Parser(),
+    /** 商家运行画像（锁定规则 + ACTIVE 推测规律）双区上下文；未注入时不附加画像段。 */
+    private val operatingProfile: MerchantOperatingProfileService? = null,
 ) {
 
     /** 主动识图：图片经三档决策后结构化解析。 */
@@ -143,17 +145,27 @@ class GroupBuyActiveImportService(
         if (imageUri != null && dataUrl == null) {
             return Result.failure(IllegalStateException("图片读取失败"))
         }
+        // 先用本地规则从文案粗提候选商家名，命中熟店时把该商家的锁定规则 + ACTIVE 推测规律
+        // 作为双区上下文一并喂给 AI 识图；锁定规则优先级显式更高。离线 / 未配置模型时不走到这一步。
+        val all = merchants.observeMerchants().first()
+        val candidateName = text?.let { localParser.parse(it, clock).candidateMerchantName }
+        val preMatch = matcher.match(candidateName, null, all)
+        val profileContext = preMatch?.let { match ->
+            operatingProfile?.buildContextText(match.profile.merchant.id)
+        }.orEmpty()
+        val enrichedText = listOf(profileContext, text.orEmpty())
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
         val aiResult = runCatching {
             val input = ParseInput(
                 systemPrompt = GROUP_BUY_STRUCTURED_PROMPT,
                 imageUri = dataUrl,
-                text = text.orEmpty(),
+                text = enrichedText,
             )
             client.parse(input).getOrThrow()
         }
         val aiDraft = aiResult.getOrNull()?.let { GroupBuyActiveAiParser.parse(it, clock) }
         if (aiDraft != null) {
-            val all = merchants.observeMerchants().first()
             val match = matcher.match(aiDraft.merchantName, null, all)
             return Result.success(routeByMatch(aiDraft, match, ParseOrigin.ai(), all))
         }

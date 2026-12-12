@@ -1218,6 +1218,70 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration29To30_addsSuspectedRulesTableAndRuleNoteColumn() {
+        // 29→30：新增商家 AI 推测规律表（类别 / 可读文本 / ACTIVE·IGNORED / 水位线）与商家发团规律说明列；
+        // 既有商家与来源数据原样保留，不回填、不猜测。
+        helper.createDatabase(DB_NAME_29_30, 29).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, schedule, " +
+                    "openOnEpochDay, isArchived, deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 'PERMANENT', " +
+                    "NULL, 0, NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_29_30,
+            30,
+            true,
+            CampusEatsDatabase.MIGRATION_29_30,
+        )
+
+        // 既有商家行原样保留；发团规律说明列迁移后为空。
+        db.query("SELECT name, ruleNote FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+            assertThat(cursor.isNull(1)).isTrue()
+        }
+        db.query("SELECT COUNT(*) FROM merchant_suspected_rules").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        // 新表可写入：ACTIVE 推测规律携带类别与上次提炼水位线。
+        db.execSQL(
+            "INSERT INTO merchant_suspected_rules (id, merchantId, category, text, status, " +
+                "watermarkEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                "VALUES ('r-1', 'm-1', 'WEEKDAY', '周三不出摊', 'ACTIVE', 1760000000000, 1, 1)"
+        )
+        db.query("SELECT category, text, status, watermarkEpochMillis FROM merchant_suspected_rules WHERE id = 'r-1'")
+            .use { cursor ->
+                assertThat(cursor.moveToFirst()).isTrue()
+                assertThat(cursor.getString(0)).isEqualTo("WEEKDAY")
+                assertThat(cursor.getString(1)).isEqualTo("周三不出摊")
+                assertThat(cursor.getString(2)).isEqualTo("ACTIVE")
+                assertThat(cursor.getLong(3)).isEqualTo(1760000000000L)
+            }
+        // 列齐全与可空性：水位线可空，其余业务列非空。
+        val columns = mutableMapOf<String, Boolean>()
+        db.query("PRAGMA table_info(`merchant_suspected_rules`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            val notNullIdx = cursor.getColumnIndex("notnull")
+            while (cursor.moveToNext()) {
+                columns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx) == 1
+            }
+        }
+        assertThat(columns.keys).containsExactly(
+            "id", "merchantId", "category", "text", "status",
+            "watermarkEpochMillis", "createdAtEpochMillis", "updatedAtEpochMillis",
+        )
+        listOf("id", "merchantId", "category", "text", "status", "createdAtEpochMillis", "updatedAtEpochMillis")
+            .forEach { column -> assertThat(columns[column]).isTrue() }
+        assertThat(columns["watermarkEpochMillis"]).isFalse()
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -1243,5 +1307,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_26_27 = "migration-26-27-test"
         const val DB_NAME_27_28 = "migration-27-28-test"
         const val DB_NAME_28_29 = "migration-28-29-test"
+        const val DB_NAME_29_30 = "migration-29-30-test"
     }
 }
