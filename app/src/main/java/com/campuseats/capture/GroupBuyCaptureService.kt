@@ -22,6 +22,7 @@ import com.campuseats.parser.MerchantMatcher
 import com.campuseats.parser.MessageAggregator
 import com.campuseats.parser.OrderStatusTemplate
 import com.campuseats.parser.ParsedSlot
+import com.campuseats.parser.StopClosureEligibility
 import com.campuseats.parser.OpenEvidence
 import com.campuseats.parser.OpenIntent
 import com.campuseats.parser.OpenIntentClassifier
@@ -157,6 +158,7 @@ class GroupBuyCaptureService(
                     channelTarget = null,
                     imageUri = imageUri,
                     requireActionSignal = false,
+                    activeImport = true,
                 ),
             ),
         )
@@ -178,6 +180,7 @@ class GroupBuyCaptureService(
                     channelTarget = null,
                     imageUri = imageUri,
                     requireActionSignal = false,
+                    activeImport = true,
                 ),
             ),
         )
@@ -238,6 +241,7 @@ class GroupBuyCaptureService(
             sourceKey = groupKey,
             watchKeywords = watch?.effectiveKeywordList(),
             isOwnMessage = isOwnMessage,
+            stopClosureContextText = text,
         )
     }
 
@@ -254,9 +258,17 @@ class GroupBuyCaptureService(
         sourceKey: String? = null,
         watchKeywords: StoredKeywordList? = null,
         isOwnMessage: Boolean = false,
+        /** 主动识图 / 主动文本导入：彻底跳过停接判定，落开团活动或待确认草稿。 */
+        activeImport: Boolean = false,
+        /**
+         * 停接资格判定所依据的当前消息原文；通知链路传入本次收到的消息，
+         * 避免滑动窗口内此前开团正文的挂起内容把开团词 / 时间结构并入纯状态停接短句。
+         * 为空时按整条解析正文判定。
+         */
+        stopClosureContextText: String? = null,
     ): GroupBuyCaptureOutcome {
         val keywords = resolveKeywords(globalKeywordsProvider(), watchKeywords)
-        val result = parser.parse(text, clock, keywords, watchType)
+        var result = parser.parse(text, clock, keywords, watchType)
         if (result.isNoise) return GroupBuyCaptureOutcome.Ignored
 
         // 「信号即开团」排除项：撤回 / 系统提示 / 纯表情 / 红包转账 / 自己发出 / 命中屏蔽词，
@@ -288,6 +300,23 @@ class GroupBuyCaptureService(
             specificTime = result.specificTime,
         )
         val intent = OpenIntentClassifier.classify(evidence)
+
+        // 主动导入不做停接判定；通知链路里带开团词 / 价格商品 / 时间结构 / 时间字段标签的消息
+        // 也不算纯状态停接短句。两类都不进入停接联动，停接词不作为线索命中类别落库。
+        val eligibilityText = stopClosureContextText ?: text
+        val contextParse = parser.parse(eligibilityText, clock, keywords, watchType)
+        val contextEvidence = OpenIntentClassifier.examine(
+            eligibilityText, keywords, contextParse.slots,
+            contextParse.explicitDate, contextParse.specificTime,
+        )
+        val stopClosureEligible = result.action == CaptureAction.STOP_CLOSED &&
+            StopClosureEligibility.isPureStatusStop(eligibilityText, contextEvidence, contextParse.slots)
+        if ((activeImport || !stopClosureEligible) && result.action == CaptureAction.STOP_CLOSED) {
+            result = result.copy(
+                action = if (openHit != null) CaptureAction.OPEN else CaptureAction.NEUTRAL,
+                matchedHit = openHit,
+            )
+        }
 
         // 正式预告携带明确场次时，允许穿过「无开团动作」的早退门，后续按预告门控判定。
         val previewSignalPassesGate = evidence.previewWord && evidence.explicitDate
