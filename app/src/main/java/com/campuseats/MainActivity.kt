@@ -9,9 +9,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import com.campuseats.capture.AndroidCaptureAlertPort
@@ -38,13 +43,26 @@ class MainActivity : ComponentActivity() {
         openPurchaseAdvice = extractOpenPurchaseAdvice(intent)
         requestNotificationPermissionIfNeeded()
         setContent {
-            CampusEatsApp(
-                container = container,
-                sharedText = sharedText,
-                sharedImageUris = sharedImageUris,
-                openGroupActivityId = openActivityId,
-                openPurchaseAdvice = openPurchaseAdvice,
-            )
+            // Debug builds expose Compose testTag as accessibility resource-id so
+            // `uiautomator dump` can target nodes precisely. Release keeps the tree clean.
+            val debugSemantics = if (BuildConfig.DEBUG) {
+                Modifier.semantics { testTagsAsResourceId = true }
+            } else {
+                Modifier
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(debugSemantics),
+            ) {
+                CampusEatsApp(
+                    container = container,
+                    sharedText = sharedText,
+                    sharedImageUris = sharedImageUris,
+                    openGroupActivityId = openActivityId,
+                    openPurchaseAdvice = openPurchaseAdvice,
+                )
+            }
         }
     }
 
