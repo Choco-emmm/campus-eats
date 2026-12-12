@@ -206,7 +206,14 @@ class GroupBuyCaptureService(
         val dataUrl = imageDataUrlProvider(imageUri)
             ?: return Result.failure(IllegalStateException("图片读取失败"))
         val text = runCatching {
-            val result = client.parse(ParseInput(systemPrompt = GROUPBUY_SYSTEM_PROMPT, imageUri = dataUrl, text = ""))
+            val result = client.parse(
+                ParseInput(
+                    systemPrompt = GROUPBUY_SYSTEM_PROMPT,
+                    imageUri = dataUrl,
+                    text = "",
+                    module = AiModule.VISION,
+                ),
+            )
             result.getOrThrow()
         }.getOrElse { return Result.failure(it) }
         return Result.success(

@@ -28,6 +28,7 @@ class AuditedL2TransportTest {
     private lateinit var auditRepository: AiEgressAuditRepository
     private lateinit var usageRepository: AiTokenUsageRepository
     private lateinit var delegate: FakeL2Transport
+    private var redactEnabled = true
 
     @Before
     fun setUp() {
@@ -51,6 +52,7 @@ class AuditedL2TransportTest {
         auditRepository = auditRepository,
         usageRepository = usageRepository,
         clock = clock,
+        redactBeforeSend = { redactEnabled },
     )
 
     private fun request(
@@ -170,5 +172,46 @@ class AuditedL2TransportTest {
 
         val logs = auditRepository.observeLogs().first()
         assertThat(logs.single().summary).isEqualTo("[图片：多模态直传]")
+    }
+
+    @Test
+    fun redactionEnabled_redactsPhoneOrderRoomAndMarksAuditRedacted() = runTest {
+        delegate.response = Result.success(
+            """{"choices":[{"message":{"content":"OK"}}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}""",
+        )
+        redactEnabled = true
+        val raw = "送到 3栋302室 联系 13812345678 订单号 2024120812345678901 甜品商家A"
+
+        transport().postChatCompletion(request(text = raw, redacted = true))
+
+        val outbound = delegate.requests.single()
+        assertThat(outbound.redacted).isTrue()
+        assertThat(outbound.userText).doesNotContain("13812345678")
+        assertThat(outbound.userText).doesNotContain("2024120812345678901")
+        assertThat(outbound.userText).doesNotContain("302室")
+        // 校园楼栋取餐点原样保留。
+        assertThat(outbound.userText).contains("3栋")
+        val log = auditRepository.observeLogs().first().single()
+        assertThat(log.redacted).isTrue()
+        assertThat(log.summary).doesNotContain("13812345678")
+        assertThat(log.summary).doesNotContain("302室")
+    }
+
+    @Test
+    fun redactionDisabled_sendsRawTextAndMarksAuditNotRedacted() = runTest {
+        delegate.response = Result.success(
+            """{"choices":[{"message":{"content":"OK"}}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}""",
+        )
+        redactEnabled = false
+        val raw = "送到 3栋302室 联系 13812345678 订单号 2024120812345678901 甜品商家A"
+
+        transport().postChatCompletion(request(text = raw, redacted = false))
+
+        val outbound = delegate.requests.single()
+        assertThat(outbound.redacted).isFalse()
+        assertThat(outbound.userText).isEqualTo(raw)
+        val log = auditRepository.observeLogs().first().single()
+        assertThat(log.redacted).isFalse()
+        assertThat(log.summary).isEqualTo(raw)
     }
 }

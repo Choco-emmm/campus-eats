@@ -491,6 +491,7 @@ open class AppContainer(
             auditRepository = aiEgressAuditRepository,
             usageRepository = aiTokenUsageRepository,
             clock = clock,
+            redactBeforeSend = { preferencesRepository.observePreferences().first().aiRedactBeforeSend },
         )
     }
 
