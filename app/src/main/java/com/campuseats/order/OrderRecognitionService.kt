@@ -64,6 +64,20 @@ class OrderRecognitionService(
         }
     }
 
+    /** 纯文本离线本地规则解析：不发起 OCR / AI，供智能捕获路由文本输入落到订单类型时复用。 */
+    suspend fun parseOfflineText(text: String): Result<OrderRecognition> = withContext(Dispatchers.IO) {
+        val prefill = OrderOfflineParser.parse(text, clock.today())
+        Result.success(
+            OrderRecognition(
+                imagePath = "",
+                rawText = text,
+                redactedText = text,
+                redactedFieldCount = 0,
+                offline = prefill,
+            ),
+        )
+    }
+
     private suspend fun runOcr(imagePath: String): Result<OrderRecognition> = withContext(Dispatchers.IO) {
         val raw = ocrEngine.recognizeText(imagePath).getOrElse {
             return@withContext Result.failure(OrderScreenshotParseFailure(it.message ?: "OCR 识别失败"))

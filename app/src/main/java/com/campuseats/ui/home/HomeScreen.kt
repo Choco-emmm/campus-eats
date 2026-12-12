@@ -124,6 +124,7 @@ fun HomeScreen(
     onResetCopyGuideDirectJump: () -> Unit = {},
     onOpenProvince: () -> Unit = {},
     onOpenMealLedger: () -> Unit = {},
+    onOpenSmartCapture: () -> Unit = {},
     pantryUrgent: List<PantryItem> = emptyList(),
     pantryStock: List<PantryItem> = emptyList(),
     pantryMerchantNames: Map<String, String> = emptyMap(),
@@ -175,6 +176,13 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    // 顶栏常驻全局「+」：选图 / 拍照 / 粘贴群文本，由智能捕获路由判别意图。
+                    IconButton(
+                        onClick = onOpenSmartCapture,
+                        modifier = Modifier.testTag("topbar_smart_capture"),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "智能捕获")
+                    }
                     // 双入口之一：今日页右上角直达用餐记录完整列表（另一入口在「我的」页复盘卡片）。
                     if (selectedTab == HomeTab.TODAY) {
                         IconButton(

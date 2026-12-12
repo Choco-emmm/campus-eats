@@ -473,6 +473,21 @@ open class AppContainer(
         )
     }
 
+    /**
+     * 统一智能捕获意图路由：顶栏全局「+」与各 Tab 快捷识图入口共用；
+     * 四类结构化解析分别委托既有服务，路由只做意图判别、先验纠偏与离线降级。
+     */
+    val smartCaptureRouter: com.campuseats.capture.SmartCaptureRouter by lazy {
+        com.campuseats.capture.SmartCaptureRouter(
+            groupBuyService = groupBuyActiveImportService,
+            mealService = mealCaptureService,
+            orderService = orderRecognitionService,
+            favoritesService = favoritesImportService,
+            l2Client = l2Client,
+            resolveVision = { visionEnvironmentResolver.current() },
+        )
+    }
+
     val priceCheckPlanRepository: PriceCheckPlanRepository by lazy {
         PriceCheckPlanRepository(database, clock)
     }

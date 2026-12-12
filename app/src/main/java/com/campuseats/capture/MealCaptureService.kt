@@ -69,6 +69,24 @@ class MealCaptureService(
         }
     }
 
+    /**
+     * 文本粘贴记一餐：复用同一套账单规则与商家匹配，不发起 OCR / AI 请求。
+     * 供智能捕获路由在文本输入落到「用餐记录」类型时调用。
+     */
+    suspend fun analyzeText(rawText: String): Result<MealCaptureResult> {
+        if (rawText.isBlank()) {
+            return Result.failure(IllegalArgumentException("没有可解析的账单文本"))
+        }
+        val parsed = BillParser.parse(rawText)
+        val all = merchants.observeMerchants().first()
+        val candidates = parsed.orders.map { order ->
+            MealCaptureCandidate(order = order, matchedMerchant = matchMerchant(order.merchantName, all))
+        }
+        return Result.success(
+            MealCaptureResult(rawText = rawText, candidates = candidates, warnings = parsed.warnings),
+        )
+    }
+
     private suspend fun runOcr(imageUri: String): Result<MealCaptureResult> {
         val recognized = ocrEngine.recognizeText(imageUri)
         val text = recognized.getOrElse { error ->
