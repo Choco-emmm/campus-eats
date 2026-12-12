@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Card
@@ -20,7 +19,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +31,8 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 「今天吃什么」底部收口：今日查价计划入口。
+ * 首页精简卡：只列当天仍待执行的已启用查价计划；计划的创建、编辑与启停都在「我的」管理页完成。
+ * 当天没有待执行计划时整张卡不渲染。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -41,17 +40,13 @@ fun PriceCheckSection(
     plans: List<PriceCheckPlan>,
     zoneId: ZoneId,
     nowEpochMillis: Long,
-    onOpenPlan: (PriceCheckPlan) -> Unit,
-    onCreatePlan: () -> Unit,
-    onManagePlans: () -> Unit,
     onLaunchPlan: (PriceCheckPlan) -> Unit,
     onOpenCoupon: (PriceCheckPlan) -> Unit,
 ) {
     val todayPlans = plans.filter { plan ->
-        val next = plan.nextTriggerAt(nowEpochMillis, zoneId)
-        Instant.ofEpochMilli(next).atZone(zoneId).toLocalDate() ==
-            Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
+        plan.enabled && isTodayPending(plan, nowEpochMillis, zoneId)
     }
+    if (todayPlans.isEmpty()) return
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -73,84 +68,65 @@ fun PriceCheckSection(
                 Column {
                     Text("今日查价计划", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = if (todayPlans.isEmpty()) "还没有今天的查价计划" else "${todayPlans.size} 场待查价",
+                        text = "${todayPlans.size} 场待查价",
                         style = MaterialTheme.typography.labelSmall.tabularNumerals(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                TextButton(onClick = onManagePlans, modifier = Modifier.testTag("price_check_manage_button")) {
-                    Text("管理")
-                }
             }
 
-            if (plans.isEmpty()) {
-                Text(
-                    text = "设一个周期查价计划，到点提醒你去比价；当餐已经打卡就自动静默。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                todayPlans.forEach { plan ->
+            todayPlans.forEach { plan ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("price_check_plan_${plan.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("price_check_plan_${plan.id}"),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Default.Schedule,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                        Icon(
+                            Icons.Default.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Column {
+                            Text(plan.name, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "${plan.triggerText} · ${plan.repeatLabel} · ${plan.scopeLabel}",
+                                style = MaterialTheme.typography.labelSmall.tabularNumerals(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Column {
-                                Text(plan.name, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    text = "${plan.triggerText} · ${plan.repeatLabel} · ${plan.scopeLabel}",
-                                    style = MaterialTheme.typography.labelSmall.tabularNumerals(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (plan.couponUrl != null) {
-                                OutlinedButton(
-                                    onClick = { onOpenCoupon(plan) },
-                                    modifier = Modifier.testTag("price_check_coupon_${plan.id}"),
-                                ) {
-                                    Icon(Icons.Default.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Text(" 神券")
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = { onLaunchPlan(plan) },
-                                modifier = Modifier.testTag("price_check_launch_${plan.id}"),
-                            ) {
-                                Text("去比价")
-                            }
                         }
                     }
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = onCreatePlan,
-                    modifier = Modifier.testTag("price_check_create_button"),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(" 新建查价计划")
-                }
-                if (plans.isNotEmpty()) {
-                    TextButton(onClick = { plans.firstOrNull()?.let(onOpenPlan) }) {
-                        Text("调整第一个计划")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (plan.couponUrl != null) {
+                            OutlinedButton(
+                                onClick = { onOpenCoupon(plan) },
+                                modifier = Modifier.testTag("price_check_coupon_${plan.id}"),
+                            ) {
+                                Icon(Icons.Default.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Text(" 神券")
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = { onLaunchPlan(plan) },
+                            modifier = Modifier.testTag("price_check_launch_${plan.id}"),
+                        ) {
+                            Text("去比价")
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/** 计划的下一次触发时刻落在今天（严格晚于当前时刻）。 */
+private fun isTodayPending(plan: PriceCheckPlan, nowEpochMillis: Long, zoneId: ZoneId): Boolean {
+    val next = plan.nextTriggerAt(nowEpochMillis, zoneId)
+    val today = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
+    return Instant.ofEpochMilli(next).atZone(zoneId).toLocalDate() == today
 }

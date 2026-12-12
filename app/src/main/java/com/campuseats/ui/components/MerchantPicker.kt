@@ -135,6 +135,8 @@ fun MerchantPickerSheet(
     onBindAsSourceChange: ((Boolean) -> Unit)? = null,
     rememberAlias: Boolean = false,
     onRememberAliasChange: ((Boolean) -> Unit)? = null,
+    /** 提供后在面板底部展示「暂不绑定商家」入口（未归属餐流程，#208）。 */
+    onSkip: (() -> Unit)? = null,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showQuickCreate by rememberSaveable { mutableStateOf(false) }
@@ -237,6 +239,14 @@ fun MerchantPickerSheet(
                     Text("新建商家（不离开当前页面）")
                 }
             }
+            if (onSkip != null) {
+                TextButton(
+                    onClick = onSkip,
+                    modifier = Modifier.testTag("${tagPrefix}_skip"),
+                ) {
+                    Text("暂不绑定商家")
+                }
+            }
         }
     }
 
@@ -299,7 +309,7 @@ private fun QuickCreateMerchantDialog(
     onCreated: (String) -> Unit,
 ) {
     var name by remember { mutableStateOf(defaultName) }
-    var mode by remember { mutableStateOf(SupplyMode.CAMPUS_GROUP_MEAL) }
+    var mode by remember { mutableStateOf<SupplyMode>(SupplyMode.CAMPUS_GROUP_MEAL) }
     var error by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -328,12 +338,12 @@ private fun QuickCreateMerchantDialog(
                 )
                 Text("供给形态", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SupplyMode.entries.forEach { item ->
+                    SupplyMode.all.forEach { item ->
                         FilterChip(
                             selected = mode == item,
                             onClick = { mode = item },
                             label = { Text(item.displayName) },
-                            modifier = Modifier.testTag("${tagPrefix}_new_mode_${item.name}"),
+                            modifier = Modifier.testTag("${tagPrefix}_new_mode_${item.code}"),
                         )
                     }
                 }

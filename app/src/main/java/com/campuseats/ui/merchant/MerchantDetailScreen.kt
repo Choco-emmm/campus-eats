@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,13 +55,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.core.PlatformSchemes
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.BookingRepeat
+import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.NoteKind
+import com.campuseats.storage.OnSiteState
+import com.campuseats.storage.onSiteState
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.displayTitle
@@ -82,22 +89,33 @@ fun MerchantDetailScreen(
     onUpdateStance: (MerchantStance) -> Unit,
     onToggleArchive: (Boolean) -> Unit,
     onSoftDelete: () -> Unit,
-    onUpdateBookingWindow: (CampusMealSlot, MealBookingWindow) -> Unit = { _, _ -> },
+    /** 临时出摊：点「今天出摊了」把该商家标记为今日在场；常驻商家不展示入口。 */
+    onMarkOpenToday: () -> Unit = {},
+    todayEpochDay: Int = 0,
+    /** 常用预订窗口规则集合整体回写：增 / 改 / 删后由父层持久化。 */
+    onUpdateBookingWindowRules: (List<BookingWindowRule>) -> Unit = {},
     onLaunchChannel: (ChannelEntry) -> Unit,
     onLaunchNoteUrl: (String) -> Unit,
     watchSources: List<WatchSource> = emptyList(),
     pickupPoints: List<PickupPoint> = emptyList(),
-    onAddWatchSource: (merchantId: String, name: String, type: WatchSourceType, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
-    onUpdateWatchSource: (id: String, name: String, ignoredKeywords: List<String>, pickupPointIds: List<String>) -> Unit = { _, _, _, _ -> },
+    globalKeywords: StoredKeywordList = StoredKeywordList(),
+    onAddWatchSource: (merchantId: String, name: String, type: WatchSourceType, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
+    onUpdateWatchSource: (id: String, name: String, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit = { _, _, _, _ -> },
     onToggleWatchSource: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onToggleSignalCreatesActivity: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
     onDeleteWatchSource: (id: String) -> Unit = {},
+    /** 来源编辑里就地新增常用取餐点；返回新建的点，选择器自动勾选。 */
+    onAddPickupPoint: suspend (String) -> PickupPoint? = { null },
     recordsSlot: @Composable (String) -> Unit = {},
     pantrySlot: @Composable (String) -> Unit = {},
     trackedSlot: @Composable (String) -> Unit = {},
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showArchiveConfirm by remember { mutableStateOf(false) }
     var showAddSource by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<WatchSource?>(null) }
+    var showRuleDialog by remember { mutableStateOf(false) }
+    var editingRule by remember { mutableStateOf<BookingWindowRule?>(null) }
     // 空来源区块默认收起；已有来源时默认展开。数量变化（新增 / 解绑）时按当前是否有内容重置默认态。
     var sourceExpanded by remember(watchSources.size) { mutableStateOf(watchSources.isNotEmpty()) }
 
@@ -126,6 +144,24 @@ fun MerchantDetailScreen(
                 },
                 actions = {
                     if (profile != null) {
+                        // 归档入口固定在顶栏：不随用餐记录 / 囤货条目多少被推走。
+                        // 归档方向先弹二次确认；已归档时直接恢复，无需确认。
+                        val archived = profile.merchant.isArchived
+                        IconButton(
+                            onClick = {
+                                if (archived) {
+                                    onToggleArchive(false)
+                                } else {
+                                    showArchiveConfirm = true
+                                }
+                            },
+                            modifier = Modifier.testTag("detail_archive_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (archived) Icons.Default.Unarchive else Icons.Default.Archive,
+                                contentDescription = if (archived) "取消归档" else "归档商家",
+                            )
+                        }
                         IconButton(onClick = onEdit, modifier = Modifier.testTag("detail_edit_button")) {
                             Icon(Icons.Default.Edit, contentDescription = "编辑商家")
                         }
@@ -213,6 +249,17 @@ fun MerchantDetailScreen(
                         }
                     }
 
+                    if (profile.merchant.schedule == MerchantSchedule.TEMPORARY) {
+                        val onSiteState = profile.merchant.onSiteState(todayEpochDay)
+                        FilledTonalButton(
+                            onClick = onMarkOpenToday,
+                            enabled = onSiteState != OnSiteState.ON_SITE,
+                            modifier = Modifier.testTag("mark_open_today"),
+                        ) {
+                            Text(if (onSiteState == OnSiteState.ON_SITE) "今日已出摊" else "今天出摊了")
+                        }
+                    }
+
                     profile.merchant.notes?.takeIf { it.isNotBlank() }?.let { notes ->
                         Card(
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
@@ -252,24 +299,46 @@ fun MerchantDetailScreen(
                 }
             }
 
-            // 午 / 晚常用预订窗口：辅助通知归属场次；可分别配置或清空。
+            // 常用预订窗口：日 / 周 / 月重复规则，辅助通知归属场次；可增 / 改 / 删。
             Text(
-                text = "常用预订窗口",
+                text = "常用预订窗口（${profile.merchant.bookingWindowRules.size}）",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
-            BookingWindowCard(
-                title = "午餐预订窗口",
-                window = profile.merchant.lunchBookingWindow,
-                tagPrefix = "detail_lunch_window",
-                onSave = { onUpdateBookingWindow(CampusMealSlot.LUNCH, it) },
-            )
-            BookingWindowCard(
-                title = "晚餐预订窗口",
-                window = profile.merchant.dinnerBookingWindow,
-                tagPrefix = "detail_dinner_window",
-                onSave = { onUpdateBookingWindow(CampusMealSlot.DINNER, it) },
-            )
+            profile.merchant.bookingWindowRules.forEach { rule ->
+                BookingRuleCard(
+                    rule = rule,
+                    onEdit = { editingRule = rule; showRuleDialog = true },
+                    onRemove = {
+                        onUpdateBookingWindowRules(
+                            profile.merchant.bookingWindowRules.filterNot { it.id == rule.id },
+                        )
+                    },
+                )
+            }
+            FilledTonalButton(
+                onClick = { editingRule = null; showRuleDialog = true },
+                modifier = Modifier.testTag("detail_booking_rules_add"),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("添加规则")
+            }
+
+            if (showRuleDialog) {
+                BookingRuleDialog(
+                    existing = editingRule,
+                    onDismiss = { showRuleDialog = false },
+                    onSave = { saved ->
+                        val current = profile.merchant.bookingWindowRules
+                        val next = editingRule
+                            ?.let { current.map { if (it.id == saved.id) saved else it } }
+                            ?: current + saved
+                        onUpdateBookingWindowRules(next)
+                        showRuleDialog = false
+                    },
+                )
+            }
 
             // 0..N 渠道入口 section
             Text(
@@ -419,16 +488,35 @@ fun MerchantDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
+                                    source.keywordListSummary(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
                                     source.pickupPointSummary(pickupPoints),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Checkbox(
-                                checked = source.enabled,
-                                onCheckedChange = { onToggleWatchSource(source.id, it) },
-                                modifier = Modifier.testTag("detail_source_switch_$index"),
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Checkbox(
+                                    checked = source.enabled,
+                                    onCheckedChange = { onToggleWatchSource(source.id, it) },
+                                    modifier = Modifier.testTag("detail_source_switch_$index"),
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "信号即开团",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Checkbox(
+                                        checked = source.signalCreatesActivity,
+                                        onCheckedChange = { onToggleSignalCreatesActivity(source.id, it) },
+                                        modifier = Modifier.testTag("detail_source_signal_$index"),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -440,24 +528,11 @@ fun MerchantDetailScreen(
 
             recordsSlot(profile.merchant.id)
 
-            // Archive & Delete actions
+            // 删除动作留在滚动列底部：归档入口已上移到顶栏，这里不再重复归档。
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedButton(
-                    onClick = { onToggleArchive(!profile.merchant.isArchived) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = if (profile.merchant.isArchived) Icons.Default.Unarchive else Icons.Default.Archive,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (profile.merchant.isArchived) "取消归档" else "归档商家")
-                }
-
                 OutlinedButton(
                     onClick = { showDeleteConfirm = true },
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -475,6 +550,17 @@ fun MerchantDetailScreen(
 
             Spacer(Modifier.height(72.dp))
         }
+    }
+
+    if (showArchiveConfirm) {
+        MerchantArchiveConfirmDialog(
+            merchantName = profile?.merchant?.name.orEmpty(),
+            onDismiss = { showArchiveConfirm = false },
+            onConfirm = {
+                showArchiveConfirm = false
+                onToggleArchive(true)
+            },
+        )
     }
 
     if (showDeleteConfirm) {
@@ -506,9 +592,11 @@ fun MerchantDetailScreen(
         WatchSourceAddDialog(
             prefills = plainGroupChannels.map { it.rawTarget },
             points = pickupPoints,
+            globalKeywords = globalKeywords,
             onDismiss = { showAddSource = false },
-            onConfirm = { name, type, keywords, pointIds ->
-                profile?.let { onAddWatchSource(it.merchant.id, name, type, keywords, pointIds) }
+            onAddPickupPoint = onAddPickupPoint,
+            onConfirm = { name, type, keywordList, pointIds ->
+                profile?.let { onAddWatchSource(it.merchant.id, name, type, keywordList, pointIds) }
                 showAddSource = false
             },
         )
@@ -518,9 +606,11 @@ fun MerchantDetailScreen(
         WatchSourceEditDialog(
             source = source,
             points = pickupPoints,
+            globalKeywords = globalKeywords,
             onDismiss = { editingSource = null },
-            onSave = { name, keywords, pointIds ->
-                onUpdateWatchSource(source.id, name, keywords, pointIds)
+            onAddPickupPoint = onAddPickupPoint,
+            onSave = { name, keywordList, pointIds ->
+                onUpdateWatchSource(source.id, name, keywordList, pointIds)
                 editingSource = null
             },
             onDelete = {
@@ -531,121 +621,261 @@ fun MerchantDetailScreen(
     }
 }
 
-@Composable
-private fun BookingWindowCard(
-    title: String,
-    window: MealBookingWindow,
-    tagPrefix: String,
-    onSave: (MealBookingWindow) -> Unit,
-) {
-    var openText by remember(window.openMinuteOfDay, window.cutoffMinuteOfDay) {
-        mutableStateOf(MealBookingWindow.formatMinute(window.openMinuteOfDay))
-    }
-    var cutoffText by remember(window.openMinuteOfDay, window.cutoffMinuteOfDay) {
-        mutableStateOf(MealBookingWindow.formatMinute(window.cutoffMinuteOfDay))
-    }
-    var invalid by remember { mutableStateOf(false) }
+private val WEEKDAY_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 
+private fun repeatShortLabel(repeat: BookingRepeat): String = when (repeat) {
+    BookingRepeat.DAILY -> "每天"
+    BookingRepeat.WEEKLY -> "每周"
+    BookingRepeat.MONTHLY -> "每月"
+}
+
+private fun repeatDetailLabel(rule: BookingWindowRule): String? = when (rule.repeat) {
+    BookingRepeat.DAILY -> null
+    BookingRepeat.WEEKLY -> rule.weekDays.sorted()
+        .joinToString("、") { WEEKDAY_LABELS[(it - 1).coerceIn(0, 6)] }
+        .let { "每周 $it" }
+    BookingRepeat.MONTHLY -> rule.monthDays.sorted().joinToString("、") { "${it} 日" }
+        .let { "每月 $it" }
+}
+
+private fun offsetLabel(offset: Int): String = when {
+    offset <= 0 -> ""
+    offset == 1 -> "，前一日傍晚开订"
+    else -> "，提前 $offset 天开订"
+}
+
+@Composable
+private fun BookingRuleCard(
+    rule: BookingWindowRule,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
+) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("$tagPrefix\u005fcard"),
+            .testTag("detail_booking_rule_${rule.id}_card"),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                if (!window.isConfigured) {
-                    StatusPill(
-                        text = "未配置",
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = openText,
-                    onValueChange = { openText = it; invalid = false },
-                    label = { Text("开订时刻 HH:mm") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("$tagPrefix\u005fopen_input"),
+                StatusPill(
+                    text = rule.slot.displayName,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 )
-                OutlinedTextField(
-                    value = cutoffText,
-                    onValueChange = { cutoffText = it; invalid = false },
-                    label = { Text("截单时刻 HH:mm") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("$tagPrefix\u005fcutoff_input"),
-                )
-            }
-            if (invalid) {
                 Text(
-                    "时刻格式应为 HH:mm（00:00–23:59）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    repeatShortLabel(rule.repeat),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                 )
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("detail_booking_rule_${rule.id}_edit"),
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "编辑规则")
+                }
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.testTag("detail_booking_rule_${rule.id}_remove"),
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "删除规则")
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = {
-                        val open = MealBookingWindow.parseMinute(openText)
-                        val cutoff = MealBookingWindow.parseMinute(cutoffText)
-                        if (open != null && cutoff != null) {
-                            invalid = false
-                            onSave(MealBookingWindow(openMinuteOfDay = open, cutoffMinuteOfDay = cutoff))
-                        } else {
-                            invalid = true
-                        }
-                    },
-                    modifier = Modifier.testTag("$tagPrefix\u005fsave"),
-                ) {
-                    Text("保存窗口")
-                }
-                OutlinedButton(
-                    onClick = {
-                        openText = ""
-                        cutoffText = ""
-                        invalid = false
-                        onSave(MealBookingWindow())
-                    },
-                    modifier = Modifier.testTag("$tagPrefix\u005fclear"),
-                ) {
-                    Text("清空")
-                }
+            Text(
+                text = "${MealBookingWindow.formatMinute(rule.openMinuteOfDay)} 开订 → " +
+                    "${MealBookingWindow.formatMinute(rule.cutoffMinuteOfDay)} 截单" +
+                    offsetLabel(rule.openDayOffset),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            repeatDetailLabel(rule)?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
 }
 
 @Composable
+private fun BookingRuleDialog(
+    existing: BookingWindowRule?,
+    onDismiss: () -> Unit,
+    onSave: (BookingWindowRule) -> Unit,
+) {
+    var slot by remember { mutableStateOf(existing?.slot ?: CampusMealSlot.LUNCH) }
+    var repeat by remember { mutableStateOf(existing?.repeat ?: BookingRepeat.DAILY) }
+    var weekDays by remember { mutableStateOf(existing?.weekDays?.toSet() ?: emptySet()) }
+    var monthDays by remember { mutableStateOf(existing?.monthDays?.toSet() ?: emptySet()) }
+    var openText by remember { mutableStateOf(MealBookingWindow.formatMinute(existing?.openMinuteOfDay)) }
+    var cutoffText by remember { mutableStateOf(MealBookingWindow.formatMinute(existing?.cutoffMinuteOfDay)) }
+    var offsetText by remember { mutableStateOf((existing?.openDayOffset ?: 0).toString()) }
+    var invalid by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "添加预订规则" else "编辑预订规则") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CampusMealSlot.entries.forEach { s ->
+                        FilterChip(
+                            selected = slot == s,
+                            onClick = { slot = s },
+                            label = { Text(s.displayName) },
+                            modifier = Modifier.testTag("rule_dialog_slot_${s.name.lowercase()}"),
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BookingRepeat.entries.forEach { r ->
+                        FilterChip(
+                            selected = repeat == r,
+                            onClick = { repeat = r },
+                            label = { Text(repeatShortLabel(r)) },
+                            modifier = Modifier.testTag("rule_dialog_repeat_${r.name.lowercase()}"),
+                        )
+                    }
+                }
+                if (repeat == BookingRepeat.WEEKLY) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        WEEKDAY_LABELS.forEachIndexed { index, label ->
+                            val iso = index + 1
+                            FilterChip(
+                                selected = iso in weekDays,
+                                onClick = {
+                                    weekDays = if (iso in weekDays) weekDays - iso else weekDays + iso
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("rule_dialog_weekday_$iso"),
+                            )
+                        }
+                    }
+                }
+                if (repeat == BookingRepeat.MONTHLY) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (1..31).forEach { day ->
+                            FilterChip(
+                                selected = day in monthDays,
+                                onClick = {
+                                    monthDays = if (day in monthDays) monthDays - day else monthDays + day
+                                },
+                                label = { Text(day.toString()) },
+                                modifier = Modifier.testTag("rule_dialog_monthday_$day"),
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = openText,
+                        onValueChange = { openText = it; invalid = false },
+                        label = { Text("开订 HH:mm") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("rule_dialog_open_input"),
+                    )
+                    OutlinedTextField(
+                        value = cutoffText,
+                        onValueChange = { cutoffText = it; invalid = false },
+                        label = { Text("截单 HH:mm") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("rule_dialog_cutoff_input"),
+                    )
+                }
+                OutlinedTextField(
+                    value = offsetText,
+                    onValueChange = { offsetText = it },
+                    label = { Text("提前天数（0 当日，1 前一日傍晚）") },
+                    singleLine = true,
+                    modifier = Modifier.testTag("rule_dialog_offset_input"),
+                )
+                if (invalid) {
+                    Text(
+                        "请填写合法 HH:mm；每周 / 每月需至少选一天",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            FilledTonalButton(
+                onClick = {
+                    val open = MealBookingWindow.parseMinute(openText)
+                    val cutoff = MealBookingWindow.parseMinute(cutoffText)
+                    val offset = offsetText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    val weekdayOk = repeat != BookingRepeat.WEEKLY || weekDays.isNotEmpty()
+                    val monthdayOk = repeat != BookingRepeat.MONTHLY || monthDays.isNotEmpty()
+                    if (open != null && cutoff != null && weekdayOk && monthdayOk) {
+                        onSave(
+                            BookingWindowRule(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                                slot = slot,
+                                repeat = repeat,
+                                weekDays = weekDays.sorted(),
+                                monthDays = monthDays.sorted(),
+                                openMinuteOfDay = open,
+                                cutoffMinuteOfDay = cutoff,
+                                openDayOffset = offset,
+                            ),
+                        )
+                    } else {
+                        invalid = true
+                    }
+                },
+                modifier = Modifier.testTag("rule_dialog_save"),
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("rule_dialog_cancel"),
+            ) {
+                Text("取消")
+            }
+        },
+    )
+}
+
+@Composable
 private fun WatchSourceAddDialog(
     prefills: List<String>,
     points: List<PickupPoint>,
+    globalKeywords: StoredKeywordList,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, type: WatchSourceType, keywords: List<String>, pointIds: List<String>) -> Unit,
+    onAddPickupPoint: suspend (String) -> PickupPoint?,
+    onConfirm: (name: String, type: WatchSourceType, keywordList: StoredKeywordList, pointIds: List<String>) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(WatchSourceType.GROUP_CHAT) }
-    var keywords by remember { mutableStateOf("") }
     var selectedPointIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("绑定发团来源") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     WatchSourceType.entries.forEach { option ->
                         FilterChip(
@@ -673,21 +903,19 @@ private fun WatchSourceAddDialog(
                         Text("从微信群渠道入口带入")
                     }
                 }
-                OutlinedTextField(
-                    value = keywords,
-                    onValueChange = { keywords = it },
-                    label = { Text("专属屏蔽词（选填，逗号 / 空格分隔）") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("detail_source_keywords_input"),
+                Text(
+                    "绑定即复制当前全局词表（${globalKeywords.totalCount()} 个词）；保存后全局改动不再跟随该群。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                SourcePickupPointChips(
+                SourcePickupPointPicker(
                     points = points,
                     selectedIds = selectedPointIds,
                     onToggle = { id ->
                         selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
                     },
-                    tagPrefix = "detail_source_add_point_",
+                    onAddPickupPoint = onAddPickupPoint,
+                    tagPrefix = "detail_source_add",
                 )
             }
         },
@@ -696,7 +924,7 @@ private fun WatchSourceAddDialog(
                 onClick = {
                     val cleaned = name.trim()
                     if (cleaned.isNotEmpty()) {
-                        onConfirm(cleaned, type, parseWatchKeywords(keywords), selectedPointIds.toList())
+                        onConfirm(cleaned, type, globalKeywords, selectedPointIds.toList())
                     }
                 },
                 modifier = Modifier.testTag("detail_source_add_confirm"),
@@ -714,20 +942,25 @@ private fun WatchSourceAddDialog(
 private fun WatchSourceEditDialog(
     source: WatchSource,
     points: List<PickupPoint>,
+    globalKeywords: StoredKeywordList,
     onDismiss: () -> Unit,
-    onSave: (name: String, keywords: List<String>, pointIds: List<String>) -> Unit,
+    onAddPickupPoint: suspend (String) -> PickupPoint?,
+    onSave: (name: String, keywordList: StoredKeywordList, pointIds: List<String>) -> Unit,
     onDelete: () -> Unit,
 ) {
     var name by remember(source.id) { mutableStateOf(source.sourceName) }
-    var keywords by remember(source.id) {
-        mutableStateOf(source.ignoredKeywords.joinToString("，"))
+    var blockDraft by remember(source.id) {
+        mutableStateOf(source.keywordList.block.joinToString("，"))
     }
     var selectedPointIds by remember(source.id) { mutableStateOf(source.pickupPointIds.toSet()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("编辑发团来源") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -738,20 +971,22 @@ private fun WatchSourceEditDialog(
                         .testTag("detail_source_edit_name_input"),
                 )
                 OutlinedTextField(
-                    value = keywords,
-                    onValueChange = { keywords = it },
-                    label = { Text("专属屏蔽词（选填，逗号 / 空格分隔）") },
+                    value = blockDraft,
+                    onValueChange = { blockDraft = it },
+                    label = { Text("屏蔽词（逗号 / 空格分隔）") },
+                    singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("detail_source_edit_keywords_input"),
+                        .testTag("detail_source_edit_block_input"),
                 )
-                SourcePickupPointChips(
+                SourcePickupPointPicker(
                     points = points,
                     selectedIds = selectedPointIds,
                     onToggle = { id ->
                         selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
                     },
-                    tagPrefix = "detail_source_edit_point_",
+                    onAddPickupPoint = onAddPickupPoint,
+                    tagPrefix = "detail_source_edit",
                 )
             }
         },
@@ -767,7 +1002,23 @@ private fun WatchSourceEditDialog(
                     Text("解绑")
                 }
                 TextButton(
-                    onClick = { onSave(name.trim(), parseWatchKeywords(keywords), selectedPointIds.toList()) },
+                    onClick = { onSave(name.trim(), globalKeywords, selectedPointIds.toList()) },
+                    modifier = Modifier.testTag("detail_source_edit_restore_global"),
+                ) {
+                    Text("恢复为当前全局词表")
+                }
+                TextButton(
+                    onClick = {
+                        onSave(
+                            name.trim(),
+                            StoredKeywordList(
+                                open = source.keywordList.open,
+                                stop = source.keywordList.stop,
+                                block = parseWatchKeywords(blockDraft),
+                            ),
+                            selectedPointIds.toList(),
+                        )
+                    },
                     modifier = Modifier.testTag("detail_source_edit_save"),
                 ) {
                     Text("保存")
@@ -780,43 +1031,14 @@ private fun WatchSourceEditDialog(
     )
 }
 
-/** 来源支持取餐点多选 Chip 组；不选表示该来源未指定取餐点。 */
-@Composable
-private fun SourcePickupPointChips(
-    points: List<PickupPoint>,
-    selectedIds: Set<String>,
-    onToggle: (String) -> Unit,
-    tagPrefix: String,
-) {
-    if (points.isEmpty()) {
-        Text(
-            "暂无可选取餐点；不选表示该来源未指定取餐点。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            "支持的取餐点（可多选，不选表示未指定）",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            points.forEach { point ->
-                FilterChip(
-                    selected = point.id in selectedIds,
-                    onClick = { onToggle(point.id) },
-                    label = { Text(point.name) },
-                    modifier = Modifier.testTag("$tagPrefix${point.id}"),
-                )
-            }
-        }
-    }
-}
-
 private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
     val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
-    return if (names.isEmpty()) "取餐点：未指定" else "取餐点：${names.joinToString("、")}"
+    return if (names.isEmpty()) "取餐点：未配置（点开来源可添加）" else "取餐点：${names.joinToString("、")}"
+}
+
+private fun WatchSource.keywordListSummary(): String {
+    val list = keywordList
+    if (list.totalCount() == 0) return "词表：继承全局"
+    return "群词表：开团 ${list.open.size} · 停接 ${list.stop.size} · 屏蔽 ${list.block.size}"
 }
 

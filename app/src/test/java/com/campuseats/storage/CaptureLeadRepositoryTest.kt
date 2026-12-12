@@ -92,6 +92,106 @@ class CaptureLeadRepositoryTest {
     }
 
     @Test
+    fun createLead_repeatedFoldedBundle_doesNotGrowRawText() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val first = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐\n李四: 明天还有团吗",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+        val before = first.rawText!!.length
+
+        // 折叠通知整段带回历史消息：已记录的指纹行重复直接丢弃，rawText 长度不变。
+        val repeated = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐\n李四: 明天还有团吗\n双拼 13.8 元 18:00 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+
+        assertThat(repeated.id).isEqualTo(first.id)
+        assertThat(repeated.rawText!!.length).isEqualTo(before)
+        assertThat(repeated.rawText!!.lineSequence().count { it.contains("双拼 13.8 元") }).isEqualTo(1)
+    }
+
+    @Test
+    fun createLead_newComplementaryLine_appendsWithoutRepeatingExisting() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val first = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元 18:00 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+
+        val merged = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "17:00 截单，别错过",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, cutoffMinuteOfDay = 17 * 60)),
+        )
+
+        assertThat(merged.id).isEqualTo(first.id)
+        assertThat(merged.rawText).contains("双拼 13.8 元")
+        assertThat(merged.rawText).contains("17:00 截单")
+    }
+
+    @Test
+    fun createLead_persistsHitKeywordOriginAndCategory() = runTest {
+        val lead = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "今晚参团，接龙走起",
+            hitKeyword = "接龙",
+            hitOrigin = "GROUP",
+            hitCategory = "OPEN",
+        )
+
+        val stored = repository.getLead(lead.id)
+        assertThat(stored?.hitKeyword).isEqualTo("接龙")
+        assertThat(stored?.hitOrigin).isEqualTo("GROUP")
+        assertThat(stored?.hitCategory).isEqualTo("OPEN")
+        assertThat(stored?.hitExplanation).isEqualTo("命中「接龙」· 本群")
+
+        val globalLead = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "明天开团",
+            hitKeyword = "开团",
+            hitOrigin = "GLOBAL",
+            hitCategory = "OPEN",
+        )
+        assertThat(repository.getLead(globalLead.id)?.hitExplanation).isEqualTo("命中「开团」· 全局")
+    }
+
+    @Test
+    fun createLead_mergingSlotsKeepsMealSlotAndRawSourceFragment() = runTest {
+        val first = repository.createLead(
+            source = CaptureLeadSource.MANUAL,
+            candidateMerchantName = "甜品商家B",
+            slots = listOf(
+                LeadSlot(
+                    dateEpochDay = today,
+                    pickupMinuteOfDay = 18 * 60,
+                    mealSlot = CampusMealSlot.LUNCH,
+                    rawText = "11:10-11:50 取餐",
+                ),
+            ),
+        )
+        val merged = repository.createLead(
+            source = CaptureLeadSource.MANUAL,
+            candidateMerchantName = "甜品商家B",
+            slots = listOf(
+                LeadSlot(dateEpochDay = today, cutoffMinuteOfDay = 17 * 60),
+            ),
+        )
+
+        assertThat(merged.id).isEqualTo(first.id)
+        val slot = repository.observePendingLeads().first().single().slots.single()
+        assertThat(slot.mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+        assertThat(slot.rawText).isEqualTo("11:10-11:50 取餐")
+    }
+
+    @Test
     fun createLead_keepsSeparateLeadsForDifferentDays() = runTest {
         val merchant = createMerchant("甜品商家A")
         val first = repository.createLead(
@@ -224,6 +324,33 @@ class CaptureLeadRepositoryTest {
             kotlinx.coroutines.runBlocking { repository.convertSingle(lead.id) }
         }
         assertThat(error.message).isEqualTo("请先为这条线索指定商家")
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(repository.getLead(lead.id)?.status).isEqualTo(CaptureLeadStatus.PENDING)
+    }
+
+    @Test
+    fun convertSingle_rejectsUnsupportedSupplyModeAtEntryWithoutWritingActivity() = runTest {
+        // 入口层判形态：零售品牌不开团，转化被入口拒；仓库本身仍宽松（不在这里拒）。
+        val retail = merchants.createMerchant(
+            MerchantDraft(
+                name = "坚果铺",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                stance = MerchantStance.TO_EXPLORE,
+                channels = emptyList(),
+            ),
+        )
+        val lead = repository.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "坚果铺 每日坚果 39.9 元",
+            merchantId = retail.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today)),
+        )
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { repository.convertSingle(lead.id) }
+        }
+        assertThat(error.message).contains("零售品牌")
+        assertThat(error.message).contains("不支持开团活动")
         assertThat(groupBuys.observeActivities().first()).isEmpty()
         assertThat(repository.getLead(lead.id)?.status).isEqualTo(CaptureLeadStatus.PENDING)
     }

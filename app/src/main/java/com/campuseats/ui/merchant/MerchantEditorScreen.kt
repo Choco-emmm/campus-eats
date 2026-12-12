@@ -58,6 +58,7 @@ import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.CustomGroup
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.NoteKind
 import com.campuseats.storage.SupplyMode
@@ -91,6 +92,9 @@ fun MerchantEditorScreen(
     }
     var supplyMode by remember(existingProfile?.merchant?.id) {
         mutableStateOf(existingProfile?.merchant?.supplyMode ?: initialSupplyMode)
+    }
+    var schedule by remember(existingProfile?.merchant?.id) {
+        mutableStateOf(existingProfile?.merchant?.schedule ?: MerchantSchedule.PERMANENT)
     }
     var stance by remember(existingProfile?.merchant?.id) {
         mutableStateOf(existingProfile?.merchant?.stance ?: MerchantStance.TO_EXPLORE)
@@ -179,6 +183,7 @@ fun MerchantEditorScreen(
                                             name = trimmedName,
                                             aliases = aliases.toList(),
                                             supplyMode = supplyMode,
+                                            schedule = schedule,
                                             stance = stance,
                                             noteUrl = noteUrl.trim().takeIf { it.isNotEmpty() },
                                             notes = notes.trim().takeIf { it.isNotEmpty() },
@@ -243,12 +248,25 @@ fun MerchantEditorScreen(
             // 供给形态
             SectionHeader("供给形态")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SupplyMode.entries.forEach { mode ->
+                SupplyMode.all.forEach { mode ->
                     FilterChip(
                         selected = supplyMode == mode,
                         onClick = { supplyMode = mode },
                         label = { Text(mode.displayName) },
-                        modifier = Modifier.testTag("supply_mode_${mode.name}"),
+                        modifier = Modifier.testTag("supply_mode_${mode.code}"),
+                    )
+                }
+            }
+
+            // 出摊节奏
+            SectionHeader("出摊节奏")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MerchantSchedule.entries.forEach { option ->
+                    FilterChip(
+                        selected = schedule == option,
+                        onClick = { schedule = option },
+                        label = { Text(option.displayName) },
+                        modifier = Modifier.testTag("schedule_${option.code}"),
                     )
                 }
             }

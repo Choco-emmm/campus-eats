@@ -3,18 +3,19 @@ package com.campuseats.recommend
 import com.campuseats.core.ByokConfigResolver
 import com.campuseats.core.Clock
 import com.campuseats.core.DAY_MILLIS
+import com.campuseats.parser.ByokConfig
 import com.campuseats.parser.L2ChatRequest
 import com.campuseats.parser.L2Transport
 import com.campuseats.parser.ModelResponseCleaner
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordRepository
+import com.campuseats.storage.assignedOnly
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.PRIVATE_SOURCE_FALLBACK
 import com.campuseats.storage.PantryContextSource
 import com.campuseats.storage.PantryItem
-import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteBudget
 import com.campuseats.storage.TasteProfileRepository
 import com.campuseats.storage.TrackedItem
@@ -79,6 +80,7 @@ class DailyRecommendationService(
         val knownItems = knownItemsCollector.collect(trackedItems, records, clock.nowEpochMillis())
 
         val excluded = excludedFor(slot).toSet()
+        val todayEpochDay = clock.today().toEpochDay().toInt()
         val candidates = recall.recall(
             profiles = profiles,
             records = records,
@@ -87,6 +89,7 @@ class DailyRecommendationService(
             oneShotDemand = demand,
             slot = slot,
             now = clock.nowEpochMillis(),
+            todayEpochDay = todayEpochDay,
             budget = profile.userLocked.budget,
         )
 
@@ -151,6 +154,9 @@ class DailyRecommendationService(
     /** 画像 / 记录 / 避雷变更：仅把本地缓存标脏，不立即触发后台 API 请求。 */
     fun markCacheDirty() = cache.markDirty()
 
+    /** 当前 BYOK 配置快照：供装配层判断 AI 路径是否已配置，不触发外发请求。 */
+    suspend fun currentConfig(): ByokConfig = configResolver.resolve()
+
     /** 换一批后温和释放：滑动窗口保留最近两批，多次刷新后逐步放出旧排除项。 */
     private fun noteShownBatch(slot: MealSlot?, merchantIds: List<String>) {
         synchronized(exclusionLock) {
@@ -189,7 +195,7 @@ class DailyRecommendationService(
                 is GuardDecision.Kept -> guarded.reason
                 GuardDecision.Dropped -> continue
             }
-            val isCampus = candidate.profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
+            val isCampus = candidate.profile.merchant.supplyMode.supportsMealSlot
             val badge = SlotContract.badge(slot, candidate.bucket, isCampus)
             items += RecommendedMerchant(
                 profile = candidate.profile,
@@ -248,10 +254,11 @@ class DailyRecommendationService(
     ): DailyRecommendationResult {
         val ranked = engine.rank(
             candidates = profiles,
-            recordsByMerchant = records.groupBy { it.merchantId },
+            recordsByMerchant = records.assignedOnly().groupBy { it.merchantId!! },
             urgentCutoffs = urgent,
             filters = RecommendationFilters(),
             nowEpochMillis = clock.nowEpochMillis(),
+            todayEpochDay = clock.today().toEpochDay().toInt(),
             antiRepeatMode = AntiRepeatMode.DOWNGRAGE,
         )
         val effectiveBudget = budget?.effectiveFor(slot)
@@ -276,7 +283,7 @@ class DailyRecommendationService(
                 SlotAssigner.safeEligible(stance, recommendation.recentGoodCount) -> RecommendSlot.SAFE
                 else -> RecommendSlot.EXPLORE
             }
-            val isCampus = profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
+            val isCampus = profile.merchant.supplyMode.supportsMealSlot
             RecommendedMerchant(
                 profile = profile,
                 slot = slotAssigned,
@@ -305,7 +312,7 @@ class DailyRecommendationService(
     }
 
     private fun recentRecords(records: List<MealRecord>): List<MealRecord> {
-        val valid = records.filter { !it.excludeFromTasteProfile }
+        val valid = records.filter { !it.excludeFromTasteProfile && it.isAssigned }
         if (valid.size <= RecommendationPromptBuilder.COLD_START_INLINE_MAX) return valid
         val windowFrom = clock.nowEpochMillis() - CandidateRecall.RECENT_WINDOW_DAYS * DAY_MILLIS
         return valid.filter { it.eatenAtEpochMillis != null && it.eatenAtEpochMillis!! >= windowFrom }

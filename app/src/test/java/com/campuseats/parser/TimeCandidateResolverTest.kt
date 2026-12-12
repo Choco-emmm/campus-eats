@@ -42,6 +42,25 @@ class TimeCandidateResolverTest {
         assertThat((decision as SlotDecision.Suggest).candidates).hasSize(2)
     }
 
+    @Test
+    fun singleCandidate_autoFillKeepsRawSourceFragment() {
+        val decision = TimeCandidateResolver.resolve(listOf(candidate(11 * 60, "11:10-11:50 取餐")))
+
+        val auto = decision as SlotDecision.AutoFill
+        assertThat(auto.candidate.rawText).isEqualTo("11:10-11:50 取餐")
+    }
+
+    @Test
+    fun multipleCandidates_suggestKeepsEveryRawSourceFragment() {
+        val decision = TimeCandidateResolver.resolve(
+            listOf(candidate(11 * 60, "12.11 午餐"), candidate(12 * 60, "12.12 午餐")),
+        )
+
+        val suggest = decision as SlotDecision.Suggest
+        assertThat(suggest.candidates.map { it.rawText })
+            .containsExactly("12.11 午餐", "12.12 午餐")
+    }
+
     private data class SourceMergeCase(
         val current: TimeSource,
         val incoming: TimeSource,

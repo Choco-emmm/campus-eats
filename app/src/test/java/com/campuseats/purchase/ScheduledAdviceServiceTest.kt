@@ -140,6 +140,7 @@ class ScheduledAdviceServiceTest {
     private suspend fun retailMerchant() = merchants.createMerchant(
         MerchantDraft(
             name = "坚果铺",
+            // 零售品牌照旧：仓储是持久化边界、不做形态策略，日程建议程序化建场不应被拦。
             supplyMode = SupplyMode.RETAIL_BRAND,
             stance = MerchantStance.TO_EXPLORE,
             channels = listOf(

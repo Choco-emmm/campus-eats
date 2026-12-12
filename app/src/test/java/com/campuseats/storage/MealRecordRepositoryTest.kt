@@ -127,12 +127,12 @@ class MealRecordRepositoryTest {
     }
 
     @Test
-    fun upsert_rejectsOrphanRecordsMissingMerchantAndTooManyPhotos() = runTest {
-        assertThrows(IllegalArgumentException::class.java) {
-            kotlinx.coroutines.runBlocking {
-                repository.upsert(MealRecordDraft(merchantId = "  ", paidPriceCents = 900))
-            }
-        }
+    fun upsert_rejectsUnknownBoundMerchantAndTooManyPhotos() = runTest {
+        // 空白商家视为未归属餐，允许保存（#208），不报错。
+        val blank = repository.upsert(
+            MealRecordDraft(merchantId = "  ", itemNames = listOf("散称小食")),
+        )
+        assertThat(blank.merchantId).isNull()
         assertThrows(IllegalArgumentException::class.java) {
             kotlinx.coroutines.runBlocking {
                 repository.upsert(MealRecordDraft(merchantId = "not-exists", paidPriceCents = 900))
@@ -251,6 +251,77 @@ class MealRecordRepositoryTest {
         )
         assertThat(repository.observeStanceSuggestion(merchant.merchant.id).first()?.suggestedStance)
             .isEqualTo(MerchantStance.AVOID)
+    }
+
+    @Test
+    fun upsert_unassignedRecordKeepsSnapshotAndStaysOutOfMerchantQuery() = runTest {
+        val saved = repository.upsert(
+            MealRecordDraft(
+                merchantId = null,
+                merchantNameSnapshot = " 校门口糖水铺 ",
+                itemNames = listOf("绿豆沙"),
+                paidPriceCents = 800,
+                sentiment = MealSentiment.GOOD,
+            ),
+        )
+
+        assertThat(saved.merchantId).isNull()
+        assertThat(saved.merchantNameSnapshot).isEqualTo("校门口糖水铺")
+        assertThat(saved.channelEntryId).isNull()
+        // 未归属餐不出现在任何商家维度的记录列表里。
+        assertThat(repository.observeRecords(merchant.merchant.id).first()).isEmpty()
+        val all = repository.allRecords()
+        assertThat(all).hasSize(1)
+        assertThat(all.first().merchantNameSnapshot).isEqualTo("校门口糖水铺")
+    }
+
+    @Test
+    fun upsert_unassignedRecordCanRebindToExistingMerchantAndEntersInsights() = runTest {
+        val unbound = repository.upsert(
+            MealRecordDraft(
+                merchantId = null,
+                merchantNameSnapshot = "糖水铺",
+                itemNames = listOf("番薯糖水"),
+                paidPriceCents = 900,
+                sentiment = MealSentiment.GOOD,
+            ),
+        )
+        assertThat(unbound.merchantId).isNull()
+
+        val rebound = repository.upsert(
+            MealRecordDraft(
+                id = unbound.id,
+                merchantId = merchant.merchant.id,
+                itemNames = listOf("番薯糖水"),
+                paidPriceCents = 900,
+                sentiment = MealSentiment.GOOD,
+            ),
+        )
+
+        assertThat(rebound.merchantId).isEqualTo(merchant.merchant.id)
+        assertThat(rebound.merchantNameSnapshot).isNull()
+        val merchantRecords = repository.observeRecords(merchant.merchant.id).first()
+        assertThat(merchantRecords).hasSize(1)
+        val insights = repository.observeInsights(merchant.merchant.id).first()
+        assertThat(insights.totalRecords).isEqualTo(1)
+        assertThat(insights.likedItems).containsExactly("番薯糖水")
+    }
+
+    @Test
+    fun upsert_rejectsMovingAssignedRecordToAnotherMerchant() = runTest {
+        val second = createMerchant("第二家")
+        val bound = repository.upsert(
+            MealRecordDraft(merchantId = merchant.merchant.id, itemNames = listOf("招牌菜A")),
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.upsert(
+                    MealRecordDraft(id = bound.id, merchantId = second.merchant.id, itemNames = listOf("招牌菜A")),
+                )
+            }
+        }
+        assertThat(repository.observeRecords(second.merchant.id).first()).isEmpty()
     }
 
     @Test

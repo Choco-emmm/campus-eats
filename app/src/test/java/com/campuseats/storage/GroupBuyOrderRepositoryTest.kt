@@ -218,6 +218,50 @@ class GroupBuyOrderRepositoryTest {
     }
 
     @Test
+    fun switchingOrderPickupPoint_recordsLatestChoiceWithoutTouchingOtherOrders() = runTest {
+        val target = activity()
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        activities.upsert(
+            GroupBuyActivityDraft(
+                id = target.id,
+                merchantId = target.merchantId,
+                pickupPointId = "pp-1",
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+            )
+        )
+
+        val first = orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = target.id,
+                items = listOf(GroupBuyOrderItem("贝果", 1, 900)),
+                pickupPointId = "pp-1",
+            ),
+        )
+        val second = orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = target.id,
+                items = listOf(GroupBuyOrderItem("吐司", 1, 800)),
+                pickupPointId = "pp-1",
+            ),
+        )
+
+        // 一键切换：同一活动的两笔订单各记各的实际取餐点。
+        val switched = orders.upsert(
+            GroupBuyOrderDraft(
+                id = first.id,
+                activityId = target.id,
+                items = first.items,
+                pickupPointId = "pp-2",
+            ),
+        )
+
+        assertThat(switched.pickupPointId).isEqualTo("pp-2")
+        assertThat(orders.getOrder(first.id)?.pickupPointId).isEqualTo("pp-2")
+        assertThat(orders.getOrder(second.id)?.pickupPointId).isEqualTo("pp-1")
+    }
+
+    @Test
     fun legacyActivity_primaryPointAcceptedWithoutProvidedLinks() = runTest {
         val target = activity()
         pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))

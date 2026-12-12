@@ -5,17 +5,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,13 +57,17 @@ class DailyRecommendationCoordinator(
     private val onDirty: () -> Unit,
     private val scope: CoroutineScope,
     private val slot: MealSlot?,
+    private val recallSnapshot: suspend () -> LastAiRecommendation? = { null },
 ) {
     var result by mutableStateOf<DailyRecommendationResult?>(null)
     var lastAi by mutableStateOf<LastAiRecommendation?>(null)
     var oneShotInput by mutableStateOf("")
     var loading by mutableStateOf(false)
 
-    /** 进入首页的自动加载：不算手动请求，不写回看快照。 */
+    /** AI 路径是否已配置且在线：决定底部换一批走 AI 刷新还是本地翻牌；由宿主装配时回填。 */
+    var aiAvailable by mutableStateOf(true)
+
+    /** 进入首页的自动加载：不算手动请求，不写回看快照；加载 / 失败期间不触碰已落盘的回看快照。 */
     fun load(forceRefresh: Boolean = false) {
         if (loading) return
         scope.launch {
@@ -74,28 +77,33 @@ class DailyRecommendationCoordinator(
         }
     }
 
-    /** 纯本地离线翻牌：不触发 AI 请求。 */
-    fun flipLocal() {
+    /** 输入框右侧发送箭头：提交单次当下需求，按手动 AI 请求发起；与底部换一批是独立动作。 */
+    fun submitOneShot() {
         if (loading) return
         scope.launch {
             loading = true
-            result = localRunner(slot)
+            val aiResult = runner(slot, oneShotInput.ifBlank { null }, true, true)
+            if (aiResult.source == RecommendationSource.AI) lastAi = recallSnapshot()
+            result = aiResult
             loading = false
         }
     }
 
-    /** 手动「AI 帮我选」：可空需求提交；成功后整体替换回看快照。 */
-    fun requestAi() {
+    /** 底部换一批：AI 可用时走手动 AI 刷新；未配置或离线时回退本地翻牌。 */
+    fun refreshBatch() {
         if (loading) return
         scope.launch {
             loading = true
-            result = runner(slot, oneShotInput.ifBlank { null }, true, true)
+            result = if (aiAvailable) {
+                val aiResult = runner(slot, oneShotInput.ifBlank { null }, true, true)
+                if (aiResult.source == RecommendationSource.AI) lastAi = recallSnapshot()
+                aiResult
+            } else {
+                localRunner(slot)
+            }
             loading = false
         }
     }
-
-    /** 提交单次当下需求：按手动 AI 请求处理。 */
-    fun submitOneShot() = requestAi()
 
     fun recallLastAi(snapshot: LastAiRecommendation?) {
         lastAi = snapshot
@@ -110,9 +118,17 @@ fun rememberDailyRecommendationCoordinator(
     localRunner: suspend (MealSlot?) -> DailyRecommendationResult,
     onDirty: () -> Unit,
     slot: MealSlot?,
+    recallSnapshot: suspend () -> LastAiRecommendation? = { null },
     scope: CoroutineScope = rememberCoroutineScope(),
 ): DailyRecommendationCoordinator = remember(runner, localRunner, onDirty, slot) {
-    DailyRecommendationCoordinator(runner = runner, localRunner = localRunner, onDirty = onDirty, scope = scope, slot = slot)
+    DailyRecommendationCoordinator(
+        runner = runner,
+        localRunner = localRunner,
+        onDirty = onDirty,
+        scope = scope,
+        slot = slot,
+        recallSnapshot = recallSnapshot,
+    )
 }
 
 private val recallTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
@@ -177,7 +193,7 @@ fun DailyRecommendationSection(
                     enabled = !coordinator.loading,
                     modifier = Modifier.testTag("eat_oneshot_submit"),
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "按当下需求重推荐")
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "提交单次需求")
                 }
             },
             modifier = Modifier
@@ -213,23 +229,26 @@ fun DailyRecommendationSection(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         ) {
-            TextButton(
-                onClick = { coordinator.flipLocal() },
-                enabled = !coordinator.loading,
-                modifier = Modifier.testTag("eat_local_flip_button"),
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("换一批（本地）")
-            }
-            TextButton(
-                onClick = { coordinator.requestAi() },
-                enabled = !coordinator.loading,
-                modifier = Modifier.testTag("eat_ai_request_button"),
-            ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (coordinator.loading) "推荐中…" else "AI 帮我选")
+            if (coordinator.aiAvailable) {
+                TextButton(
+                    onClick = { coordinator.refreshBatch() },
+                    enabled = !coordinator.loading,
+                    modifier = Modifier.testTag("eat_ai_request_button"),
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (coordinator.loading) "推荐中…" else "让 AI 重新推荐")
+                }
+            } else {
+                TextButton(
+                    onClick = { coordinator.refreshBatch() },
+                    enabled = !coordinator.loading,
+                    modifier = Modifier.testTag("eat_local_flip_button"),
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("换一批（本地）")
+                }
             }
         }
     }

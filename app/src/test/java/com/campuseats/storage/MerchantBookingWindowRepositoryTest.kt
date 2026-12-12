@@ -101,6 +101,47 @@ class MerchantBookingWindowRepositoryTest {
     }
 
     @Test
+    fun updateBookingWindowRules_persistsMultiRuleSet() = runTest {
+        val created = repository.createMerchant(
+            MerchantDraft(name = "Bobo 团餐", supplyMode = SupplyMode.CAMPUS_GROUP_MEAL, channels = emptyList()),
+        )
+
+        repository.updateBookingWindowRules(
+            created.merchant.id,
+            listOf(
+                BookingWindowRule(
+                    id = "r1",
+                    slot = CampusMealSlot.LUNCH,
+                    repeat = BookingRepeat.WEEKLY,
+                    weekDays = listOf(1, 4),
+                    openMinuteOfDay = 11 * 60,
+                    cutoffMinuteOfDay = 12 * 60 + 30,
+                ),
+                BookingWindowRule(
+                    id = "r2",
+                    slot = CampusMealSlot.DINNER,
+                    repeat = BookingRepeat.MONTHLY,
+                    monthDays = listOf(11),
+                    openMinuteOfDay = 17 * 60 + 30,
+                    cutoffMinuteOfDay = 19 * 60,
+                    openDayOffset = 1,
+                ),
+            ),
+        )
+
+        val fetched = repository.observeMerchant(created.merchant.id).first()!!
+        val rules = fetched.merchant.bookingWindowRules
+        assertThat(rules).hasSize(2)
+        assertThat(rules.first().repeat).isEqualTo(BookingRepeat.WEEKLY)
+        assertThat(rules.first().weekDays).containsExactly(1, 4)
+        assertThat(rules.last().repeat).isEqualTo(BookingRepeat.MONTHLY)
+        assertThat(rules.last().monthDays).containsExactly(11)
+        // 规则集合投影回填旧午 / 晚窗口，兼容既有展示。
+        assertThat(fetched.merchant.lunchBookingWindow.openMinuteOfDay).isEqualTo(11 * 60)
+        assertThat(fetched.merchant.dinnerBookingWindow.cutoffMinuteOfDay).isEqualTo(19 * 60)
+    }
+
+    @Test
     fun fullDraftUpdate_preservesExistingWindowsWhenDraftOmitsThem() = runTest {
         val created = repository.createMerchant(
             MerchantDraft(

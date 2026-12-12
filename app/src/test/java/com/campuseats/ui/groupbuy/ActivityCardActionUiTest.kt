@@ -3,12 +3,14 @@ package com.campuseats.ui.groupbuy
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
@@ -121,6 +123,8 @@ class ActivityCardActionUiTest {
             ),
         )
 
+        // 待开订预告不在默认可订段，切到「全部」再核对卡片主操作与溢出菜单。
+        rule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
         shown("card_main_preview_follow_a-preview")
         shown("activity_channel_a-preview")
         shown("skip_activity_a-preview")
@@ -136,8 +140,9 @@ class ActivityCardActionUiTest {
     @Test
     fun bookableCard_mainActionRecordOrder() {
         mount(
+            // 可订中场：开订时刻已到，接单状态为 ACCEPTING，落在默认可订段。
             listOf(
-                activity("a-bookable", GroupBuyDisposition.PENDING, BookingState.ACCEPTING, now + 3_600_000L),
+                activity("a-bookable", GroupBuyDisposition.PENDING, BookingState.ACCEPTING, now - 3_600_000L),
             ),
         )
 
@@ -159,6 +164,93 @@ class ActivityCardActionUiTest {
     }
 
     @Test
+    fun receiptConfirmButton_onlyOnCutoffWithoutPickup_andClickInvokesCallback() {
+        val cutoffNoPickup = activity(
+            "a-cut-nopick", GroupBuyDisposition.PENDING, BookingState.UNKNOWN, now - 3_600_000L,
+        ).copy(
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            cutoffAtEpochMillis = now - 3_600_000L,
+            pickupAtEpochMillis = null,
+        )
+        val bookable = activity("a-book", GroupBuyDisposition.PENDING, BookingState.ACCEPTING, now - 3_600_000L)
+        val ended = activity("a-end", GroupBuyDisposition.PENDING, BookingState.UNKNOWN, now - 3_600_000L)
+            .copy(isClosed = true, cutoffAtEpochMillis = now - 3_600_000L)
+        val cutoffWithPickup = activity(
+            "a-cut-pick", GroupBuyDisposition.PENDING, BookingState.UNKNOWN, now - 4 * 3_600_000L,
+        ).copy(cutoffAtEpochMillis = now - 3_600_000L, pickupAtEpochMillis = now + 3_600_000L)
+
+        val receiptIds: MutableList<String> = mutableListOf()
+        rule.setScrollableThemedContent {
+            GroupBuysAndLeadsSection(
+                activities = listOf(cutoffNoPickup, bookable, ended, cutoffWithPickup),
+                leads = emptyList(),
+                merchants = listOf(merchantProfile()),
+                zoneId = zone,
+                nowEpochMillis = now,
+                onConvertLead = { _, _, _, _, _, _ -> },
+                onDiscardLead = {},
+                onOpenActivity = {},
+                onCreateActivity = {},
+                onSetDisposition = { _, _ -> },
+                onConfirmReceipt = { receiptIds.add(it.id) },
+                onDeleteActivity = {},
+                onFollow = { _, _ -> },
+                onSetReminder = { _, _, _ -> },
+                onLaunchChannel = {},
+            )
+        }
+
+        // 默认可订段：收货按钮不出现。
+        rule.onNodeWithTag("confirm_receipt_a-cut-nopick").assertDoesNotExist()
+
+        // 切全部并展开已截单分区：只有缺收货时刻的截单团出现按钮。
+        rule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
+        rule.onNodeWithTag("cutoff_section").performScrollTo().performClick()
+        rule.onNodeWithTag("confirm_receipt_a-cut-nopick").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("confirm_receipt_a-cut-pick").assertDoesNotExist()
+
+        rule.onNodeWithTag("confirm_receipt_a-cut-nopick").performClick()
+        assertThat(receiptIds).containsExactly("a-cut-nopick")
+    }
+
+    @Test
+    fun receiptConfirm_afterConfirmActivityEndsAndButtonDisappears() {
+        val confirmed = activity(
+            "a-cut-nopick", GroupBuyDisposition.PENDING, BookingState.CLOSED, now - 3_600_000L,
+        ).copy(
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            cutoffAtEpochMillis = now - 3_600_000L,
+            pickupAtEpochMillis = now,
+            isClosed = true,
+        )
+
+        rule.setScrollableThemedContent {
+            GroupBuysAndLeadsSection(
+                activities = listOf(confirmed),
+                leads = emptyList(),
+                merchants = listOf(merchantProfile()),
+                zoneId = zone,
+                nowEpochMillis = now,
+                onConvertLead = { _, _, _, _, _, _ -> },
+                onDiscardLead = {},
+                onOpenActivity = {},
+                onCreateActivity = {},
+                onSetDisposition = { _, _ -> },
+                onConfirmReceipt = {},
+                onDeleteActivity = {},
+                onFollow = { _, _ -> },
+                onSetReminder = { _, _, _ -> },
+                onLaunchChannel = {},
+            )
+        }
+
+        // 已结束的场归入历史分区，收货按钮不再出现。
+        rule.onNodeWithTag("confirm_receipt_a-cut-nopick").assertDoesNotExist()
+        rule.onNodeWithTag("segment_HISTORY").performScrollTo().performClick()
+        rule.onNodeWithText("线上吐司").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun followedPreview_mainActionOpensReminder() {
         mount(
             listOf(
@@ -172,6 +264,8 @@ class ActivityCardActionUiTest {
             ),
         )
 
+        // 待开订预告不在默认可订段，切到「全部」再核对已关注预告的提醒主操作。
+        rule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
         shown("card_main_preview_reminder_a-followed")
         rule.onNodeWithTag("card_main_preview_follow_a-followed").assertDoesNotExist()
     }

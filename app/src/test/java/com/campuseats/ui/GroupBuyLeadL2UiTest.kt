@@ -18,6 +18,7 @@ import com.campuseats.parser.ParsedSlot
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.CaptureLeadStatus
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.SupplyMode
@@ -146,6 +147,46 @@ class GroupBuyLeadL2UiTest {
             .onFirst()
             .performScrollTo()
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun slotPill_showsNormalizedSlotAlongsideRawSourceFragment() {
+        val slotLead = lead("l-1").copy(
+            slots = listOf(
+                LeadSlot(
+                    dateEpochDay = today.toEpochDay(),
+                    pickupMinuteOfDay = 11 * 60 + 45,
+                    mealSlot = CampusMealSlot.LUNCH,
+                    rawText = "11:10-11:50 取餐",
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = emptyList(),
+                    leads = listOf(slotLead),
+                    merchants = emptyList(),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = {},
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                )
+            }
+        }
+
+        // 归一化日期 / 餐段 / 时刻主标签与原文片段同时可见，可回溯来源分句。
+        composeRule.onAllNodesWithText("午餐", substring = true).onFirst()
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("取餐 11:45", substring = true).onFirst()
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("11:10-11:50 取餐", substring = true)
+            .performScrollTo().assertIsDisplayed()
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.campuseats.storage
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.WatchSourceEntity
@@ -481,7 +482,7 @@ class MerchantRepositoryTest {
             MerchantDraft(
                 id = "m-keep",
                 name = "旧店名",
-                supplyMode = SupplyMode.DELIVERY,
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
                 stance = MerchantStance.TO_EXPLORE,
                 channels = listOf(
                     ChannelEntryDraft(
@@ -502,7 +503,7 @@ class MerchantRepositoryTest {
                 sourceName = "午团群",
                 sourceType = WatchSourceType.GROUP_CHAT,
                 enabled = true,
-                ignoredKeywords = emptyList(),
+                keywordList = StoredKeywordList(),
                 createdAtEpochMillis = clock.nowEpochMillis(),
             )
         )
@@ -525,7 +526,7 @@ class MerchantRepositoryTest {
             MerchantDraft(
                 id = "m-keep",
                 name = "新店名",
-                supplyMode = SupplyMode.DELIVERY,
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
                 stance = MerchantStance.FAVORITE,
                 channels = listOf(
                     ChannelEntryDraft(
@@ -544,5 +545,78 @@ class MerchantRepositoryTest {
         assertThat(database.watchSourceDao().getAll()).hasSize(1)
         assertThat(activities.listActivitiesForMerchant(merchant.merchant.id)).hasSize(1)
         assertThat(orders.observeOrders().first()).hasSize(1)
+    }
+
+    @Test
+    fun createMerchant_defaultsToPermanentScheduleAndStaysEligible() = runTest {
+        val created = repository.createMerchant(
+            MerchantDraft(
+                name = "常驻店",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            )
+        )
+
+        val merchant = repository.observeMerchant(created.merchant.id).first()!!.merchant
+        assertThat(merchant.schedule).isEqualTo(MerchantSchedule.PERMANENT)
+        assertThat(merchant.openOnEpochDay).isNull()
+        assertThat(merchant.isEligibleForDailyPool(clock.today().toEpochDay().toInt())).isTrue()
+    }
+
+    @Test
+    fun markOpenToday_writesTodayEpochDayAndExpiresOnCrossDay() = runTest {
+        val created = repository.createMerchant(
+            MerchantDraft(
+                name = "临时出摊点",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                schedule = MerchantSchedule.TEMPORARY,
+                channels = emptyList(),
+            )
+        )
+        val id = created.merchant.id
+
+        var profile = repository.observeMerchant(id).first()!!
+        assertThat(profile.merchant.schedule).isEqualTo(MerchantSchedule.TEMPORARY)
+        assertThat(profile.merchant.openOnEpochDay).isNull()
+        assertThat(profile.merchant.isEligibleForDailyPool(clock.today().toEpochDay().toInt())).isFalse()
+
+        repository.markOpenToday(id)
+
+        profile = repository.observeMerchant(id).first()!!
+        val todayEpochDay = clock.today().toEpochDay().toInt()
+        assertThat(profile.merchant.openOnEpochDay).isEqualTo(todayEpochDay)
+        assertThat(profile.merchant.isEligibleForDailyPool(todayEpochDay)).isTrue()
+
+        // 跨日：次日标记日早于今天，自动退出候选池（CLOSED），无需清理任务。
+        clock.advanceByMillis(25L * 60 * 60 * 1000)
+        profile = repository.observeMerchant(id).first()!!
+        val nextDayEpochDay = clock.today().toEpochDay().toInt()
+        assertThat(profile.merchant.openOnEpochDay).isEqualTo(todayEpochDay)
+        assertThat(profile.merchant.onSiteState(nextDayEpochDay)).isEqualTo(OnSiteState.CLOSED)
+        assertThat(profile.merchant.isEligibleForDailyPool(nextDayEpochDay)).isFalse()
+    }
+
+    @Test
+    fun updateMerchant_withoutSchedule_preservesExistingSchedule() = runTest {
+        val created = repository.createMerchant(
+            MerchantDraft(
+                name = "临时店",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                schedule = MerchantSchedule.TEMPORARY,
+                channels = emptyList(),
+            )
+        )
+
+        repository.updateMerchant(
+            MerchantDraft(
+                id = created.merchant.id,
+                name = "改名后的临时店",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                channels = emptyList(),
+            )
+        )
+
+        val after = repository.observeMerchant(created.merchant.id).first()!!
+        assertThat(after.merchant.schedule).isEqualTo(MerchantSchedule.TEMPORARY)
     }
 }

@@ -2,6 +2,8 @@
 .gradle/
 build/
 **/build/
+# Kotlin 编译守护进程的会话锁文件（每个 worktree 都会生成）
+.kotlin/
 
 # Android / Local environment
 local.properties

@@ -19,6 +19,8 @@ import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
 import androidx.compose.ui.test.assertIsDisplayed
@@ -118,12 +120,17 @@ class TasteProfileUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.waitForTag("taste_profile_entry")
         composeRule.onNodeWithTag("taste_profile_entry").assertIsDisplayed()
+        composeRule.waitForText(
+            "还没维护长期饮食偏好，点这里记录忌口、偏好与阶段性状态。",
+        )
         composeRule.onNodeWithText(
             "还没维护长期饮食偏好，点这里记录忌口、偏好与阶段性状态。",
         ).assertIsDisplayed()
 
         composeRule.onNodeWithTag("taste_profile_entry").performClick()
+        composeRule.waitForTag("taste_profile_screen")
         composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("taste_ai_coldstart").performScrollTo().assertIsDisplayed()
 

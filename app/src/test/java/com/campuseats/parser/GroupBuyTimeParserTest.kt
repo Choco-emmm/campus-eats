@@ -2,6 +2,7 @@ package com.campuseats.parser
 
 import com.campuseats.testutil.FakeClock
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Test
 import java.time.LocalDate
 
@@ -159,6 +160,84 @@ class GroupBuyTimeParserTest {
         assertThat(slots[1].dateEpochDay).isEqualTo(today.plusDays(1).toEpochDay())
         assertThat(slots[1].pickupMinuteOfDay).isEqualTo(12 * 60)
         assertThat(slots[2].pickupMinuteOfDay).isEqualTo(13 * 60 + 30)
+    }
+
+    @Test
+    fun dotDayCrossDay_keepsDecemberElevenNotHyphenInRange() {
+        // AC1：跨日通知里的「12.11」保持 12 月 11 日；时段区间连字符不得被当成月日。
+        val slots = GroupBuyTimeParser.parse(
+            "12.11 周五午餐接龙开始啦～广工二饭、三饭配送 11:10-11:50，10:30 截单，20 份起送",
+            clock,
+        )
+
+        val mealDay = LocalDate.of(2025, 12, 11).toEpochDay()
+        assertThat(slots.any { it.dateEpochDay == mealDay }).isTrue()
+        // 区间「11:10-11:50」里的连字符不得误判成 10 月 11 日。
+        assertThat(slots.map { it.dateEpochDay })
+            .doesNotContain(LocalDate.of(2026, 10, 11).toEpochDay())
+    }
+
+    @Test
+    fun cutoffSlotAnchorsToExplicitMealDate_notNotificationDay() {
+        // AC2：「10:30 截单」落在正文明确写出的用餐日，不再落到通知当天。
+        val slots = GroupBuyTimeParser.parse(
+            "明日午餐开订啦，11:10-11:50广工二饭取餐，18元，10:30截单",
+            clock,
+        )
+
+        val cutoff = slots.first { it.cutoffMinuteOfDay == 10 * 60 + 30 }
+        assertThat(cutoff.dateEpochDay).isEqualTo(LocalDate.of(2025, 10, 10).toEpochDay())
+        assertThat(cutoff.dateEpochDay).isNotEqualTo(today.toEpochDay())
+    }
+
+    @Test
+    fun nonDateNumbers_doNotCreateMonthDayCandidates() {
+        // AC3：份数、金额、人数、倒计时等不构成日期的数字不得产生月 / 日候选。
+        val cases = listOf(
+            "双拼13.8元",
+            "20 份起送",
+            "3 人成团",
+            "还有10分钟截单",
+            "18元，两份任选",
+            "拼手气 12.5 元一份",
+        )
+        cases.forEach { body ->
+            val slots = GroupBuyTimeParser.parse(body, clock)
+            slots.forEach { slot ->
+                assertWithMessage("正文「$body」不应从非日期数字推出明确日期")
+                    .that(slot.hasExplicitDate).isFalse()
+            }
+        }
+    }
+
+    @Test
+    fun slotKeepsRawFragmentAlongsideNormalizedDateBucketMinute() {
+        // AC4：候选同时保留原文片段与归一化后的日期 / 餐段 / 时刻。
+        val slots = GroupBuyTimeParser.parse("12.11 周五午餐，10:30 截单", clock)
+
+        val cutoff = slots.first { it.cutoffMinuteOfDay == 10 * 60 + 30 }
+        assertThat(cutoff.rawText).isEqualTo("10:30 截单")
+        assertThat(cutoff.bucket).isEqualTo(TimeBucket.NOON)
+        assertThat(cutoff.dateEpochDay).isEqualTo(LocalDate.of(2025, 12, 11).toEpochDay())
+
+        val dateSlot = slots.first { it.openMinuteOfDay == null && it.cutoffMinuteOfDay == null }
+        assertThat(dateSlot.rawText).isEqualTo("12.11 周五午餐")
+    }
+
+    @Test
+    fun unresolvableAmbiguousSessions_keepMultipleCandidatesWithoutPickingFirst() {
+        // AC5：多场并存且无法唯一定位时，全部候选保留，不静默取第一个。
+        val slots = GroupBuyTimeParser.parse(
+            "12.11 午餐 11:10-11:50 取餐，10:30 截单；12.12 午餐 11:10-11:50 取餐",
+            clock,
+        )
+
+        assertThat(slots.size).isGreaterThan(2)
+        assertThat(slots.map { it.dateEpochDay }.distinct())
+            .containsExactly(
+                LocalDate.of(2025, 12, 11).toEpochDay(),
+                LocalDate.of(2025, 12, 12).toEpochDay(),
+            )
     }
 
     @Test

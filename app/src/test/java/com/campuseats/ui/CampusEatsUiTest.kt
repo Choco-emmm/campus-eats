@@ -30,6 +30,7 @@ import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantStance
+import com.campuseats.storage.PriceCheckPlanDraft
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
@@ -56,7 +57,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w411dp-h1900dp")
 class CampusEatsUiTest {
 
     private val composeRule = createComposeRule()
@@ -148,6 +149,18 @@ class CampusEatsUiTest {
         // 回到首页
         composeRule.onNodeWithTag("tab_HOME").performClick()
         composeRule.onNodeWithText("还没有常吃或团餐商家").assertIsDisplayed()
+    }
+
+    @Test
+    fun merchantTab_showsGroupListImportEntry() {
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
+        // 商家页同时承载收藏截图导入与微信群列表截图导入两个入口，互不遮蔽。
+        composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_import_group_list").assertIsDisplayed()
     }
 
     @Test
@@ -378,6 +391,38 @@ class CampusEatsUiTest {
     }
 
     @Test
+    fun sharedImagePantryImportIntentRoutesToImportDialogWithoutRePicking() {
+        val ocr = FakeOcrEngine(text = "")
+        val imageContainer = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = container.preferencesRepository,
+            externalLaunchPort = launchPort,
+            ocrEngine = ocr,
+        )
+        var sharedImages by mutableStateOf<List<String>>(emptyList())
+
+        composeRule.setContent {
+            CampusEatsApp(container = imageContainer, sharedImageUris = sharedImages)
+        }
+        composeRule.waitForIdle()
+
+        sharedImages = listOf("content://demo/order-screenshot.png")
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("share_image_chooser")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("这 1 张图用来做什么？").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_intent_PANTRY_IMPORT").performScrollTo().performClick()
+
+        // 直接进入囤货入库确认表单，不再弹系统选图器。
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("pantry_import_cancel")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("跟团订单截图识别入库").assertIsDisplayed()
+    }
+
+    @Test
     fun merchantDetail_showsAllChannelsAndSupportsSoftDelete() {
         runBlocking {
             container.merchantRepository.createMerchant(
@@ -446,6 +491,49 @@ class CampusEatsUiTest {
             composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes().isEmpty()
         }
         assertThat(composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    fun priceCheckPlan_managedFromProfile_homeShowsOnlyEnabledPendingToday() {
+        val saved = runBlocking {
+            container.priceCheckPlanRepository.upsert(
+                PriceCheckPlanDraft(
+                    name = "晚饭前比价",
+                    triggerMinuteOfDay = 18 * 60,
+                    couponUrl = "https://example.com/coupon",
+                ),
+            )
+        }
+
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        // 首页：当天待执行的已启用计划可见，去比价与神券入口都在
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("晚饭前比价").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("price_check_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("price_check_launch_${saved.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("price_check_coupon_${saved.id}").assertIsDisplayed()
+
+        // 「我的」进入查价计划管理：列表、新建入口、启停开关都在
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_price_check").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("plan_list_create_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("查价计划").assertIsDisplayed()
+        composeRule.onNodeWithTag("plan_row_${saved.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("plan_toggle_${saved.id}").performClick()
+
+        // 停用后返回首页：待执行卡不再展示
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithTag("tab_HOME").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("price_check_section")).fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("price_check_section").assertDoesNotExist()
     }
 
 }

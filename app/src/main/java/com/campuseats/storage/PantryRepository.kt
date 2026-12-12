@@ -3,6 +3,7 @@ package com.campuseats.storage
 import com.campuseats.core.Clock
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.PantryItemEntity
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -13,7 +14,7 @@ import java.util.UUID
  * 无到期日靠后），归零写入耗尽时间并移出现货，扣减前留快照支持撤销。
  */
 class PantryRepository(
-    database: CampusEatsDatabase,
+    private val database: CampusEatsDatabase,
     private val clock: Clock,
 ) : PantryStockSource, PantryContextSource {
     private val dao = database.pantryItemDao()
@@ -84,6 +85,31 @@ class PantryRepository(
         if (boundMerchantId != null) {
             requireNotNull(merchantDao.getMerchantWithRelations(boundMerchantId)) { "商家不存在，无法入库" }
         }
+        return persistDraft(validateAndNormalize(draft), clock.nowEpochMillis())
+    }
+
+    /**
+     * 截图识别批量入库：先在事务外校验全部选中草稿，再在单个事务内整体写入。
+     * 任一校验失败不写任何条目；事务中途异常整体回滚，不会留下部分入库。
+     * 本方法只写囤货表，不关联、不新建开团活动与跟团订单。
+     */
+    suspend fun importPantryItems(drafts: List<PantryItemDraft>): List<PantryItem> {
+        require(drafts.isNotEmpty()) { "请至少保留一个入库商品" }
+        val normalized = drafts.map { validateAndNormalize(it) }
+        val boundMerchantId = requireNotNull(normalized.first().merchantId) { "请先选择或创建归属商家" }
+        normalized.forEach { draft ->
+            require(draft.merchantId == boundMerchantId) { "批量入库必须归属同一商家" }
+        }
+        requireNotNull(merchantDao.getMerchantWithRelations(boundMerchantId)) { "商家不存在，无法入库" }
+        val now = clock.nowEpochMillis()
+        return database.withTransaction {
+            normalized.map { persistDraft(it, now) }
+        }
+    }
+
+    /** 校验并归一化草稿：商家归属、品名、数量与来源说明统一收口，事务内不再重复校验。 */
+    private fun validateAndNormalize(draft: PantryItemDraft): PantryItemDraft {
+        val boundMerchantId = draft.merchantId?.trim()?.takeIf { it.isNotEmpty() }
         // 仅无商家私人来源保留来源说明；绑定商家时一律置空，不随草稿残留。
         val sourceLabel = if (boundMerchantId != null) {
             null
@@ -93,18 +119,20 @@ class PantryRepository(
         val itemName = draft.itemName.trim()
         require(itemName.isNotEmpty()) { "品名不能为空" }
         require(draft.quantity >= 0) { "数量不能为负" }
-
-        val now = clock.nowEpochMillis()
-        val existing = draft.id?.takeIf { it.isNotBlank() }?.let { dao.getById(it) }
         val unit = draft.unit.trim().ifEmpty { "份" }
-        val normalizedDraft = draft.copy(
+        return draft.copy(
             merchantId = boundMerchantId,
             sourceLabel = sourceLabel,
             itemName = itemName,
             unit = unit,
         )
+    }
+
+    /** 事务内持久化单条草稿；调用方需先完成校验与归一化。 */
+    private suspend fun persistDraft(draft: PantryItemDraft, now: Long): PantryItem {
+        val existing = draft.id?.takeIf { it.isNotBlank() }?.let { dao.getById(it) }
         val entity = PantryItemEntity.fromDraft(
-            draft = normalizedDraft,
+            draft = draft,
             existing = existing,
         ).copy(
             id = existing?.id ?: draft.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
@@ -115,19 +143,6 @@ class PantryRepository(
         )
         if (existing == null) dao.insert(entity) else dao.update(entity)
         return entity.toDomain()
-    }
-
-    /** 已耗尽批次再次补货入库：恢复现货并写入新数量。 */
-    suspend fun restock(id: String, quantity: Int): PantryItem {
-        val existing = requireNotNull(dao.getById(id)) { "囤货条目不存在" }
-        val now = clock.nowEpochMillis()
-        val updated = existing.copy(
-            quantity = quantity.coerceAtLeast(1),
-            depletedAtEpochMillis = null,
-            updatedAtEpochMillis = now,
-        )
-        dao.update(updated)
-        return updated.toDomain()
     }
 
     /** 扣减 1；归零时写入耗尽时间并移出现货。返回扣减前快照供撤销。 */

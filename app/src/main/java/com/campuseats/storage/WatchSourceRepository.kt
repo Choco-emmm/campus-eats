@@ -1,6 +1,7 @@
 package com.campuseats.storage
 
 import androidx.room.withTransaction
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.SourcePickupPointEntity
@@ -10,7 +11,10 @@ import kotlinx.coroutines.flow.map
 
 /**
  * 发团来源：把某个微信群 / 商家私聊名称绑定到商家，命中后放宽动作信号要求。
+ * [keywordList] 为绑定时复制自全局词表的群词表；此后全局改动不跟随，可显式「恢复为当前全局词表」。
+ * [ignoredKeywords] 为 25→26 之前的历史屏蔽词列，保留数据不丢词，见 [effectiveKeywordList]。
  * [pickupPointIds] 为该来源支持的常用取餐点集合；空集合表示来源未指定取餐点。
+ * [signalCreatesActivity] 为来源级「信号即开团」开关：默认关，打开后该来源任何通知都自动成场。
  */
 data class WatchSource(
     val id: String,
@@ -18,7 +22,11 @@ data class WatchSource(
     val sourceName: String,
     val sourceType: WatchSourceType,
     val enabled: Boolean,
+    /** 25→26 之前的历史屏蔽词列；保留只为不丢词，解析时并入群词表屏蔽词。 */
     val ignoredKeywords: List<String> = emptyList(),
+    val keywordList: StoredKeywordList = StoredKeywordList(),
+    /** 信号即开团：打开后该来源任何通知都自动成场；默认关，仅影响本来源的自动路径。 */
+    val signalCreatesActivity: Boolean = false,
     val pickupPointIds: List<String> = emptyList(),
     /** 该来源上次选择的取餐点 id；预选时需仍在支持集合内才采用。 */
     val lastPickupPointId: String? = null,
@@ -44,12 +52,14 @@ class WatchSourceRepository(
         merchantId: String,
         sourceName: String,
         sourceType: WatchSourceType,
-        ignoredKeywords: List<String> = emptyList(),
+        keywordList: StoredKeywordList = StoredKeywordList(),
         pickupPointIds: List<String> = emptyList(),
+        signalCreatesActivity: Boolean = false,
     ): WatchSource {
         val normalized = sourceName.trim()
         val existing = dao.getAll().firstOrNull {
-            it.merchantId == merchantId && normalizeName(it.sourceName) == normalizeName(normalized)
+            it.merchantId == merchantId && BoundSourceMatcher.normalizeName(it.sourceName) ==
+                BoundSourceMatcher.normalizeName(normalized)
         }
         val entity = WatchSourceEntity(
             id = existing?.id ?: "ws-${clock.nowEpochMillis()}-${normalized.hashCode()}",
@@ -57,7 +67,9 @@ class WatchSourceRepository(
             sourceName = normalized,
             sourceType = sourceType,
             enabled = existing?.enabled ?: true,
-            ignoredKeywords = existing?.ignoredKeywords ?: ignoredKeywords.distinct(),
+            ignoredKeywords = existing?.ignoredKeywords ?: emptyList(),
+            keywordList = existing?.keywordList ?: keywordList.normalized(),
+            signalCreatesActivity = existing?.signalCreatesActivity ?: signalCreatesActivity,
             lastPickupPointId = existing?.lastPickupPointId,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: clock.nowEpochMillis(),
         )
@@ -66,19 +78,69 @@ class WatchSourceRepository(
         return entity.toDomain(linkDao.listPointIdsForSource(entity.id))
     }
 
-    suspend fun updateSource(id: String, sourceName: String, ignoredKeywords: List<String>) {
+    /**
+     * 群列表截图批量绑定：整批在单个事务内写入；校验由调用方在事务外完成。
+     * 同名同商家已存在时复用既有行，启停态、群词表、信号开关与取餐点记忆全部保留，
+     * 重复导入同一会话归属不产生重复来源；本方法不改动商家资料与印象。
+     */
+    suspend fun bindGroupListSources(
+        drafts: List<GroupListSourceDraft>,
+        globalKeywords: StoredKeywordList,
+    ): List<WatchSource> {
+        require(drafts.isNotEmpty()) { "请至少保留一个绑定的发团来源" }
+        return database.withTransaction {
+            drafts.map { draft ->
+                val normalized = draft.sourceName.trim()
+                require(normalized.isNotEmpty()) { "会话名不能为空" }
+                val existing = dao.getAll().firstOrNull {
+                    it.merchantId == draft.merchantId &&
+                        BoundSourceMatcher.normalizeName(it.sourceName) ==
+                            BoundSourceMatcher.normalizeName(normalized)
+                }
+                val now = clock.nowEpochMillis()
+                val entity = WatchSourceEntity(
+                    id = existing?.id ?: "ws-$now-${normalized.hashCode()}",
+                    merchantId = draft.merchantId,
+                    sourceName = normalized,
+                    sourceType = WatchSourceType.GROUP_CHAT,
+                    enabled = existing?.enabled ?: true,
+                    ignoredKeywords = existing?.ignoredKeywords ?: emptyList(),
+                    keywordList = existing?.keywordList ?: globalKeywords.normalized(),
+                    signalCreatesActivity = existing?.signalCreatesActivity ?: false,
+                    lastPickupPointId = existing?.lastPickupPointId,
+                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
+                )
+                dao.upsert(entity)
+                entity.toDomain(linkDao.listPointIdsForSource(entity.id))
+            }
+        }
+    }
+
+    suspend fun updateSource(
+        id: String,
+        sourceName: String,
+        keywordList: StoredKeywordList,
+        pickupPointIds: List<String> = emptyList(),
+    ) {
         val existing = dao.get(id) ?: return
         dao.upsert(
             existing.copy(
                 sourceName = sourceName.trim(),
-                ignoredKeywords = ignoredKeywords.distinct(),
+                keywordList = keywordList.normalized(),
             ),
         )
+        replaceSupportedPointIds(id, pickupPointIds)
     }
 
     suspend fun setEnabled(id: String, enabled: Boolean) {
         val existing = dao.get(id) ?: return
         dao.upsert(existing.copy(enabled = enabled))
+    }
+
+    /** 切换来源级「信号即开团」开关。 */
+    suspend fun setSignalCreatesActivity(id: String, enabled: Boolean) {
+        val existing = dao.get(id) ?: return
+        dao.upsert(existing.copy(signalCreatesActivity = enabled))
     }
 
     /** 读取该来源上次选择的取餐点 id（未选择或已清除时为 null）。 */
@@ -91,9 +153,15 @@ class WatchSourceRepository(
         dao.upsert(existing.copy(lastPickupPointId = pointId?.takeIf { it.isNotBlank() }))
     }
 
-    suspend fun updateIgnoredKeywords(id: String, keywords: List<String>) {
+    /** 整体替换该来源的群词表。 */
+    suspend fun updateKeywordList(id: String, keywordList: StoredKeywordList) {
         val existing = dao.get(id) ?: return
-        dao.upsert(existing.copy(ignoredKeywords = keywords.distinct()))
+        dao.upsert(existing.copy(keywordList = keywordList.normalized()))
+    }
+
+    /** 显式「恢复为当前全局词表」：把群词表整体覆盖为全局词表快照。 */
+    suspend fun restoreGlobalKeywords(id: String, global: StoredKeywordList) {
+        updateKeywordList(id, global)
     }
 
     suspend fun delete(id: String) = dao.delete(id)
@@ -122,16 +190,25 @@ class WatchSourceRepository(
         }
     }
 
-    suspend fun match(groupKey: String): WatchSource? {
-        val normalizedKey = normalizeName(groupKey)
-        return listEnabled().firstOrNull { source ->
-            normalizeName(source.sourceName) == normalizedKey ||
-                normalizedKey.contains(normalizeName(source.sourceName))
+    /**
+     * 只读建议候选：群改名时给其它已绑来源名；精确相等与包含相似都返回，多命中全部保留。
+     * 不进入自动成场路径——自动判定只走 [resolveBound] 的归一化精确相等。
+     */
+    suspend fun suggestSimilar(groupKey: String): List<WatchSource> {
+        val normalizedKey = BoundSourceMatcher.normalizeName(groupKey)
+        if (normalizedKey.isEmpty()) return emptyList()
+        return listEnabled().filter { source ->
+            val name = BoundSourceMatcher.normalizeName(source.sourceName)
+            name == normalizedKey || normalizedKey.contains(name) || name.contains(normalizedKey)
         }
     }
 
-    private fun normalizeName(raw: String): String =
-        raw.trim().lowercase().replace(WHITESPACE_REGEX, "")
+    /**
+     * 自动路径的绑定判定入口：只取启用中来源，归一化后精确相等；
+     * 重复登记返回 [BoundSourceMatch.Ambiguous]，绝不静默取第一条。
+     */
+    suspend fun resolveBound(groupKey: String): BoundSourceMatch =
+        BoundSourceMatcher.resolve(groupKey, listEnabled())
 
     private fun WatchSourceEntity.toDomain(pickupPointIds: List<String>): WatchSource = WatchSource(
         id = id,
@@ -140,12 +217,21 @@ class WatchSourceRepository(
         sourceType = sourceType,
         enabled = enabled,
         ignoredKeywords = ignoredKeywords,
+        keywordList = keywordList,
+        signalCreatesActivity = signalCreatesActivity,
         pickupPointIds = pickupPointIds,
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
     )
-
-    private companion object {
-        val WHITESPACE_REGEX = Regex("\\s+")
-    }
 }
+
+/**
+ * 该来源实际生效的群词表：群词表 + 历史 `ignoredKeywords`（并入屏蔽词）。
+ * 仅为兼容 25→26 之前的数据，后续回收该列后可退化为直接返回 [WatchSource.keywordList]。
+ */
+fun WatchSource.effectiveKeywordList(): StoredKeywordList =
+    if (ignoredKeywords.isEmpty()) {
+        keywordList
+    } else {
+        keywordList.copy(block = (keywordList.block + ignoredKeywords).distinct())
+    }

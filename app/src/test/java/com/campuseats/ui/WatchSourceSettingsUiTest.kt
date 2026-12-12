@@ -7,6 +7,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
@@ -62,14 +63,17 @@ class WatchSourceSettingsUiTest {
     )
 
     private fun render(
+        global: StoredKeywordList = StoredKeywordList.seed(),
         watchSources: List<WatchSource> = emptyList(),
         merchants: List<MerchantProfile> = emptyList(),
         points: List<PickupPoint> = emptyList(),
         alertsEnabled: Boolean = true,
         onToggleAlerts: (Boolean) -> Unit = {},
-        onAdd: (String, String, WatchSourceType, List<String>, List<String>) -> Unit = { _, _, _, _, _ -> },
+        onAdd: (String, String, WatchSourceType, StoredKeywordList, List<String>) -> Unit = { _, _, _, _, _ -> },
         onRemove: (String) -> Unit = {},
         onUpdatePoints: (String, List<String>) -> Unit = { _, _ -> },
+        onUpdateKeywords: (String, StoredKeywordList) -> Unit = { _, _ -> },
+        onOpenMerchant: (String) -> Unit = {},
     ) {
         composeRule.setContent {
             NotifyCaptureSettingsScreen(
@@ -78,11 +82,14 @@ class WatchSourceSettingsUiTest {
                 watchSources = watchSources,
                 merchants = merchants,
                 pickupPoints = points,
+                globalKeywords = global,
                 captureAlertsEnabled = alertsEnabled,
                 onToggleCaptureAlerts = onToggleAlerts,
                 onAddWatchSource = onAdd,
                 onRemoveWatchSource = onRemove,
                 onUpdateWatchSupportedPoints = onUpdatePoints,
+                onUpdateWatchKeywords = onUpdateKeywords,
+                onOpenMerchant = onOpenMerchant,
                 auditLogs = emptyList(),
                 zoneId = ZoneId.of("Asia/Shanghai"),
                 onBack = {},
@@ -95,7 +102,7 @@ class WatchSourceSettingsUiTest {
 
     @Test
     fun addsWatchSourceWithPickedMerchantAndType() {
-        var added: Pair<Triple<String, String, WatchSourceType>, Pair<List<String>, List<String>>>? = null
+        var added: Pair<Triple<String, String, WatchSourceType>, Pair<StoredKeywordList, List<String>>>? = null
         render(
             merchants = listOf(profile("m-1", "吐司店")),
             onAdd = { merchantId, name, type, keywords, pointIds ->
@@ -112,33 +119,9 @@ class WatchSourceSettingsUiTest {
         assertThat(added?.first?.second).isEqualTo("吐司店团购群")
         assertThat(added?.first?.third).isEqualTo(WatchSourceType.MERCHANT_DM)
         assertThat(added?.second?.second).isEmpty()
+        // 绑定即复制当前全局词表快照。
+        assertThat(added?.second?.first?.open).isEqualTo(StoredKeywordList.seed().open)
     }
-
-    @Test
-    fun addsWatchSourceWithIgnoredKeywordsAndShowsThem() {
-        var addedKeywords: List<String>? = null
-        render(
-            merchants = listOf(profile("m-1", "吐司店")),
-            onAdd = { _, _, _, keywords, _ -> addedKeywords = keywords },
-        )
-
-        composeRule.onNodeWithTag("watch_source_name").performScrollTo().performTextInput("吐司店团购群")
-        composeRule.onNodeWithTag("watch_ignored_keywords").performScrollTo()
-            .performTextInput("食堂通知，广告")
-        composeRule.onNodeWithTag("watch_merchant_m-1").performScrollTo().performClick()
-        composeRule.onNodeWithTag("watch_add").performScrollTo().performClick()
-
-        assertThat(addedKeywords).containsExactly("食堂通知", "广告").inOrder()
-    }
-
-    private fun point(id: String, name: String): PickupPoint = PickupPoint(
-        id = id,
-        name = name,
-        aliases = emptyList(),
-        sortOrder = 0,
-        createdAtEpochMillis = now,
-        updatedAtEpochMillis = now,
-    )
 
     @Test
     fun addFormMultiSelectsPickupPointsAndPassesOrderedSet() {
@@ -176,6 +159,15 @@ class WatchSourceSettingsUiTest {
         assertThat(addedPointIds).isEmpty()
     }
 
+    private fun point(id: String, name: String): PickupPoint = PickupPoint(
+        id = id,
+        name = name,
+        aliases = emptyList(),
+        sortOrder = 0,
+        createdAtEpochMillis = now,
+        updatedAtEpochMillis = now,
+    )
+
     @Test
     fun existingSourceShowsPointsSummaryAndCanClearThem() {
         val target = WatchSource(
@@ -184,7 +176,7 @@ class WatchSourceSettingsUiTest {
             sourceName = "吐司店团购群",
             sourceType = WatchSourceType.GROUP_CHAT,
             enabled = true,
-            ignoredKeywords = emptyList(),
+            keywordList = StoredKeywordList(),
             pickupPointIds = listOf("pp-1", "pp-2"),
             createdAtEpochMillis = now,
         )
@@ -206,40 +198,61 @@ class WatchSourceSettingsUiTest {
     }
 
     @Test
-    fun existingWatchSourceShowsKeywordsAndCanEditThem() {
+    fun existingWatchSourceShowsGroupListAndCanEditThem() {
         val target = WatchSource(
             id = "w-2",
             merchantId = "m-1",
             sourceName = "吐司店团购群",
             sourceType = WatchSourceType.GROUP_CHAT,
             enabled = true,
-            ignoredKeywords = listOf("食堂通知"),
+            keywordList = StoredKeywordList(block = listOf("食堂通知")),
             createdAtEpochMillis = now,
         )
-        var updated: Pair<String, List<String>>? = null
-        composeRule.setContent {
-            NotifyCaptureSettingsScreen(
-                permissionGranted = true,
-                ignoredSources = emptyList(),
-                watchSources = listOf(target),
-                merchants = listOf(profile("m-1", "吐司店")),
-                onUpdateWatchKeywords = { id, keywords -> updated = id to keywords },
-                auditLogs = emptyList(),
-                zoneId = ZoneId.of("Asia/Shanghai"),
-                onBack = {},
-                onOpenPermissionSettings = {},
-                onRemoveIgnoredSource = {},
-                onClearAuditLogs = {},
-            )
-        }
+        var updated: Pair<String, StoredKeywordList>? = null
+        render(
+            watchSources = listOf(target),
+            merchants = listOf(profile("m-1", "吐司店")),
+            onUpdateKeywords = { id, keywords -> updated = id to keywords },
+        )
 
-        composeRule.onNodeWithText("屏蔽词：食堂通知").performScrollTo()
+        composeRule.onNodeWithText("群词表：开团 0 · 停接 0 · 屏蔽 1").performScrollTo()
         composeRule.onNodeWithTag("watch_keywords_${"w-2".hashCode()}").performScrollTo().performClick()
-        composeRule.onNodeWithTag("watch_keywords_input").performTextReplacement("食堂通知，外卖红包")
+        composeRule.onNodeWithTag("watch_keywords_block_input").performTextReplacement("食堂通知，外卖红包")
         composeRule.onNodeWithTag("watch_keywords_save").performClick()
 
         assertThat(updated?.first).isEqualTo("w-2")
-        assertThat(updated?.second).containsExactly("食堂通知", "外卖红包").inOrder()
+        assertThat(updated?.second?.block).containsExactly("食堂通知", "外卖红包").inOrder()
+    }
+
+    @Test
+    fun existingWatchSourceRestoreGlobalOverridesGroupList() {
+        val global = StoredKeywordList(
+            open = listOf("开团", "接龙"),
+            stop = listOf("截单"),
+            block = listOf("广告"),
+        )
+        val target = WatchSource(
+            id = "w-4",
+            merchantId = "m-1",
+            sourceName = "吐司店团购群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            enabled = true,
+            keywordList = StoredKeywordList(open = listOf("出炉"), stop = emptyList(), block = emptyList()),
+            createdAtEpochMillis = now,
+        )
+        var restored: StoredKeywordList? = null
+        render(
+            global = global,
+            watchSources = listOf(target),
+            merchants = listOf(profile("m-1", "吐司店")),
+            onUpdateKeywords = { _, keywords -> restored = keywords },
+        )
+
+        composeRule.onNodeWithTag("watch_keywords_${"w-4".hashCode()}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("watch_keywords_restore_global").performClick()
+
+        assertThat(restored).isEqualTo(global)
+        assertThat(restored?.open).doesNotContain("出炉")
     }
 
     @Test
@@ -250,6 +263,7 @@ class WatchSourceSettingsUiTest {
             sourceName = "吐司店团购群",
             sourceType = WatchSourceType.GROUP_CHAT,
             enabled = true,
+            keywordList = StoredKeywordList(),
             createdAtEpochMillis = now,
         )
         var removed: String? = null
@@ -269,24 +283,15 @@ class WatchSourceSettingsUiTest {
             sourceName = "吐司店团购群",
             sourceType = WatchSourceType.GROUP_CHAT,
             enabled = true,
+            keywordList = StoredKeywordList(),
             createdAtEpochMillis = now,
         )
         var openedMerchantId: String? = null
-        composeRule.setContent {
-            NotifyCaptureSettingsScreen(
-                permissionGranted = true,
-                ignoredSources = emptyList(),
-                watchSources = listOf(target),
-                merchants = listOf(profile("m-1", "吐司店")),
-                onOpenMerchant = { openedMerchantId = it },
-                auditLogs = emptyList(),
-                zoneId = ZoneId.of("Asia/Shanghai"),
-                onBack = {},
-                onOpenPermissionSettings = {},
-                onRemoveIgnoredSource = {},
-                onClearAuditLogs = {},
-            )
-        }
+        render(
+            watchSources = listOf(target),
+            merchants = listOf(profile("m-1", "吐司店")),
+            onOpenMerchant = { openedMerchantId = it },
+        )
 
         composeRule.onNodeWithTag("watch_open_${"w-1".hashCode()}").performScrollTo().performClick()
         assertThat(openedMerchantId).isEqualTo("m-1")

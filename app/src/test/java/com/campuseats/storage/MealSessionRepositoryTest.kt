@@ -284,6 +284,30 @@ class MealSessionRepositoryTest {
         assertThat(activity.mealSlot).isEqualTo(CampusMealSlot.LUNCH)
     }
 
+    // AC1：捕获确认转化保留原文里的预订标识；两条独立接龙转化后各持各的键，可辨认两场。
+    @Test
+    fun convertLead_rawTextWithLink_preservesBookingKey() = runTest {
+        val merchant = createMerchant()
+        val lead = leads.createLead(
+            source = CaptureLeadSource.SHARE_TEXT,
+            rawText = "明天午餐 11:10 取餐 #小程序://群接龙/demoToken",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(today.toEpochDay(), pickupMinuteOfDay = 12 * 60)),
+        )
+        val mealDay = today.plusDays(1)
+        val pickedSlot = lead.slots.first().copy(mealSlot = CampusMealSlot.LUNCH)
+        val selection = LeadSlotSelection(
+            slot = pickedSlot,
+            mealDateEpochDay = mealDay.toEpochDay(),
+        )
+
+        val activity = leads.convert(lead.id, merchant.merchant.id, listOf(selection)).single()
+
+        assertThat(activity.mealDateEpochDay).isEqualTo(mealDay.toEpochDay())
+        assertThat(activity.mealSlot).isEqualTo(CampusMealSlot.LUNCH)
+        assertThat(activity.bookingKey).isEqualTo("MINI_PROGRAM:#小程序://群接龙/demotoken")
+    }
+
     @Test
     fun convertLead_unclearMealDateKeepsAmbiguousNull() = runTest {
         val merchant = createMerchant()

@@ -36,9 +36,8 @@ class MessageAggregator(
         val previous = pending[message.groupKey]
         if (previous != null && message.epochMillis - previous.lastMillis <= windowMillis) {
             val merged = previous.copy(
-                text = listOf(previous.text, message.text)
-                    .filter { it.isNotBlank() }
-                    .joinToString(separator = "\n"),
+                // 折叠通知会把此前若干条消息整段带回：按行指纹去重，历史行不重复进入聚合载荷。
+                text = MessageLineDedupe.mergeDistinct(previous.text, message.text).orEmpty(),
                 messageIds = previous.messageIds + message.messageId,
                 lastMillis = message.epochMillis,
                 imageUri = message.imageUri ?: previous.imageUri,
@@ -58,6 +57,11 @@ class MessageAggregator(
         )
         pending[message.groupKey] = fresh
         return fresh
+    }
+
+    /** 丢弃某来源挂起的载荷：被判定为噪声的消息不得把正文并入窗口内后续开团消息。 */
+    fun evict(groupKey: String) {
+        pending.remove(groupKey)
     }
 
     /** 清理窗口外仍挂起的载荷（后台轮询 / 服务重启兜底用）。 */

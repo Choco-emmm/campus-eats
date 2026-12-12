@@ -1,8 +1,7 @@
 package com.campuseats.ui.home
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -19,10 +18,7 @@ import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.HomeGroupSummary
-import com.campuseats.storage.Merchant
-import com.campuseats.storage.MerchantProfile
-import com.campuseats.storage.MerchantStance
-import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.FakeClock
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -33,8 +29,11 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * 首页「现在可订」区块与「待取餐」独立提示的 Compose 接缝：日期 / 餐段标签、
- * 缺截单文案、查看全部入口、待取餐在活动已关闭后仍可达。
+ * 首页「现在可订」区块与「待取餐」独立提示的 Compose 接缝（ticket 171）：
+ * - 多场可订按用餐日 + 午 / 晚餐分别成行，不合并；
+ * - 日期 / 餐段 / 截单文案取自活动最终持久化字段；
+ * - 待取餐提示与可订状态正交，活动停接 / 截单后仍可达；
+ * - 时间断言走可控 [FakeClock] 与固定时区 Asia/Shanghai。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h1900dp")
@@ -43,27 +42,14 @@ class HomeBookableMealsUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val zone = ZoneId.of("Asia/Shanghai")
-    private val now = 1_760_000_000_000L
-    private val today = LocalDate.of(2025, 10, 9)
-    private val todayEpochDay = today.toEpochDay()
+    private val clock = FakeClock(1_760_000_000_000L) // 2025-10-09 14:13 CST
+    private val zone: ZoneId = clock.zoneId()
+    private val now: Long = clock.nowEpochMillis()
+    private val today: LocalDate = clock.today()
+    private val todayEpochDay: Long = today.toEpochDay()
 
-    private fun profile(id: String, name: String): MerchantProfile = MerchantProfile(
-        merchant = Merchant(
-            id = id,
-            name = name,
-            aliases = emptyList(),
-            supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
-            stance = MerchantStance.TO_EXPLORE,
-            noteUrl = null,
-            isArchived = false,
-            deletedAtEpochMillis = null,
-            createdAtEpochMillis = now,
-            updatedAtEpochMillis = now,
-        ),
-        channels = emptyList(),
-        groups = emptyList(),
-    )
+    private fun millis(date: LocalDate, hour: Int, minute: Int): Long =
+        date.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
 
     private fun activity(
         id: String,
@@ -76,6 +62,8 @@ class HomeBookableMealsUiTest {
         openAt: Long? = null,
         cutoffAt: Long? = null,
         pickupAt: Long? = null,
+        disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
+        summary: String = "",
     ) = GroupBuyActivity(
         id = id,
         merchantId = merchantId,
@@ -85,9 +73,9 @@ class HomeBookableMealsUiTest {
         cutoffAtEpochMillis = cutoffAt,
         cutoffIsEstimated = false,
         pickupAtEpochMillis = pickupAt,
-        summary = "",
+        summary = summary,
         isClosed = isClosed,
-        disposition = GroupBuyDisposition.PENDING,
+        disposition = disposition,
         manuallyEdited = true,
         mealDateEpochDay = mealDate?.toEpochDay(),
         mealSlot = mealSlot,
@@ -109,22 +97,12 @@ class HomeBookableMealsUiTest {
         updatedAtEpochMillis = now,
     )
 
-    @Test
-    fun bookable_twoSessionsTodayDinnerAndTomorrowLunchBothRender() {
-        val dinner = activity(
-            "dinner", "m-a", today, CampusMealSlot.DINNER,
-            cutoffAt = now + 3_600_000L,
-        )
-        val tomorrowLunch = activity(
-            "lunch", "m-b", today.plusDays(1), CampusMealSlot.LUNCH,
-            cutoffAt = now + 86_400_000L,
-        )
-
+    private fun mountBookable(activities: List<GroupBuyActivity>, names: Map<String, String>) {
         composeRule.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 HomeBookableMealsSection(
-                    activities = listOf(dinner, tomorrowLunch),
-                    merchantNames = mapOf("m-a" to "一号食堂", "m-b" to "二楼小馆"),
+                    activities = activities,
+                    merchantNames = names,
                     todayEpochDay = todayEpochDay,
                     zoneId = zone,
                     onOpenActivity = {},
@@ -132,15 +110,111 @@ class HomeBookableMealsUiTest {
                 )
             }
         }
+    }
+
+    private fun mountHome(
+        bookable: List<GroupBuyActivity>,
+        pending: List<PendingPickupEntry>,
+        names: Map<String, String>,
+        onOpenActivity: (GroupBuyActivity) -> Unit = {},
+    ) {
+        composeRule.setContent {
+            HomeScreen(
+                merchants = emptyList(),
+                slots = HomeScreenSlots(),
+                todayEpochDay = todayEpochDay.toInt(),
+                zoneId = zone,
+                bookableActivities = bookable,
+                pendingPickupEntries = pending,
+                homeMerchantNames = names,
+                onOpenGroupActivity = onOpenActivity,
+                onOpenMerchants = {},
+                onCreateMerchant = {},
+                onOpenMerchantDetail = {},
+                onLaunchPreferred = {},
+                onEditMerchant = {},
+                onOpenBackup = {},
+                onOpenByokSettings = {},
+                onOpenNotifySettings = {},
+            )
+        }
+    }
+
+    // ---- AC1：多场可订按用餐日 + 午 / 晚餐分别成行，不合并 ----
+
+    @Test
+    fun bookable_twoSessionsTodayDinnerAndTomorrowLunchBothRender() {
+        val dinner = activity(
+            "dinner", "m-a", today, CampusMealSlot.DINNER,
+            cutoffAt = millis(today, 19, 0),
+        )
+        val tomorrowLunch = activity(
+            "lunch", "m-b", today.plusDays(1), CampusMealSlot.LUNCH,
+            cutoffAt = millis(today.plusDays(1), 11, 30),
+        )
+
+        mountBookable(listOf(dinner, tomorrowLunch), mapOf("m-a" to "一号食堂", "m-b" to "二楼小馆"))
 
         composeRule.onNodeWithTag("home_bookable_meal_dinner").assertIsDisplayed()
         composeRule.onNodeWithText("今天").assertIsDisplayed()
         composeRule.onNodeWithText("晚餐").assertIsDisplayed()
+        composeRule.onNodeWithText("一号食堂").assertIsDisplayed()
         composeRule.onNodeWithTag("home_bookable_meal_lunch").assertIsDisplayed()
+        composeRule.onNodeWithText("明天").assertIsDisplayed()
+        composeRule.onNodeWithText("午餐").assertIsDisplayed()
+        composeRule.onNodeWithText("二楼小馆").assertIsDisplayed()
+    }
+
+    // ---- AC2：日期 / 餐段标签取自活动最终持久化字段，不回解析摘要文本 ----
+
+    @Test
+    fun bookable_labelsFollowPersistedFieldsNotSummaryText() {
+        // 摘要文本写的是「明天午餐」，但持久化最终字段是今天晚餐；卡片标签必须取自字段。
+        val mismatch = activity(
+            "mismatch", "m-a", today, CampusMealSlot.DINNER,
+            cutoffAt = millis(today, 19, 0),
+            summary = "明天午餐特价团",
+        )
+
+        mountBookable(listOf(mismatch), mapOf("m-a" to "一号食堂"))
+
+        composeRule.onNodeWithTag("home_bookable_meal_mismatch").assertIsDisplayed()
+        composeRule.onNodeWithText("今天").assertIsDisplayed()
+        composeRule.onNodeWithText("晚餐").assertIsDisplayed()
+        composeRule.onNodeWithText("明天").assertIsNotDisplayed()
+        composeRule.onNodeWithText("午餐").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun homeBookable_listsTwoSessionsAsSeparateHomeRows() {
+        val dinner = activity(
+            "dinner", "m-a", today, CampusMealSlot.DINNER,
+            cutoffAt = millis(today, 19, 0),
+            summary = "今日晚餐团",
+        )
+        val tomorrowLunch = activity(
+            "lunch", "m-b", today.plusDays(1), CampusMealSlot.LUNCH,
+            cutoffAt = millis(today.plusDays(1), 11, 30),
+            summary = "明日午餐团",
+        )
+
+        mountHome(
+            bookable = listOf(dinner, tomorrowLunch),
+            pending = emptyList(),
+            names = mapOf("m-a" to "一号食堂", "m-b" to "二楼小馆"),
+        )
+
+        composeRule.onNodeWithTag("home_bookable_meals").assertIsDisplayed()
+        // 两场各自成行：行节点分别可定位，没有合并成一条摘要。
+        composeRule.onNodeWithTag("home_bookable_meal_dinner").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_bookable_meal_lunch").assertIsDisplayed()
+        composeRule.onNodeWithText("今天").assertIsDisplayed()
+        composeRule.onNodeWithText("晚餐").assertIsDisplayed()
         composeRule.onNodeWithText("明天").assertIsDisplayed()
         composeRule.onNodeWithText("午餐").assertIsDisplayed()
         composeRule.onNodeWithText("一号食堂").assertIsDisplayed()
         composeRule.onNodeWithText("二楼小馆").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_pending_pickup").assertIsNotDisplayed()
     }
 
     @Test
@@ -152,18 +226,7 @@ class HomeBookableMealsUiTest {
             pickupAt = now + 3_600_000L,
         )
 
-        composeRule.setContent {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                HomeBookableMealsSection(
-                    activities = listOf(unknown),
-                    merchantNames = mapOf("m-a" to "一号食堂"),
-                    todayEpochDay = todayEpochDay,
-                    zoneId = zone,
-                    onOpenActivity = {},
-                    onOpenAll = {},
-                )
-            }
-        }
+        mountBookable(listOf(unknown), mapOf("m-a" to "一号食堂"))
 
         composeRule.onNodeWithText("待补截单").assertIsDisplayed()
     }
@@ -222,23 +285,11 @@ class HomeBookableMealsUiTest {
             HomeGroupSummary.isHomeBookable(it, todayEpochDay, now)
         }
 
-        composeRule.setContent {
-            HomeScreen(
-                merchants = listOf(profile("m-a", "一号食堂")),
-                slots = HomeScreenSlots(),
-                todayEpochDay = todayEpochDay.toInt(),
-                bookableActivities = visible,
-                homeMerchantNames = mapOf("m-a" to "一号食堂"),
-                onOpenMerchants = {},
-                onCreateMerchant = {},
-                onOpenMerchantDetail = {},
-                onLaunchPreferred = {},
-                onEditMerchant = {},
-                onOpenBackup = {},
-                onOpenByokSettings = {},
-                onOpenNotifySettings = {},
-            )
-        }
+        mountHome(
+            bookable = visible,
+            pending = emptyList(),
+            names = mapOf("m-a" to "一号食堂"),
+        )
 
         composeRule.onNodeWithTag("home_bookable_meal_kept").assertIsDisplayed()
         composeRule.onNodeWithTag("home_bookable_meal_closed").assertIsNotDisplayed()
@@ -246,13 +297,17 @@ class HomeBookableMealsUiTest {
         composeRule.onNodeWithTag("home_bookable_meal_future").assertIsNotDisplayed()
     }
 
+    // ---- AC3：待取餐独立于可订摘要，截单 / 停接后仍可见 ----
+
     @Test
     fun pendingPickup_rendersJoinedOrderAndOpensActivityAfterClose() {
         val joined = activity(
             "closed-joined", "m-a", today, CampusMealSlot.DINNER,
             bookingState = BookingState.CLOSED,
             isClosed = true,
-        ).copy(disposition = GroupBuyDisposition.JOINED)
+            disposition = GroupBuyDisposition.JOINED,
+            cutoffAt = now - 3_600_000L,
+        )
         val pick = order("o-1", joined.id)
         var openedActivityId: String? = null
 
@@ -274,6 +329,36 @@ class HomeBookableMealsUiTest {
         composeRule.onNodeWithText("一号食堂").assertIsDisplayed()
         composeRule.onNodeWithTag("home_pending_pickup_o-1").performClick()
         assertThat(openedActivityId).isEqualTo("closed-joined")
+    }
+
+    @Test
+    fun homePendingPickup_keepsJoinedOrderVisibleAfterCutoffAndClose() {
+        val joined = activity(
+            "joined-closed", "m-a", today, CampusMealSlot.DINNER,
+            bookingState = BookingState.CLOSED,
+            isClosed = true,
+            disposition = GroupBuyDisposition.JOINED,
+            cutoffAt = now - 3_600_000L,
+        )
+        val pick = order("o-1", joined.id)
+        var openedActivityId: String? = null
+
+        mountHome(
+            bookable = emptyList(),
+            pending = listOf(PendingPickupEntry(joined, pick, "一号食堂")),
+            names = mapOf("m-a" to "一号食堂"),
+            onOpenActivity = { openedActivityId = it.id },
+        )
+
+        // 待取餐区块独立存在：截单 / 停接后仍可见，且不混进「现在可订」摘要。
+        composeRule.onNodeWithTag("home_pending_pickup").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_pending_pickup_o-1").assertIsDisplayed()
+        composeRule.onNodeWithText("一号食堂").assertIsDisplayed()
+        composeRule.onNodeWithText("双拼饭×1", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("¥13.80", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("home_bookable_meals").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("home_pending_pickup_o-1").performClick()
+        assertThat(openedActivityId).isEqualTo("joined-closed")
     }
 
     @Test

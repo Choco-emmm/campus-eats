@@ -3,6 +3,7 @@ package com.campuseats.recommend
 import com.campuseats.core.Clock
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordRepository
+import com.campuseats.storage.assignedOnly
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
 import kotlinx.coroutines.flow.Flow
@@ -36,10 +37,11 @@ class RecommendationService(
         return combine(merchants, records, urgentProvider.observeUrgentCutoffs()) { merchantList, recordList, urgent ->
             engine.rank(
                 candidates = merchantList,
-                recordsByMerchant = recordList.groupBy { it.merchantId },
+                recordsByMerchant = recordList.assignedOnly().groupBy { it.merchantId!! },
                 urgentCutoffs = urgent,
                 filters = filters,
                 nowEpochMillis = clock.nowEpochMillis(),
+                todayEpochDay = clock.today().toEpochDay().toInt(),
             )
         }
     }

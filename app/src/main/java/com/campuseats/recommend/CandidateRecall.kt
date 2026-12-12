@@ -6,8 +6,9 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
-import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TasteBudget
+import com.campuseats.storage.assignedOnly
+import com.campuseats.storage.isEligibleForDailyPool
 import com.campuseats.storage.orderedTimedThenUntimed
 
 /**
@@ -40,12 +41,14 @@ class CandidateRecall(
         oneShotDemand: String?,
         slot: MealSlot?,
         now: Long,
+        todayEpochDay: Int,
         budget: TasteBudget? = null,
     ): List<RecalledCandidate> {
-        val byMerchant = records.groupBy { it.merchantId }
+        // 未归属餐不参与复购召回（#208）。
+        val byMerchant = records.assignedOnly().groupBy { it.merchantId!! }
         val effectiveBudget = budget?.effectiveFor(slot)
         val eligible = profiles.mapNotNull { profile ->
-            if (!passesHardFilter(profile, excludedMerchantIds)) return@mapNotNull null
+            if (!passesHardFilter(profile, excludedMerchantIds, todayEpochDay)) return@mapNotNull null
             val stats = stats(profile.merchant.id, byMerchant[profile.merchant.id].orEmpty(), slot, now)
             val ageMillis = stats.lastEatenAt?.let { now - it }
             // 严格小于 72 小时才算近期吃过；恰为 72 小时或更久不触发降权。
@@ -101,13 +104,12 @@ class CandidateRecall(
         }
     }
 
-    private fun passesHardFilter(profile: MerchantProfile, excluded: Set<String>): Boolean {
+    private fun passesHardFilter(profile: MerchantProfile, excluded: Set<String>, todayEpochDay: Int): Boolean {
         val merchant = profile.merchant
         if (merchant.deletedAtEpochMillis != null || merchant.isArchived) return false
         if (merchant.stance == MerchantStance.AVOID) return false
-        if (merchant.supplyMode != SupplyMode.DELIVERY &&
-            merchant.supplyMode != SupplyMode.CAMPUS_GROUP_MEAL
-        ) return false
+        if (!merchant.supplyMode.feedsDailyRecommendation) return false
+        if (!merchant.isEligibleForDailyPool(todayEpochDay)) return false
         return merchant.id !in excluded
     }
 
@@ -117,7 +119,7 @@ class CandidateRecall(
         cutoff: Long?,
     ): CandidateBucket {
         val merchant = profile.merchant
-        if (merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL && cutoff != null) {
+        if (merchant.supplyMode.supportsMealSlot && cutoff != null) {
             return CandidateBucket.CAMPUS
         }
         if (merchant.stance == MerchantStance.FAVORITE) return CandidateBucket.SAFE

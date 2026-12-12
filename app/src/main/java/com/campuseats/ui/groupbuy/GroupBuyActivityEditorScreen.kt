@@ -61,8 +61,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.ActivitySummary
 import com.campuseats.storage.ActivityTags
+import com.campuseats.storage.ActivityChannelChoice
+import com.campuseats.storage.ActivityCustomEntry
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.CampusMealSlot
+import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.displayTitle
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
@@ -109,6 +113,8 @@ fun GroupBuyActivityEditorScreen(
     rememberedPickupPointIdForMerchant: (String?) -> String? = { null },
     /** 把未匹配的原文加入常用取餐点；返回新建的点，选择器自动选中。 */
     onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
+    /** 归属商家尚未配置来源支持取餐点时跳去配置；参数为当前归属商家 id。 */
+    onConfigurePickupPoints: (String?) -> Unit = {},
 ) {
     val nowZoned = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
     val today = nowZoned.toLocalDate()
@@ -154,6 +160,26 @@ fun GroupBuyActivityEditorScreen(
     var timeSource by remember(existing?.id) {
         mutableStateOf(existing?.timeSource ?: com.campuseats.storage.TimeSource.MANUAL)
     }
+    // 活动渠道入口三态：无入口 / 引用商家入口 / 本场专用入口。
+    val initialChannelChoice = existing?.channelChoice ?: ActivityChannelChoice.None
+    val initialChannelMode = when (initialChannelChoice) {
+        is ActivityChannelChoice.None -> ChannelChoiceMode.NONE
+        is ActivityChannelChoice.Referenced -> ChannelChoiceMode.REFERENCED
+        is ActivityChannelChoice.Custom -> ChannelChoiceMode.CUSTOM
+    }
+    var channelMode by remember(existing?.id) { mutableStateOf(initialChannelMode) }
+    var referencedEntryId by remember(existing?.id) {
+        mutableStateOf((initialChannelChoice as? ActivityChannelChoice.Referenced)?.entryId)
+    }
+    var customPlatform by remember(existing?.id) {
+        mutableStateOf((initialChannelChoice as? ActivityChannelChoice.Custom)?.entry?.platform ?: ChannelPlatform.MEITUAN)
+    }
+    var customLabel by remember(existing?.id) {
+        mutableStateOf((initialChannelChoice as? ActivityChannelChoice.Custom)?.entry?.label.orEmpty())
+    }
+    var customTarget by remember(existing?.id) {
+        mutableStateOf((initialChannelChoice as? ActivityChannelChoice.Custom)?.entry?.rawTarget.orEmpty())
+    }
     var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
     var showMerchantEditor by remember { mutableStateOf(false) }
     var datePickerTarget by remember { mutableStateOf<DateTarget?>(null) }
@@ -181,6 +207,17 @@ fun GroupBuyActivityEditorScreen(
         } else {
             null
         }
+
+    fun resolveChannelChoice(): ActivityChannelChoice = when (channelMode) {
+        ChannelChoiceMode.NONE -> ActivityChannelChoice.None
+        ChannelChoiceMode.REFERENCED ->
+            referencedEntryId?.let { ActivityChannelChoice.Referenced(it) } ?: ActivityChannelChoice.None
+        ChannelChoiceMode.CUSTOM ->
+            if (customTarget.isBlank()) ActivityChannelChoice.None
+            else ActivityChannelChoice.Custom(
+                ActivityCustomEntry(customPlatform, customLabel.trim(), customTarget.trim()),
+            )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -224,12 +261,14 @@ fun GroupBuyActivityEditorScreen(
                             cutoffAuto && isCampusMeal -> pickup?.minus(ESTIMATED_CUTOFF_LEAD_MILLIS)
                             else -> null
                         }
+                        val resolvedChannel = resolveChannelChoice()
                         onSave(
                             GroupBuyActivityDraft(
                                 id = existing?.id,
                                 merchantId = merchantId.orEmpty(),
                                 activityMode = activityMode,
-                                channelEntryId = existing?.channelEntryId,
+                                channelEntryId = (resolvedChannel as? ActivityChannelChoice.Referenced)?.entryId,
+                                customEntry = (resolvedChannel as? ActivityChannelChoice.Custom)?.entry,
                                 openAtEpochMillis = openAt,
                                 cutoffAtEpochMillis = cutoff,
                                 cutoffIsEstimated = cutoff != null && cutoffMinute == null,
@@ -338,6 +377,7 @@ fun GroupBuyActivityEditorScreen(
                     }
                 },
                 onAddFavorite = onAddPickupFavorite,
+                onConfigurePickupPoints = { onConfigurePickupPoints(merchantId) },
                 tagPrefix = "activity_pickup_point",
             )
 
@@ -362,6 +402,100 @@ fun GroupBuyActivityEditorScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("activity_mode_hint"),
             )
+
+            Text("跳转入口", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChannelChoiceMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = channelMode == mode,
+                        onClick = {
+                            channelMode = mode
+                        },
+                        label = {
+                            Text(
+                                when (mode) {
+                                    ChannelChoiceMode.NONE -> "无入口"
+                                    ChannelChoiceMode.REFERENCED -> "引用商家入口"
+                                    ChannelChoiceMode.CUSTOM -> "本场专用入口"
+                                },
+                            )
+                        },
+                        modifier = Modifier.testTag("activity_channel_mode_${mode.name}"),
+                    )
+                }
+            }
+
+            when (channelMode) {
+                ChannelChoiceMode.NONE -> Text(
+                    text = "不设置跳转入口，活动卡片不显示跳转操作。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                ChannelChoiceMode.REFERENCED -> {
+                    val referencedChannels = selectedProfile?.channels.orEmpty()
+                    if (referencedChannels.isEmpty()) {
+                        Text(
+                            text = "该商家还没有配置渠道入口，可先去「编辑商家」添加。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            referencedChannels.forEach { channel ->
+                                FilterChip(
+                                    selected = referencedEntryId == channel.id,
+                                    onClick = { referencedEntryId = channel.id },
+                                    label = { Text(channel.displayTitle()) },
+                                    modifier = Modifier.testTag("activity_channel_ref_${channel.id}"),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "引用跟随商家入口更新；入口被删除后活动回落为无入口。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                ChannelChoiceMode.CUSTOM -> {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ChannelPlatform.entries.forEach { platform ->
+                            FilterChip(
+                                selected = customPlatform == platform,
+                                onClick = { customPlatform = platform },
+                                label = { Text(platform.displayName) },
+                                modifier = Modifier.testTag("activity_channel_custom_platform_${platform.name}"),
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = customLabel,
+                        onValueChange = { customLabel = it },
+                        label = { Text("入口别名（选填）") },
+                        placeholder = { Text("默认使用平台名：${customPlatform.displayName}") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("activity_channel_custom_label"),
+                    )
+                    OutlinedTextField(
+                        value = customTarget,
+                        onValueChange = { customTarget = it },
+                        label = { Text("链接 / 口令 / 群名 *") },
+                        minLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("activity_channel_custom_target"),
+                    )
+                    Text(
+                        text = "专用入口仅这场活动使用，不会写入商家渠道列表。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
             Text("活动标签", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -971,6 +1105,8 @@ private fun advancedSummary(
     val closedText = if (closed) " · 已停接" else ""
     return "$open · $cutoff$closedText"
 }
+
+private enum class ChannelChoiceMode { NONE, REFERENCED, CUSTOM }
 
 private fun minuteOfDay(epochMillis: Long?, zoneId: ZoneId): Int? {
     if (epochMillis == null) return null

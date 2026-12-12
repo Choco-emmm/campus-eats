@@ -39,6 +39,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.campuseats.capture.ShareTextParser
 import com.campuseats.capture.FavoritesImportAnalysis
+import com.campuseats.capture.ParsedBillOrder
 import com.campuseats.core.AppContainer
 import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.parser.L2AssistOutcome
@@ -48,15 +49,20 @@ import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityEntry
 import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.groupBuyActivityEntry
+import com.campuseats.storage.resolveChannelEntry
 import com.campuseats.storage.HomeGroupSummary
 import com.campuseats.storage.LeadSlotSelection
+import com.campuseats.storage.TimeSource
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.backup.BackupMode
+import com.campuseats.storage.backup.ExportSummary
 import com.campuseats.storage.backup.FullImportMode
 import com.campuseats.storage.backup.ImportSummary
 import com.campuseats.storage.PickupPoint
@@ -75,6 +81,7 @@ import com.campuseats.ui.capture.MealL2AssistUi
 import com.campuseats.ui.eat.DailyRecommendationSection
 import com.campuseats.ui.eat.EatDecisionSection
 import com.campuseats.ui.eat.rememberDailyRecommendationHost
+import com.campuseats.ui.groupbuy.ActivityPickupMemory
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
@@ -82,6 +89,9 @@ import com.campuseats.ui.groupbuy.GroupBuyOrderEditorDialog
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
+import com.campuseats.ui.groupbuy.activityPickupMemory
+import com.campuseats.ui.groupbuy.offeredPickupPointsFor
+import com.campuseats.ui.groupbuy.supportedPickupPointsFor
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
 import com.campuseats.ui.home.PendingPickupEntry
@@ -90,6 +100,7 @@ import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MealSuggestions
 import com.campuseats.ui.meal.MerchantRecordsSection
 import com.campuseats.ui.pantry.PantryMerchantSectionHost
+import com.campuseats.ui.pantry.PantryScreenshotImportDialog
 import com.campuseats.ui.pantry.PantryTabContent
 import com.campuseats.ui.pantry.TrackedItemsEditorController
 import com.campuseats.ui.pantry.TrackedItemsEditorDialogHost
@@ -103,9 +114,11 @@ import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
 import com.campuseats.ui.merchant.MerchantManagementTab
+import com.campuseats.ui.merchant.showQuickCreateRetraction
 import com.campuseats.ui.merchant.FavoritesAiUi
 import com.campuseats.ui.merchant.FavoritesImportScreen
 import com.campuseats.ui.merchant.FavoritesImportUiState
+import com.campuseats.ui.merchant.GroupListImportDialog
 import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
 import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
@@ -130,8 +143,7 @@ import com.campuseats.ui.taste.TasteProfileEntryCard
 import com.campuseats.ui.taste.TasteProfileScreen
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.notify.NotifySource
-import com.campuseats.notify.toLocalCaptureRules
-import com.campuseats.notify.toNotificationHealthStatus
+import com.campuseats.notify.NotificationHealthStatus
 import com.campuseats.ui.share.ShareImageChooserSheet
 import com.campuseats.ui.share.ShareImageIntent
 import com.campuseats.ui.share.ShareImportScreen
@@ -139,6 +151,7 @@ import com.campuseats.ui.share.ShareOrderPickScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -149,12 +162,15 @@ object AppRoutes {
     const val MERCHANT_DETAIL = "merchant/{merchantId}"
     const val MERCHANT_EDIT = "merchant/{merchantId}/edit"
     const val MEAL_NEW = "meal/new?merchantId={merchantId}"
+    const val MEAL_NEW_UNBOUND = "meal/new/unbound"
     const val MEAL_EDIT = "meal/{recordId}/edit?merchantId={merchantId}"
     const val GROUP_ACTIVITY_NEW = "groupbuy/new"
     const val GROUP_ACTIVITY_EDIT = "groupbuy/{activityId}/edit"
     const val SHARE_IMPORT = "share/import"
     const val SHARE_ORDER = "share/order"
     const val FAVORITES_IMPORT = "favorites/import"
+    const val PANTRY_IMPORT = "pantry/import?uri={uri}"
+    const val GROUP_LIST_IMPORT = "group-list/import?uri={uri}"
     const val PRICE_CHECK_PLANS = "pricecheck/plans"
     const val PRICE_CHECK_NEW = "pricecheck/new"
     const val PRICE_CHECK_EDIT = "pricecheck/{planId}/edit"
@@ -169,18 +185,24 @@ object AppRoutes {
     const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
 
     fun newMerchant(supplyMode: SupplyMode = SupplyMode.DELIVERY): String =
-        "merchant/new?supplyMode=${supplyMode.name}"
+        "merchant/new?supplyMode=${supplyMode.code}"
 
     fun merchantDetail(merchantId: String): String = "merchant/$merchantId"
     fun merchantEdit(merchantId: String): String = "merchant/$merchantId/edit"
     fun newMealRecord(merchantId: String): String = "meal/new?merchantId=$merchantId"
-    fun editMealRecord(recordId: String, merchantId: String): String = "meal/$recordId/edit?merchantId=$merchantId"
+    fun newUnboundMealRecord(): String = MEAL_NEW_UNBOUND
+    fun editMealRecord(recordId: String, merchantId: String?): String =
+        if (merchantId.isNullOrBlank()) "meal/$recordId/edit" else "meal/$recordId/edit?merchantId=$merchantId"
     fun newGroupActivity(): String = "groupbuy/new"
     fun editGroupActivity(activityId: String): String = "groupbuy/$activityId/edit"
     fun priceCheckEdit(planId: String): String = "pricecheck/$planId/edit"
     fun mealCapture(uri: String): String = "capture/meal?uri=${Uri.encode(uri)}"
 
     fun groupCapture(uri: String): String = "capture/groupbuy?uri=${Uri.encode(uri)}"
+
+    fun pantryImport(uri: String): String = "pantry/import?uri=${Uri.encode(uri)}"
+
+    fun groupListImport(uri: String): String = "group-list/import?uri=${Uri.encode(uri)}"
 }
 
 @Composable
@@ -248,6 +270,20 @@ fun CampusEatsApp(
         val preferences by remember {
             container.preferencesRepository.observePreferences()
         }.collectAsState(initial = UserPreferences())
+        // 升级后种子新增默认词的一次性提示；确认后记录指纹，不再静默写入任何词表。
+        var seedHintAcknowledged by remember { mutableStateOf(false) }
+        val showNewSeedHint by produceState(
+            initialValue = false,
+            preferences.globalKeywords,
+            seedHintAcknowledged,
+        ) {
+            value = !seedHintAcknowledged &&
+                runCatching { container.preferencesRepository.shouldShowNewDefaultKeywordHint() }
+                    .getOrDefault(false)
+        }
+        val notificationHealth by remember {
+            container.preferencesRepository.observeNotificationHealth()
+        }.collectAsState(initial = NotificationHealthStatus.EMPTY)
         val visionDecision by produceState<VisionDecision?>(initialValue = null, preferences.visionMode) {
             value = runCatching { container.visionEnvironmentResolver.current() }
                 .map { VisionRecognitionPolicy.decide(it.mode, it.configured, it.support, it.isOnline) }
@@ -260,20 +296,30 @@ fun CampusEatsApp(
             container.pickupPointRepository.observeAll()
         }.collectAsState(initial = emptyList())
 
-        fun supportedPickupPoints(merchantId: String?): List<PickupPoint> {
-            if (merchantId.isNullOrBlank()) return emptyList()
-            val supportedIds = watchSources
-                .filter { it.merchantId == merchantId }
-                .flatMap { it.pickupPointIds }
-                .distinct()
-            return pickupPoints.filter { it.id in supportedIds }
+        fun supportedPickupPoints(merchantId: String?): List<PickupPoint> =
+            supportedPickupPointsFor(watchSources, pickupPoints, merchantId)
+
+        fun offeredPickupPoints(activity: GroupBuyActivity): List<PickupPoint> =
+            offeredPickupPointsFor(activity, supportedPickupPoints(activity.merchantId))
+
+        // 定位活动归属的发团来源：多来源商家按关联入口名 / 活动摘要匹配，定位不到就当作没有记忆。
+        fun pickupMemory(activity: GroupBuyActivity): ActivityPickupMemory? {
+            val channels = activeMerchants.firstOrNull { it.merchant.id == activity.merchantId }
+                ?.channels.orEmpty()
+            val entry = activity.resolveChannelEntry(channels)
+            return activityPickupMemory(
+                watchSources = watchSources,
+                merchantId = activity.merchantId,
+                channelTexts = entry?.let { listOf(it.label, it.rawTarget) }.orEmpty(),
+                summary = activity.summary,
+            )
         }
 
         fun rememberedPickupPointId(merchantId: String?): String? =
-            watchSources.firstOrNull { it.merchantId == merchantId }?.lastPickupPointId
+            watchSources.filter { it.merchantId == merchantId }.singleOrNull()?.lastPickupPointId
 
         fun sourceIdForMerchant(merchantId: String?): String? =
-            watchSources.firstOrNull { it.merchantId == merchantId }?.id
+            watchSources.filter { it.merchantId == merchantId }.singleOrNull()?.id
 
         suspend fun addPickupFavorite(name: String): PickupPoint? =
             runCatching {
@@ -377,7 +423,10 @@ fun CampusEatsApp(
             }
         }
 
-        val merchantNames = activeMerchants.associate { it.merchant.id to it.merchant.name }
+        // 历史回看用名称索引：包含已归档商家，避免历史活动 / 订单 / 用餐记录显示「商家已删除」。
+        val merchantNames by remember {
+            container.merchantRepository.observeMerchantNameIndex()
+        }.collectAsState(initial = emptyMap())
 
         // 首页「当日校园团餐」联动：只挑今天有开团 / 截单 / 取餐时刻的校园团餐活动。
         val todayCampusMeals = remember(groupBuyActivities) {
@@ -396,7 +445,7 @@ fun CampusEatsApp(
                         }
                 }
                 .sortedBy {
-                    it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: it.pickupAtEpochMillis ?: Long.MAX_VALUE
+                    it.openAtEpochMillis ?: it.cutoffAtEpochMillis ?: Long.MAX_VALUE
                 }
         }
 
@@ -426,11 +475,38 @@ fun CampusEatsApp(
         }
 
         // 统一「面板内极简新建商家」：创建成功返回新 id，供选择器自动选中回填。
+        // 误建的撤回不阻塞表单流程：只挂一条带「撤回」动作的 Snackbar，点动作即归档该商家。
         val quickCreateMerchant: suspend (String, SupplyMode) -> String? = { name, mode ->
-            runCatching {
-                container.merchantRepository.createQuickMerchant(name, mode).merchant.id
-            }.onFailure { showMessage(it.message ?: "新建商家失败") }.getOrNull()
+            runCatching { container.merchantRepository.createQuickMerchant(name, mode) }
+                .onSuccess { created ->
+                    scope.launch {
+                        snackbarHostState.showQuickCreateRetraction(created) { merchantId ->
+                            scope.launch {
+                                runCatching { container.merchantRepository.setArchived(merchantId, true) }
+                                    .onSuccess {
+                                        dailyHost.markDirty()
+                                        showMessage("已撤回新建商家")
+                                    }
+                                    .onFailure { showMessage(it.message ?: "撤回新建商家失败") }
+                            }
+                        }
+                    }
+                }
+                .onFailure { showMessage(it.message ?: "新建商家失败") }
+                .getOrNull()?.merchant?.id
         }
+        // 归档 / 恢复只改可见性标记：历史开团活动、跟团订单、用餐记录与囤货条目保持原商家归属。
+        val archiveMerchant: (String, Boolean) -> Unit = { merchantId, archived ->
+            scope.launch {
+                runCatching { container.merchantRepository.setArchived(merchantId, archived) }
+                    .onSuccess {
+                        dailyHost.markDirty()
+                        showMessage(if (archived) "已归档该商家" else "已恢复该商家")
+                    }
+                    .onFailure { showMessage(it.message ?: "更新商家归档状态失败") }
+            }
+        }
+        val restoreArchivedMerchant: (String) -> Unit = { merchantId -> archiveMerchant(merchantId, false) }
         val recentMerchantIds = remember(groupBuyActivities) {
             groupBuyActivities
                 .sortedByDescending { it.updatedAtEpochMillis }
@@ -499,6 +575,12 @@ fun CampusEatsApp(
             }
         }
 
+        val groupListImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                navController.navigate(AppRoutes.groupListImport(uri.toString()))
+            }
+        }
+
         var favoritesImportUris by remember { mutableStateOf<List<String>>(emptyList()) }
         val favoritesImportPicker = rememberLauncherForActivityResult(
             ActivityResultContracts.PickMultipleVisualMedia(9)
@@ -555,6 +637,9 @@ fun CampusEatsApp(
         // 双模式 JSON 导入导出：文档选择走 SAF 启动器，读写经薄端口，核心逻辑在 BackupService。
         var pendingExport by remember { mutableStateOf<BackupMode?>(null) }
         var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
+        var exportSummary by remember { mutableStateOf<ExportSummary?>(null) }
+        var lastImportSummary by remember { mutableStateOf<ImportSummary?>(null) }
+        var snapshots by remember { mutableStateOf<List<String>>(emptyList()) }
 
         val createDocumentLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.CreateDocument("application/json")
@@ -571,8 +656,10 @@ fun CampusEatsApp(
                     val text = container.backupService.encode(file)
                     val store = container.backupDocumentStore ?: error("文档存储未初始化")
                     store.writeText(uri.toString(), text)
-                }.onSuccess {
-                    showMessage(if (kind == BackupMode.TEMPLATE) "同校清单模板已导出" else "个人全量备份已导出")
+                    ExportSummary.from(file)
+                }.onSuccess { summary ->
+                    exportSummary = summary
+                    showMessage(exportResultMessage(kind, summary))
                 }.onFailure { showMessage(it.message ?: "导出失败") }
             }
         }
@@ -594,8 +681,11 @@ fun CampusEatsApp(
                             file, pending.mode, container.backupFileStore,
                         )
                     }
-                }.onSuccess { summary -> showMessage(importResultMessage(pending, summary)) }
-                    .onFailure { showMessage(it.message ?: "导入失败") }
+                }.onSuccess { summary ->
+                    lastImportSummary = summary
+                    snapshots = container.backupService.listSnapshots(container.backupFileStore)
+                    showMessage(importResultMessage(pending, summary))
+                }.onFailure { showMessage(it.message ?: "导入失败") }
             }
         }
 
@@ -617,6 +707,32 @@ fun CampusEatsApp(
         fun importFull(mode: FullImportMode) {
             pendingImport = PendingImport.Full(mode)
             openDocumentLauncher.launch(arrayOf("application/json", "text/plain"))
+        }
+
+        fun rollbackToSnapshot(name: String) {
+            scope.launch {
+                runCatching {
+                    container.backupService.restoreSnapshot(name, container.backupFileStore)
+                }.onSuccess { summary ->
+                    lastImportSummary = summary
+                    snapshots = container.backupService.listSnapshots(container.backupFileStore)
+                    showMessage("已回滚到快照：$name；退路快照：${summary.snapshotName ?: "未知"}")
+                }.onFailure { showMessage(it.message ?: "回滚失败") }
+            }
+        }
+
+        // 编辑器识图入口的商家新建回调：与首页快捷区同一套 service，新建后记住别名。
+        val createMealMerchant: suspend (ParsedBillOrder, String) -> String? = { order, name ->
+            runCatching { container.merchantRepository.createQuickMerchant(name, SupplyMode.DELIVERY) }
+                .onSuccess { created ->
+                    if (order.merchantName.isNotBlank()) {
+                        container.mealCaptureService.rememberAlias(created.merchant.id, order.merchantName)
+                    }
+                }.getOrNull()?.merchant?.id
+        }
+        val quickCreateMealMerchant: suspend (String, SupplyMode) -> String? = { name, mode ->
+            runCatching { container.merchantRepository.createQuickMerchant(name, mode) }
+                .getOrNull()?.merchant?.id
         }
 
         fun startMealRecord(
@@ -749,9 +865,6 @@ fun CampusEatsApp(
                     plans = priceCheckPlans,
                     zoneId = container.clock.zoneId(),
                     nowEpochMillis = container.clock.nowEpochMillis(),
-                    onOpenPlan = { plan -> navController.navigate(AppRoutes.priceCheckEdit(plan.id)) },
-                    onCreatePlan = { navController.navigate(AppRoutes.PRICE_CHECK_NEW) },
-                    onManagePlans = { navController.navigate(AppRoutes.PRICE_CHECK_PLANS) },
                     onLaunchPlan = { plan -> launchPlanChain(plan, activeMerchants) },
                     onOpenCoupon = { plan ->
                         val url = plan.couponUrl
@@ -821,7 +934,9 @@ fun CampusEatsApp(
                                 // 单条转换不能丢掉 AI 识别结果：未勾选题次时，回退采用 AI 草稿场次。
                                 val l2Draft = leadL2Outcomes[lead.id]?.draft
                                 val effectiveSelections = selections.ifEmpty {
-                                    l2Draft?.slots?.map { LeadSlotSelection(it.toLeadSlot()) } ?: emptyList()
+                                    l2Draft?.slots?.map {
+                                        LeadSlotSelection(it.toLeadSlot(), timeSource = TimeSource.AI)
+                                    } ?: emptyList()
                                 }
                                 if (effectiveSelections.isEmpty()) {
                                     container.captureLeadRepository.convertSingle(lead.id, targetId)
@@ -846,6 +961,20 @@ fun CampusEatsApp(
                                 .onFailure { showMessage(it.message ?: "转化失败") }
                         }
                     },
+                    onConfirmStopClosure = { lead, activity ->
+                        scope.launch {
+                            runCatching {
+                                container.captureLeadRepository.confirmStopClosure(lead.id, activity.id)
+                            }.onSuccess { closed ->
+                                if (closed != null) {
+                                    container.groupBuyReminderScheduler.onActivityDismissed(activity.id)
+                                    showMessage("已停接所选场次")
+                                } else {
+                                    showMessage("所选场次不可停接")
+                                }
+                            }.onFailure { showMessage(it.message ?: "停接失败") }
+                        }
+                    },
                     onDiscardLead = { lead ->
                         scope.launch {
                             container.captureLeadRepository.discard(lead.id)
@@ -861,6 +990,16 @@ fun CampusEatsApp(
                             container.groupBuyRepository.setDisposition(activity.id, disposition)
                             container.groupBuyReminderScheduler.onActivitySaved(activity.id)
                             showMessage("已切换为「${disposition.displayName}」")
+                        }
+                    },
+                    onConfirmReceipt = { activity ->
+                        scope.launch {
+                            runCatching {
+                                container.groupBuyRepository.confirmReceipt(activity.id)
+                            }.onSuccess {
+                                container.groupBuyReminderScheduler.onActivityDismissed(activity.id)
+                                showMessage("已记录收货，本场结束")
+                            }.onFailure { showMessage(it.message ?: "收货记录失败") }
                         }
                     },
                     onDeleteActivity = { activity ->
@@ -885,9 +1024,14 @@ fun CampusEatsApp(
                     },
                     onLaunchChannel = { activity ->
                         val profile = merchants.firstOrNull { it.merchant.id == activity.merchantId }
-                        if (profile != null) {
-                            guide.launchPreferred(profile, skipGuide = preferences.copyGuideDirectJump)
-                        } else {
+                        val entry = activity.resolveChannelEntry(profile?.channels.orEmpty())
+                        if (entry != null) {
+                            guide.launchChannel(
+                                entry,
+                                profile?.merchant?.name,
+                                skipGuide = preferences.copyGuideDirectJump,
+                            )
+                        } else if (profile == null) {
                             showMessage("该商家已不存在")
                         }
                     },
@@ -910,6 +1054,8 @@ fun CampusEatsApp(
                     leadL2NeedsConfig = leadL2NeedsConfig,
                     onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                     leadSourceNames = leadSourceNames,
+                    sourceNamesByMerchant = watchSources.groupBy { it.merchantId }
+                        .mapValues { entry -> entry.value.map { it.sourceName } },
                     onIgnoreSource = { source ->
                         scope.launch {
                             container.preferencesRepository.addIgnoredSource(source)
@@ -933,13 +1079,11 @@ fun CampusEatsApp(
                                 container.groupBuyOrderFulfillmentService.save(draft, merchantName)
                             }
                                 .onSuccess {
-                                    activity?.merchantId?.let { mid ->
-                                        sourceIdForMerchant(mid)?.let { sid ->
-                                            container.watchSourceRepository.setLastPickupPointId(
-                                                sid,
-                                                draft.pickupPointId,
-                                            )
-                                        }
+                                    activity?.let { pickupMemory(it) }?.sourceId?.let { sid ->
+                                        container.watchSourceRepository.setLastPickupPointId(
+                                            sid,
+                                            draft.pickupPointId,
+                                        )
                                     }
                                     showMessage("已保存跟团订单")
                                 }
@@ -982,6 +1126,7 @@ fun CampusEatsApp(
                     },
                     pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
                     rememberedPickupPointIdForMerchant = { mid -> rememberedPickupPointId(mid) },
+                    rememberedPickupPointIdForActivity = { act -> pickupMemory(act)?.lastPickupPointId },
                     onAddPickupFavorite = { name -> addPickupFavorite(name) },
                     pickupPointName = { id -> pickupPoints.find { it.id == id }?.name },
                 )
@@ -1007,6 +1152,17 @@ fun CampusEatsApp(
                     onSetSpaceCap = pantryTracked::setSpaceCap,
                     onSetSpaceNote = pantryTracked::setSpaceNote,
                     onQuickCreateMerchant = quickCreateMerchant,
+                    recognition = container.orderRecognitionService,
+                    photoPort = container.mealPhotoPort,
+                    visionDecision = visionDecision,
+                    onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                    onImportPantryItems = { drafts ->
+                        scope.launch {
+                            runCatching { container.pantryRepository.importPantryItems(drafts) }
+                                .onSuccess { showMessage("已入库 ${it.size} 条囤货条目") }
+                                .onFailure { showMessage(it.message ?: "入库失败") }
+                        }
+                    },
                 )
             },
             pantryPurchaseEntry = {
@@ -1044,8 +1200,14 @@ fun CampusEatsApp(
                     onDeleteGroup = { groupId ->
                         scope.launch { container.merchantRepository.deleteGroup(groupId) }
                     },
+                    onRestoreMerchant = restoreArchivedMerchant,
                     onImportFavorites = {
                         favoritesImportPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onImportGroupList = {
+                        groupListImportPicker.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
@@ -1148,6 +1310,7 @@ fun CampusEatsApp(
                             onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                             onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
                             onOpenPickupPoints = { navController.navigate(AppRoutes.SETTINGS_PICKUP_POINTS) },
+                            onOpenPriceCheckPlans = { navController.navigate(AppRoutes.PRICE_CHECK_PLANS) },
                             keepAlivePending = keepAlivePending,
                             defaultProvince = preferences.defaultProvince,
                             copyGuideDirectJump = preferences.copyGuideDirectJump,
@@ -1199,8 +1362,14 @@ fun CampusEatsApp(
                                     container.merchantRepository.deleteGroup(groupId)
                                 }
                             },
+                            onRestoreMerchant = restoreArchivedMerchant,
                             onImportFavorites = {
                                 favoritesImportPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onImportGroupList = {
+                                groupListImportPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
@@ -1302,13 +1471,12 @@ fun CampusEatsApp(
                         arguments = listOf(
                             navArgument("supplyMode") {
                                 type = NavType.StringType
-                                defaultValue = SupplyMode.DELIVERY.name
+                                defaultValue = SupplyMode.DELIVERY.code
                             }
                         ),
                     ) { backStackEntry ->
                         val initialModeName = backStackEntry.arguments?.getString("supplyMode")
-                        val initialMode = SupplyMode.entries.firstOrNull { it.name == initialModeName }
-                            ?: SupplyMode.DELIVERY
+                        val initialMode = SupplyMode.fromCode(initialModeName ?: SupplyMode.DELIVERY.code)
 
                         MerchantEditorScreen(
                             existingProfile = null,
@@ -1365,18 +1533,20 @@ fun CampusEatsApp(
                                     showMessage("已更新商家印象为「${newStance.displayName}」")
                                 }
                             },
-                            onToggleArchive = { archived ->
+                            onMarkOpenToday = {
                                 scope.launch {
-                                    container.merchantRepository.setArchived(merchantId, archived)
-                                    showMessage(if (archived) "已归档该商家" else "已取消归档")
+                                    container.merchantRepository.markOpenToday(merchantId)
+                                    dailyHost.markDirty()
+                                    showMessage("已标记该商家今日出摊")
                                 }
                             },
-                            onUpdateBookingWindow = { slot, window ->
+                            todayEpochDay = todayEpochDay,
+                            onToggleArchive = { archived -> archiveMerchant(merchantId, archived) },
+                            onUpdateBookingWindowRules = { rules ->
                                 scope.launch {
-                                    container.merchantRepository.updateBookingWindow(merchantId, slot, window)
+                                    container.merchantRepository.updateBookingWindowRules(merchantId, rules)
                                     dailyHost.markDirty()
-                                    val label = if (slot == com.campuseats.storage.CampusMealSlot.LUNCH) "午餐" else "晚餐"
-                                    showMessage(if (window.isConfigured) "已更新${label}预订窗口" else "已清空${label}预订窗口")
+                                    showMessage("已更新常用预订窗口（${rules.size} 条规则）")
                                 }
                             },
                             onSoftDelete = {
@@ -1408,14 +1578,14 @@ fun CampusEatsApp(
                             },
                             watchSources = watchSources.filter { it.merchantId == merchantId },
                             pickupPoints = pickupPoints,
-                            onAddWatchSource = { mid, name, type, keywords, pointIds ->
-                                watchSourceBinding.addSource(mid, name, type, keywords, pointIds)
+                            globalKeywords = preferences.globalKeywords,
+                            onAddWatchSource = { mid, name, type, keywordList, pointIds ->
+                                watchSourceBinding.addSource(mid, name, type, keywordList, pointIds)
                             },
-                            onUpdateWatchSource = { id, name, keywords, pointIds ->
+                            onUpdateWatchSource = { id, name, keywordList, pointIds ->
                                 scope.launch {
                                     runCatching {
-                                        container.watchSourceRepository.updateSource(id, name, keywords)
-                                        container.watchSourceRepository.replaceSupportedPointIds(id, pointIds)
+                                        container.watchSourceRepository.updateSource(id, name, keywordList, pointIds)
                                     }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
                                 }
                             },
@@ -1426,12 +1596,20 @@ fun CampusEatsApp(
                                     }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
                                 }
                             },
+                            onToggleSignalCreatesActivity = { id, enabled ->
+                                scope.launch {
+                                    runCatching {
+                                        container.watchSourceRepository.setSignalCreatesActivity(id, enabled)
+                                    }.onFailure { showMessage(it.message ?: "更新信号即开团失败") }
+                                }
+                            },
                             onDeleteWatchSource = { id ->
                                 scope.launch {
                                     runCatching { container.watchSourceRepository.delete(id) }
                                         .onFailure { showMessage(it.message ?: "解绑发团来源失败") }
                                 }
                             },
+                            onAddPickupPoint = { name -> addPickupFavorite(name) },
                             recordsSlot = merchantRecordsSlot ?: defaultRecordsSlot,
                             pantrySlot = { mid ->
                                 PantryMerchantSectionHost(
@@ -1530,6 +1708,16 @@ fun CampusEatsApp(
                                 photoPort = container.mealPhotoPort,
                                 prefill = mealPrefill?.takeIf { it.merchantId == merchantId },
                                 suggestions = mealSuggestions,
+                                availableMerchants = activeMerchants,
+                                mealCaptureService = container.mealCaptureService,
+                                visionDecision = visionDecision,
+                                onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                                mealL2State = mealL2State,
+                                onRequestMealL2 = { requestMealL2(it) },
+                                onApplyMealL2Draft = { applyMealL2Draft(it) },
+                                onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
+                                onCreateMealMerchant = createMealMerchant,
+                                onQuickCreateMealMerchant = quickCreateMealMerchant,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
@@ -1550,37 +1738,95 @@ fun CampusEatsApp(
                     }
 
                     composable(
+                        route = AppRoutes.MEAL_NEW_UNBOUND,
+                    ) {
+                        MealRecordEditorScreen(
+                            merchant = null,
+                            existing = null,
+                            nowEpochMillis = container.clock.nowEpochMillis(),
+                            zoneId = container.clock.zoneId(),
+                            photoPort = container.mealPhotoPort,
+                            prefill = mealPrefill?.takeIf { it.merchantId.isNullOrBlank() },
+                            suggestions = emptyList(),
+                            availableMerchants = activeMerchants,
+                            mealCaptureService = container.mealCaptureService,
+                            visionDecision = visionDecision,
+                            onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            mealL2State = mealL2State,
+                            onRequestMealL2 = { requestMealL2(it) },
+                            onApplyMealL2Draft = { applyMealL2Draft(it) },
+                            onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
+                            onCreateMealMerchant = createMealMerchant,
+                            onQuickCreateMealMerchant = quickCreateMealMerchant,
+                            onBack = { navController.popBackStack() },
+                            onSave = { draft ->
+                                scope.launch {
+                                    runCatching { container.mealRecordRepository.upsert(draft) }
+                                        .onSuccess {
+                                            mealPrefill = null
+                                            dailyHost.markDirty()
+                                            withContext(Dispatchers.Main.immediate) {
+                                                navController.popBackStack()
+                                            }
+                                            showMessage("已记录这一餐")
+                                        }
+                                        .onFailure { showMessage(it.message ?: "保存失败") }
+                                }
+                            },
+                        )
+                    }
+
+                    composable(
                         route = AppRoutes.MEAL_EDIT,
                         arguments = listOf(
                             navArgument("recordId") { type = NavType.StringType },
-                            navArgument("merchantId") { type = NavType.StringType },
+                            navArgument("merchantId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
                         ),
                     ) { backStackEntry ->
-                        val merchantId = backStackEntry.arguments?.getString("merchantId").orEmpty()
+                        val merchantIdArg = backStackEntry.arguments?.getString("merchantId")
                         val recordId = backStackEntry.arguments?.getString("recordId").orEmpty()
-                        val profile by remember(merchantId) {
-                            container.merchantRepository.observeMerchant(merchantId)
-                        }.collectAsState(initial = null)
                         val record by remember(recordId) {
                             container.mealRecordRepository.observeRecord(recordId)
                         }.collectAsState(initial = null)
-                        val mealSuggestions by remember(merchantId) {
-                            combine(
-                                container.trackedItemRepository.observeForMerchant(merchantId),
-                                container.mealRecordRepository.observeRecords(merchantId),
-                            ) { tracked, records ->
-                                MealSuggestions.from(tracked, records, container.clock.nowEpochMillis())
+                        val boundMerchantId = record?.merchantId ?: merchantIdArg
+                        val profile by remember(boundMerchantId) {
+                            container.merchantRepository.observeMerchant(boundMerchantId ?: "")
+                        }.collectAsState(initial = null)
+                        val mealSuggestions by remember(boundMerchantId) {
+                            if (boundMerchantId == null) {
+                                flowOf(emptyList())
+                            } else {
+                                combine(
+                                    container.trackedItemRepository.observeForMerchant(boundMerchantId),
+                                    container.mealRecordRepository.observeRecords(boundMerchantId),
+                                ) { tracked, records ->
+                                    MealSuggestions.from(tracked, records, container.clock.nowEpochMillis())
+                                }
                             }
                         }.collectAsState(initial = emptyList())
 
-                        if (profile != null && record != null) {
+                        if (record != null && (boundMerchantId == null || profile != null)) {
                             MealRecordEditorScreen(
-                                merchant = profile!!,
+                                merchant = profile,
                                 existing = record,
                                 nowEpochMillis = container.clock.nowEpochMillis(),
                                 zoneId = container.clock.zoneId(),
                                 photoPort = container.mealPhotoPort,
                                 suggestions = mealSuggestions,
+                                availableMerchants = activeMerchants,
+                                mealCaptureService = container.mealCaptureService,
+                                visionDecision = visionDecision,
+                                onOpenByokSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                                mealL2State = mealL2State,
+                                onRequestMealL2 = { requestMealL2(it) },
+                                onApplyMealL2Draft = { applyMealL2Draft(it) },
+                                onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
+                                onCreateMealMerchant = createMealMerchant,
+                                onQuickCreateMealMerchant = quickCreateMealMerchant,
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
@@ -1805,8 +2051,8 @@ fun CampusEatsApp(
                                 visionDecision = visionDecision,
                                 onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                                 onDismiss = { pickedActivity = null },
-                                pickupSupportedPoints = supportedPickupPoints(activity.merchantId),
-                                rememberedPickupPointId = rememberedPickupPointId(activity.merchantId),
+                                pickupSupportedPoints = offeredPickupPoints(activity),
+                                rememberedPickupPointId = pickupMemory(activity)?.lastPickupPointId,
                                 onAddPickupFavorite = { name -> addPickupFavorite(name) },
                                 onSave = { draft ->
                                     scope.launch {
@@ -1815,7 +2061,7 @@ fun CampusEatsApp(
                                             container.groupBuyOrderFulfillmentService.save(draft, merchantName)
                                         }
                                             .onSuccess {
-                                                sourceIdForMerchant(activity.merchantId)?.let { sid ->
+                                                pickupMemory(activity)?.sourceId?.let { sid ->
                                                     container.watchSourceRepository.setLastPickupPointId(
                                                         sid,
                                                         draft.pickupPointId,
@@ -1834,13 +2080,79 @@ fun CampusEatsApp(
                         }
                     }
 
+                    composable(
+                        route = AppRoutes.PANTRY_IMPORT,
+                        arguments = listOf(navArgument("uri") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
+                        PantryScreenshotImportDialog(
+                            merchants = activeMerchants,
+                            todayEpochDay = todayEpochDay,
+                            recognition = container.orderRecognitionService,
+                            photoPort = container.mealPhotoPort,
+                            visionDecision = visionDecision,
+                            onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onDismiss = { navController.popBackStack() },
+                            onConfirm = { drafts ->
+                                scope.launch {
+                                    runCatching { container.pantryRepository.importPantryItems(drafts) }
+                                        .onSuccess { showMessage("已入库 ${it.size} 条囤货条目") }
+                                        .onFailure { showMessage(it.message ?: "入库失败") }
+                                }
+                            },
+                            onQuickCreateMerchant = quickCreateMerchant,
+                            initialImageUri = imageUri,
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.GROUP_LIST_IMPORT,
+                        arguments = listOf(navArgument("uri") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        }),
+                    ) { backStackEntry ->
+                        val imageUri = backStackEntry.arguments?.getString("uri").orEmpty()
+                        GroupListImportDialog(
+                            merchants = activeMerchants,
+                            recognition = container.groupListImportService,
+                            photoPort = container.mealPhotoPort,
+                            visionDecision = visionDecision,
+                            onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onDismiss = { navController.popBackStack() },
+                            onConfirm = { decisions ->
+                                scope.launch {
+                                    runCatching {
+                                        container.groupListImportService.save(decisions, preferences.globalKeywords)
+                                    }.onSuccess { summary ->
+                                        withContext(Dispatchers.Main.immediate) {
+                                            navController.popBackStack()
+                                        }
+                                        showMessage("已绑定 ${summary.bound} 个发团来源")
+                                    }.onFailure {
+                                        showMessage(it.message ?: "导入失败")
+                                    }
+                                }
+                            },
+                            onQuickCreateMerchant = quickCreateMerchant,
+                            initialImageUri = imageUri,
+                        )
+                    }
+
                     composable(AppRoutes.BACKUP) {
+                        LaunchedEffect(Unit) {
+                            snapshots = container.backupService.listSnapshots(container.backupFileStore)
+                        }
                         DataBackupScreen(
                             onBack = { navController.popBackStack() },
                             onExportTemplate = { exportTemplate() },
                             onImportTemplate = { importTemplate() },
                             onExportFull = { exportFull() },
                             onImportFull = { mode -> importFull(mode) },
+                            exportSummary = exportSummary,
+                            snapshots = snapshots,
+                            lastImportSummary = lastImportSummary,
+                            onRollback = { name -> rollbackToSnapshot(name) },
                         )
                     }
 
@@ -2002,7 +2314,7 @@ fun CampusEatsApp(
                                     container.keepAlivePort.setKeepAliveNotification(enabled)
                                 }
                             },
-                            notificationHealth = preferences.toNotificationHealthStatus(),
+                            notificationHealth = notificationHealth,
                             onClearNotificationHealth = {
                                 scope.launch { container.preferencesRepository.clearNotificationHealth() }
                             },
@@ -2021,8 +2333,8 @@ fun CampusEatsApp(
                                     container.preferencesRepository.setAdviceNotifyEnabled(enabled)
                                 }
                             },
-                            onAddWatchSource = { merchantId, name, type, ignoredKeywords, pointIds ->
-                                watchSourceBinding.addSource(merchantId, name, type, ignoredKeywords, pointIds)
+                            onAddWatchSource = { merchantId, name, type, keywordList, pointIds ->
+                                watchSourceBinding.addSource(merchantId, name, type, keywordList, pointIds)
                             },
                             onRemoveWatchSource = { id ->
                                 scope.launch { container.watchSourceRepository.delete(id) }
@@ -2030,12 +2342,10 @@ fun CampusEatsApp(
                             onToggleWatchSource = { id, enabled ->
                                 scope.launch { container.watchSourceRepository.setEnabled(id, enabled) }
                             },
-                            onUpdateWatchKeywords = { id, keywords ->
+                            onUpdateWatchKeywords = { id, keywordList ->
                                 scope.launch {
-                                    container.watchSourceRepository.updateIgnoredKeywords(id, keywords)
-                                    showMessage(
-                                        if (keywords.isEmpty()) "已清空该来源的屏蔽词" else "已保存 ${keywords.size} 个屏蔽词"
-                                    )
+                                    container.watchSourceRepository.updateKeywordList(id, keywordList)
+                                    showMessage("已保存该来源词表（${keywordList.totalCount()} 个词）")
                                 }
                             },
                             onUpdateWatchSupportedPoints = { id, pointIds ->
@@ -2048,7 +2358,7 @@ fun CampusEatsApp(
                             onOpenMerchant = { merchantId ->
                                 navController.navigate(AppRoutes.merchantDetail(merchantId))
                             },
-                            captureRules = preferences.toLocalCaptureRules(),
+                            globalKeywords = preferences.globalKeywords,
                             auditLogs = auditLogs,
                             zoneId = container.clock.zoneId(),
                             onBack = {
@@ -2102,30 +2412,27 @@ fun CampusEatsApp(
 
                     composable(AppRoutes.SETTINGS_KEYWORDS) {
                         KeywordLexiconScreen(
-                            rules = preferences.toLocalCaptureRules(),
+                            globalKeywords = preferences.globalKeywords,
                             onBack = { navController.popBackStack() },
                             onAddKeyword = { category, keyword ->
                                 scope.launch {
-                                    container.preferencesRepository.addCustomKeyword(category, keyword)
+                                    container.preferencesRepository.addGlobalKeyword(category, keyword)
                                 }
                             },
-                            onRemoveCustomKeyword = { category, keyword ->
+                            onRemoveKeyword = { category, keyword ->
                                 scope.launch {
-                                    container.preferencesRepository.removeCustomKeyword(category, keyword)
-                                }
-                            },
-                            onDisableBuiltInKeyword = { category, keyword ->
-                                scope.launch {
-                                    container.preferencesRepository.disableBuiltInKeyword(category, keyword)
-                                }
-                            },
-                            onRestoreBuiltInKeyword = { category, keyword ->
-                                scope.launch {
-                                    container.preferencesRepository.restoreBuiltInKeyword(category, keyword)
+                                    container.preferencesRepository.removeGlobalKeyword(category, keyword)
                                 }
                             },
                             onRestoreAllDefaults = {
-                                scope.launch { container.preferencesRepository.restoreAllDefaultKeywords() }
+                                scope.launch { container.preferencesRepository.restoreDefaultGlobalKeywords() }
+                            },
+                            newSeedHintVisible = showNewSeedHint,
+                            onNewSeedHintAcknowledged = {
+                                scope.launch {
+                                    container.preferencesRepository.markNewDefaultKeywordHintShown()
+                                    seedHintAcknowledged = true
+                                }
                             },
                         )
                     }
@@ -2232,9 +2539,26 @@ fun CampusEatsApp(
                             pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
                             rememberedPickupPointIdForMerchant = { mid -> rememberedPickupPointId(mid) },
                             onAddPickupFavorite = { name -> addPickupFavorite(name) },
+                            onConfigurePickupPoints = { mid ->
+                                navController.navigate(
+                                    mid?.let { AppRoutes.merchantDetail(it) }
+                                        ?: AppRoutes.SETTINGS_PICKUP_POINTS,
+                                )
+                            },
                             onBack = { navController.popBackStack() },
                             onSave = { draft ->
                                 scope.launch {
+                                    // 手动开团入口：新建前判供给形态（既有活动编辑不受限）。
+                                    val gate = draft.id?.takeIf { it.isNotBlank() }?.let {
+                                        GroupBuyActivityEntry.Allowed
+                                    } ?: activeMerchants
+                                        .firstOrNull { it.merchant.id == draft.merchantId }
+                                        ?.merchant?.supplyMode?.groupBuyActivityEntry()
+                                        ?: GroupBuyActivityEntry.Allowed
+                                    if (gate is GroupBuyActivityEntry.Rejected) {
+                                        showMessage(gate.reason)
+                                        return@launch
+                                    }
                                     runCatching { container.groupBuyRepository.upsert(draft) }
                                         .onSuccess { saved ->
                                             sourceIdForMerchant(draft.merchantId)?.let { sid ->
@@ -2279,6 +2603,12 @@ fun CampusEatsApp(
                                 pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
                                 rememberedPickupPointIdForMerchant = { mid -> rememberedPickupPointId(mid) },
                                 onAddPickupFavorite = { name -> addPickupFavorite(name) },
+                                onConfigurePickupPoints = { mid ->
+                                    navController.navigate(
+                                        mid?.let { AppRoutes.merchantDetail(it) }
+                                            ?: AppRoutes.SETTINGS_PICKUP_POINTS,
+                                    )
+                                },
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
@@ -2326,6 +2656,10 @@ fun CampusEatsApp(
                         quickCreate = quickCreateMerchant,
                         tagPrefix = "meal_merchant_picker",
                         title = "这餐吃的是哪家？",
+                        onSkip = {
+                            mealMerchantPickerVisible = false
+                            navController.navigate(AppRoutes.newUnboundMealRecord())
+                        },
                     )
                 }
 
@@ -2347,9 +2681,13 @@ fun CampusEatsApp(
                                     favoritesImportUris = uris
                                     navController.navigate(AppRoutes.FAVORITES_IMPORT)
                                 }
+                                ShareImageIntent.PANTRY_IMPORT ->
+                                    navController.navigate(AppRoutes.pantryImport(uris.first()))
                             }
                             if (uris.size > 1 &&
-                                (intent == ShareImageIntent.GROUP_CAPTURE || intent == ShareImageIntent.MEAL)
+                                (intent == ShareImageIntent.GROUP_CAPTURE ||
+                                    intent == ShareImageIntent.MEAL ||
+                                    intent == ShareImageIntent.PANTRY_IMPORT)
                             ) {
                                 showMessage("本次先识别第 1 张，其余图片可再分享一次")
                             }
@@ -2366,20 +2704,27 @@ private sealed interface PendingImport {
     data class Full(val mode: FullImportMode) : PendingImport
 }
 
+private fun exportResultMessage(kind: BackupMode, summary: ExportSummary): String {
+    val base = if (kind == BackupMode.TEMPLATE) "同校清单模板已导出" else "个人全量备份已导出"
+    return "$base：商家 ${summary.merchants}、渠道 ${summary.channels}、分组 ${summary.groups}、" +
+        "记录 ${summary.meals}、计划 ${summary.plans}、活动 ${summary.activities}、订单 ${summary.orders}、" +
+        "取餐点 ${summary.pickupPoints}、来源 ${summary.watchSources}"
+}
+
 private fun importResultMessage(pending: PendingImport, summary: ImportSummary): String = when (pending) {
-    PendingImport.Template -> "清单已合并：新增商家 ${summary.merchantsAdded}、入口 ${summary.channelsAdded}、分组 ${summary.groupsAdded}"
+    PendingImport.Template -> "清单已合并：新增商家 ${summary.merchantsAdded}、入口 ${summary.channelsAdded}、" +
+        "分组 ${summary.groupsAdded}；跳过 ${summary.skipped} 条"
     is PendingImport.Full -> if (pending.mode == FullImportMode.RESTORE) {
         "已清空恢复，回滚快照：${summary.snapshotName ?: "未知"}"
     } else {
-        "已增量合并：商家 +${summary.merchantsAdded}，记录 +${summary.mealsAdded}，计划 +${summary.plansAdded}，活动 +${summary.activitiesAdded}"
+        "已增量合并：商家 +${summary.merchantsAdded}，记录 +${summary.mealsAdded}，" +
+            "计划 +${summary.plansAdded}，活动 +${summary.activitiesAdded}；" +
+            "跳过 ${summary.skipped} 条，冲突 ${summary.conflicts} 条"
     }
 }
 
 /** 入口禁用原因对应的用户可见文案；离线 OCR 仍可通过切回自动 / 离线档使用，不锁死整条链路。 */
-private fun visionDisabledMessage(reason: VisionEntryDisabledReason): String = when (reason) {
-    VisionEntryDisabledReason.NOT_CONFIGURED -> "尚未配置 AI 模型：当前档位不能直传，可去配置或切回离线识别。"
-    VisionEntryDisabledReason.NOT_SUPPORTED -> "当前模型不支持图片输入：可去配置或切回离线识别。"
-}
+private fun visionDisabledMessage(reason: VisionEntryDisabledReason): String = reason.disabledMessage
 
 @Composable
 private fun MerchantRecordsHost(

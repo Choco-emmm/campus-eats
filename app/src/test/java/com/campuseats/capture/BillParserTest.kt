@@ -128,6 +128,39 @@ class BillParserTest {
     }
 
     @Test
+    fun aiLabeledOutput_fillsMerchantPaidAndItems() {
+        val bill = BillParser.parse(
+            """
+            商家名：陈开心面包厨房
+            实付：3.9
+            品名：荷笠带斜阳春面、快递包装（必选）
+            数量：1件
+            """.trimIndent(),
+        )
+
+        val order = bill.orders.single()
+        assertThat(order.merchantName).isEqualTo("陈开心面包厨房")
+        assertThat(order.paidPriceCents).isEqualTo(390)
+        assertThat(order.itemNames).containsExactly("荷笠带斜阳春面", "快递包装（必选）")
+        assertThat(order.selectable).isTrue()
+        assertThat(bill.warnings).isEmpty()
+    }
+
+    @Test
+    fun aiLabeledOutput_withoutPrice_warnsAndLeavesPaidNull() {
+        val bill = BillParser.parse(
+            """
+            商家：陈开心面包厨房
+            品名：荷笠带斜阳春面
+            """.trimIndent(),
+        )
+
+        assertThat(bill.orders.single().merchantName).isEqualTo("陈开心面包厨房")
+        assertThat(bill.orders.single().paidPriceCents).isNull()
+        assertThat(bill.warnings).contains("有订单没识别到金额，请在表单里补全")
+    }
+
+    @Test
     fun cleanMerchantName_collapsesRepeatedBranchSuffixesOnly() {
         assertThat(BillParser.cleanMerchantName("商家X(分店A)(分店A)")).isEqualTo("商家X(分店A)")
         assertThat(BillParser.cleanMerchantName("商家X（分店A）（分店A）")).isEqualTo("商家X（分店A）")

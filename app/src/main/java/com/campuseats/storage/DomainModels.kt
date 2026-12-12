@@ -1,13 +1,153 @@
 package com.campuseats.storage
 
 import com.campuseats.core.PlatformPackages
+import com.campuseats.storage.ActivityChannelChoice
 
-enum class SupplyMode(val displayName: String) {
-    DELIVERY("常驻外卖"),
-    CAMPUS_GROUP_MEAL("校园团餐"),
-    ONLINE_BAKERY("线上团购"),
-    RETAIL_BRAND("零售品牌"),
+/**
+ * 供给形态（GLOSSARY.md「供给形态」，ADR-0015）：四个形态各自声明能力边界。
+ *
+ * 池子归属与默认行为只在本模型内定义一次，其余代码读取属性，不再散落等值白名单。
+ * 持久化编码沿用固定常量（DELIVERY / CAMPUS_GROUP_MEAL / ONLINE_BAKERY / RETAIL_BRAND），
+ * 与历史枚举名一一对应；未知编码经 [fromCode] 直接失败，不回退到任何已知形态。
+ */
+sealed interface SupplyMode {
+    /** 持久化 / 备份 / 模板导入使用的稳定编码，本次重构保持不变。 */
+    val code: String
+
+    val displayName: String
+
+    /** 是否进入每日推荐池。 */
+    val feedsDailyRecommendation: Boolean
+
+    /** 是否进入采购建议池。 */
+    val feedsPurchaseAdvice: Boolean
+
+    /** 新建开团活动时的默认活动形态。 */
+    val defaultActivityMode: GroupBuyActivityMode
+
+    /** 是否具备餐段（午 / 晚）概念。 */
+    val supportsMealSlot: Boolean
+
+    /** 该供给形态是否允许新建 / 自动生成开团活动；常驻外卖与零售品牌只服务订单 / 囤货，不开团。 */
+    val supportsGroupBuyActivity: Boolean
+
+    /** 该形态新建活动时的默认履约标签。 */
+    val defaultFulfillmentLabel: String
+
+    data object DELIVERY : SupplyMode {
+        override val code = "DELIVERY"
+        override val displayName = "常驻外卖"
+        override val feedsDailyRecommendation = true
+        override val feedsPurchaseAdvice = false
+        override val defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY
+        override val supportsMealSlot = false
+        override val supportsGroupBuyActivity = false
+        override val defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel
+    }
+
+    data object CAMPUS_GROUP_MEAL : SupplyMode {
+        override val code = "CAMPUS_GROUP_MEAL"
+        override val displayName = "校园团餐"
+        override val feedsDailyRecommendation = true
+        override val feedsPurchaseAdvice = false
+        override val defaultActivityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL
+        override val supportsMealSlot = true
+        override val supportsGroupBuyActivity = true
+        override val defaultFulfillmentLabel = GroupBuyActivityMode.CAMPUS_GROUP_MEAL.fulfillmentLabel
+    }
+
+    data object ONLINE_BAKERY : SupplyMode {
+        override val code = "ONLINE_BAKERY"
+        override val displayName = "线上团购"
+        override val feedsDailyRecommendation = false
+        override val feedsPurchaseAdvice = true
+        override val defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY
+        override val supportsMealSlot = false
+        override val supportsGroupBuyActivity = true
+        override val defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel
+    }
+
+    data object RETAIL_BRAND : SupplyMode {
+        override val code = "RETAIL_BRAND"
+        override val displayName = "零售品牌"
+        override val feedsDailyRecommendation = false
+        override val feedsPurchaseAdvice = true
+        override val defaultActivityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY
+        override val supportsMealSlot = false
+        override val supportsGroupBuyActivity = false
+        override val defaultFulfillmentLabel = GroupBuyActivityMode.ONLINE_GROUP_BUY.fulfillmentLabel
+    }
+
+    companion object {
+        /** 固定顺序的形态列表，供商家编辑 / 列表筛选 / 选择器 / 分享回填统一遍历。 */
+        val all: List<SupplyMode> =
+            listOf(DELIVERY, CAMPUS_GROUP_MEAL, ONLINE_BAKERY, RETAIL_BRAND)
+
+        /**
+         * 按持久化编码反序列化；编码未知时抛出 [IllegalArgumentException]，
+         * 不回退到某个已知形态，避免静默掩盖数据问题。
+         */
+        fun fromCode(raw: String): SupplyMode =
+            all.firstOrNull { it.code == raw }
+                ?: throw IllegalArgumentException("未知供给形态编码: $raw")
+    }
 }
+
+/**
+ * 出摊节奏（GLOSSARY.md「出摊节奏」，ADR-0015）：与供给形态正交，回答「今天在不在场」。
+ * 常驻（默认）始终在场；临时出摊默认不进当日推荐候选，需当日点「今天出摊了」才进入当天。
+ */
+enum class MerchantSchedule(val code: String, val displayName: String) {
+    PERMANENT("PERMANENT", "常驻"),
+    TEMPORARY("TEMPORARY", "临时出摊");
+
+    companion object {
+        /** 按持久化编码反序列化；未知编码抛 [IllegalArgumentException]，不静默回退默认节奏。 */
+        fun fromCode(raw: String): MerchantSchedule =
+            entries.firstOrNull { it.code == raw }
+                ?: throw IllegalArgumentException("未知出摊节奏编码: $raw")
+    }
+}
+
+/** 当日在场派生状态；常驻不进入「未出摊 / 已收摊」三态。 */
+enum class OnSiteState {
+    /** 常驻：始终在场。 */
+    PERMANENT,
+    /** 临时出摊、今日已点「今天出摊了」。 */
+    ON_SITE,
+    /** 临时出摊、今日尚未标记。 */
+    NOT_ON_SITE,
+    /** 临时出摊、标记日已过（已收摊）。 */
+    CLOSED,
+}
+
+/**
+ * 由节奏与标记日推导当日在场状态。纯函数：今天日期由调用方注入 [todayEpochDay]，
+ * 不读取系统时钟；跨日比较按 epochDay 严格相等，标记日早于今天即视为已收摊。
+ */
+fun resolveOnSiteState(
+    schedule: MerchantSchedule,
+    markedEpochDay: Int?,
+    todayEpochDay: Int,
+): OnSiteState = when (schedule) {
+    MerchantSchedule.PERMANENT -> OnSiteState.PERMANENT
+    MerchantSchedule.TEMPORARY -> when {
+        markedEpochDay == null -> OnSiteState.NOT_ON_SITE
+        markedEpochDay == todayEpochDay -> OnSiteState.ON_SITE
+        markedEpochDay < todayEpochDay -> OnSiteState.CLOSED
+        else -> OnSiteState.NOT_ON_SITE
+    }
+}
+
+/** 是否进入当日推荐候选池：常驻始终入选；临时出摊仅当日显式标记后入选。 */
+fun OnSiteState.isEligibleForDailyPool(): Boolean =
+    this == OnSiteState.PERMANENT || this == OnSiteState.ON_SITE
+
+fun Merchant.onSiteState(todayEpochDay: Int): OnSiteState =
+    resolveOnSiteState(schedule, openOnEpochDay, todayEpochDay)
+
+fun Merchant.isEligibleForDailyPool(todayEpochDay: Int): Boolean =
+    onSiteState(todayEpochDay).isEligibleForDailyPool()
 
 /**
  * 商家印象（GLOSSARY.md「商家印象」）：互斥四档，仅「避雷」排除出日常推荐，「收藏」加权。
@@ -72,6 +212,12 @@ data class Merchant(
     val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
     /** 晚餐常用预订窗口；未配置时为空窗口，不参与场次推断。 */
     val dinnerBookingWindow: MealBookingWindow = MealBookingWindow(),
+    /** 常用预订窗口规则集合（日 / 周 / 月重复）；旧午 / 晚窗口由规则集合投影回填。 */
+    val bookingWindowRules: List<BookingWindowRule> = emptyList(),
+    /** 出摊节奏：常驻 / 临时出摊，默认常驻。 */
+    val schedule: MerchantSchedule = MerchantSchedule.PERMANENT,
+    /** 临时出摊「今天出摊了」标记日（epochDay）；为空表示今日未标记，跨日自动失效。 */
+    val openOnEpochDay: Int? = null,
     val isArchived: Boolean,
     val deletedAtEpochMillis: Long?,
     val createdAtEpochMillis: Long,
@@ -103,6 +249,28 @@ fun ChannelEntry.displayTitle(): String {
         "${platform.displayName} · $alias"
     }
 }
+
+/**
+ * 按活动三态选择解析可跳转入口：
+ * - 引用态回查商家渠道列表；被引用入口已删除 / 缺失时回落 null（无入口）；
+ * - 专用态就地构造一个不入库的临时入口；
+ * - 无入口返回 null，卡片不显示跳转操作。
+ */
+fun GroupBuyActivity.resolveChannelEntry(channels: List<ChannelEntry>): ChannelEntry? =
+    when (val choice = channelChoice) {
+        ActivityChannelChoice.None -> null
+        is ActivityChannelChoice.Referenced ->
+            channels.firstOrNull { it.id == choice.entryId }
+        is ActivityChannelChoice.Custom -> ChannelEntry(
+            id = "custom-${id}",
+            merchantId = merchantId,
+            platform = choice.entry.platform,
+            label = choice.entry.label,
+            rawTarget = choice.entry.rawTarget,
+            isPreferred = false,
+            createdAtEpochMillis = 0L,
+        )
+    }
 
 /**
  * 自定义分组领域模型（与商家印象正交，可多选）。
@@ -142,10 +310,14 @@ data class MerchantDraft(
     val aliases: List<String> = emptyList(),
     val supplyMode: SupplyMode,
     val stance: MerchantStance = MerchantStance.TO_EXPLORE,
+    /** 出摊节奏；为空表示沿用既有值（捕获链路只改其他字段时不清空节奏）。 */
+    val schedule: MerchantSchedule? = null,
     val noteUrl: String? = null,
     val notes: String? = null,
     val lunchBookingWindow: MealBookingWindow = MealBookingWindow(),
     val dinnerBookingWindow: MealBookingWindow = MealBookingWindow(),
+    /** 常用预订窗口规则集合；为空时退回旧午 / 晚窗口兼容转换。 */
+    val bookingWindowRules: List<BookingWindowRule> = emptyList(),
     val groupIds: Set<String> = emptySet(),
     val channels: List<ChannelEntryDraft>,
 )

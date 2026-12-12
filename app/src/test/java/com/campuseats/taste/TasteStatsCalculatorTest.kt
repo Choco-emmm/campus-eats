@@ -156,4 +156,37 @@ class TasteStatsCalculatorTest {
         assertThat(snapshot.favoriteMerchants.first().merchantId).isEqualTo("m-1")
         assertThat(snapshot.avoidItemsByMerchant["m-2"]).containsExactly("辣汤")
     }
+
+    @Test
+    fun unassignedRecords_areSkippedFromPricesFavoritesAndAvoids() {
+        val records = listOf(
+            TestFixtures.mealRecord(
+                id = "r-unbound",
+                merchantId = null,
+                merchantNameSnapshot = "路边摊",
+                mealSlot = MealSlot.LUNCH,
+                itemNames = listOf("散称小食"),
+                paidPriceCents = 5000L,
+                sentiment = MealSentiment.GOOD,
+                eatenAtEpochMillis = now,
+            ),
+            TestFixtures.mealRecord(
+                id = "r-1",
+                merchantId = "m-1",
+                mealSlot = MealSlot.LUNCH,
+                itemNames = listOf("米饭"),
+                paidPriceCents = 1000L,
+                sentiment = MealSentiment.GOOD,
+                eatenAtEpochMillis = now,
+            ),
+        )
+
+        val snapshot = calculator.compute(records) { null }
+
+        assertThat(snapshot.globalAverageCents).isEqualTo(1000L)
+        assertThat(snapshot.favoriteItems.map { it.name }).doesNotContain("散称小食")
+        assertThat(snapshot.favoriteItems.map { it.name }).contains("米饭")
+        assertThat(snapshot.favoriteMerchants.map { it.merchantId }).containsExactly("m-1")
+        assertThat(snapshot.avoidItemsByMerchant).isEmpty()
+    }
 }

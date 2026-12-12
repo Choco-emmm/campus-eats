@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -23,15 +26,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.storage.backup.ExportSummary
 import com.campuseats.storage.backup.FullImportMode
+import com.campuseats.storage.backup.ImportSummary
 
 /**
  * 双模式 JSON 导入导出入口（ADR-0002）。
@@ -45,7 +55,13 @@ fun DataBackupScreen(
     onImportTemplate: () -> Unit,
     onExportFull: () -> Unit,
     onImportFull: (FullImportMode) -> Unit,
+    exportSummary: ExportSummary? = null,
+    snapshots: List<String> = emptyList(),
+    lastImportSummary: ImportSummary? = null,
+    onRollback: (String) -> Unit = {},
 ) {
+    var pendingRollback by remember { mutableStateOf<String?>(null) }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -71,6 +87,7 @@ fun DataBackupScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(innerPadding)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -133,6 +150,159 @@ fun DataBackupScreen(
                         }
                     }
                 }
+            }
+
+            exportSummary?.let { summary ->
+                ExportSummaryCard(summary)
+            }
+
+            lastImportSummary?.let { summary ->
+                ImportSummaryCard(summary)
+            }
+
+            SnapshotCard(
+                snapshots = snapshots,
+                onRollback = { name -> pendingRollback = name },
+            )
+        }
+    }
+
+    pendingRollback?.let { snapshotName ->
+        AlertDialog(
+            onDismissRequest = { pendingRollback = null },
+            modifier = Modifier.testTag("snapshot_rollback_confirm_dialog"),
+            title = { Text("回滚到该快照？") },
+            text = {
+                Text(
+                    "将用快照「$snapshotName」替换当前数据；回滚前会自动再留存一份当前数据，之后仍可退回。",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRollback(snapshotName)
+                        pendingRollback = null
+                    },
+                    modifier = Modifier.testTag("snapshot_rollback_confirm_button"),
+                ) {
+                    Text("回滚")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingRollback = null },
+                    modifier = Modifier.testTag("snapshot_rollback_cancel_button"),
+                ) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ExportSummaryCard(summary: ExportSummary) {
+    Card(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "本次导出概览",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "商家 ${summary.merchants} · 渠道 ${summary.channels} · 分组 ${summary.groups} · " +
+                    "用餐记录 ${summary.meals} · 计划 ${summary.plans} · 活动 ${summary.activities} · " +
+                    "订单 ${summary.orders} · 取餐点 ${summary.pickupPoints} · 来源 ${summary.watchSources}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImportSummaryCard(summary: ImportSummary) {
+    Card(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "上次导入结果",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "新增：商家 ${summary.merchantsAdded}、入口 ${summary.channelsAdded}、分组 ${summary.groupsAdded}、" +
+                    "记录 ${summary.mealsAdded}、计划 ${summary.plansAdded}、活动 ${summary.activitiesAdded}、" +
+                    "订单 ${summary.ordersAdded}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "跳过 ${summary.skipped} 条；冲突 ${summary.conflicts} 条",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SnapshotCard(
+    snapshots: List<String>,
+    onRollback: (String) -> Unit,
+) {
+    val latest = snapshots.lastOrNull()
+    Card(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "本地回滚快照",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "快照保存在应用本地备份目录，仅本机可读，不会上传；回滚前会自动再留存一份当前数据。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (latest != null) {
+                Text(
+                    "最新快照：$latest",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("snapshot_latest_name"),
+                )
+                OutlinedButton(
+                    onClick = { onRollback(latest) },
+                    modifier = Modifier.testTag("snapshot_rollback_button"),
+                ) {
+                    Text("回滚到最新快照")
+                }
+            } else {
+                Text(
+                    "暂无本地快照；执行一次清空恢复或增量合并后会自动留存。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

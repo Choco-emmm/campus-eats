@@ -40,7 +40,10 @@ import com.campuseats.storage.ChannelPlatform
     // 活动↔取餐点多对多关联表，一场团餐可提供多个取餐点，旧主点回填为关联点，升到 22。
     // 商家表补午餐 / 晚餐常用预订窗口两列，辅助通知归属场次，升到 23。
     // 活动补关注标记与绝对提醒时刻列，预告待开团与关注提醒沿用，升到 24。
-    version = 24,
+    // 用餐记录放宽商家引用并补商家名快照（未归属餐）+ 商家出摊节奏与当日出摊标记，合并升到 25。
+    // #213 绑定来源补「信号即开团」标记列，升到 26；#215 本群词表覆盖列将并入同一迁移。
+    // F 批收口：线索补归入活动关联列（自动捕获 / 抑制 / 人工转化时写入），升到 27。
+    version = 27,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -674,6 +677,104 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 24 → 25：两处结构变更合并为一次升版。
+         * - `meal_records`：放宽商家引用（`merchantId` 可空）并新增可空的商家名快照列，
+         *   用于「未归属餐」；旧行按原商家绑定原样保留，快照列留空。SQLite 无法在线改写列约束，
+         *   故整表重建后回迁数据并重建索引。
+         * - `merchants`：追加出摊节奏与当日出摊标记。存量商家一律回填为常驻（`PERMANENT`），
+         *   当日标记留空即「今天未标记」。
+         */
+        internal val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `meal_records_new` (
+                        `id` TEXT NOT NULL,
+                        `merchantId` TEXT,
+                        `channelEntryId` TEXT,
+                        `eatenAtEpochMillis` INTEGER,
+                        `mealSlot` TEXT,
+                        `itemNames` TEXT NOT NULL,
+                        `paidPriceCents` INTEGER,
+                        `couponNote` TEXT,
+                        `sentiment` TEXT,
+                        `reviewNote` TEXT,
+                        `photoPaths` TEXT NOT NULL,
+                        `excludeFromTasteProfile` INTEGER NOT NULL,
+                        `merchantNameSnapshot` TEXT,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `meal_records_new`
+                        (id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, itemNames,
+                         paidPriceCents, couponNote, sentiment, reviewNote, photoPaths,
+                         excludeFromTasteProfile, merchantNameSnapshot, createdAtEpochMillis,
+                         updatedAtEpochMillis)
+                    SELECT id, merchantId, channelEntryId, eatenAtEpochMillis, mealSlot, itemNames,
+                         paidPriceCents, couponNote, sentiment, reviewNote, photoPaths,
+                         excludeFromTasteProfile, NULL, createdAtEpochMillis,
+                         updatedAtEpochMillis
+                    FROM `meal_records`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `meal_records`")
+                db.execSQL("ALTER TABLE `meal_records_new` RENAME TO `meal_records`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_meal_records_merchantId` " +
+                        "ON `meal_records` (`merchantId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_meal_records_eatenAtEpochMillis` " +
+                        "ON `meal_records` (`eatenAtEpochMillis`)"
+                )
+                db.execSQL(
+                    "ALTER TABLE `merchants` ADD COLUMN `schedule` TEXT NOT NULL DEFAULT 'PERMANENT'"
+                )
+                db.execSQL("ALTER TABLE `merchants` ADD COLUMN `openOnEpochDay` INTEGER")
+            }
+        }
+
+        /**
+         * 25 → 26：绑定发团来源补「信号即开团」开关与本群词表，线索 / 审计补命中可解释字段。
+         *
+         * 存量来源一律关开关（0）；本群词表为空对象，解析时按全局词表回退；
+         * 历史 `ignoredKeywords` 列保留不删，解析时并入本群屏蔽词，避免升级丢词。
+         */
+        internal val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `signalCreatesActivity` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `keywordList` TEXT NOT NULL DEFAULT '{\"open\":[],\"stop\":[],\"block\":[]}'"
+                )
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `hitKeyword` TEXT")
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `hitOrigin` TEXT")
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `hitCategory` TEXT")
+                db.execSQL("ALTER TABLE `capture_audit_logs` ADD COLUMN `hitKeyword` TEXT")
+                db.execSQL("ALTER TABLE `capture_audit_logs` ADD COLUMN `hitOrigin` TEXT")
+            }
+        }
+
+        /**
+         * 26 → 27：捕获线索补「归入活动」关联列，线索被自动捕获 / 抑制 / 人工转化后仍能回溯所归场次。
+         *
+         * 存量线索一律为空（历史线索只靠同商家 + 用餐日身份匹配），不回填、不猜归属。
+         */
+        internal val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `capture_leads` ADD COLUMN `activityId` TEXT")
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -698,6 +799,9 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_21_22,
                     MIGRATION_22_23,
                     MIGRATION_23_24,
+                    MIGRATION_24_25,
+                    MIGRATION_25_26,
+                    MIGRATION_26_27,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

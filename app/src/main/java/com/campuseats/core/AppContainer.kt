@@ -34,7 +34,6 @@ import com.campuseats.notify.NotificationGateway
 import com.campuseats.notify.NotificationListenerConnectionController
 import com.campuseats.notify.NotificationReconnectPort
 import com.campuseats.notify.WakeLockPort
-import com.campuseats.notify.toLocalCaptureRules
 import com.campuseats.reminder.AndroidCalendarPort
 import com.campuseats.reminder.AndroidExpiryAlarmPort
 import com.campuseats.reminder.AndroidGroupBuyReminderPort
@@ -138,7 +137,18 @@ open class AppContainer(
     private val injectedL2Client: L2ParserClient? = l2ClientOverride
 
     val groupBuyRepository: GroupBuyRepository by lazy {
-        GroupBuyRepository(database, clock)
+        GroupBuyRepository(
+            database,
+            clock,
+            suppressionPort = object : com.campuseats.capture.AutoCaptureSuppressionPort {
+                override suspend fun suppressSession(sessionKey: String) {
+                    preferencesRepository.suppressAutoCaptureSession(sessionKey)
+                }
+
+                override suspend fun consumeSuppression(sessionKey: String): Boolean =
+                    preferencesRepository.consumeAutoCaptureSession(sessionKey)
+            },
+        )
     }
 
     val watchSourceRepository: com.campuseats.storage.WatchSourceRepository by lazy {
@@ -296,6 +306,18 @@ open class AppContainer(
         )
     }
 
+    /** 微信群列表截图批量归属 / 绑定来源（离线 OCR + 可选 AI 兜底）。 */
+    val groupListImportService: com.campuseats.capture.GroupListImportService by lazy {
+        com.campuseats.capture.GroupListImportService(
+            ocrEngine = ocrEngine,
+            merchants = merchantRepository,
+            watchSources = watchSourceRepository,
+            l2Client = l2Client,
+            resolveVision = { visionEnvironmentResolver.current() },
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
+        )
+    }
+
     val mealCaptureService: MealCaptureService by lazy {
         MealCaptureService(
             ocrEngine = ocrEngine,
@@ -324,8 +346,8 @@ open class AppContainer(
                     groupBuyReminderScheduler.onActivitySaved(activityId)
                 }
             },
-            rulesProvider = {
-                preferencesRepository.observePreferences().first().toLocalCaptureRules()
+            globalKeywordsProvider = {
+                preferencesRepository.observeGlobalKeywords().first()
             },
             watchSources = watchSourceRepository,
             alerts = captureAlertPort,
@@ -552,7 +574,7 @@ open class AppContainer(
             return AppContainer(
                 clock = clock,
                 database = CampusEatsDatabase.create(appContext),
-                preferencesRepository = UserPreferencesRepository.create(appContext),
+                preferencesRepository = UserPreferencesRepository.create(appContext, clock),
                 externalLaunchPort = AndroidExternalLaunchPort(appContext),
                 mealPhotoPort = AndroidMealPhotoPort(appContext),
                 mealPhotoFilePort = com.campuseats.capture.LocalMealPhotoFileStore(

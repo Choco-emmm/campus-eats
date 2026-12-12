@@ -125,6 +125,14 @@ data class CaptureLeadEntity(
     val candidateMerchantIds: List<String>,
     val status: CaptureLeadStatus,
     val slots: List<LeadSlot>,
+    /** 命中的词（可解释线索）；未命中为 null。 */
+    val hitKeyword: String? = null,
+    /** 命中词来源词表：GLOBAL / GROUP。 */
+    val hitOrigin: String? = null,
+    /** 命中词类别：OPEN / STOP / BLOCK。 */
+    val hitCategory: String? = null,
+    /** 线索归入的活动 id：自动捕获 / 抑制 / 人工转化时写入，重启后仍可回溯所归场次。 */
+    val activityId: String? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -139,6 +147,10 @@ data class CaptureLeadEntity(
         candidateMerchantIds = candidateMerchantIds,
         status = status,
         slots = slots,
+        hitKeyword = hitKeyword,
+        hitOrigin = hitOrigin,
+        hitCategory = hitCategory,
+        activityId = activityId,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
@@ -354,6 +366,9 @@ interface CaptureLeadDao {
 
     @Query("SELECT * FROM capture_leads WHERE status = 'PENDING' ORDER BY createdAtEpochMillis DESC")
     fun observePending(): Flow<List<CaptureLeadEntity>>
+
+    @Query("SELECT * FROM capture_leads WHERE status = 'AUTO_CAPTURED' ORDER BY createdAtEpochMillis ASC")
+    suspend fun listAutoCaptured(): List<CaptureLeadEntity>
 
     @Query("SELECT * FROM capture_leads ORDER BY createdAtEpochMillis DESC")
     fun observeAll(): Flow<List<CaptureLeadEntity>>

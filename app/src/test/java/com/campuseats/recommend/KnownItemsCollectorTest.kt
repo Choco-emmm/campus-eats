@@ -27,7 +27,7 @@ class KnownItemsCollectorTest {
 
     private fun record(
         id: String,
-        merchantId: String,
+        merchantId: String?,
         itemNames: List<String>,
         eatenAt: Long?,
         sentiment: MealSentiment?,
@@ -45,6 +45,7 @@ class KnownItemsCollectorTest {
         reviewNote = null,
         photoPaths = emptyList(),
         excludeFromTasteProfile = excludeFromTasteProfile,
+        merchantNameSnapshot = null,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
     )
@@ -114,6 +115,19 @@ class KnownItemsCollectorTest {
         val known = collector.collect(emptyList(), records, now)
 
         assertThat(known).doesNotContain("隔离聚餐菜")
+        assertThat(known).contains("正常菜")
+    }
+
+    @Test
+    fun unassignedRecordItemsAreNotCollected() {
+        val records = listOf(
+            record("r-unbound", null, listOf("路边摊散称"), now - 1 * day, MealSentiment.GOOD),
+            record("r-2", "m-1", listOf("正常菜"), now - 1 * day, MealSentiment.GOOD),
+        )
+
+        val known = collector.collect(emptyList(), records, now)
+
+        assertThat(known).doesNotContain("路边摊散称")
         assertThat(known).contains("正常菜")
     }
 

@@ -149,6 +149,9 @@ class GroupBuyActivityPolishUiTest {
             }
         }
 
+        // 无时刻的线上团购归待核实，落在「全部」分区；切过去再核对履约文案。
+        composeRule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
+
         composeRule.onNodeWithText("线上团购·快递派送").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("线上团购·自提").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("线上团购·其他").performScrollTo().assertIsDisplayed()
@@ -176,6 +179,9 @@ class GroupBuyActivityPolishUiTest {
                 )
             }
         }
+
+        // 无时刻活动归待核实，落在「全部」分区；切过去再核对缺截单的兜底文案。
+        composeRule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
 
         composeRule.onNodeWithText("截单以群通知为准").performScrollTo().assertIsDisplayed()
     }

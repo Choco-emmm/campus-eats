@@ -1,6 +1,7 @@
 package com.campuseats.storage.backup
 
 import com.campuseats.storage.AiInferredProfile
+import com.campuseats.storage.ActivityCustomEntryDto
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_HOUR
 import com.campuseats.storage.DEFAULT_ADVICE_DAILY_MINUTE
@@ -18,24 +19,18 @@ import kotlinx.serialization.json.Json
  */
 
 /**
- * 「本地识别词表」定制：三类词的自定义新增词与被停用的内置词。
+ * 「全局识别词表」定制：三类词各自的生效词。
  *
- * 仅个人全量备份携带；同校清单模板不导出个人词表偏好。
+ * 仅个人全量备份携带；同校清单模板不导出个人词表偏好。群词表随各来源行往返。
  */
 @Serializable
 data class LocalKeywordDto(
-    val customOpen: List<String> = emptyList(),
-    val customStop: List<String> = emptyList(),
-    /** 屏蔽词（设置页旧文案「自定义屏蔽词」的同一份数据）。 */
-    val customBlock: List<String> = emptyList(),
-    val disabledBuiltInOpen: List<String> = emptyList(),
-    val disabledBuiltInStop: List<String> = emptyList(),
-    val disabledBuiltInNoise: List<String> = emptyList(),
+    val open: List<String> = emptyList(),
+    val stop: List<String> = emptyList(),
+    val block: List<String> = emptyList(),
 ) {
     val isEmpty: Boolean
-        get() = customOpen.isEmpty() && customStop.isEmpty() && customBlock.isEmpty() &&
-            disabledBuiltInOpen.isEmpty() && disabledBuiltInStop.isEmpty() &&
-            disabledBuiltInNoise.isEmpty()
+        get() = open.isEmpty() && stop.isEmpty() && block.isEmpty()
 }
 
 /**
@@ -83,6 +78,22 @@ enum class BackupMode {
     FULL,
 }
 
+/**
+ * 一条常用预订窗口规则的备份视图：餐段 + 日 / 周 / 月重复 + 开订 / 截单时刻与提前天数。
+ * 旧备份缺重复 / 星期 / 日期字段时按每天重复回退，不报错。
+ */
+@Serializable
+data class BookingWindowRuleDto(
+    val id: String,
+    val slot: String,
+    val repeat: String = "DAILY",
+    val weekDays: List<Int> = emptyList(),
+    val monthDays: List<Int> = emptyList(),
+    val openMinuteOfDay: Int? = null,
+    val cutoffMinuteOfDay: Int? = null,
+    val openDayOffset: Int = 0,
+)
+
 @Serializable
 data class MerchantDto(
     val id: String,
@@ -99,7 +110,18 @@ data class MerchantDto(
     val lunchBookingWindow: String? = null,
     /** 仅全量备份携带；晚餐预订窗口的 JSON 编码串，未配置为 null。 */
     val dinnerBookingWindow: String? = null,
+    /** 常用预订窗口规则集合（日 / 周 / 月重复）；旧备份缺字段按 null 处理，退回午 / 晚旧窗口兼容转换。 */
+    val bookingWindowRules: List<BookingWindowRuleDto>? = null,
+    /** 出摊节奏编码；旧备份 / 模板缺该字段时按「常驻」恢复。 */
+    val schedule: String? = null,
+    /** 临时出摊「今天出摊了」标记日（epochDay）；旧备份缺该字段时按未标记恢复。 */
+    val openOnEpochDay: Int? = null,
     val groupIds: List<String> = emptyList(),
+    /**
+     * 商家归档标记；旧备份 / 同校模板缺该字段（键省略）时按未归档恢复，
+     * 全量备份往返后归档状态保持一致。
+     */
+    val isArchived: Boolean? = null,
 )
 
 @Serializable
@@ -132,7 +154,8 @@ data class TasteProfileDto(
 @Serializable
 data class MealDto(
     val id: String,
-    val merchantId: String,
+    /** 未归属餐为 null；商家线索只带 [merchantNameSnapshot] 纯文本快照。 */
+    val merchantId: String? = null,
     val channelEntryId: String? = null,
     /** 用餐时间可选：null 表示「不记时间」；旧备份非空时间戳原样保留。 */
     val eatenAtEpochMillis: Long? = null,
@@ -145,6 +168,8 @@ data class MealDto(
     val reviewNote: String? = null,
     /** 是否不计入饮食偏好；旧备份缺该字段时按 false 处理。 */
     val excludeFromTasteProfile: Boolean = false,
+    /** 未归属餐的商家名纯文本快照；旧备份或缺字段按 null 处理。 */
+    val merchantNameSnapshot: String? = null,
     // 注意：photoPaths 故意不出现在契约里 —— 本机回看配图绝不进入 JSON（ADR-0003）。
 )
 
@@ -168,6 +193,8 @@ data class GroupBuyActivityDto(
     /** 旧备份没有该字段时按校园团餐处理，恢复后可手动改。 */
     val activityMode: String = "CAMPUS_GROUP_MEAL",
     val channelEntryId: String? = null,
+    /** 本场专用入口；旧备份缺字段按 null（无入口 / 引用态）恢复。 */
+    val customEntry: ActivityCustomEntryDto? = null,
     val openAtEpochMillis: Long? = null,
     val cutoffAtEpochMillis: Long? = null,
     val cutoffIsEstimated: Boolean = false,
@@ -298,7 +325,13 @@ data class WatchSourceDto(
     val sourceName: String,
     val sourceType: String,
     val enabled: Boolean,
-    val ignoredKeywords: List<String> = emptyList(),
+    /** 该来源独立的群词表；绑定时复制自当时全局词表。 */
+    val keywordList: com.campuseats.parser.StoredKeywordList = com.campuseats.parser.StoredKeywordList(),
+    /**
+     * 来源级「信号即开团」开关（v26 起）。旧备份缺字段按 false（关）处理，
+     * 与建表默认值一致；恢复后开关状态与导出时一致。
+     */
+    val signalCreatesActivity: Boolean = false,
     val supportedPickupPointIds: List<String> = emptyList(),
     /** 该来源上次选择的取餐点 id；旧备份缺字段时按 null 处理。 */
     val lastPickupPointId: String? = null,

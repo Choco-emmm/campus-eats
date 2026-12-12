@@ -46,7 +46,7 @@ fun HomeBookableMealsSection(
     val visible = activities.sortedWith(
         compareBy(
             { it.mealDateEpochDay ?: Long.MAX_VALUE },
-            { it.mealSlot?.name ?: "" },
+            { it.mealSlot?.ordinal ?: Int.MAX_VALUE },
         ),
     )
     val hasMore = visible.size > PREVIEW_LIMIT

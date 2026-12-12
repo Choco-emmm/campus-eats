@@ -1,6 +1,12 @@
 package com.campuseats.storage
 
 import com.campuseats.core.Clock
+import com.campuseats.capture.AutoCaptureSuppressionPort
+import com.campuseats.capture.BookingIdentityKey
+import com.campuseats.capture.NoOpAutoCaptureSuppressionPort
+import com.campuseats.parser.MessageLineDedupe
+import com.campuseats.storage.ActivityChannelChoice
+import com.campuseats.storage.ActivityChannelChoiceCodec
 import com.campuseats.storage.db.ActivityPickupPointEntity
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.CaptureLeadDao
@@ -21,6 +27,7 @@ import java.util.UUID
 class GroupBuyRepository(
     private val database: CampusEatsDatabase,
     private val clock: Clock,
+    private val suppressionPort: AutoCaptureSuppressionPort = NoOpAutoCaptureSuppressionPort,
 ) {
     private val activityDao: GroupBuyActivityDao = database.groupBuyActivityDao()
     private val activityLinkDao = database.activityPickupPointDao()
@@ -48,7 +55,7 @@ class GroupBuyRepository(
         activityDao.observeAll().map { rows ->
             val links = activityLinkDao.listAll().groupBy { it.activityId }
             rows.map { row ->
-                row.toDomain().copy(
+                row.toActivityDomain().copy(
                     providedPickupPointIds = links[row.id].orEmpty().map { it.pickupPointId },
                 )
             }.filter { matchesFilter(it, filter) }
@@ -70,13 +77,22 @@ class GroupBuyRepository(
     suspend fun getAllActivities(): List<GroupBuyActivity> =
         activityDao.observeAll().first().map { it.toDomainWithLinks() }
 
+    /** 实体三态编码串还原为领域选择；引用态取 id，专用态取入口，缺失回落无入口。 */
+    private fun GroupBuyActivityEntity.toActivityDomain(): GroupBuyActivity {
+        val choice = ActivityChannelChoiceCodec.decode(channelEntryId)
+        return toDomain().copy(
+            channelEntryId = (choice as? ActivityChannelChoice.Referenced)?.entryId,
+            customEntry = (choice as? ActivityChannelChoice.Custom)?.entry,
+        )
+    }
+
     private suspend fun GroupBuyActivityEntity.toDomainWithLinks(): GroupBuyActivity =
-        toDomain().copy(providedPickupPointIds = activityLinkDao.listPointIdsForActivity(id))
+        toActivityDomain().copy(providedPickupPointIds = activityLinkDao.listPointIdsForActivity(id))
 
     private suspend fun List<GroupBuyActivityEntity>.toDomainWithLinks(): List<GroupBuyActivity> {
         val links = activityLinkDao.listAll().groupBy { it.activityId }
         return map { row ->
-            row.toDomain().copy(
+            row.toActivityDomain().copy(
                 providedPickupPointIds = links[row.id].orEmpty().map { it.pickupPointId },
             )
         }
@@ -125,6 +141,10 @@ class GroupBuyRepository(
         val existing = draft.id?.takeIf { it.isNotBlank() }?.let { activityDao.getById(it) }
         if (draft.id != null && existing == null) error("开团活动不存在")
 
+        // 仓储是持久化边界，不做供给形态策略：是否允许「从某个入口开团」由入口层判定
+        // （手动开团 / 线索转化 / 采集晋升 / 来源开关各自问 `groupBuyActivityEntry()`）。
+        // 这里只保证写入的数据完整，日程建议与程序化补建等直接调用方不被形态策略打断。
+
         // 显式形态优先；编辑既有活动时沿用其形态，避免改商家把类型静默改掉。
         val activityMode = draft.activityMode
             ?: existing?.activityMode
@@ -163,7 +183,7 @@ class GroupBuyRepository(
             id = existing?.id ?: draft.id ?: UUID.randomUUID().toString(),
             merchantId = merchantId,
             activityMode = activityMode,
-            channelEntryId = draft.channelEntryId?.takeIf { it.isNotBlank() },
+            channelEntryId = ActivityChannelChoiceCodec.encode(draft.channelChoice),
             openAtEpochMillis = draft.openAtEpochMillis,
             cutoffAtEpochMillis = draft.cutoffAtEpochMillis,
             cutoffIsEstimated = draft.cutoffIsEstimated,
@@ -242,8 +262,70 @@ class GroupBuyRepository(
         return requireNotNull(activityDao.getById(activityId)).toDomainWithLinks()
     }
 
+    /**
+     * 「已收到货」结单：以当下作为收货时刻，时间来源记为人工，接单状态置为已停接，
+     * 同时结束这场活动；人工锁定后的收货时刻不被后续自动捕获覆盖。
+     */
+    suspend fun confirmReceipt(activityId: String): GroupBuyActivity {
+        val existing = requireNotNull(activityDao.getById(activityId)) { "开团活动不存在" }
+        val now = clock.nowEpochMillis()
+        val updated = existing.copy(
+            isClosed = true,
+            pickupAtEpochMillis = now,
+            timeSource = TimeSource.MANUAL,
+            bookingState = BookingState.CLOSED,
+            manuallyEdited = true,
+            updatedAtEpochMillis = now,
+        )
+        upsertActivity(updated)
+        return requireNotNull(activityDao.getById(activityId)).toDomainWithLinks()
+    }
+
     suspend fun delete(activityId: String) {
+        val existing = activityDao.getById(activityId)
+        // 只抑制自动建出的场次：人工编辑 / 已跟团 / 已跳过的场次删除后不拦截后续捕获。
+        if (existing != null && !existing.manuallyEdited) {
+            val domain = existing.toActivityDomain()
+            suppressionPort.suppressSession(sessionKeyOf(domain))
+            // 同场已自动捕获的线索转 SUPERSEDED：保留在线索历史，不回收件箱；抑制凭据落在此行。
+            val leadDao = database.captureLeadDao()
+            val now = clock.nowEpochMillis()
+            leadDao.listAutoCaptured()
+                .filter {
+                    CaptureSessionKey.leadMatchesActivity(
+                        it.merchantId, it.slots, domain, leadActivityId = it.activityId,
+                    )
+                }
+                .forEach {
+                    leadDao.upsert(
+                        it.copy(status = CaptureLeadStatus.SUPERSEDED, updatedAtEpochMillis = now)
+                    )
+                }
+        }
         activityDao.delete(activityId)
+    }
+
+    private fun sessionKeyOf(activity: GroupBuyActivity): String =
+        CaptureSessionKey.of(
+            activity.activityMode,
+            activity.merchantId,
+            activity.mealDateEpochDay,
+            activity.mealSlot,
+            activity.bookingKey,
+        )
+
+    private fun draftSessionKey(
+        draft: GroupBuyActivityDraft,
+        mode: GroupBuyActivityMode,
+        zone: java.time.ZoneId,
+    ): String {
+        val date = draft.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
+            draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+        )
+        val slot = draft.mealSlot ?: MealIdentity.mealSlot(
+            draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+        )
+        return CaptureSessionKey.of(mode, draft.merchantId, date, slot, draft.bookingKey)
     }
 
     /**
@@ -265,7 +347,7 @@ class GroupBuyRepository(
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         upsertActivity(updated)
-        return updated.toDomain()
+        return updated.toActivityDomain()
     }
 
     /**
@@ -284,7 +366,7 @@ class GroupBuyRepository(
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         upsertActivity(updated)
-        return updated.toDomain()
+        return updated.toActivityDomain()
     }
 
     /**
@@ -329,7 +411,7 @@ class GroupBuyRepository(
     ): List<GroupBuyActivity> {
         val zone = clock.zoneId()
         return activityDao.listByMerchant(merchantId)
-            .map { it.toDomain() }
+            .map { it.toActivityDomain() }
             .filter { activity ->
                 !activity.isClosed &&
                     activity.disposition != GroupBuyDisposition.JOINED &&
@@ -346,7 +428,7 @@ class GroupBuyRepository(
         activityId: String,
         cutoffAtEpochMillis: Long,
     ): GroupBuyActivity? {
-        val existing = activityDao.getById(activityId)?.toDomain() ?: return null
+        val existing = activityDao.getById(activityId)?.toActivityDomain() ?: return null
         if (existing.isCutoffProtected()) return null
         val updated = existing.copy(
             cutoffAtEpochMillis = cutoffAtEpochMillis,
@@ -364,7 +446,7 @@ class GroupBuyRepository(
      * 自动停接不把活动标为人工编辑。
      */
     suspend fun autoCloseActivity(activityId: String): GroupBuyActivity? {
-        val existing = activityDao.getById(activityId)?.toDomain() ?: return null
+        val existing = activityDao.getById(activityId)?.toActivityDomain() ?: return null
         if (existing.disposition == GroupBuyDisposition.JOINED ||
             existing.disposition == GroupBuyDisposition.SKIPPED
         ) return null
@@ -482,6 +564,10 @@ class GroupBuyRepository(
 
         findProtected(draft, mode)?.let { return it }
         findMergeable(draft, mode)?.let { return mergeCaptured(it, draft) }
+
+        // 该场次曾被用户删除：一次性抑制自动重建，标记命中即释放，不再落活动。
+        if (suppressionPort.consumeSuppression(draftSessionKey(draft, mode, clock.zoneId()))) return null
+
         return upsert(draft.copy(autoCaptured = true, activityMode = mode))
     }
 
@@ -513,14 +599,18 @@ class GroupBuyRepository(
         // 但已有明确时刻不被反向覆盖，人工值在上面的保护分支已先行拦截。
         val draftHasPreciseCutoff = draft.cutoffAtEpochMillis != null && !draft.cutoffIsEstimated
         val cutoffUpgraded = existing.cutoffIsEstimated && draftHasPreciseCutoff
+        // 两个明确截单时刻并存时取最早截单作为保守值；估算值被明确值单向覆盖。
+        val mergedCutoff = when {
+            cutoffUpgraded -> draft.cutoffAtEpochMillis
+            existing.cutoffAtEpochMillis != null && draft.cutoffAtEpochMillis != null ->
+                minOf(existing.cutoffAtEpochMillis, draft.cutoffAtEpochMillis)
+            else -> existing.cutoffAtEpochMillis ?: draft.cutoffAtEpochMillis
+        }
         val merged = existing.copy(
             channelEntryId = existing.channelEntryId ?: draft.channelEntryId,
+            customEntry = existing.customEntry ?: draft.customEntry,
             openAtEpochMillis = existing.openAtEpochMillis ?: draft.openAtEpochMillis,
-            cutoffAtEpochMillis = if (cutoffUpgraded) {
-                draft.cutoffAtEpochMillis
-            } else {
-                existing.cutoffAtEpochMillis ?: draft.cutoffAtEpochMillis
-            },
+            cutoffAtEpochMillis = mergedCutoff,
             cutoffIsEstimated = if (cutoffUpgraded) false else {
                 existing.cutoffIsEstimated && draft.cutoffIsEstimated
             },
@@ -582,7 +672,8 @@ class GroupBuyRepository(
     ): Boolean {
         val draftKey = draft.bookingKey?.takeIf { it.isNotBlank() }
         val activityKey = activity.bookingKey?.takeIf { it.isNotBlank() }
-        if (draftKey != null && activityKey != null && draftKey != activityKey) return false
+        // 草稿带明确预订标识时，只并入持同一标识的场次；标识缺失的旧活动不被静默归并，留待人工核实。
+        if (draftKey != null && draftKey != activityKey) return false
 
         val draftDate = draft.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
             draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
@@ -614,7 +705,7 @@ class GroupBuyRepository(
         id = activity.id,
         merchantId = activity.merchantId,
         activityMode = activity.activityMode,
-        channelEntryId = activity.channelEntryId,
+        channelEntryId = ActivityChannelChoiceCodec.encode(activity.channelChoice),
         openAtEpochMillis = activity.openAtEpochMillis,
         cutoffAtEpochMillis = activity.cutoffAtEpochMillis,
         cutoffIsEstimated = activity.cutoffIsEstimated,
@@ -691,6 +782,9 @@ class CaptureLeadRepository(
         matchTier: MerchantMatchTier? = null,
         candidateMerchantIds: List<String> = emptyList(),
         slots: List<LeadSlot> = emptyList(),
+        hitKeyword: String? = null,
+        hitOrigin: String? = null,
+        hitCategory: String? = null,
     ): CaptureLead {
         val now = clock.nowEpochMillis()
         val cleanedName = candidateMerchantName?.trim()?.takeIf { it.isNotEmpty() }
@@ -710,6 +804,9 @@ class CaptureLeadRepository(
                 matchTier = duplicate.matchTier ?: matchTier,
                 candidateMerchantIds = (duplicate.candidateMerchantIds + candidateMerchantIds).distinct(),
                 slots = mergeLeadSlots(duplicate.slots, slots),
+                hitKeyword = duplicate.hitKeyword ?: hitKeyword,
+                hitOrigin = duplicate.hitOrigin ?: hitOrigin,
+                hitCategory = duplicate.hitCategory ?: hitCategory,
                 updatedAtEpochMillis = now,
             )
             leadDao.upsert(merged.toEntity())
@@ -727,6 +824,9 @@ class CaptureLeadRepository(
             candidateMerchantIds = candidateMerchantIds,
             status = CaptureLeadStatus.PENDING,
             slots = slots,
+            hitKeyword = hitKeyword,
+            hitOrigin = hitOrigin,
+            hitCategory = hitCategory,
             createdAtEpochMillis = now,
             updatedAtEpochMillis = now,
         )
@@ -758,13 +858,8 @@ class CaptureLeadRepository(
     private fun normalizeLeadName(raw: String?): String =
         raw?.trim()?.lowercase()?.replace(Regex("\\s+"), "").orEmpty()
 
-    private fun mergeRawText(existing: String?, incoming: String?): String? = when {
-        existing.isNullOrBlank() -> incoming
-        incoming.isNullOrBlank() -> existing
-        existing.contains(incoming) -> existing
-        incoming.contains(existing) -> incoming
-        else -> "$existing\n$incoming"
-    }
+    private fun mergeRawText(existing: String?, incoming: String?): String? =
+        MessageLineDedupe.mergeDistinct(existing, incoming)
 
     /** 同一天互补场次合并（如一条给截单、一条给取餐），不同时刻保留为多个场次。 */
     internal fun mergeLeadSlots(existing: List<LeadSlot>, incoming: List<LeadSlot>): List<LeadSlot> {
@@ -791,6 +886,8 @@ class CaptureLeadRepository(
             openMinuteOfDay = a.openMinuteOfDay ?: b.openMinuteOfDay,
             cutoffMinuteOfDay = a.cutoffMinuteOfDay ?: b.cutoffMinuteOfDay,
             pickupMinuteOfDay = a.pickupMinuteOfDay ?: b.pickupMinuteOfDay,
+            mealSlot = a.mealSlot ?: b.mealSlot,
+            rawText = a.rawText ?: b.rawText,
         )
     }
 
@@ -805,9 +902,36 @@ class CaptureLeadRepository(
         candidateMerchantIds = candidateMerchantIds,
         status = status,
         slots = slots,
+        hitKeyword = hitKeyword,
+        hitOrigin = hitOrigin,
+        hitCategory = hitCategory,
+        activityId = activityId,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
+
+    /**
+     * 自动建 / 并同场成功后，把同身份、同用餐日的待核实线索转为 [CaptureLeadStatus.AUTO_CAPTURED]：
+     * 离开收件箱但保留原文 / 附图 / 场次候选作为回溯证据，并记下所归场次 id。
+     */
+    suspend fun markAutoCaptured(activity: GroupBuyActivity) {
+        val now = clock.nowEpochMillis()
+        leadDao.observePending().first()
+            .filter {
+                CaptureSessionKey.leadMatchesActivity(
+                    it.merchantId, it.slots, activity, leadActivityId = it.activityId,
+                )
+            }
+            .forEach {
+                leadDao.upsert(
+                    it.copy(
+                        status = CaptureLeadStatus.AUTO_CAPTURED,
+                        activityId = activity.id,
+                        updatedAtEpochMillis = now,
+                    )
+                )
+            }
+    }
 
     suspend fun discard(leadId: String): CaptureLead {
         val existing = requireNotNull(leadDao.getById(leadId)) { "捕获线索不存在" }
@@ -817,6 +941,23 @@ class CaptureLeadRepository(
         )
         leadDao.upsert(updated)
         return updated.toDomain()
+    }
+
+    /**
+     * 人工确认停接归属：只关闭所选场次，同商家其他场次与独立接龙保持原状态；
+     * 线索记为已处理离开收件箱。所选场次已跟团 / 跳过 / 已停接时拒绝关闭并返回 null。
+     */
+    suspend fun confirmStopClosure(leadId: String, activityId: String): GroupBuyActivity? {
+        val lead = requireNotNull(leadDao.getById(leadId)) { "捕获线索不存在" }
+        val closed = groupBuyRepository.autoCloseActivity(activityId) ?: return null
+        leadDao.upsert(
+            lead.copy(
+                status = CaptureLeadStatus.CONVERTED,
+                activityId = activityId,
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            )
+        )
+        return closed
     }
 
     /**
@@ -847,6 +988,8 @@ class CaptureLeadRepository(
         val merchant = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) {
             "商家不存在，无法转化线索"
         }
+        // 线索转化是手动开团入口：在这里判供给形态，仓储保持宽松。
+        merchant.merchant.supplyMode.requireGroupBuyActivityEntry()
         // 线索语义优先：带取餐 / 自提时刻的按校园团餐转，其余跟随商家供给形态。
         val activityMode = if (lead.slots.any { it.pickupMinuteOfDay != null }) {
             GroupBuyActivityMode.CAMPUS_GROUP_MEAL
@@ -865,13 +1008,22 @@ class CaptureLeadRepository(
             val explicitCutoff = slot.cutoffMillis(zone)
             val cutoff = explicitCutoff
                 ?: pickup?.minus(GroupBuyTimes.ESTIMATED_CUTOFF_LEAD_MINUTES * 60_000L)
+            val cutoffEstimated = explicitCutoff == null && cutoff != null
+            // 人工改写过任一字段即固定为人工来源；未改写时沿用解析 / AI 草稿带来的来源，
+            // 缺明确截单才记估算。人工锁定的场次后续规则更新与重新捕获不覆盖。
+            val timeSource = when {
+                selection.manualTimes.isNotEmpty() -> TimeSource.MANUAL
+                selection.timeSource != null -> selection.timeSource!!
+                cutoffEstimated -> TimeSource.ESTIMATE
+                else -> TimeSource.LOCAL_RULE
+            }
             groupBuyRepository.upsert(
                 GroupBuyActivityDraft(
                     merchantId = merchantId,
                     activityMode = activityMode,
                     openAtEpochMillis = slot.openMillis(zone),
                     cutoffAtEpochMillis = cutoff,
-                    cutoffIsEstimated = explicitCutoff == null && cutoff != null,
+                    cutoffIsEstimated = cutoffEstimated,
                     pickupAtEpochMillis = pickup,
                     summary = summary,
                     mealDateEpochDay = selection.mealDateEpochDay,
@@ -879,6 +1031,9 @@ class CaptureLeadRepository(
                     mealDateResolved = selection.mealDateEpochDay != null,
                     mealSlotResolved = slot.mealSlot != null,
                     bookingState = BookingState.ACCEPTING,
+                    timeSource = timeSource,
+                    bookingKey = BookingIdentityKey.fromText(lead.rawText),
+                    autoCaptured = selection.manualTimes.isEmpty(),
                 )
             )
         }
@@ -887,6 +1042,7 @@ class CaptureLeadRepository(
             lead.copy(
                 merchantId = merchantId,
                 status = CaptureLeadStatus.CONVERTED,
+                activityId = created.first().id,
                 updatedAtEpochMillis = clock.nowEpochMillis(),
             )
         )

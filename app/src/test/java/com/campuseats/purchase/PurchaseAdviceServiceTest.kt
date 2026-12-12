@@ -310,6 +310,37 @@ class PurchaseAdviceServiceTest {
     }
 
     @Test
+    fun archivedRetailMerchant_dropsOutOfPurchaseCandidateContext() = runTest {
+        configureByok()
+        val kept = retailMerchant("在营坚果铺")
+        val archived = retailMerchant("误建零食店")
+        tracked.upsert(
+            TrackedItemDraft(
+                merchantId = kept.merchant.id,
+                itemName = "每日坚果",
+                tag = TrackedItemTag.WANT_TO_TRY,
+            ),
+        )
+        tracked.upsert(
+            TrackedItemDraft(
+                merchantId = archived.merchant.id,
+                itemName = "误建薯片",
+                tag = TrackedItemTag.WANT_TO_TRY,
+            ),
+        )
+
+        merchants.setArchived(archived.merchant.id, archived = true)
+        transport.response = openAiBody(emptyInner)
+
+        svc.advise(oneShotDemand = null)
+
+        val body = transport.requests.single().let { it.systemPrompt + "\n" + it.userText }
+        assertThat(body).contains("在营坚果铺")
+        assertThat(body).doesNotContain("误建零食店")
+        assertThat(body).doesNotContain("误建薯片")
+    }
+
+    @Test
     fun upcomingPreviewEntersContextAndKeepsGenerationStateSnapshot() = runTest {
         configureByok()
         val online = onlineMerchant("面包房")

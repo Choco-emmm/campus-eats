@@ -69,6 +69,27 @@ class GroupBuyRepositoryTest {
     }
 
     @Test
+    fun repositoryStaysPermissive_newActivityForUnsupportedSupplyModeIsPersisted() = runTest {
+        // 仓库是持久化边界：形态策略在入口层（`groupBuyActivityEntry()`）。
+        // 日程建议、程序化补建与既有夹具都直接走仓储，仓储不得因形态拒绝写入。
+        val retail = createMerchant("坚果铺", SupplyMode.RETAIL_BRAND)
+
+        val created = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = retail.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                summary = "零售品牌的程序化活动",
+            )
+        )
+
+        assertThat(created.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+        assertThat(repository.observeActivities().first().map { it.id }).contains(created.id)
+        // 入口层对同一形态仍然是拒绝的。
+        assertThat(retail.merchant.supplyMode.groupBuyActivityEntry())
+            .isInstanceOf(GroupBuyActivityEntry.Rejected::class.java)
+    }
+
+    @Test
     fun editingActivity_withoutMode_keepsItsOwnModeEvenIfMerchantChanges() = runTest {
         val campus = createMerchant("校园小馆", SupplyMode.CAMPUS_GROUP_MEAL)
         val online = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
@@ -124,6 +145,39 @@ class GroupBuyRepositoryTest {
         )
     )
 
+    /** 既有历史场次（含不支持开团的形态）直接走 DAO 播种，绕过新建拦截。 */
+    private suspend fun legacyActivity(merchantId: String, cutoffAt: Long?) {
+        val nowMillis = now
+        database.groupBuyActivityDao().insertActivity(
+            com.campuseats.storage.db.GroupBuyActivityEntity(
+                id = "legacy-$merchantId-$cutoffAt",
+                merchantId = merchantId,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                channelEntryId = null,
+                openAtEpochMillis = nowMillis - 3_600_000L,
+                cutoffAtEpochMillis = cutoffAt,
+                cutoffIsEstimated = false,
+                pickupAtEpochMillis = null,
+                summary = "历史遗留场次",
+                isClosed = false,
+                disposition = GroupBuyDisposition.PENDING,
+                manuallyEdited = false,
+                openLeadMinutesOverride = null,
+                cutoffLeadMinutesOverride = null,
+                calendarEventId = null,
+                timeSource = TimeSource.MANUAL,
+                mealDateEpochDay = null,
+                mealSlot = null,
+                bookingKey = null,
+                bookingState = BookingState.ACCEPTING,
+                followed = false,
+                reminderAtEpochMillis = null,
+                createdAtEpochMillis = nowMillis,
+                updatedAtEpochMillis = nowMillis,
+            )
+        )
+    }
+
     @Test
     fun upsert_persistsManualActivityAndListsByStartTime() = runTest {
         val merchant = createMerchant("甜品商家A")
@@ -173,6 +227,57 @@ class GroupBuyRepositoryTest {
     }
 
     @Test
+    fun confirmReceipt_writesManualPickupAndClosesActivity_autoCaptureDoesNotOverwrite() = runTest {
+        val online = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
+        val cutoffPast = now - 3_600_000L
+        val created = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = online.merchant.id,
+                openAtEpochMillis = cutoffPast - 3_600_000L,
+                cutoffAtEpochMillis = cutoffPast,
+                pickupAtEpochMillis = null,
+                summary = "贝果团",
+                bookingState = BookingState.UNKNOWN,
+            )
+        )
+
+        assertThat(ActivityStageRules.shouldShowReceiptConfirm(created, now)).isTrue()
+
+        val confirmed = repository.confirmReceipt(created.id)
+
+        assertThat(confirmed.isClosed).isTrue()
+        assertThat(confirmed.pickupAtEpochMillis).isEqualTo(now)
+        assertThat(confirmed.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(confirmed.bookingState).isEqualTo(BookingState.CLOSED)
+        assertThat(ActivityStageRules.derive(confirmed, now)).isEqualTo(ActivityStage.ENDED)
+        assertThat(ActivityStageRules.shouldShowReceiptConfirm(confirmed, now)).isFalse()
+
+        // 后续自动捕获：人工锁定的收货时刻与来源不被覆盖，也不另建活动。
+        repository.upsertAutoCaptured(
+            GroupBuyActivityDraft(
+                merchantId = online.merchant.id,
+                openAtEpochMillis = now + 3_600_000L,
+                cutoffAtEpochMillis = now + 5 * 3_600_000L,
+                pickupAtEpochMillis = now + 6 * 3_600_000L,
+                summary = "AI 重新识别",
+                timeSource = TimeSource.AI,
+                autoCaptured = true,
+            )
+        )
+        val stored = requireNotNull(repository.getActivity(created.id))
+        assertThat(stored.pickupAtEpochMillis).isEqualTo(now)
+        assertThat(stored.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(repository.observeActivities().first()).hasSize(1)
+    }
+
+    @Test
+    fun confirmReceipt_unknownActivityThrows() = runTest {
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking { repository.confirmReceipt("no-such-id") }
+        }
+    }
+
+    @Test
     fun setDisposition_doesNotCascadeDeleteGroupBuyOrders() = runTest {
         val merchant = createMerchant("甜品商家A")
         val target = activity(merchantId = merchant.merchant.id)
@@ -201,7 +306,7 @@ class GroupBuyRepositoryTest {
         val boundary = activity(merchantId = otherCampus.merchant.id, cutoffAt = now + GroupBuyRepository.URGENT_WINDOW_MILLIS)
         activity(merchantId = campus.merchant.id, cutoffAt = now + GroupBuyRepository.URGENT_WINDOW_MILLIS + 1)
         activity(merchantId = campus.merchant.id, cutoffAt = now - 60_000L)
-        activity(merchantId = delivery.merchant.id, cutoffAt = now + 5 * 60_000L)
+        legacyActivity(delivery.merchant.id, cutoffAt = now + 5 * 60_000L)
         activity(merchantId = campus.merchant.id, cutoffAt = now + 5 * 60_000L, isClosed = true)
         activity(
             merchantId = campus.merchant.id,
@@ -518,5 +623,42 @@ class GroupBuyRepositoryTest {
                 "case #$index mode=${case.mode} tag=${case.tag} expected=${case.expected} actual=$filtered"
             }
         }
+    }
+
+    @Test
+    fun twoSessions_keepBookableAndClosedStateIndependent() = runTest {
+        val merchant = createMerchant("甜品商家A")
+        val today = java.time.LocalDate.ofInstant(
+            java.time.Instant.ofEpochMilli(now),
+            java.time.ZoneId.of("Asia/Shanghai"),
+        ).toEpochDay()
+        fun draft(summary: String, openAt: Long) = GroupBuyActivityDraft(
+            merchantId = merchant.merchant.id,
+            summary = summary,
+            openAtEpochMillis = openAt,
+            mealDateEpochDay = today,
+            mealSlot = CampusMealSlot.LUNCH,
+            bookingState = BookingState.ACCEPTING,
+        )
+        val lunch = repository.upsert(draft("午餐团", now - 60_000L))
+        val dinner = repository.upsert(draft("晚餐团", now - 30_000L))
+
+        repository.setClosed(lunch.id, true)
+
+        val closed = repository.getActivity(lunch.id)!!
+        val intact = repository.getActivity(dinner.id)!!
+        assertThat(closed.isClosed).isTrue()
+        assertThat(closed.bookingState).isEqualTo(BookingState.CLOSED)
+        assertThat(closed.isAccepting).isFalse()
+        assertThat(HomeGroupSummary.isHomeBookable(closed, today, now)).isFalse()
+
+        // 另一场活动的可订状态与首页准入不受影响：两场各自维护停接。
+        assertThat(intact.isClosed).isFalse()
+        assertThat(intact.isAccepting).isTrue()
+        assertThat(HomeGroupSummary.isHomeBookable(intact, today, now)).isTrue()
+
+        repository.setClosed(lunch.id, false)
+        assertThat(repository.getActivity(lunch.id)!!.isAccepting).isTrue()
+        assertThat(repository.getActivity(dinner.id)!!.isAccepting).isTrue()
     }
 }

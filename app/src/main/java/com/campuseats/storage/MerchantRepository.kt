@@ -11,6 +11,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
+/** 草稿规则优先；为空时退回旧午 / 晚窗口兼容转换。 */
+private fun MerchantDraft.draftBookingRules(): List<BookingWindowRule> =
+    bookingWindowRules.ifEmpty { legacyRules(lunchBookingWindow, dinnerBookingWindow) }
+
 class MerchantRepository(
     private val database: CampusEatsDatabase,
     private val clock: Clock,
@@ -37,6 +41,39 @@ class MerchantRepository(
     fun observeMerchants(filter: MerchantFilter = MerchantFilter()): Flow<List<MerchantProfile>> {
         return merchantDao.observeAllActiveMerchants().map { rows ->
             rows.map { it.toDomain() }.filter { profile -> matchesFilter(profile, filter) }
+        }
+    }
+
+    /**
+     * 未做筛选的全部在册商家（**含已归档，排除已删除**）。
+     *
+     * 给「筛选控件与列表由同一份 filter 快照推导」的 UI 用：先取全量，再在 UI 侧用
+     * [filterMerchants] 同步套用当前筛选。
+     */
+    fun observeAllMerchants(): Flow<List<MerchantProfile>> {
+        return merchantDao.observeAllActiveMerchants().map { rows -> rows.map { it.toDomain() } }
+    }
+
+    /**
+     * 把当前筛选同步应用到已加载的列表。
+     *
+     * 与 [observeMerchants] 共用同一套 [matchesFilter] 判定，供 UI 在同一帧内由
+     * 「已加载商家 + 当前筛选」推导可见列表：筛选控件与列表内容永远来自同一个 filter 快照，
+     * 不会再出现 Chip 已选中、列表仍是上一次筛选结果的竞态（#165 / #178）。
+     */
+    fun filterMerchants(
+        profiles: List<MerchantProfile>,
+        filter: MerchantFilter,
+    ): List<MerchantProfile> = profiles.filter { matchesFilter(it, filter) }
+
+    /**
+     * 历史回看用的商家名称索引：包含已归档商家（历史开团活动 / 跟团订单 / 用餐记录 /
+     * 囤货条目仍需按原商家展示），但排除已删除商家。业务候选池请继续用 [observeMerchants]
+     * 的默认筛选，不要把这个索引当成可选商家来源。
+     */
+    fun observeMerchantNameIndex(): Flow<Map<String, String>> {
+        return merchantDao.observeAllActiveMerchants().map { rows ->
+            rows.associate { it.merchant.id to it.merchant.name }
         }
     }
 
@@ -89,17 +126,25 @@ class MerchantRepository(
         val cleanedNoteUrl = draft.noteUrl?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedNotes = draft.notes?.trim()?.takeIf { it.isNotEmpty() }
 
+        val incomingRules = draft.draftBookingRules()
+        val existingRules = existing.toDomain().merchant.bookingWindowRules
+        // 草稿按餐段替换：未覆盖餐段的既有规则保留；草稿整体为空时原样保留。
+        val mergedRules = if (incomingRules.isEmpty()) {
+            existingRules
+        } else {
+            val incomingSlots = incomingRules.map { it.slot }.toSet()
+            existingRules.filterNot { it.slot in incomingSlots } + incomingRules
+        }
         val updatedEntity = existing.merchant.copy(
             name = cleanedName,
             aliases = cleanedAliases,
             supplyMode = draft.supplyMode,
             stance = draft.stance,
+            schedule = draft.schedule ?: existing.merchant.schedule,
             noteUrl = cleanedNoteUrl,
             notes = cleanedNotes,
-            lunchBookingWindow = draft.lunchBookingWindow.takeIf { it.isConfigured }
-                ?: existing.merchant.lunchBookingWindow,
-            dinnerBookingWindow = draft.dinnerBookingWindow.takeIf { it.isConfigured }
-                ?: existing.merchant.dinnerBookingWindow,
+            lunchBookingWindow = BookingWindowRulesEnvelope(mergedRules),
+            dinnerBookingWindow = null,
             updatedAtEpochMillis = now,
         )
 
@@ -140,6 +185,21 @@ class MerchantRepository(
         )
     }
 
+    /**
+     * 「今天出摊了」：把临时出摊商家的在场标记写入今天的 epochDay；纯函数按天比较，
+     * 次日标记日早于今天即自动失效，无需清理任务。常驻商家调用本方法不改变在场结果。
+     */
+    suspend fun markOpenToday(merchantId: String) {
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+        val todayEpochDay = clock.today().toEpochDay().toInt()
+        merchantDao.updateMerchant(
+            existing.merchant.copy(
+                openOnEpochDay = todayEpochDay,
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            )
+        )
+    }
+
     suspend fun setArchived(merchantId: String, archived: Boolean) {
         val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
         merchantDao.updateMerchant(
@@ -151,8 +211,8 @@ class MerchantRepository(
     }
 
     /**
-     * 单独配置或清空某一餐段的常用预订窗口。[window] 未配置（空窗口）即清空该餐段窗口；
-     * 不动商家名称、别名、渠道等其他字段。
+     * 单独配置或清空某一餐段的常用预订窗口。[window] 未配置（空窗口）即清空该餐段规则；
+     * 不动其他餐段规则与商家名称、别名、渠道等字段。
      */
     suspend fun updateBookingWindow(
         merchantId: String,
@@ -160,10 +220,27 @@ class MerchantRepository(
         window: MealBookingWindow,
     ) {
         val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
-        val persisted = window.takeIf { it.isConfigured }
+        val existingRules = existing.toDomain().merchant.bookingWindowRules
+        val nextRules = if (window.isConfigured) {
+            existingRules.filterNot { it.slot == slot } +
+                window.toRule(slot, UUID.randomUUID().toString())
+        } else {
+            existingRules.filterNot { it.slot == slot }
+        }
         val updated = existing.merchant.copy(
-            lunchBookingWindow = if (slot == CampusMealSlot.LUNCH) persisted else existing.merchant.lunchBookingWindow,
-            dinnerBookingWindow = if (slot == CampusMealSlot.DINNER) persisted else existing.merchant.dinnerBookingWindow,
+            lunchBookingWindow = BookingWindowRulesEnvelope(nextRules),
+            dinnerBookingWindow = null,
+            updatedAtEpochMillis = clock.nowEpochMillis(),
+        )
+        merchantDao.updateMerchant(updated)
+    }
+
+    /** 整组替换常用预订窗口规则；规则由编辑表单增 / 改 / 删后整体回写。 */
+    suspend fun updateBookingWindowRules(merchantId: String, rules: List<BookingWindowRule>) {
+        val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
+        val updated = existing.merchant.copy(
+            lunchBookingWindow = BookingWindowRulesEnvelope(rules),
+            dinnerBookingWindow = null,
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         merchantDao.updateMerchant(updated)
@@ -214,8 +291,10 @@ class MerchantRepository(
             stance = draft.stance,
             noteUrl = cleanedNoteUrl,
             notes = cleanedNotes,
-            lunchBookingWindow = draft.lunchBookingWindow.takeIf { it.isConfigured },
-            dinnerBookingWindow = draft.dinnerBookingWindow.takeIf { it.isConfigured },
+            lunchBookingWindow = BookingWindowRulesEnvelope(draft.draftBookingRules()),
+            dinnerBookingWindow = null,
+            schedule = draft.schedule ?: MerchantSchedule.PERMANENT,
+            openOnEpochDay = null,
             isArchived = false,
             deletedAtEpochMillis = null,
             createdAtEpochMillis = now,
@@ -272,6 +351,8 @@ class MerchantRepository(
             notes = null,
             lunchBookingWindow = null,
             dinnerBookingWindow = null,
+            schedule = MerchantSchedule.PERMANENT,
+            openOnEpochDay = null,
             isArchived = false,
             deletedAtEpochMillis = null,
             createdAtEpochMillis = now,

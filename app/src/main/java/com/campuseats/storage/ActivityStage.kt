@@ -1,0 +1,158 @@
+package com.campuseats.storage
+
+import com.campuseats.core.DAY_MILLIS
+
+/**
+ * 活动阶段：由活动字段与当前时间实时派生，不落库、不新增持久化状态。
+ *
+ * 取值覆盖待开订、可订中、已截单、已结束、待核实五种结果；时间维度不做「今天 / 明天 / 本周」档位，
+ * 「还能不能订」只看截单时刻是否到达，与用餐日无关。
+ */
+enum class ActivityStage(val displayName: String) {
+    UPCOMING("待开订"),
+    BOOKABLE("可订中"),
+    CUTOFF("已截单"),
+    ENDED("已结束"),
+    PENDING_VERIFICATION("待核实"),
+}
+
+/**
+ * 阶段派生与归档规则的纯函数：输入活动（及其跟团订单），输出阶段 / 列表归属，不在界面层算命。
+ */
+object ActivityStageRules {
+
+    /** 校园团餐截单超过该天数且没有未完成订单时沉入历史分区。 */
+    const val ARCHIVE_CUTOFF_DAYS = 7L
+
+    /**
+     * 阶段派生优先级（从上往下第一条命中即生效）：
+     * 1. [GroupBuyActivity.isClosed] → 已结束
+     * 2. 取餐时刻存在且已过 → 已结束
+     * 3. 截单时刻存在且已过 → 已截单
+     * 4. 预订状态为 CLOSED 且截单时刻为空 → 已截单
+     * 5. 开订时刻存在且未到 → 待开订
+     * 6. 开订时刻已到 且（截单时刻为空或未过）→ 可订中
+     * 7. 仅有截单时刻且未过 → 可订中
+     * 8. 三个时间都为空 且预订状态为 UNKNOWN → 待核实
+     *
+     * 其余时间信息不足以判定可订的情形一律归为待核实，缺失时间字段不会形成永远可订的僵尸活动。
+     */
+    fun derive(activity: GroupBuyActivity, nowMillis: Long): ActivityStage {
+        if (activity.isClosed) return ActivityStage.ENDED
+        activity.pickupAtEpochMillis?.let { if (it <= nowMillis) return ActivityStage.ENDED }
+        activity.cutoffAtEpochMillis?.let { if (it <= nowMillis) return ActivityStage.CUTOFF }
+        if (activity.bookingState == BookingState.CLOSED && activity.cutoffAtEpochMillis == null) {
+            return ActivityStage.CUTOFF
+        }
+        activity.openAtEpochMillis?.let { if (it > nowMillis) return ActivityStage.UPCOMING }
+
+        val openReached = activity.openAtEpochMillis != null && activity.openAtEpochMillis <= nowMillis
+        val cutoffPending = activity.cutoffAtEpochMillis == null || activity.cutoffAtEpochMillis > nowMillis
+        if (openReached && cutoffPending) return ActivityStage.BOOKABLE
+
+        val onlyCutoff = activity.openAtEpochMillis == null &&
+            activity.pickupAtEpochMillis == null &&
+            activity.cutoffAtEpochMillis != null &&
+            activity.cutoffAtEpochMillis > nowMillis
+        if (onlyCutoff) return ActivityStage.BOOKABLE
+
+        val allTimesEmpty = activity.openAtEpochMillis == null &&
+            activity.cutoffAtEpochMillis == null &&
+            activity.pickupAtEpochMillis == null
+        if (allTimesEmpty && activity.bookingState == BookingState.UNKNOWN) {
+            return ActivityStage.PENDING_VERIFICATION
+        }
+        return ActivityStage.PENDING_VERIFICATION
+    }
+
+    /**
+     * 自动归档（沉入历史分区）规则：
+     * - 校园团餐：截单超过 [ARCHIVE_CUTOFF_DAYS] 天，且没有未完成订单；
+     * - 线上团购：等待期可能长达数月，永不自动归档。
+     *
+     * 归档只是列表归属变化，不改变活动自身的处置状态与提醒语义。
+     *
+     * @param orders 归属该活动的跟团订单；[importedOrderIds] 为已完成（已入库 / 已核销）的订单 id。
+     */
+    fun isAutoArchived(
+        activity: GroupBuyActivity,
+        orders: List<GroupBuyOrder>,
+        importedOrderIds: Set<String>,
+        nowMillis: Long,
+    ): Boolean {
+        if (activity.activityMode != GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return false
+        val cutoff = activity.cutoffAtEpochMillis ?: return false
+        if (cutoff > nowMillis - ARCHIVE_CUTOFF_DAYS * DAY_MILLIS) return false
+        return orders.none { it.id !in importedOrderIds }
+    }
+
+    /**
+     * 是否在该行展示「已收到货」：仅当派生阶段为已截单，且收货时刻为空；
+     * 可订中 / 待开订 / 已结束 / 待核实及其余情形均不展示。
+     */
+    fun shouldShowReceiptConfirm(activity: GroupBuyActivity, nowMillis: Long): Boolean =
+        derive(activity, nowMillis) == ActivityStage.CUTOFF && activity.pickupAtEpochMillis == null
+
+    /**
+     * 是否进入历史分区：已结束的活动直接归历史；校园团餐满足归档规则的沉入历史；
+     * 线上团购不按时长自动归档。
+     */
+    fun isInHistory(
+        activity: GroupBuyActivity,
+        orders: List<GroupBuyOrder>,
+        importedOrderIds: Set<String>,
+        nowMillis: Long,
+    ): Boolean {
+        val stage = derive(activity, nowMillis)
+        return stage == ActivityStage.ENDED ||
+            isAutoArchived(activity, orders, importedOrderIds, nowMillis)
+    }
+}
+
+/** 开团列表视图分区：默认只看可订中，可切换到全部与历史。 */
+enum class ActivityListSegment(val displayName: String) {
+    BOOKABLE("可订中"),
+    ALL("全部"),
+    HISTORY("历史"),
+}
+
+/** 列表分区结果：可订中 / 全部（未归档）/ 历史。 */
+data class ActivityListBucket(
+    val bookable: List<GroupBuyActivity>,
+    val all: List<GroupBuyActivity>,
+    val history: List<GroupBuyActivity>,
+)
+
+/**
+ * 活动列表分区聚合：纯 Kotlin 组合，仓库层取数后在这里切分，Compose 只负责连线。
+ */
+object ActivityListAssembler {
+
+    fun partition(
+        activities: List<GroupBuyActivity>,
+        ordersByActivity: Map<String, List<GroupBuyOrder>>,
+        importedOrderIds: Set<String>,
+        nowMillis: Long,
+    ): ActivityListBucket {
+        val history = mutableListOf<GroupBuyActivity>()
+        val active = mutableListOf<GroupBuyActivity>()
+        activities.forEach { activity ->
+            val orders = ordersByActivity[activity.id].orEmpty()
+            if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis)) {
+                history += activity
+            } else {
+                active += activity
+            }
+        }
+        val bookable = active
+            .filter { ActivityStageRules.derive(it, nowMillis) == ActivityStage.BOOKABLE }
+            .sortedWith(
+                compareBy(
+                    { it.cutoffAtEpochMillis ?: Long.MAX_VALUE },
+                    { it.openAtEpochMillis ?: Long.MAX_VALUE },
+                    { it.pickupAtEpochMillis ?: Long.MAX_VALUE },
+                ),
+            )
+        return ActivityListBucket(bookable = bookable, all = active, history = history)
+    }
+}

@@ -59,6 +59,7 @@ import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.isEligibleForDailyPool
 import com.campuseats.ui.components.AddChannelEntryButton
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.SupplyModePill
@@ -69,12 +70,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * 五 Tab 信息架构（ADR-0008）：首页 = 今天吃什么 + 当日校园团餐；开团 = 开团活动与线索；
- * 商家 = 商家库、分组与收藏截图导入；用餐记录 = 全部吃过 / 下单记录；我的 = 设置与数据。
+ * 五 Tab 信息架构（ADR-0008）：首页 = 今天吃什么 + 当日校园团餐；开团·囤货 = 开团活动与线索、
+ * 囤货现货与历史批次；商家 = 商家库、分组与收藏截图导入；用餐记录 = 全部吃过 / 下单记录；我的 = 设置与数据。
  */
 enum class HomeTab(val label: String, val subtitle: String) {
     HOME("首页", "今天吃什么 · 当日校园团餐"),
-    GROUP_BUYS("开团囤货", "开团活动与捕获线索 · 囤货批次"),
+    GROUP_BUYS("开团·囤货", "开团活动与捕获线索 · 现货与历史批次"),
     MERCHANTS("商家", "商家库、分组与收藏截图导入"),
     MEALS("用餐记录", "全部吃过与下单记录"),
     PROFILE("我的", "设置、备份与解析偏好"),
@@ -118,6 +119,7 @@ fun HomeScreen(
     onOpenByokSettings: () -> Unit,
     onOpenNotifySettings: () -> Unit,
     onOpenPickupPoints: () -> Unit = {},
+    onOpenPriceCheckPlans: () -> Unit = {},
     keepAlivePending: Boolean = false,
     defaultProvince: String? = null,
     copyGuideDirectJump: Boolean = false,
@@ -142,8 +144,8 @@ fun HomeScreen(
     var groupSubtab by rememberSaveable { mutableStateOf(GroupSubtab.GROUP) }
 
     val dailyMerchants = merchants.filter {
-        it.merchant.supplyMode == SupplyMode.DELIVERY ||
-            it.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
+        it.merchant.supplyMode.feedsDailyRecommendation &&
+            it.merchant.isEligibleForDailyPool(todayEpochDay)
     }
     val groupBuyMerchants = merchants.filter {
         it.merchant.supplyMode == SupplyMode.ONLINE_BAKERY ||
@@ -299,7 +301,13 @@ fun HomeScreen(
                     }
                 }
             }
-            HomeTab.MERCHANTS -> slots.merchantManagementBody()
+            HomeTab.MERCHANTS -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                slots.merchantManagementBody()
+            }
             HomeTab.MEALS -> MealRecordsTabBody(
                 records = mealRecords,
                 merchantNames = merchantNames,
@@ -317,6 +325,7 @@ fun HomeScreen(
                 onOpenNotifySettings = onOpenNotifySettings,
                 onOpenByokSettings = onOpenByokSettings,
                 onOpenPickupPoints = onOpenPickupPoints,
+                onOpenPriceCheckPlans = onOpenPriceCheckPlans,
                 updateEntry = slots.profileUpdateEntry,
                 tasteProfileEntry = { slots.tasteProfileEntry() },
                 copyGuideDirectJump = copyGuideDirectJump,

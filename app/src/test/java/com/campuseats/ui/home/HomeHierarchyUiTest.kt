@@ -17,6 +17,7 @@ import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.capture.EatQuickCaptureBar
 import com.campuseats.ui.eat.EatDecisionSection
@@ -151,12 +152,23 @@ class HomeHierarchyUiTest {
                     eatDecisionContent = decisionContent,
                     priceCheckSection = {
                         PriceCheckSection(
-                            plans = emptyList(),
+                            plans = listOf(
+                                PriceCheckPlan(
+                                    id = "plan-1",
+                                    name = "晚饭前比价",
+                                    triggerMinuteOfDay = 18 * 60,
+                                    repeatDays = emptySet(),
+                                    groupId = null,
+                                    merchantIds = emptyList(),
+                                    silentWhenLogged = true,
+                                    enabled = true,
+                                    couponUrl = null,
+                                    createdAtEpochMillis = now,
+                                    updatedAtEpochMillis = now,
+                                ),
+                            ),
                             zoneId = zone,
                             nowEpochMillis = now,
-                            onOpenPlan = {},
-                            onCreatePlan = {},
-                            onManagePlans = {},
                             onLaunchPlan = {},
                             onOpenCoupon = {},
                         )

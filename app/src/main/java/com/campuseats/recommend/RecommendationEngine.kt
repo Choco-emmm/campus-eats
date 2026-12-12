@@ -6,7 +6,7 @@ import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.orderedTimedThenUntimed
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
-import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.isEligibleForDailyPool
 
 data class RecommendationFilters(
     val groupId: String? = null,
@@ -76,13 +76,14 @@ class RecommendationEngine(
         urgentCutoffs: Map<String, Long>,
         filters: RecommendationFilters,
         nowEpochMillis: Long,
+        todayEpochDay: Int,
         antiRepeatMode: AntiRepeatMode = AntiRepeatMode.HARD_EXCLUDE,
     ): List<Recommendation> {
         val recentFrom = nowEpochMillis - recentWindowDays * MILLIS_PER_DAY
 
         return candidates.asSequence()
             .filter { it.merchant.deletedAtEpochMillis == null && !it.merchant.isArchived }
-            .filter { it.isInDailyPool() }
+            .filter { it.isInDailyPool(todayEpochDay) }
             .filter { filters.stance == null || it.merchant.stance == filters.stance }
             .filter { filters.stance != null || it.merchant.stance != MerchantStance.AVOID }
             .filter { filters.groupId == null || it.groups.any { group -> group.id == filters.groupId } }
@@ -107,10 +108,8 @@ class RecommendationEngine(
             .toList()
     }
 
-    private fun MerchantProfile.isInDailyPool(): Boolean {
-        return merchant.supplyMode == SupplyMode.DELIVERY ||
-            merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
-    }
+    private fun MerchantProfile.isInDailyPool(todayEpochDay: Int): Boolean =
+        merchant.supplyMode.feedsDailyRecommendation && merchant.isEligibleForDailyPool(todayEpochDay)
 
     private fun timedRecords(records: List<MealRecord>): List<MealRecord> =
         records.filter { it.eatenAtEpochMillis != null }

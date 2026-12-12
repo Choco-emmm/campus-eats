@@ -35,6 +35,14 @@ class ModelServicePresetTest {
     }
 
     @Test
+    fun deepseekPreset_pointsAtCurrentOpenAiCompatibleEndpoint() {
+        // deepseek-flash 为当前多模态模型；base_url 不带 /v1（官方示例同为 https://api.deepseek.com）。
+        val preset = ModelServicePresets.byId("deepseek")!!
+        assertThat(preset.baseUrl).isEqualTo("https://api.deepseek.com")
+        assertThat(preset.defaultModel).isEqualTo("deepseek-flash")
+    }
+
+    @Test
     fun preset_lookupByIdFallsBackToCustomForUnknown() {
         assertThat(ModelServicePresets.byId("deepseek")?.label).isEqualTo("DeepSeek")
         assertThat(ModelServicePresets.byId("custom")?.id).isEqualTo(ModelServicePresets.CUSTOM_ID)

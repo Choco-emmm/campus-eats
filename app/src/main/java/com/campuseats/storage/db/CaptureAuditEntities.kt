@@ -30,6 +30,10 @@ data class CaptureAuditLogEntity(
     val leadId: String?,
     val activityId: String?,
     val rejectReason: String?,
+    /** 命中的词（可解释审计）；未命中为 null。 */
+    val hitKeyword: String? = null,
+    /** 命中词来源词表：GLOBAL / GROUP。 */
+    val hitOrigin: String? = null,
     val createdAtEpochMillis: Long,
 )
 

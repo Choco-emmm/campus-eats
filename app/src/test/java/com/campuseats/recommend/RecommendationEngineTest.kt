@@ -1,5 +1,6 @@
 package com.campuseats.recommend
 
+import com.campuseats.storage.MerchantSchedule
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.testutil.TestFixtures
@@ -11,13 +12,21 @@ class RecommendationEngineTest {
     private val engine = RecommendationEngine()
     private val now = TestFixtures.DEFAULT_NOW_EPOCH_MILLIS
 
-    private fun profile(id: String, name: String, mode: SupplyMode) =
-        TestFixtures.merchantProfile(
+    private fun profile(
+        id: String,
+        name: String,
+        mode: SupplyMode,
+        schedule: MerchantSchedule = MerchantSchedule.PERMANENT,
+        openOnEpochDay: Int? = null,
+    ) = run {
+        val base = TestFixtures.merchantProfile(
             id = id,
             name = name,
             supplyMode = mode,
             stance = MerchantStance.FAVORITE,
         )
+        base.copy(merchant = base.merchant.copy(schedule = schedule, openOnEpochDay = openOnEpochDay))
+    }
 
     @Test
     fun retailBrand_isNeverReturnedByDailyFlipEngine() {
@@ -32,6 +41,7 @@ class RecommendationEngineTest {
             urgentCutoffs = emptyMap(),
             filters = RecommendationFilters(),
             nowEpochMillis = now,
+            todayEpochDay = 0,
         )
 
         val ids = result.map { it.profile.merchant.id }
@@ -68,6 +78,7 @@ class RecommendationEngineTest {
             urgentCutoffs = emptyMap(),
             filters = RecommendationFilters(),
             nowEpochMillis = now,
+            todayEpochDay = 0,
             antiRepeatMode = AntiRepeatMode.DOWNGRAGE,
         )
 
@@ -95,9 +106,60 @@ class RecommendationEngineTest {
             urgentCutoffs = emptyMap(),
             filters = RecommendationFilters(),
             nowEpochMillis = now,
+            todayEpochDay = 0,
         )
 
         assertThat(result).isEmpty()
+    }
+
+    @Test
+    fun temporaryMerchantWithoutTodayMark_isExcludedFromDailyPool() {
+        val offToday = profile(
+            "temp-off",
+            "临时摊（未标记）",
+            SupplyMode.DELIVERY,
+            schedule = MerchantSchedule.TEMPORARY,
+            openOnEpochDay = null,
+        )
+        val permanent = profile("permanent-1", "常驻店", SupplyMode.DELIVERY)
+
+        val result = engine.rank(
+            candidates = listOf(offToday, permanent),
+            recordsByMerchant = emptyMap(),
+            urgentCutoffs = emptyMap(),
+            filters = RecommendationFilters(),
+            nowEpochMillis = now,
+            todayEpochDay = 0,
+        )
+
+        val ids = result.map { it.profile.merchant.id }
+        assertThat(ids).contains(permanent.merchant.id)
+        assertThat(ids).doesNotContain(offToday.merchant.id)
+    }
+
+    @Test
+    fun temporaryMerchantMarkedToday_isKeptInDailyPool() {
+        val openToday = profile(
+            "temp-open",
+            "临时摊（今日出摊）",
+            SupplyMode.DELIVERY,
+            schedule = MerchantSchedule.TEMPORARY,
+            openOnEpochDay = 0,
+        )
+        val permanent = profile("permanent-2", "常驻店", SupplyMode.DELIVERY)
+
+        val result = engine.rank(
+            candidates = listOf(openToday, permanent),
+            recordsByMerchant = emptyMap(),
+            urgentCutoffs = emptyMap(),
+            filters = RecommendationFilters(),
+            nowEpochMillis = now,
+            todayEpochDay = 0,
+        )
+
+        val ids = result.map { it.profile.merchant.id }
+        assertThat(ids).contains(openToday.merchant.id)
+        assertThat(ids).contains(permanent.merchant.id)
     }
 
     private companion object {

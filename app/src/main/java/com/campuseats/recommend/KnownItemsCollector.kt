@@ -27,7 +27,7 @@ class KnownItemsCollector(
         }
 
         trackedItems.forEach { add(it.itemName) }
-        records.filter { !it.excludeFromTasteProfile }.forEach { record ->
+        records.filter { !it.excludeFromTasteProfile && it.isAssigned }.forEach { record ->
             val hasSentimentHistory = record.sentiment == MealSentiment.GOOD ||
                 record.sentiment == MealSentiment.BAD
             val isRecent = record.eatenAtEpochMillis != null &&
