@@ -2,6 +2,7 @@ package com.campuseats.parser
 
 import android.os.SystemClock
 import android.util.Log
+import com.campuseats.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonArray
@@ -18,6 +19,7 @@ import java.net.URL
  *
  * 每次真实外发都会打一行 `L2CALL` 日志（模型名、是否带图、HTTP 状态、耗时），
  * 供真机验收用 `adb logcat -s L2CALL` 数调用次数：命中缓存时应当一行都没有。
+ * 仅 debug 构建记录，release 不输出模型配置与调用轨迹。
  */
 class HttpUrlConnectionL2Transport : L2Transport {
 
@@ -81,11 +83,10 @@ class HttpUrlConnectionL2Transport : L2Transport {
                 val responseBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 connection.disconnect()
 
-                Log.i(
-                    L2_CALL_TAG,
+                logCall {
                     "model=${request.model} image=${request.imageDataUrl != null} " +
-                        "status=$status elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
-                )
+                        "status=$status elapsedMs=${SystemClock.elapsedRealtime() - startedAt}"
+                }
 
                 if (status !in 200..299) {
                     val detail = responseBody
@@ -100,13 +101,17 @@ class HttpUrlConnectionL2Transport : L2Transport {
                 }
                 responseBody
             }.onFailure { error ->
-                Log.i(
-                    L2_CALL_TAG,
+                logCall {
                     "model=${request.model} failed elapsedMs=${SystemClock.elapsedRealtime() - startedAt} " +
-                        "error=${error.javaClass.simpleName}",
-                )
+                        "error=${error.javaClass.simpleName}"
+                }
             }
         }
+
+    /** 真机验收日志只在 debug 包输出；条件内联，release 不构造字符串。 */
+    private inline fun logCall(message: () -> String) {
+        if (BuildConfig.DEBUG) Log.i(L2_CALL_TAG, message())
+    }
 
     private companion object {
         const val L2_CALL_TAG = "L2CALL"

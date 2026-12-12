@@ -43,12 +43,17 @@ class MainActivity : ComponentActivity() {
         openPurchaseAdvice = extractOpenPurchaseAdvice(intent)
         requestNotificationPermissionIfNeeded()
         setContent {
-            // 把 Compose 的 testTag 暴露成无障碍 resource-id，真机可用
-            // `uiautomator dump` 按 resource-id 精确定位，不必再按文字猜像素坐标。
+            // Debug builds expose Compose testTag as accessibility resource-id so
+            // `uiautomator dump` can target nodes precisely. Release keeps the tree clean.
+            val debugSemantics = if (BuildConfig.DEBUG) {
+                Modifier.semantics { testTagsAsResourceId = true }
+            } else {
+                Modifier
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .semantics { testTagsAsResourceId = true },
+                    .then(debugSemantics),
             ) {
                 CampusEatsApp(
                     container = container,
