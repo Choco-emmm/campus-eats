@@ -486,7 +486,7 @@ class GroupBuyHostedActionsContextTest {
             Result.success(
                 """
                 {"actions":[{"action":"MERGE_UPDATE","targetActivityId":"${existing.id}",
-                  "openAt":"2025-10-10 09:00","cutoffAt":"2025-10-10 08:30",
+                  "openAt":"2025-10-09 13:00","cutoffAt":"2025-10-09 14:00",
                   "summary":"AI 新摘要","pickupPointRaw":"二饭"}]}
                 """.trimIndent(),
             ),
@@ -504,6 +504,60 @@ class GroupBuyHostedActionsContextTest {
         assertThat(saved.pickupPointRaw).isEqualTo("三饭")
         assertThat(saved.disposition).isEqualTo(GroupBuyDisposition.PENDING)
         assertThat(saved.manuallyEdited).isTrue()
+    }
+
+    @Test
+    fun mergeUpdate_crossMealScope_isNotMergedIntoWrongSession() = runTest {
+        val merchant = seedMerchantAndHostedSource()
+        val zone = clock.zoneId()
+        fun at(hour: Int, minute: Int): Long = java.time.LocalDate.of(2025, 10, 10)
+            .atTime(hour, minute)
+            .atZone(zone)
+            .toInstant()
+            .toEpochMilli()
+        val lunchOpen = at(12, 0)
+        val lunchCutoff = at(12, 30)
+        val lunchPickup = at(12, 45)
+        val dinnerOpen = at(18, 0)
+        val dinnerCutoff = at(18, 30)
+        val dinnerPickup = at(18, 45)
+        val lunch = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = lunchOpen,
+                cutoffAtEpochMillis = lunchCutoff,
+                pickupAtEpochMillis = lunchPickup,
+                summary = "午餐双拼 13.8 元",
+                autoCaptured = true,
+            ),
+        )
+        val l2 = FakeL2ParserClient(
+            Result.success(
+                """
+                {"actions":[{"action":"MERGE_UPDATE","targetActivityId":"${lunch.id}",
+                  "openAt":"2025-10-10 18:00","cutoffAt":"2025-10-10 18:30",
+                  "pickupAt":"2025-10-10 18:45","summary":"晚餐双拼 15 元"}]}
+                """.trimIndent(),
+            ),
+        )
+        val consumer = buildConsumer(l2)
+        enqueue("甜品福利群", "m1", "甜品商家A：明晚六点开团，双拼 15 元", now)
+        consumer.processDue()
+
+        val activities = groupBuys.observeActivities().first()
+        // 明晚的新团没有被并进明午：一场未多、一场未少。
+        assertThat(activities).hasSize(2)
+        val untouchedLunch = activities.single { it.id == lunch.id }
+        assertThat(untouchedLunch.summary).isEqualTo("午餐双拼 13.8 元")
+        assertThat(untouchedLunch.openAtEpochMillis).isEqualTo(lunchOpen)
+        assertThat(untouchedLunch.cutoffAtEpochMillis).isEqualTo(lunchCutoff)
+        assertThat(untouchedLunch.pickupAtEpochMillis).isEqualTo(lunchPickup)
+        // AI 解析结果不丢，按晚餐场次落到新活动。
+        val dinner = activities.single { it.id != lunch.id }
+        assertThat(dinner.summary).isEqualTo("晚餐双拼 15 元")
+        assertThat(dinner.openAtEpochMillis).isEqualTo(dinnerOpen)
+        assertThat(dinner.cutoffAtEpochMillis).isEqualTo(dinnerCutoff)
+        assertThat(dinner.pickupAtEpochMillis).isEqualTo(dinnerPickup)
     }
 
     @Test

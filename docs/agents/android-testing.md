@@ -33,3 +33,15 @@ When a test fails, narrow immediately with `--tests "com.campuseats.<pkg>.<TestC
 - Compose UI outside `ui/theme/` hardcodes colors (`Color(0x…)` or `Color.White`/`Black`/`Gray`/primaries) instead of `MaterialTheme.colorScheme` / `LocalSemanticColors`, which silently breaks the dark scheme.
 - New `Android*Port` implementations lack a dedicated Robolectric/JVM test file (`*Test.kt`).
 - `CampusEatsApp.kt` declares a parameterized `composable(AppRoutes.*)` route before a static/more-specific route it silently shadows (e.g., `merchant/{merchantId}` before `merchant/new`).
+
+## Flake handling & targeted reruns
+
+`org.gradle.test-retry` is applied to every `Test` task (`maxRetries=1`, `maxFailures=5` per class, `failOnPassedAfterRetry=false`): a class that fails once and passes on retry stays green, while a real regression fails both attempts. Do not disable it to "make CI pass"; inspect the flaky class instead.
+
+After a red run, rerun only the failed classes:
+
+```powershell
+.\scripts\retest-failed.ps1
+```
+
+The script reads `app/build/test-results/testDebugUnitTest/TEST-*.xml`, collects classes with failures/errors, and invokes the single-class filter. Known intermittent classes: `PurchaseAdviceUiTest` (Windows temp-file handle release) and `KeywordLexiconUiTest` (Compose settle timing). If either flakes on a clean rerun, fix the test rather than adding retries.
