@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 30,
-    "identityHash": "9628d8374bc11fd0e75003690a4a21be",
+    "identityHash": "9ea6ed4c529b179b49410897fd1446f8",
     "entities": [
       {
         "tableName": "merchants",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `aliases` TEXT NOT NULL, `supplyMode` TEXT NOT NULL, `stance` TEXT NOT NULL, `noteUrl` TEXT, `notes` TEXT, `lunchBookingWindow` TEXT, `dinnerBookingWindow` TEXT, `schedule` TEXT NOT NULL, `openOnEpochDay` INTEGER, `isArchived` INTEGER NOT NULL, `deletedAtEpochMillis` INTEGER, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `aliases` TEXT NOT NULL, `supplyMode` TEXT NOT NULL, `stance` TEXT NOT NULL, `noteUrl` TEXT, `notes` TEXT, `ruleNote` TEXT, `lunchBookingWindow` TEXT, `dinnerBookingWindow` TEXT, `schedule` TEXT NOT NULL, `openOnEpochDay` INTEGER, `isArchived` INTEGER NOT NULL, `deletedAtEpochMillis` INTEGER, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -46,6 +46,11 @@
           {
             "fieldPath": "notes",
             "columnName": "notes",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ruleNote",
+            "columnName": "ruleNote",
             "affinity": "TEXT"
           },
           {
@@ -1868,8 +1873,8 @@
         ]
       },
       {
-        "tableName": "durable_inbox",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sourceKey` TEXT NOT NULL, `merchantId` TEXT, `rawBody` TEXT NOT NULL, `receivedAt` INTEGER NOT NULL, `status` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `nextRetryAt` INTEGER, `expiresAt` INTEGER NOT NULL, `channelTarget` TEXT, `isOwnMessage` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "tableName": "merchant_suspected_rules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `merchantId` TEXT NOT NULL, `category` TEXT NOT NULL, `text` TEXT NOT NULL, `status` TEXT NOT NULL, `watermarkEpochMillis` INTEGER, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -1878,26 +1883,21 @@
             "notNull": true
           },
           {
-            "fieldPath": "sourceKey",
-            "columnName": "sourceKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
             "fieldPath": "merchantId",
             "columnName": "merchantId",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "rawBody",
-            "columnName": "rawBody",
             "affinity": "TEXT",
             "notNull": true
           },
           {
-            "fieldPath": "receivedAt",
-            "columnName": "receivedAt",
-            "affinity": "INTEGER",
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "text",
+            "columnName": "text",
+            "affinity": "TEXT",
             "notNull": true
           },
           {
@@ -1907,30 +1907,19 @@
             "notNull": true
           },
           {
-            "fieldPath": "retryCount",
-            "columnName": "retryCount",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "nextRetryAt",
-            "columnName": "nextRetryAt",
+            "fieldPath": "watermarkEpochMillis",
+            "columnName": "watermarkEpochMillis",
             "affinity": "INTEGER"
           },
           {
-            "fieldPath": "expiresAt",
-            "columnName": "expiresAt",
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "createdAtEpochMillis",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "channelTarget",
-            "columnName": "channelTarget",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "isOwnMessage",
-            "columnName": "isOwnMessage",
+            "fieldPath": "updatedAtEpochMillis",
+            "columnName": "updatedAtEpochMillis",
             "affinity": "INTEGER",
             "notNull": true
           }
@@ -1943,38 +1932,33 @@
         },
         "indices": [
           {
-            "name": "index_durable_inbox_sourceKey",
+            "name": "index_merchant_suspected_rules_merchantId",
             "unique": false,
             "columnNames": [
-              "sourceKey"
+              "merchantId"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_durable_inbox_sourceKey` ON `${TABLE_NAME}` (`sourceKey`)"
-          },
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_merchant_suspected_rules_merchantId` ON `${TABLE_NAME}` (`merchantId`)"
+          }
+        ],
+        "foreignKeys": [
           {
-            "name": "index_durable_inbox_status",
-            "unique": false,
-            "columnNames": [
-              "status"
+            "table": "merchants",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "merchantId"
             ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_durable_inbox_status` ON `${TABLE_NAME}` (`status`)"
-          },
-          {
-            "name": "index_durable_inbox_expiresAt",
-            "unique": false,
-            "columnNames": [
-              "expiresAt"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_durable_inbox_expiresAt` ON `${TABLE_NAME}` (`expiresAt`)"
+            "referencedColumns": [
+              "id"
+            ]
           }
         ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9628d8374bc11fd0e75003690a4a21be')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9ea6ed4c529b179b49410897fd1446f8')"
     ]
   }
 }
