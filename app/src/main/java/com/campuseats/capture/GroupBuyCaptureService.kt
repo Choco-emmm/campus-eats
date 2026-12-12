@@ -20,6 +20,7 @@ import com.campuseats.parser.Redactor
 import com.campuseats.parser.GenericShellTemplates
 import com.campuseats.parser.GroupBuyKeywords
 import com.campuseats.parser.GroupBuyL1Parser
+import com.campuseats.parser.WatchSignals
 import com.campuseats.parser.KeywordHit
 import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.LocalKeywordCategory
@@ -252,12 +253,13 @@ class GroupBuyCaptureService(
         val bound = watchSources?.resolveBound(groupKey) ?: BoundSourceMatch.Unbound
         val watch = (bound as? BoundSourceMatch.Bound)?.source
         // #210 隐私边界：未绑定来源的通知，只有本条正文命中开团 / 接龙 / 截单（停接 / 倒计时）
-        // 特征才进入捕获链路；纯闲聊不进滑动聚合窗口、不落线索、不写捕获日志。判定复用既有 L1
-        // 动作解析与生效词表，不另造一套词表；未绑定来源这条路径不触达任何 AI 客户端。
+        // 特征，或带 @所有人 这类明确召集信号，才进入捕获链路；纯闲聊不进滑动聚合窗口、不落线索、
+        // 不写捕获日志。判定复用既有 L1 动作解析与生效词表，不另造一套词表，也不复用来源级条件配置
+        //（未绑定来源没有来源行）；未绑定来源这条路径不触达任何 AI 客户端。
         if (watch == null) {
             val entryKeywords = resolveKeywords(globalKeywordsProvider(), null)
             val entryAction = parser.parse(text, clock, entryKeywords, null).action
-            if (entryAction == CaptureAction.NEUTRAL) {
+            if (entryAction == CaptureAction.NEUTRAL && !WatchSignals.isAtAll(text)) {
                 return GroupBuyCaptureOutcome.Ignored
             }
         }
@@ -412,7 +414,8 @@ class GroupBuyCaptureService(
         if (requireActionSignal && !previewSignalPassesGate) {
             when {
                 // 未绑定来源：纯寒暄 / 无动作词片段先不落线索，等窗口内正文合并后再解析。
-                watchType == null -> if (result.action == CaptureAction.NEUTRAL) {
+                // 例外是 @所有人 这类明确召集：即便本条没有动作词也允许落线索（#210 入口闸门口径）。
+                watchType == null -> if (result.action == CaptureAction.NEUTRAL && !evidence.atAll) {
                     return GroupBuyCaptureOutcome.Ignored
                 }
                 // 已绑定来源：只发 @ 提示、通用小程序卡片或宽泛弱词、且未开「信号即开团」时，

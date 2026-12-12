@@ -1587,6 +1587,37 @@ class NotificationOrchestratorTest {
         assertThat(l2.callCount).isEqualTo(0)
     }
 
+    @Test
+    fun atAllWithoutFeatureKeywords_stillLandsLead_withoutAiCall() = runTest {
+        val l2 = FakeL2ParserClient()
+        val aiSink = GroupBuyCaptureService(
+            ocrEngine = FakeOcrEngine(),
+            merchants = merchants,
+            leadRepository = leads,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            globalKeywordsProvider = { preferences.observePreferences().first().globalKeywords },
+            watchSources = watchSources,
+            l2Client = l2,
+        )
+        val aiOrchestrator = NotificationCaptureOrchestrator(
+            sink = aiSink,
+            auditRepository = auditRepository,
+            preferences = preferences,
+        )
+
+        // @所有人 是明确的召集信号：正文不含开团 / 接龙 / 截单词也应留线索，方便用户回看。
+        val result = aiOrchestrator.handle(
+            snap(text = "@所有人 下午的取餐点改到3栋楼下", id = 2),
+        )
+
+        assertThat(result.outcome).isNotEqualTo(GroupBuyCaptureOutcome.Ignored)
+        val pending = leads.observePendingLeads().first()
+        assertThat(pending).hasSize(1)
+        assertThat(pending.single().rawText).contains("3栋楼下")
+        assertThat(l2.callCount).isEqualTo(0)
+    }
+
     private class RecordingSavePort : GroupBuyActivitySavePort {
         val saved = mutableListOf<String>()
         override suspend fun onActivitySaved(activityId: String) { saved += activityId }
