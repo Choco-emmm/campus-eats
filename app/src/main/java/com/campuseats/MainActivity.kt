@@ -32,6 +32,8 @@ class MainActivity : ComponentActivity() {
         val container = (application as CampusEatsApplication).container
         // 升级清理：旧版本把被拒绝的普通私聊也写进了捕获日志，启动时抹掉。
         lifecycleScope.launch { runCatching { container.captureAuditLogRepository.purgeLegacyRejections() } }
+        // 持久化收件箱恢复：悬挂 PROCESSING 条目回 PENDING 续跑，并清理过期原文。
+        lifecycleScope.launch { runCatching { container.durableInboxConsumerService.recover() } }
         sharedText = extractSharedText(intent)
         sharedImageUris = extractSharedImages(intent)
         openActivityId = extractCaptureActivityId(intent)

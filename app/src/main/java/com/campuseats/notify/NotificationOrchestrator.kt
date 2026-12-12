@@ -2,6 +2,7 @@ package com.campuseats.notify
 
 import com.campuseats.capture.GroupBuyCaptureOutcome
 import com.campuseats.storage.CaptureAuditLogRepository
+import com.campuseats.storage.InboxEnqueueRequest
 import com.campuseats.storage.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -30,6 +31,8 @@ class NotificationCaptureOrchestrator(
     private val policy: NotificationChannelPolicy = NotificationChannelPolicy(),
     private val wakeLockPort: WakeLockPort = NoOpWakeLockPort,
     private val healthRecorder: NotificationHealthRecorder = NotificationHealthRecorder(preferences),
+    /** 持久化收件箱入队接缝；注入后采集段只入队并释放唤醒锁，不等网络 / 模型响应。 */
+    private val inboxEnqueuer: NotificationInboxEnqueuer? = null,
 ) {
 
     /**
@@ -63,6 +66,38 @@ class NotificationCaptureOrchestrator(
         // 解析入库只取通知正文，避免会话名污染候选商家名提取。
         // 扩展长文本更完整时优先采用，避免折叠摘要截断完整开团详情。
         val bodyText = policy.stripFoldedPrefix(snapshot.resolvableBody)
+        inboxEnqueuer?.let { enqueuer ->
+            // 两段式管线采集段：白名单判定通过后毫秒级入队，立即释放唤醒锁；
+            // 解析入库由消费段调度完成，本路径不等待网络或大模型响应。
+            try {
+                enqueuer.enqueue(
+                    InboxEnqueueRequest(
+                        sourceKey = accepted.sourceKey,
+                        messageId = snapshot.key,
+                        text = bodyText,
+                        epochMillis = snapshot.postTimeMillis,
+                        channelTarget = accepted.channelTarget,
+                    )
+                )
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                // 写库 / 入队异常：只留失败审计标记，不落正文，也不触碰系统通知。
+                runCatching {
+                    auditRepository.record(
+                        sourceName = accepted.source.name,
+                        channelId = snapshot.channelId,
+                        title = accepted.sourceKey,
+                        bodyPreview = null,
+                        outcome = FAILED_OUTCOME,
+                        cleaned = false,
+                        rejectReason = t.message,
+                    )
+                }
+                return NotificationHandleResult(decision, outcome = null)
+            }
+            return NotificationHandleResult(decision, outcome = null)
+        }
         val outcome = try {
             sink.ingestNotification(
                 groupKey = accepted.sourceKey,

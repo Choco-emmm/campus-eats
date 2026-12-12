@@ -266,6 +266,9 @@ fun CampusEatsApp(
         val auditLogs by remember {
             container.captureAuditLogRepository.observeLogs()
         }.collectAsState(initial = emptyList())
+        val inboxEntries by remember {
+            container.durableInboxConsumerService.observeInbox()
+        }.collectAsState(initial = emptyList())
         val aiAuditLogs by remember {
             container.aiEgressAuditRepository.observeLogs()
         }.collectAsState(initial = emptyList())
@@ -2509,6 +2512,10 @@ fun CampusEatsApp(
                             },
                             globalKeywords = preferences.globalKeywords,
                             auditLogs = auditLogs,
+                            inboxEntries = inboxEntries,
+                            onResubmitInbox = { id ->
+                                scope.launch { container.durableInboxConsumerService.resubmit(id) }
+                            },
                             zoneId = container.clock.zoneId(),
                             onBack = {
                                 refreshBatteryState()
