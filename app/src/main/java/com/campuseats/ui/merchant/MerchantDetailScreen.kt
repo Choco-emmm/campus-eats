@@ -55,7 +55,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.core.PlatformSchemes
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.StoredKeywordList
+import com.campuseats.parser.TriggerAttachmentKind
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
@@ -103,6 +106,15 @@ fun MerchantDetailScreen(
     onUpdateWatchSource: (id: String, name: String, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit = { _, _, _, _ -> },
     onToggleWatchSource: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
     onToggleSignalCreatesActivity: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onUpdateWatchTriggerConfig: (
+        id: String,
+        triggerMode: TriggerMode,
+        parseMode: ParseMode,
+        triggerAtAll: Boolean,
+        triggerSenders: List<String>,
+        triggerAttachments: List<TriggerAttachmentKind>,
+        triggerKeywords: List<String>,
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteWatchSource: (id: String) -> Unit = {},
     /** 来源编辑里就地新增常用取餐点；返回新建的点，选择器自动勾选。 */
     onAddPickupPoint: suspend (String) -> PickupPoint? = { null },
@@ -497,6 +509,15 @@ fun MerchantDetailScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (source.hasEmptyCondition) {
+                                    Text(
+                                        "未设置触发条件 · 暂不解析",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.testTag("detail_empty_condition_$index"),
+                                    )
+                                }
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Checkbox(
@@ -615,6 +636,10 @@ fun MerchantDetailScreen(
             },
             onDelete = {
                 onDeleteWatchSource(source.id)
+                editingSource = null
+            },
+            onSaveTrigger = { mode, parse, atAll, senders, attachments, keywords ->
+                onUpdateWatchTriggerConfig(source.id, mode, parse, atAll, senders, attachments, keywords)
                 editingSource = null
             },
         )
@@ -947,19 +972,36 @@ private fun WatchSourceEditDialog(
     onAddPickupPoint: suspend (String) -> PickupPoint?,
     onSave: (name: String, keywordList: StoredKeywordList, pointIds: List<String>) -> Unit,
     onDelete: () -> Unit,
+    onSaveTrigger: (
+        triggerMode: TriggerMode,
+        parseMode: ParseMode,
+        triggerAtAll: Boolean,
+        triggerSenders: List<String>,
+        triggerAttachments: List<TriggerAttachmentKind>,
+        triggerKeywords: List<String>,
+    ) -> Unit,
 ) {
     var name by remember(source.id) { mutableStateOf(source.sourceName) }
     var blockDraft by remember(source.id) {
         mutableStateOf(source.keywordList.block.joinToString("，"))
     }
     var selectedPointIds by remember(source.id) { mutableStateOf(source.pickupPointIds.toSet()) }
+    var draftMode by remember(source.id) { mutableStateOf(source.triggerMode) }
+    var draftParse by remember(source.id) { mutableStateOf(source.parseMode) }
+    var draftAtAll by remember(source.id) { mutableStateOf(source.triggerAtAll) }
+    var draftSenders by remember(source.id) { mutableStateOf(source.triggerSenders.joinToString("，")) }
+    var draftAttachments by remember(source.id) { mutableStateOf(source.triggerAttachments.toSet()) }
+    var draftKeywords by remember(source.id) { mutableStateOf(source.triggerKeywords.joinToString("，")) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("编辑发团来源") },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
                 OutlinedTextField(
                     value = name,
@@ -988,6 +1030,75 @@ private fun WatchSourceEditDialog(
                     onAddPickupPoint = onAddPickupPoint,
                     tagPrefix = "detail_source_edit",
                 )
+                Text("触发方式", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TriggerMode.entries.forEach { option ->
+                        FilterChip(
+                            selected = draftMode == option,
+                            onClick = { draftMode = option },
+                            label = { Text(option.displayName) },
+                            modifier = Modifier.testTag("detail_source_edit_mode_${option.name}"),
+                        )
+                    }
+                }
+                Text("解析方式", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ParseMode.entries.forEach { option ->
+                        FilterChip(
+                            selected = draftParse == option,
+                            onClick = { draftParse = option },
+                            label = { Text(option.displayName) },
+                            modifier = Modifier.testTag("detail_source_edit_parse_${option.name}"),
+                        )
+                    }
+                }
+                if (draftMode == TriggerMode.CONDITIONAL) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = draftAtAll,
+                            onCheckedChange = { draftAtAll = it },
+                            modifier = Modifier.testTag("detail_source_edit_at_all"),
+                        )
+                        Text("@所有人 全员消息", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedTextField(
+                        value = draftSenders,
+                        onValueChange = { draftSenders = it },
+                        label = { Text("放行发送人昵称（逗号分隔）") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_source_edit_senders"),
+                    )
+                    Text("附件载体", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TriggerAttachmentKind.entries.forEach { option ->
+                            FilterChip(
+                                selected = option in draftAttachments,
+                                onClick = {
+                                    draftAttachments = if (option in draftAttachments) {
+                                        draftAttachments - option
+                                    } else {
+                                        draftAttachments + option
+                                    }
+                                },
+                                label = { Text(option.displayName) },
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .testTag("detail_source_edit_attachment_${option.name}"),
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = draftKeywords,
+                        onValueChange = { draftKeywords = it },
+                        label = { Text("触发词（逗号分隔）") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_source_edit_keywords"),
+                    )
+                }
             }
         },
         confirmButton = {
@@ -1017,6 +1128,14 @@ private fun WatchSourceEditDialog(
                                 block = parseWatchKeywords(blockDraft),
                             ),
                             selectedPointIds.toList(),
+                        )
+                        onSaveTrigger(
+                            draftMode,
+                            draftParse,
+                            draftAtAll,
+                            parseWatchKeywords(draftSenders),
+                            draftAttachments.toList(),
+                            parseWatchKeywords(draftKeywords),
                         )
                     },
                     modifier = Modifier.testTag("detail_source_edit_save"),

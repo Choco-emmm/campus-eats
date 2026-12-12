@@ -674,4 +674,32 @@ class PurchaseAdviceServiceTest {
         svc.advise(oneShotDemand = null)
         assertThat(transport.callCount).isEqualTo(1)
     }
+
+    @Test
+    fun merchantPrivateNote_neverReachesPurchaseRequestBody() = runTest {
+        configureByok()
+        val secret = "老板留的暗号m9x2"
+        merchants.createMerchant(
+            MerchantDraft(
+                name = "坚果铺",
+                supplyMode = SupplyMode.RETAIL_BRAND,
+                stance = MerchantStance.FAVORITE,
+                notes = secret,
+                channels = listOf(
+                    ChannelEntryDraft(
+                        platform = ChannelPlatform.MEITUAN,
+                        label = "坚果铺",
+                        rawTarget = "https://dpurl.cn/坚果铺",
+                        isPreferred = true,
+                    ),
+                ),
+            ),
+        )
+        transport.response = openAiBody(emptyInner)
+
+        svc.advise(oneShotDemand = "想补点干货")
+
+        val body = transport.requests.single().let { it.systemPrompt + "\n" + it.userText }
+        assertThat(body).doesNotContain(secret)
+    }
 }

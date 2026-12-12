@@ -4,6 +4,7 @@ import com.campuseats.core.ByokConfigResolver
 import com.campuseats.core.Clock
 import com.campuseats.core.DAY_MILLIS
 import com.campuseats.parser.ByokConfig
+import com.campuseats.parser.AiModule
 import com.campuseats.parser.L2ChatRequest
 import com.campuseats.parser.L2Transport
 import com.campuseats.parser.ModelResponseCleaner
@@ -114,12 +115,14 @@ class DailyRecommendationService(
                 knownItems = knownItems,
             )
             val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
+            // 是否脱敏由外发出口（AuditedL2Transport）按用户开关统一决定并如实写审计标记。
             val request = L2ChatRequest(
                 endpoint = endpoint,
                 apiKey = config.apiKey ?: "",
                 model = config.modelName.trim(),
                 systemPrompt = assembly.systemPrompt,
                 userText = assembly.userText,
+                module = AiModule.DAILY_RECOMMENDATION,
             )
             val body = transport.postChatCompletion(request).getOrThrow()
             val content = extractContent(body)

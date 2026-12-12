@@ -3,12 +3,17 @@ package com.campuseats.storage
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.StoredKeywordList
+import com.campuseats.parser.TriggerAttachmentKind
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -263,5 +268,149 @@ class WatchSourceRepositoryTest {
         repository.save("m-1", "午团群", WatchSourceType.GROUP_CHAT)
 
         assertThat(repository.getLastPickupPointId(saved.id)).isEqualTo("p-1")
+    }
+
+    @Test
+    fun newlySavedSource_defaultsToAnyNotificationAndLocalOnly() = runTest {
+        seedMerchant("m-1")
+
+        val saved = repository.save("m-1", "午团群", WatchSourceType.GROUP_CHAT)
+        val source = repository.observeAll().first().single()
+
+        // 新建来源默认收到即触发；空条件静默丢弃只会来自用户在条件配置里主动取消全部勾选。
+        assertThat(source.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
+        assertThat(source.triggerAtAll).isFalse()
+        assertThat(source.triggerSenders).isEmpty()
+        assertThat(source.triggerAttachments).isEmpty()
+        assertThat(source.triggerKeywords).isEmpty()
+        assertThat(source.parseMode).isEqualTo(ParseMode.LOCAL_ONLY)
+        assertThat(saved.parseMode).isEqualTo(ParseMode.LOCAL_ONLY)
+    }
+
+    @Test
+    fun saveStoresTriggerAndParseConfig_roundTrip() = runTest {
+        seedMerchant("m-1")
+
+        val saved = repository.save(
+            merchantId = "m-1",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerAtAll = true,
+            triggerSenders = listOf("客服小王", " 阿莉 "),
+            triggerAttachments = listOf(TriggerAttachmentKind.MINI_PROGRAM, TriggerAttachmentKind.IMAGE),
+            triggerKeywords = listOf("开团", "接龙"),
+            parseMode = ParseMode.AI_HOSTED,
+        )
+
+        val source = repository.observeAll().first().single()
+        assertThat(source.id).isEqualTo(saved.id)
+        assertThat(source.triggerMode).isEqualTo(TriggerMode.CONDITIONAL)
+        assertThat(source.triggerAtAll).isTrue()
+        assertThat(source.triggerSenders).containsExactly("客服小王", "阿莉")
+        assertThat(source.triggerAttachments)
+            .containsExactly(TriggerAttachmentKind.MINI_PROGRAM, TriggerAttachmentKind.IMAGE)
+        assertThat(source.triggerKeywords).containsExactly("开团", "接龙")
+        assertThat(source.parseMode).isEqualTo(ParseMode.AI_HOSTED)
+    }
+
+    @Test
+    fun updateTriggerConfig_replacesWholeConfigAndClearsConditions() = runTest {
+        seedMerchant("m-1")
+        val saved = repository.save("m-1", "午团群", WatchSourceType.GROUP_CHAT)
+        repository.updateTriggerConfig(
+            id = saved.id,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+            parseMode = ParseMode.LOCAL_ONLY,
+            triggerAtAll = false,
+            triggerSenders = listOf("客服小王"),
+            triggerAttachments = listOf(TriggerAttachmentKind.LINK),
+            triggerKeywords = emptyList(),
+        )
+
+        val source = repository.observeAll().first().single()
+        assertThat(source.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
+        assertThat(source.parseMode).isEqualTo(ParseMode.LOCAL_ONLY)
+        assertThat(source.triggerSenders).containsExactly("客服小王")
+        assertThat(source.triggerAttachments).containsExactly(TriggerAttachmentKind.LINK)
+        assertThat(source.triggerKeywords).isEmpty()
+
+        repository.updateTriggerConfig(
+            id = saved.id,
+            triggerMode = TriggerMode.CONDITIONAL,
+            parseMode = ParseMode.LOCAL_ONLY,
+            triggerAtAll = false,
+            triggerSenders = emptyList(),
+            triggerAttachments = emptyList(),
+            triggerKeywords = emptyList(),
+        )
+        val cleared = repository.observeAll().first().single()
+        assertThat(cleared.triggerSenders).isEmpty()
+        assertThat(cleared.triggerAttachments).isEmpty()
+        assertThat(cleared.triggerKeywords).isEmpty()
+    }
+
+    @Test
+    fun reSavingSource_preservesTriggerConfig() = runTest {
+        seedMerchant("m-1")
+        val saved = repository.save(
+            "m-1",
+            "午团群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+            triggerSenders = listOf("客服小王"),
+            triggerAttachments = listOf(TriggerAttachmentKind.MINI_PROGRAM),
+            triggerKeywords = listOf("开团"),
+            parseMode = ParseMode.AI_HOSTED,
+        )
+
+        // 再次按同名保存（不带触发配置）：既有闸门 / 解析方式不得被覆盖回默认。
+        repository.save("m-1", "午团群", WatchSourceType.GROUP_CHAT)
+
+        val source = repository.observeAll().first().single()
+        assertThat(source.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
+        assertThat(source.triggerSenders).containsExactly("客服小王")
+        assertThat(source.triggerAttachments).containsExactly(TriggerAttachmentKind.MINI_PROGRAM)
+        assertThat(source.triggerKeywords).containsExactly("开团")
+        assertThat(source.parseMode).isEqualTo(ParseMode.AI_HOSTED)
+    }
+
+    @Test
+    fun concurrentRenameAndTriggerConfigSave_keepBothEdits() = runTest {
+        seedMerchant("m-1")
+        val saved = repository.save("m-1", "午团群", WatchSourceType.GROUP_CHAT)
+        val block = StoredKeywordList(block = listOf("外卖红包"))
+
+        // 界面上「保存来源」与「保存触发条件」是两次独立调用：并发回写时后写的一方不得带回旧快照。
+        repeat(20) { round ->
+            val name = "晚团群$round"
+            val barrier = CompletableDeferred<Unit>()
+            val rename = launch {
+                barrier.await()
+                repository.updateSource(saved.id, name, block)
+            }
+            val trigger = launch {
+                barrier.await()
+                repository.updateTriggerConfig(
+                    id = saved.id,
+                    triggerMode = TriggerMode.CONDITIONAL,
+                    parseMode = ParseMode.AI_HOSTED,
+                    triggerAtAll = false,
+                    triggerSenders = listOf("客服小王"),
+                    triggerAttachments = emptyList(),
+                    triggerKeywords = listOf("开团"),
+                )
+            }
+            barrier.complete(Unit)
+            rename.join()
+            trigger.join()
+
+            val source = repository.observeAll().first().single()
+            assertThat(source.sourceName).isEqualTo(name)
+            assertThat(source.keywordList.block).containsExactly("外卖红包")
+            assertThat(source.parseMode).isEqualTo(ParseMode.AI_HOSTED)
+            assertThat(source.triggerSenders).containsExactly("客服小王")
+            assertThat(source.triggerKeywords).containsExactly("开团")
+        }
     }
 }

@@ -16,6 +16,9 @@ import com.campuseats.capture.NoOpCaptureAlertPort
 import com.campuseats.capture.NoOpGroupBuyActivitySavePort
 import com.campuseats.capture.StopClosureLocatability
 import com.campuseats.parser.LocalKeywordCategory
+import com.campuseats.parser.ParseMode
+import com.campuseats.parser.TriggerAttachmentKind
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.CampusMealSlot
@@ -36,6 +39,7 @@ import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.FakeL2ParserClient
 import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -388,11 +392,136 @@ class NotificationOrchestratorTest {
             )
         )
 
-        val result = orchestrator.handle(snap(text = "甜品商家A：以上接龙都有，现在停接"))
+        val result = orchestrator.handle(snap(text = "甜品商家A：以上都有，现在停接"))
 
         assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
         val log = auditRepository.observeLogs().first().first()
         assertThat(log.activityId).isNotNull()
+    }
+
+    @Test
+    fun notification_openWordWithStopWord_doesNotCloseActivity() = runTest {
+        val merchant = createMerchant()
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "双拼 13.8 元",
+            )
+        )
+
+        val result = orchestrator.handle(snap(text = "甜品商家A：今天开团，现在停接"))
+
+        assertThat(result.outcome).isNotInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
+        val reloaded = groupBuys.observeActivities().first().single()
+        assertThat(reloaded.isClosed).isFalse()
+    }
+
+    @Test
+    fun notification_priceWithStopWord_doesNotCloseActivity() = runTest {
+        val merchant = createMerchant()
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "双拼 13.8 元",
+            )
+        )
+
+        val result = orchestrator.handle(snap(text = "甜品商家A：双拼 13.8 元，现在停接"))
+
+        assertThat(result.outcome).isNotInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
+        val reloaded = groupBuys.observeActivities().first().single()
+        assertThat(reloaded.isClosed).isFalse()
+    }
+
+    @Test
+    fun notification_cutoffLabelWithStopWord_doesNotCloseActivity() = runTest {
+        val merchant = createMerchant()
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "双拼 13.8 元",
+            )
+        )
+
+        val result = orchestrator.handle(snap(text = "甜品商家A：截单时间：明天 18:00，现在停接"))
+
+        assertThat(result.outcome).isNotInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
+        val reloaded = groupBuys.observeActivities().first().single()
+        assertThat(reloaded.isClosed).isFalse()
+    }
+
+    @Test
+    fun pureStatusPhrase_uniqueMatch_closesActivityAndDismissesReminder() = runTest {
+        val dismissal = RecordingDismissalPort()
+        val stopService = GroupBuyCaptureService(
+            ocrEngine = FakeOcrEngine(),
+            merchants = merchants,
+            leadRepository = leads,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            globalKeywordsProvider = { preferences.observePreferences().first().globalKeywords },
+            watchSources = watchSources,
+            dismissalPort = dismissal,
+        )
+        val stopOrchestrator = NotificationCaptureOrchestrator(
+            sink = stopService,
+            auditRepository = auditRepository,
+            preferences = preferences,
+        )
+        val merchant = createMerchant()
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "午餐单",
+                mealDateEpochDay = clock.today().toEpochDay(),
+                mealSlot = CampusMealSlot.LUNCH,
+            )
+        )
+
+        val result = stopOrchestrator.handle(snap(text = "甜品商家A：今天午餐已停接"))
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
+        assertThat(dismissal.dismissed).hasSize(1)
+        val closed = groupBuys.observeActivities().first().single()
+        assertThat(closed.isClosed).isTrue()
+    }
+
+    @Test
+    fun pureStatusPhrase_noUniqueMatch_leavesActivitiesOpen() = runTest {
+        val merchant = createMerchant()
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "午餐单",
+                mealDateEpochDay = clock.today().toEpochDay(),
+                mealSlot = CampusMealSlot.LUNCH,
+            )
+        )
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "晚餐单",
+                mealDateEpochDay = clock.today().toEpochDay(),
+                mealSlot = CampusMealSlot.DINNER,
+            )
+        )
+
+        val result = orchestrator.handle(snap(text = "甜品商家A：现在停接"))
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
+        groupBuys.observeActivities().first().forEach { assertThat(it.isClosed).isFalse() }
     }
 
     @Test
@@ -522,6 +651,159 @@ class NotificationOrchestratorTest {
         assertThat(promoted.reason).isNotNull()
         assertThat(promoted.reason).isNotEmpty()
         assertThat(groupBuys.observeActivities().first()).hasSize(1)
+    }
+
+    @Test
+    fun conditionalBoundSource_dropsMessageWithoutAnyConfiguredCondition() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(
+            merchant.merchant.id,
+            "甜品福利群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerAtAll = true,
+            triggerSenders = listOf("客服小王"),
+            triggerAttachments = listOf(TriggerAttachmentKind.MINI_PROGRAM),
+            triggerKeywords = listOf("接龙"),
+        )
+
+        // 群友闲聊：无 @所有人、非指定发送人、无附件、无触发词，闸门静默丢弃。
+        val result = orchestrator.handle(
+            snap(title = "甜品福利群", text = "阿莉：这个多少钱一份", id = 80),
+        )
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+    }
+
+    @Test
+    fun emptyConditionBoundSource_notificationIsNotParsed() = runTest {
+        val merchant = createMerchant()
+        // CONDITIONAL 且一项条件都没勾选：纯本地与 AI 托管一视同仁，通知不解析、不落线索、不建活动。
+        watchSources.save(
+            merchant.merchant.id,
+            "甜品福利群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            parseMode = ParseMode.LOCAL_ONLY,
+            triggerAtAll = false,
+            triggerSenders = emptyList(),
+            triggerAttachments = emptyList(),
+            triggerKeywords = emptyList(),
+        )
+
+        val result = orchestrator.handle(
+            snap(title = "甜品福利群", text = "甜品商家A：明天 11:30 开团，栗子泥奶酪球", id = 85),
+        )
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(auditRepository.observeLogs().first()).isEmpty()
+    }
+
+    @Test
+    fun emptyConditionBoundSource_triggersZeroAiClientCall() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(
+            merchant.merchant.id,
+            "甜品福利群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            parseMode = ParseMode.AI_HOSTED,
+            triggerAtAll = false,
+            triggerSenders = emptyList(),
+            triggerAttachments = emptyList(),
+            triggerKeywords = emptyList(),
+        )
+
+        val l2 = FakeL2ParserClient()
+        val aiSink = GroupBuyCaptureService(
+            ocrEngine = FakeOcrEngine(),
+            merchants = merchants,
+            leadRepository = leads,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            globalKeywordsProvider = { preferences.observePreferences().first().globalKeywords },
+            watchSources = watchSources,
+            l2Client = l2,
+        )
+        val aiOrchestrator = NotificationCaptureOrchestrator(
+            sink = aiSink,
+            auditRepository = auditRepository,
+            preferences = preferences,
+        )
+
+        val result = aiOrchestrator.handle(
+            snap(title = "甜品福利群", text = "甜品商家A：明天 11:30 开团，栗子泥奶酪球", id = 86),
+        )
+
+        assertThat(result.outcome).isEqualTo(GroupBuyCaptureOutcome.Ignored)
+        // 空条件来源在闸门处即被丢弃：不进入 AI 托管解析，L2 客户端零调用。
+        assertThat(l2.callCount).isEqualTo(0)
+    }
+
+    @Test
+    fun conditionalBoundSource_passesWhenAtAllConditionHit() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(
+            merchant.merchant.id,
+            "甜品福利群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerAtAll = true,
+        )
+
+        val result = orchestrator.handle(
+            snap(title = "甜品福利群", text = "@所有人 明天 11:30 开团，栗子泥奶酪球", id = 81),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(auditRepository.observeLogs().first()).hasSize(1)
+    }
+
+    @Test
+    fun conditionalBoundSource_passesWhenConfiguredKeywordHit() = runTest {
+        val merchant = createMerchant("面包商家B")
+        watchSources.save(
+            merchant.merchant.id,
+            "面包群",
+            WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerKeywords = listOf("开团"),
+        )
+
+        val result = orchestrator.handle(
+            snap(title = "面包群", text = "面包商家B：明天开团，火腿芝士", id = 82),
+        )
+
+        // 触发词命中且为已绑定来源：不再退回线索，直接落活动。
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(groupBuys.observeActivities().first()).hasSize(1)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+    }
+
+    @Test
+    fun anyNotificationBoundSource_passesMessageIntoParseWithoutSignalDependency() = runTest {
+        val merchant = createMerchant()
+        watchSources.save(
+            merchant.merchant.id,
+            "客服小王",
+            WatchSourceType.MERCHANT_DM,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+            parseMode = ParseMode.LOCAL_ONLY,
+        )
+
+        // 收到即触发：不依赖 @所有人 / 卡片 / 链接 / 触发词，进入本地解析路径。
+        val result = orchestrator.handle(
+            snap(title = "客服小王", text = "客服小王：明天 12:00 开团下单", id = 83),
+        )
+
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.merchantId).isEqualTo(merchant.merchant.id)
     }
 
     @Test
@@ -770,7 +1052,7 @@ class NotificationOrchestratorTest {
             StopClosureCase(
                 name = "唯一午餐场次停接，同商家晚餐保持可订",
                 title = "波波福利群",
-                body = "波波团餐：10.10 午餐已截单，停止接龙",
+                body = "波波团餐：10.10 午餐已截单，停止接单",
                 clockMillis = millis(2025, 10, 10, 10, 20),
                 expectation = ExpectedOutcome.CLOSED_EXISTING,
                 seed = {
@@ -815,7 +1097,7 @@ class NotificationOrchestratorTest {
             StopClosureCase(
                 name = "只有日期无午晚餐，落待确认线索",
                 title = "波波福利群",
-                body = "波波团餐：10.10 已截单，停止接龙",
+                body = "波波团餐：10.10 已截单，停止接单",
                 clockMillis = millis(2025, 10, 10, 10, 20),
                 expectation = ExpectedOutcome.LEAD_CREATED,
                 expectedReason = StopClosureLocatability.DATE_ONLY_NO_MEAL_SLOT,
@@ -834,7 +1116,7 @@ class NotificationOrchestratorTest {
             StopClosureCase(
                 name = "只有午晚餐无明确日期，落待确认线索",
                 title = "波波福利群",
-                body = "波波团餐：午餐接龙已停接",
+                body = "波波团餐：午餐已停接",
                 clockMillis = millis(2025, 10, 10, 10, 20),
                 expectation = ExpectedOutcome.LEAD_CREATED,
                 expectedReason = StopClosureLocatability.MEAL_SLOT_ONLY_NO_DATE,
@@ -880,7 +1162,7 @@ class NotificationOrchestratorTest {
             StopClosureCase(
                 name = "跨午夜窗口内的明天午餐唯一定位停接",
                 title = "波波福利群",
-                body = "波波团餐：明天午餐接龙已停接",
+                body = "波波团餐：明天午餐已停接",
                 clockMillis = millis(2025, 10, 9, 20, 0),
                 expectation = ExpectedOutcome.CLOSED_EXISTING,
                 seed = {
@@ -899,7 +1181,7 @@ class NotificationOrchestratorTest {
             StopClosureCase(
                 name = "跨日未来日期只关闭对应场次",
                 title = "波波福利群",
-                body = "波波团餐：12.11 午餐已截单，停止接龙",
+                body = "波波团餐：12.11 午餐已截单，停止接单",
                 clockMillis = millis(2025, 10, 10, 10, 20),
                 expectation = ExpectedOutcome.CLOSED_EXISTING,
                 seed = {
@@ -935,7 +1217,7 @@ class NotificationOrchestratorTest {
             StopClosureCase(
                 name = "身份完整但作用域内无可关闭活动，落待确认线索",
                 title = "波波福利群",
-                body = "波波团餐：10.10 午餐已截单，停止接龙",
+                body = "波波团餐：10.10 午餐已截单，停止接单",
                 clockMillis = millis(2025, 10, 10, 10, 20),
                 expectation = ExpectedOutcome.LEAD_CREATED,
                 expectedReason = StopClosureLocatability.NO_MATCHING_ACTIVITY,

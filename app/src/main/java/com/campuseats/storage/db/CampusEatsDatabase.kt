@@ -28,6 +28,8 @@ import com.campuseats.storage.ChannelPlatform
         PickupPointEntity::class,
         SourcePickupPointEntity::class,
         ActivityPickupPointEntity::class,
+        AiEgressAuditLogEntity::class,
+        AiTokenUsageEntity::class,
     ],
     // #45 订单/备注；#46 物流与日历；#54 特别关注；#55 订单回看附图，升到 11。
     // #78 渠道平台统一「小程序」升到 14；用餐时间可空 + 六档餐段升到 15。
@@ -43,7 +45,9 @@ import com.campuseats.storage.ChannelPlatform
     // 用餐记录放宽商家引用并补商家名快照（未归属餐）+ 商家出摊节奏与当日出摊标记，合并升到 25。
     // #213 绑定来源补「信号即开团」标记列，升到 26；#215 本群词表覆盖列将并入同一迁移。
     // F 批收口：线索补归入活动关联列（自动捕获 / 抑制 / 人工转化时写入），升到 27。
-    version = 27,
+    // 发团来源补触发闸门（收到即触发 / 按条件触发）与解析方式（纯本地 / AI 托管）列，升到 28。
+    // #224 新增 AI 外发审计日志表与按次 Token 用量表，升到 29。
+    version = 29,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -63,6 +67,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun pickupPointDao(): PickupPointDao
     abstract fun sourcePickupPointDao(): SourcePickupPointDao
     abstract fun activityPickupPointDao(): ActivityPickupPointDao
+    abstract fun aiEgressAuditDao(): AiEgressAuditDao
+    abstract fun aiTokenUsageDao(): AiTokenUsageDao
 
     companion object {
         private const val DB_NAME = "campus_eats.db"
@@ -775,6 +781,106 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 27 → 28：发团来源补触发闸门与解析方式配置。
+         *
+         * 存量来源一律回填为「按条件触发 + 纯本地识别」：旧词表（开团 / 停接 / 屏蔽 / 历史屏蔽词）
+         * 归一化后转入自定义触发词；旧词表本身为空时触发词即为空。解析方式纯本地，零外发；
+         * AI 托管调用链后续单独落地。
+         */
+        internal val MIGRATION_27_28 = object : Migration(27, 28) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerMode` TEXT NOT NULL DEFAULT 'CONDITIONAL'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerAtAll` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerSenders` TEXT NOT NULL DEFAULT '[]'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerAttachments` TEXT NOT NULL DEFAULT '[]'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `triggerKeywords` TEXT NOT NULL DEFAULT '[]'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `watch_sources` ADD COLUMN `parseMode` TEXT NOT NULL DEFAULT 'LOCAL_ONLY'"
+                )
+
+                // 旧关键词转入触发词，避免迁移后出现无任何条件、静默失效的来源。
+                val converters = RoomConverters()
+                db.query("SELECT `id`, `keywordList`, `ignoredKeywords` FROM `watch_sources`").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0)
+                        val stored = converters.toStoredKeywordList(cursor.getString(1))
+                        val ignored = converters.toStringList(cursor.getString(2))
+                        val triggerWords = (stored.open + stored.stop + stored.block + ignored)
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinct()
+                        db.execSQL(
+                            "UPDATE `watch_sources` SET `triggerKeywords` = ? WHERE `id` = ?",
+                            arrayOf(converters.fromStringList(triggerWords), id),
+                        )
+                    }
+                }
+            }
+        }
+
+        /**
+         * 28 → 29：#224 新增 AI 外发审计日志表（7 天滚动）与按次 Token 用量表（按功能维度聚合今日 / 本月）。
+         * 两张新表与既有数据无关联外键，旧库原样保留；存量无历史外发记录，不回填。
+         */
+        internal val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_egress_audit_logs` (
+                        `id` TEXT NOT NULL,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        `module` TEXT NOT NULL,
+                        `sourceLabel` TEXT,
+                        `redacted` INTEGER NOT NULL,
+                        `summary` TEXT,
+                        `outcome` TEXT NOT NULL,
+                        `modelResult` TEXT,
+                        `promptTokens` INTEGER NOT NULL,
+                        `completionTokens` INTEGER NOT NULL,
+                        `totalTokens` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_egress_audit_logs_createdAtEpochMillis` " +
+                        "ON `ai_egress_audit_logs` (`createdAtEpochMillis`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_token_usage_records` (
+                        `id` TEXT NOT NULL,
+                        `epochMillis` INTEGER NOT NULL,
+                        `module` TEXT NOT NULL,
+                        `promptTokens` INTEGER NOT NULL,
+                        `completionTokens` INTEGER NOT NULL,
+                        `totalTokens` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_token_usage_records_epochMillis` " +
+                        "ON `ai_token_usage_records` (`epochMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_token_usage_records_module` " +
+                        "ON `ai_token_usage_records` (`module`)"
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -802,6 +908,8 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_24_25,
                     MIGRATION_25_26,
                     MIGRATION_26_27,
+                    MIGRATION_27_28,
+                    MIGRATION_28_29,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

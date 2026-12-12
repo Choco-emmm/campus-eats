@@ -332,6 +332,21 @@ data class WatchSourceDto(
      * 与建表默认值一致；恢复后开关状态与导出时一致。
      */
     val signalCreatesActivity: Boolean = false,
+    /**
+     * 触发闸门（v28 起）：`ANY_NOTIFICATION` 收到即触发 / `CONDITIONAL` 按条件触发。
+     * 旧备份缺字段按 `CONDITIONAL` 处理，与迁移默认值一致。
+     */
+    val triggerMode: String = "CONDITIONAL",
+    /** 按条件触发时是否勾选「@所有人」；旧备份缺字段按 false 处理。 */
+    val triggerAtAll: Boolean = false,
+    /** 按条件触发时放行的发送人昵称列表；旧备份缺字段按空集合处理。 */
+    val triggerSenders: List<String> = emptyList(),
+    /** 按条件触发时放行的附件载体类型名（见 [com.campuseats.parser.TriggerAttachmentKind]）。 */
+    val triggerAttachments: List<String> = emptyList(),
+    /** 按条件触发时放行的自定义触发词列表；旧备份缺字段按空集合处理。 */
+    val triggerKeywords: List<String> = emptyList(),
+    /** 解析方式（v28 起）：`LOCAL_ONLY` 纯本地 / `AI_HOSTED` AI 托管；旧备份缺字段按纯本地处理，零外发。 */
+    val parseMode: String = "LOCAL_ONLY",
     val supportedPickupPointIds: List<String> = emptyList(),
     /** 该来源上次选择的取餐点 id；旧备份缺字段时按 null 处理。 */
     val lastPickupPointId: String? = null,

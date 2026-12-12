@@ -303,7 +303,7 @@ class GroupBuyCaptureServiceTest {
             )
         )
 
-        val outcome = service.ingestNotification("g", "m1", "甜品商家A：以上接龙都有，现在停接", now)
+        val outcome = service.ingestNotification("g", "m1", "甜品商家A：以上都有，现在停接", now)
 
         assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
         val activities = groupBuys.observeActivities().first()
@@ -361,7 +361,7 @@ class GroupBuyCaptureServiceTest {
         groupBuys.setCalendarEventId(existing.id, "event-1")
 
         val outcome = serviceWithDismissal.ingestNotification(
-            "g", "m1", "甜品商家A：以上接龙都有，现在停接", now,
+            "g", "m1", "甜品商家A：以上都有，现在停接", now,
         )
 
         assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
@@ -519,6 +519,41 @@ class GroupBuyCaptureServiceTest {
         val lead = leadRepository.observePendingLeads().first()
         assertThat(lead).hasSize(1)
         assertThat(groupBuys.observeActivities().first()).isEmpty()
+    }
+
+    @Test
+    fun activeImport_cutoffLabelWithStopWord_landsOpenDraftWithoutStopClosure() = runTest {
+        createMerchant("甜品商家A")
+        ocrEngine.text = """
+            甜品商家A：明天 12:00 开团下单
+            截单时间：12月14号晚上 8 点
+        """.trimIndent()
+
+        val result = service.analyzeScreenshot("content://active/cutoff-label")
+
+        assertThat(result.isSuccess).isTrue()
+        val outcome = result.getOrThrow().outcome
+        // 主动导入彻底跳过停接判定：落成开团活动 / 待确认草稿，线索不记停接类别。
+        assertThat(outcome).isNotInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
+        val leads = leadRepository.observePendingLeads().first()
+        assertThat(leads).isNotEmpty()
+        leads.forEach { lead -> assertThat(lead.hitCategory).isNotEqualTo("STOP") }
+        groupBuys.observeActivities().first().forEach { assertThat(it.isClosed).isFalse() }
+    }
+
+    @Test
+    fun activeImport_pureStopPhrase_landsLeadWithoutStopClosure() = runTest {
+        createMerchant("甜品商家A")
+        ocrEngine.text = "甜品商家A：今日已停接"
+
+        val result = service.analyzeScreenshot("content://active/pure-stop")
+
+        assertThat(result.isSuccess).isTrue()
+        val outcome = result.getOrThrow().outcome
+        assertThat(outcome).isNotInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
+        val leads = leadRepository.observePendingLeads().first()
+        assertThat(leads).isNotEmpty()
+        leads.forEach { lead -> assertThat(lead.hitCategory).isNotEqualTo("STOP") }
     }
 
     @Test

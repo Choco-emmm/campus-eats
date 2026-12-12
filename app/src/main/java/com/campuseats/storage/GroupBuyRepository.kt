@@ -588,6 +588,16 @@ class GroupBuyRepository(
         )
     }
 
+    /**
+     * 托管合并更新：目标不存在 / 跨商家返回 null；命中人工保护（manuallyEdited / JOINED / SKIPPED）
+     * 的既有活动原样返回，不改动手工字段；其余按场次归并补缺规则合并，模型未回传的时刻不被覆写。
+     */
+    suspend fun mergeCapturedActivity(targetId: String, draft: GroupBuyActivityDraft): GroupBuyActivity? {
+        val existing = activityDao.getById(targetId)?.toDomainWithLinks() ?: return null
+        if (existing.merchantId != draft.merchantId) return null
+        return mergeCaptured(existing, draft)
+    }
+
     private suspend fun mergeCaptured(existing: GroupBuyActivity, draft: GroupBuyActivityDraft): GroupBuyActivity {
         // 锁定以用户显式编辑（manuallyEdited）或已结束处置为准；缺省 / 旧数据默认 MANUAL
         // 不代表人工手改，不能据此拦截后续精确时刻的合并升级。
@@ -651,11 +661,20 @@ class GroupBuyRepository(
         mode: GroupBuyActivityMode,
     ): GroupBuyActivity? {
         val zone = clock.zoneId()
+        val now = clock.nowEpochMillis()
         return activityDao.listByMerchant(draft.merchantId)
             .toDomainWithLinks()
             .firstOrNull { activity ->
-                !activity.isClosed && matchesScope(draft, mode, activity, zone)
+                !activity.isClosed &&
+                    matchesScope(draft, mode, activity, zone) &&
+                    (mode != GroupBuyActivityMode.ONLINE_GROUP_BUY || onlineInProgress(activity, now))
             }
+    }
+
+    /** 线上团购进行中：未关闭，且未过截单；截单时刻为空视为仍在接单。 */
+    private fun onlineInProgress(activity: GroupBuyActivity, now: Long): Boolean {
+        val cutoff = activity.cutoffAtEpochMillis ?: return true
+        return cutoff > now
     }
 
     /**
@@ -675,15 +694,16 @@ class GroupBuyRepository(
         // 草稿带明确预订标识时，只并入持同一标识的场次；标识缺失的旧活动不被静默归并，留待人工核实。
         if (draftKey != null && draftKey != activityKey) return false
 
-        val draftDate = draft.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
-            draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
-        )
-        val activityDate = activity.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
-            activity.openAtEpochMillis, activity.cutoffAtEpochMillis, activity.pickupAtEpochMillis, zone,
-        )
-        if (draftDate != null && activityDate != null && draftDate != activityDate) return false
-
+        // 线上团购按「该商家是否有进行中活动」跨天合并，不再要求同一天；
+        // 校园团餐仍按同一用餐日归场。
         if (mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+            val draftDate = draft.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
+                draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+            )
+            val activityDate = activity.mealDateEpochDay ?: MealIdentity.mealDateEpochDay(
+                activity.openAtEpochMillis, activity.cutoffAtEpochMillis, activity.pickupAtEpochMillis, zone,
+            )
+            if (draftDate != null && activityDate != null && draftDate != activityDate) return false
             val draftSlot = draft.mealSlot ?: MealIdentity.mealSlot(
                 draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
             )

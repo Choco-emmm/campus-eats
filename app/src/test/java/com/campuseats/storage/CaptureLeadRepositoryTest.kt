@@ -297,6 +297,27 @@ class CaptureLeadRepositoryTest {
     }
 
     @Test
+    fun convertedBoundLead_leavesPendingInboxAndCreatesFormalActivity() = runTest {
+        // AC6：由线索发起的绑定提交后，线索立即转为正式开团活动，并从捕获线索收件箱消失。
+        val merchant = createMerchant("甜品商家A")
+        val lead = repository.createLead(
+            source = CaptureLeadSource.NOTIFICATION,
+            rawText = "双拼 13.8 元\n12:00 开团，18:00 取餐",
+            merchantId = merchant.merchant.id,
+            slots = listOf(LeadSlot(dateEpochDay = today, pickupMinuteOfDay = 18 * 60)),
+        )
+        assertThat(repository.observePendingLeads().first().map { it.id }).containsExactly(lead.id)
+
+        val created = repository.convertSingle(lead.id)
+
+        val pending = repository.observePendingLeads().first()
+        assertThat(pending).isEmpty()
+        assertThat(groupBuys.observeActivities().first().map { it.id }).containsExactly(created.id)
+        assertThat(created.merchantId).isEqualTo(merchant.merchant.id)
+        assertThat(repository.getLead(lead.id)?.status).isEqualTo(CaptureLeadStatus.CONVERTED)
+    }
+
+    @Test
     fun convertSingle_withoutAnySlotStillCreatesTodayActivity() = runTest {
         val merchant = createMerchant("甜品商家A")
         val lead = repository.createLead(

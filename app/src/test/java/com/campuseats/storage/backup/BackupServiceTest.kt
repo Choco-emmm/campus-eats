@@ -41,7 +41,10 @@ import com.campuseats.storage.TrackedItemRepository
 import com.campuseats.storage.TrackedItemTag
 import com.campuseats.storage.TimeSource
 import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.StoredKeywordList
+import com.campuseats.parser.TriggerAttachmentKind
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.AiInferredProfile
 import com.campuseats.storage.AiInferredTag
@@ -2130,6 +2133,121 @@ class BackupServiceTest {
         val restoredEmpty = targetDb.watchSourceDao().getAll().first { it.sourceName == "晚团群" }
         assertThat(targetDb.sourcePickupPointDao().listPointIdsForSource(restoredEmpty.id)).isEmpty()
         targetDb.close()
+    }
+
+    @Test
+    fun fullBackupRoundTripsWatchSourceTriggerAndParseConfig() = runTest {
+        // AC7：触发方式、解析方式、屏蔽词与默认常用取餐点随全量备份往返，恢复后与导出时一致。
+        merchants.createMerchant(
+            MerchantDraft(
+                id = "m-trig",
+                name = "团餐小馆",
+                supplyMode = SupplyMode.DELIVERY,
+                channels = emptyList(),
+            ),
+        )
+        val pointX = pickup.upsert(PickupPointDraft(id = "pp-x", name = "三饭"))
+        val configured = watchSources.save(
+            merchantId = "m-trig",
+            sourceName = "午团群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            keywordList = StoredKeywordList(block = listOf("广告")),
+            pickupPointIds = listOf(pointX.id),
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerAtAll = true,
+            triggerSenders = listOf("客服小王"),
+            triggerAttachments = listOf(TriggerAttachmentKind.MINI_PROGRAM, TriggerAttachmentKind.IMAGE),
+            triggerKeywords = listOf("接龙"),
+            parseMode = ParseMode.AI_HOSTED,
+        )
+        val plain = watchSources.save(
+            merchantId = "m-trig",
+            sourceName = "晚团群",
+            sourceType = WatchSourceType.MERCHANT_DM,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+            parseMode = ParseMode.LOCAL_ONLY,
+        )
+
+        val file = service.exportFull()
+        val configuredDto = file.watchSources.first { it.id == configured.id }
+        assertThat(configuredDto.triggerMode).isEqualTo("CONDITIONAL")
+        assertThat(configuredDto.triggerAtAll).isTrue()
+        assertThat(configuredDto.triggerSenders).containsExactly("客服小王")
+        assertThat(configuredDto.triggerAttachments)
+            .containsExactly(TriggerAttachmentKind.MINI_PROGRAM.name, TriggerAttachmentKind.IMAGE.name)
+        assertThat(configuredDto.triggerKeywords).containsExactly("接龙")
+        assertThat(configuredDto.parseMode).isEqualTo("AI_HOSTED")
+        assertThat(configuredDto.keywordList.block).containsExactly("广告")
+        assertThat(configuredDto.supportedPickupPointIds).containsExactly(pointX.id)
+        val plainDto = file.watchSources.first { it.id == plain.id }
+        assertThat(plainDto.triggerMode).isEqualTo("ANY_NOTIFICATION")
+        assertThat(plainDto.parseMode).isEqualTo("LOCAL_ONLY")
+
+        val text = service.encode(file)
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(targetDb, clock, MerchantRepository(targetDb, clock))
+        targetService.importFull(
+            targetService.decode(text),
+            FullImportMode.RESTORE,
+            DirectoryBackupFileStore(File(tempFolder.root, "snapshots-trigger")),
+        )
+
+        val restored = WatchSourceRepository(targetDb, clock).observeAll().first()
+            .first { it.id == configured.id }
+        assertThat(restored.triggerMode).isEqualTo(TriggerMode.CONDITIONAL)
+        assertThat(restored.triggerAtAll).isTrue()
+        assertThat(restored.triggerSenders).containsExactly("客服小王")
+        assertThat(restored.triggerAttachments)
+            .containsExactly(TriggerAttachmentKind.MINI_PROGRAM, TriggerAttachmentKind.IMAGE)
+        assertThat(restored.triggerKeywords).containsExactly("接龙")
+        assertThat(restored.parseMode).isEqualTo(ParseMode.AI_HOSTED)
+        assertThat(restored.keywordList.block).containsExactly("广告")
+        assertThat(targetDb.sourcePickupPointDao().listPointIdsForSource(configured.id))
+            .containsExactly(pointX.id)
+        val restoredPlain = WatchSourceRepository(targetDb, clock).observeAll().first()
+            .first { it.id == plain.id }
+        assertThat(restoredPlain.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
+        assertThat(restoredPlain.parseMode).isEqualTo(ParseMode.LOCAL_ONLY)
+        targetDb.close()
+    }
+
+    @Test
+    fun legacyWatchSourceDtoWithoutTriggerFields_defaultsToConditionalLocal() = runTest {
+        // 旧备份缺触发 / 解析字段：回退「按条件触发 + 纯本地」，条件列表为空，零外发。
+        val file = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-legacy",
+                    name = "旧店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.ONLINE_BAKERY.code,
+                    stance = null,
+                ),
+            ),
+            watchSources = listOf(
+                WatchSourceDto(
+                    id = "ws-legacy",
+                    merchantId = "m-legacy",
+                    sourceName = "旧福利群",
+                    sourceType = WatchSourceType.GROUP_CHAT.name,
+                    enabled = true,
+                    createdAtEpochMillis = 1,
+                ),
+            ),
+        )
+
+        service.importFull(file, FullImportMode.RESTORE, store)
+
+        val restored = WatchSourceRepository(database, clock).observeAll().first().single()
+        assertThat(restored.triggerMode).isEqualTo(TriggerMode.CONDITIONAL)
+        assertThat(restored.triggerAtAll).isFalse()
+        assertThat(restored.triggerSenders).isEmpty()
+        assertThat(restored.triggerAttachments).isEmpty()
+        assertThat(restored.triggerKeywords).isEmpty()
+        assertThat(restored.parseMode).isEqualTo(ParseMode.LOCAL_ONLY)
     }
 
     @Test

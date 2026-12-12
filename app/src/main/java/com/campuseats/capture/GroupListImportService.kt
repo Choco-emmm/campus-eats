@@ -6,6 +6,7 @@ import com.campuseats.core.VisionEnvironment
 import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.core.VisionSupport
+import com.campuseats.parser.AiModule
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.ParseInput
 import com.campuseats.parser.StoredKeywordList
@@ -76,7 +77,12 @@ class GroupListImportService(
             ?: return Result.failure(IllegalStateException("图片读取失败"))
         val parsed = runCatching {
             val result = l2Client.parse(
-                ParseInput(systemPrompt = GROUP_LIST_SYSTEM_PROMPT, imageUri = dataUrl, text = ""),
+                ParseInput(
+                    systemPrompt = GROUP_LIST_SYSTEM_PROMPT,
+                    imageUri = dataUrl,
+                    text = "",
+                    module = AiModule.VISION,
+                ),
             )
             GroupListParser.parse(listOf(result.getOrThrow()))
         }.getOrElse { return Result.failure(it) }

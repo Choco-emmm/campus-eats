@@ -1108,6 +1108,116 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration27To28_backfillsLegacyKeywordsIntoTriggerConditionsAndKeepsConfig() {
+        // 27→28：来源补触发闸门与解析方式；存量来源回填「按条件触发 + 纯本地」，旧开团 / 停接 /
+        // 屏蔽词与历史忽略词归一化后转入触发词；既有群名 / 类型 / 屏蔽词 / 启停态一字不动，
+        // 不产生外发，也不重复建活动。
+        helper.createDatabase(DB_NAME_27_28, 27).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, schedule, " +
+                    "openOnEpochDay, isArchived, deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 'PERMANENT', " +
+                    "NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO watch_sources (id, merchantId, sourceName, sourceType, enabled, ignoredKeywords, " +
+                    "keywordList, signalCreatesActivity, lastPickupPointId, createdAtEpochMillis) " +
+                    "VALUES ('ws-1', 'm-1', '旧福利群', 'GROUP_CHAT', 1, '[\"广告\"]', " +
+                    "'{\"open\":[\"开团\"],\"stop\":[],\"block\":[]}', 0, NULL, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_27_28,
+            28,
+            true,
+            CampusEatsDatabase.MIGRATION_27_28,
+        )
+
+        db.query(
+            "SELECT sourceName, sourceType, enabled, triggerMode, triggerAtAll, triggerSenders, " +
+                "triggerAttachments, triggerKeywords, parseMode, keywordList FROM watch_sources WHERE id = 'ws-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧福利群")
+            assertThat(cursor.getString(1)).isEqualTo("GROUP_CHAT")
+            assertThat(cursor.getInt(2)).isEqualTo(1)
+            // 迁移默认值：按条件触发 + 纯本地识别；发送人 / 附件条件为空，旧关键词转入触发词。
+            assertThat(cursor.getString(3)).isEqualTo("CONDITIONAL")
+            assertThat(cursor.getInt(4)).isEqualTo(0)
+            assertThat(cursor.getString(5)).isEqualTo("[]")
+            assertThat(cursor.getString(6)).isEqualTo("[]")
+            assertThat(cursor.getString(7)).contains("开团")
+            assertThat(cursor.getString(7)).contains("广告")
+            assertThat(cursor.getString(8)).isEqualTo("LOCAL_ONLY")
+            assertThat(cursor.getString(9)).contains("开团")
+        }
+        // 新列可写入触发配置，供后续按条件触发 / AI 托管使用。
+        db.execSQL(
+            "UPDATE watch_sources SET triggerMode = 'ANY_NOTIFICATION', triggerAtAll = 1, " +
+                "triggerSenders = '[\"客服小王\"]', parseMode = 'AI_HOSTED' WHERE id = 'ws-1'"
+        )
+        db.query("SELECT triggerMode, triggerAtAll, parseMode FROM watch_sources WHERE id = 'ws-1'")
+            .use { cursor ->
+                assertThat(cursor.moveToFirst()).isTrue()
+                assertThat(cursor.getString(0)).isEqualTo("ANY_NOTIFICATION")
+                assertThat(cursor.getInt(1)).isEqualTo(1)
+                assertThat(cursor.getString(2)).isEqualTo("AI_HOSTED")
+            }
+        db.close()
+    }
+
+    @Test
+    fun migration28To29_addsEgressAuditAndTokenUsageTablesWithoutTouchingExistingData() {
+        // 28→29：新增 AI 外发审计日志表（7 天滚动）与按次 Token 用量表；既有商家 / 来源数据原样保留。
+        helper.createDatabase(DB_NAME_28_29, 28).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, schedule, " +
+                    "openOnEpochDay, isArchived, deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, 'PERMANENT', " +
+                    "NULL, 0, NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_28_29,
+            29,
+            true,
+            CampusEatsDatabase.MIGRATION_28_29,
+        )
+
+        db.query("SELECT name FROM merchants WHERE id = 'm-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧小馆")
+        }
+        db.query("SELECT COUNT(*) FROM ai_egress_audit_logs").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        db.query("SELECT COUNT(*) FROM ai_token_usage_records").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(0)
+        }
+        // 新表列结构可写入：审计行与用量行各插一条。
+        db.execSQL(
+            "INSERT INTO ai_egress_audit_logs (id, createdAtEpochMillis, module, sourceLabel, redacted, " +
+                "summary, outcome, modelResult, promptTokens, completionTokens, totalTokens) " +
+                "VALUES ('a-1', 1, 'MANUAL_TEXT', '手动导入', 1, '摘要', 'SUCCESS', 'RECOMMEND', 3, 2, 5)"
+        )
+        db.execSQL(
+            "INSERT INTO ai_token_usage_records (id, epochMillis, module, promptTokens, completionTokens, totalTokens) " +
+                "VALUES ('u-1', 1, 'MANUAL_TEXT', 3, 2, 5)"
+        )
+        db.query("SELECT totalTokens FROM ai_token_usage_records WHERE id = 'u-1'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getInt(0)).isEqualTo(5)
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -1131,5 +1241,7 @@ class CampusEatsMigrationTest {
         const val DB_NAME_24_25 = "migration-24-25-test"
         const val DB_NAME_21_25_CHAIN = "migration-21-25-chain-test"
         const val DB_NAME_26_27 = "migration-26-27-test"
+        const val DB_NAME_27_28 = "migration-27-28-test"
+        const val DB_NAME_28_29 = "migration-28-29-test"
     }
 }

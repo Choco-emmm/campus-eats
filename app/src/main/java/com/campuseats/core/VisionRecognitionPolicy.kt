@@ -1,23 +1,23 @@
 package com.campuseats.core
 
 /**
- * 全局 AI 识图三档：订单识别、记一餐、识团、导入店铺收藏四条链路共用。
+ * 全局解析偏好三档：主动识图与主动文本导入两条链路共用同一套判定。
  */
 enum class VisionMode {
-    /** 自动：联网且能力支持时直传 AI；离线 / 不支持 / 未知 / 失败回退离线 OCR。 */
+    /** 自动：联网且能力支持时直传 AI；离线 / 不支持 / 未知 / 失败回退本地规则。 */
     AUTO,
 
-    /** 仅离线 OCR：不发起 AI 请求。 */
+    /** 仅本地：只走离线 OCR / 本地规则，不发起 AI 请求。 */
     OFFLINE_ONLY,
 
-    /** 仅 AI 直传：不跑离线 OCR；未配置或明确不支持时入口禁用并引导去配置。 */
+    /** 仅 AI：不跑本地规则；未配置或明确不支持时入口禁用并引导去配置。 */
     AI_ONLY;
 
     val label: String
         get() = when (this) {
             AUTO -> "自动"
-            OFFLINE_ONLY -> "仅离线 OCR"
-            AI_ONLY -> "仅 AI 直传"
+            OFFLINE_ONLY -> "仅本地"
+            AI_ONLY -> "仅 AI"
         }
 }
 
@@ -62,10 +62,10 @@ data class VisionEnvironment(
 )
 
 /**
- * 识图路径决策纯函数：四条链路都调这里，不允许各自复制 if-else 分支。
+ * 主动识图 / 主动文本导入路径决策纯函数：两条链路都调这里，不允许各自复制 if-else 分支。
  *
- * 能力判定优先级沿用探测编排：手改标记 > 预设提示 > 实测缓存；[VisionSupport.UNKNOWN] 视为
- * 「不直传但可 OCR」，不得据此禁用整条链路。
+ * 能力判定优先级沿用探测编排：手改标记 > 预设提示 > 实测缓存。仅 AI 档下能力为未知时
+ * 仍直接尝试直传，不静默回落本地规则；只有明确不支持或配置不全才禁用并引导配置。
  */
 object VisionRecognitionPolicy {
 
@@ -77,8 +77,8 @@ object VisionRecognitionPolicy {
     ): VisionDecision {
         if (mode == VisionMode.OFFLINE_ONLY) return VisionDecision.OfflineOcr
 
-        // 入口禁用只发生在「仅 AI 直传」档：未配置或明确不支持时给「去配置」引导；
-        // 自动档遇到未配置 / 不支持 / 未知 / 离线一律回落离线 OCR，不阻断链路。
+        // 入口禁用只发生在「仅 AI」档：未配置或明确不支持时给「去配置」引导；
+        // 自动档遇到未配置 / 不支持 / 未知 / 离线一律回落本地规则，不阻断链路。
         if (!configured) {
             return if (mode == VisionMode.AI_ONLY) {
                 VisionDecision.EntryDisabled(VisionEntryDisabledReason.NOT_CONFIGURED)
@@ -94,11 +94,20 @@ object VisionRecognitionPolicy {
                     VisionDecision.OfflineOcr
                 }
 
-            VisionSupport.UNKNOWN -> VisionDecision.OfflineOcr
+            // 仅 AI 档：能力未知仍直传尝试，不悄悄回退本地规则；自动档未知回落本地。
+            VisionSupport.UNKNOWN ->
+                if (mode == VisionMode.AI_ONLY) {
+                    VisionDecision.DirectUpload(fallbackToOffline = false)
+                } else {
+                    VisionDecision.OfflineOcr
+                }
 
             VisionSupport.SUPPORTED ->
                 if (isOnline) {
                     VisionDecision.DirectUpload(fallbackToOffline = mode == VisionMode.AUTO)
+                } else if (mode == VisionMode.AI_ONLY) {
+                    // 仅 AI 档离线不静默跑本地规则：直传失败后由编排层把网络错误如实上抛。
+                    VisionDecision.DirectUpload(fallbackToOffline = false)
                 } else {
                     VisionDecision.OfflineOcr
                 }

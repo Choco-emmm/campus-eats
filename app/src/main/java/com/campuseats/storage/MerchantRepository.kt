@@ -38,6 +38,10 @@ class MerchantRepository(
         return merchantDao.observeMerchantById(merchantId).map { it?.toDomain() }
     }
 
+    /** 快照直读：需要当前一份商家资料时用，不订阅后续变更；返回 null 表示未收录。 */
+    suspend fun getMerchant(merchantId: String): MerchantProfile? =
+        merchantDao.getMerchantWithRelations(merchantId)?.toDomain()
+
     fun observeMerchants(filter: MerchantFilter = MerchantFilter()): Flow<List<MerchantProfile>> {
         return merchantDao.observeAllActiveMerchants().map { rows ->
             rows.map { it.toDomain() }.filter { profile -> matchesFilter(profile, filter) }

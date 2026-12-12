@@ -2,8 +2,11 @@ package com.campuseats.core
 
 import android.content.Context
 import com.campuseats.capture.AndroidMealPhotoPort
+import com.campuseats.capture.GroupBuyActiveImportService
 import com.campuseats.capture.GroupBuyCaptureService
 import com.campuseats.capture.GroupBuyDismissalPort
+import com.campuseats.capture.CoroutineHostedBatchScheduler
+import com.campuseats.capture.HostedDebounceCoordinator
 import com.campuseats.capture.L2AssistedParseService
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
@@ -15,6 +18,7 @@ import com.campuseats.groupbuy.GroupBuyOrderFulfillmentService
 import com.campuseats.groupbuy.GroupBuyUrgentProvider
 import com.campuseats.parser.AndroidSecretStore
 import com.campuseats.parser.ByokConfig
+import com.campuseats.parser.AuditedL2Transport
 import com.campuseats.parser.HttpUrlConnectionL2Transport
 import com.campuseats.parser.L2ParserClient
 import com.campuseats.parser.L2Transport
@@ -69,6 +73,8 @@ import com.campuseats.storage.backup.BackupFileStore
 import com.campuseats.storage.backup.BackupService
 import com.campuseats.storage.backup.DirectoryBackupFileStore
 import com.campuseats.storage.CaptureAuditLogRepository
+import com.campuseats.storage.AiEgressAuditRepository
+import com.campuseats.storage.AiTokenUsageRepository
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyOrderRepository
 import com.campuseats.storage.GroupBuyRepository
@@ -84,6 +90,9 @@ import com.campuseats.storage.PreferencesVisionProbeCache
 import com.campuseats.storage.ReplenishmentListProvider
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 
 /**
@@ -121,6 +130,7 @@ open class AppContainer(
     reconnectPort: NotificationReconnectPort = NoOpNotificationReconnectPort,
     keepAlivePort: KeepAlivePort = NoOpKeepAlivePort,
     appUpdateTransportOverride: com.campuseats.update.AppUpdateTransport? = null,
+    accountBalanceTransportOverride: AccountBalanceTransport? = null,
     val apkInstallerPort: com.campuseats.update.ApkInstallerPort =
         com.campuseats.update.NoOpApkInstallerPort,
     private val updatesDir: java.io.File =
@@ -131,6 +141,7 @@ open class AppContainer(
     private val injectedReconnectPort: NotificationReconnectPort = reconnectPort
     private val injectedKeepAlivePort: KeepAlivePort = keepAlivePort
     private val injectedAppUpdateTransport = appUpdateTransportOverride
+    private val injectedAccountBalanceTransport = accountBalanceTransportOverride
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
     private val injectedSecretStore: SecretStore? = secretStoreOverride
     private val injectedL2Transport: L2Transport? = l2TransportOverride
@@ -330,6 +341,10 @@ open class AppContainer(
     }
 
     val groupBuyCaptureService: GroupBuyCaptureService by lazy {
+        val hostedCoordinator = HostedDebounceCoordinator(clock = clock)
+        val hostedScheduler = CoroutineHostedBatchScheduler(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
         GroupBuyCaptureService(
             ocrEngine = ocrEngine,
             merchants = merchantRepository,
@@ -356,7 +371,27 @@ open class AppContainer(
             },
             resolveVision = { visionEnvironmentResolver.current() },
             l2Client = l2Client,
+            hostedCoordinator = hostedCoordinator,
+            hostedScheduler = hostedScheduler,
             imageDataUrlProvider = { imageDataUrlProvider(it) },
+        )
+    }
+
+    /** 主动识图 / 主动文本导入：AI 直出结构化字段，命中熟店直接落活动，新店走确认卡。 */
+    val groupBuyActiveImportService: GroupBuyActiveImportService by lazy {
+        GroupBuyActiveImportService(
+            ocrEngine = ocrEngine,
+            merchants = merchantRepository,
+            groupBuys = groupBuyRepository,
+            clock = clock,
+            resolveVision = { visionEnvironmentResolver.current() },
+            l2Client = l2Client,
+            imageDataUrlProvider = { imageDataUrlProvider(it) },
+            activitySavedPort = object : com.campuseats.capture.GroupBuyActivitySavePort {
+                override suspend fun onActivitySaved(activityId: String) {
+                    groupBuyReminderScheduler.onActivitySaved(activityId)
+                }
+            },
         )
     }
 
@@ -440,8 +475,24 @@ open class AppContainer(
         injectedSecretStore ?: MemoryOnlySecretStore()
     }
 
+    /** AI 外发审计日志仓储（7 天滚动，设置页可查看 / 一键清空）。 */
+    val aiEgressAuditRepository: AiEgressAuditRepository by lazy {
+        AiEgressAuditRepository(database, clock)
+    }
+
+    /** 本地 Token 用量统计仓储（今日 / 本月 × 功能维度）。 */
+    val aiTokenUsageRepository: AiTokenUsageRepository by lazy {
+        AiTokenUsageRepository(database, clock)
+    }
+
     private val l2Transport: L2Transport by lazy {
-        injectedL2Transport ?: HttpUrlConnectionL2Transport()
+        injectedL2Transport ?: AuditedL2Transport(
+            delegate = HttpUrlConnectionL2Transport(),
+            auditRepository = aiEgressAuditRepository,
+            usageRepository = aiTokenUsageRepository,
+            clock = clock,
+            redactBeforeSend = { preferencesRepository.observePreferences().first().aiRedactBeforeSend },
+        )
     }
 
     val l2Client: L2ParserClient by lazy {
@@ -465,6 +516,20 @@ open class AppContainer(
             cache = PreferencesVisionProbeCache(preferencesRepository),
             overrideStore = PreferencesVisionOverrideStore(preferencesRepository),
         )
+    }
+
+    /** 账户余额查询编排：只对注册服务商发官方接口，60 秒冷却，失败降级提示。 */
+    val accountBalanceService: AccountBalanceService by lazy {
+        AccountBalanceService(
+            transport = injectedAccountBalanceTransport ?: HttpUrlConnectionAccountBalanceTransport(),
+            preferences = preferencesRepository,
+            clock = clock,
+        )
+    }
+
+    /** 月度用量 / 花销阈值提醒编排：超阈只提醒一次，标记持久化在 DataStore。 */
+    val usageThresholdReminder: UsageThresholdReminder by lazy {
+        UsageThresholdReminder(preferences = preferencesRepository, clock = clock)
     }
 
     /** 三档识图策略所需的环境快照：偏好档位 + BYOK 配置 + 能力判定 + 联网状态，四条链路共用。 */

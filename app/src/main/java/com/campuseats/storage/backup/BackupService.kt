@@ -2,6 +2,9 @@ package com.campuseats.storage.backup
 
 import androidx.room.withTransaction
 import com.campuseats.core.Clock
+import com.campuseats.parser.ParseMode
+import com.campuseats.parser.TriggerAttachmentKind
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ActivityChannelChoice
 import com.campuseats.storage.ActivityChannelChoiceCodec
@@ -1243,6 +1246,12 @@ class BackupService(
         enabled = enabled,
         keywordList = keywordList,
         signalCreatesActivity = signalCreatesActivity,
+        triggerMode = triggerMode.name,
+        triggerAtAll = triggerAtAll,
+        triggerSenders = triggerSenders,
+        triggerAttachments = triggerAttachments,
+        triggerKeywords = triggerKeywords,
+        parseMode = parseMode.name,
         supportedPickupPointIds = pointIds,
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
@@ -1256,6 +1265,14 @@ class BackupService(
         enabled = enabled,
         keywordList = keywordList.normalized(),
         signalCreatesActivity = signalCreatesActivity,
+        triggerMode = runCatching { TriggerMode.valueOf(triggerMode) }.getOrDefault(TriggerMode.CONDITIONAL),
+        triggerAtAll = triggerAtAll,
+        triggerSenders = triggerSenders.map { it.trim() }.filter { it.isNotEmpty() },
+        triggerAttachments = triggerAttachments.mapNotNull { kindName ->
+            runCatching { TriggerAttachmentKind.valueOf(kindName) }.getOrNull()
+        }.map { it.name }.distinct(),
+        triggerKeywords = triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() },
+        parseMode = runCatching { ParseMode.valueOf(parseMode) }.getOrDefault(ParseMode.LOCAL_ONLY),
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,
     )

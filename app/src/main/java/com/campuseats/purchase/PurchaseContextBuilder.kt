@@ -96,8 +96,7 @@ class PurchaseContextBuilder {
                 appendLine(
                     "- ID ${profile.merchant.id}｜${profile.merchant.name}｜印象 ${profile.merchant.stance.displayName}" +
                         "｜历史好评 $good 次、踩雷 $bad 次" +
-                        (liked.ifEmpty { "" }.let { if (it.isNotEmpty()) "｜常点：$it" else "" }) +
-                        (profile.merchant.notes?.takeIf { it.isNotBlank() }?.let { "｜备注：$it" } ?: ""),
+                        (liked.ifEmpty { "" }.let { if (it.isNotEmpty()) "｜常点：$it" else "" }),
                 )
             }
         }

@@ -1,13 +1,18 @@
 package com.campuseats.storage
 
 import androidx.room.withTransaction
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.StoredKeywordList
+import com.campuseats.parser.TriggerAttachmentKind
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.storage.db.SourcePickupPointEntity
 import com.campuseats.storage.db.WatchSourceEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 发团来源：把某个微信群 / 商家私聊名称绑定到商家，命中后放宽动作信号要求。
@@ -27,11 +32,28 @@ data class WatchSource(
     val keywordList: StoredKeywordList = StoredKeywordList(),
     /** 信号即开团：打开后该来源任何通知都自动成场；默认关，仅影响本来源的自动路径。 */
     val signalCreatesActivity: Boolean = false,
+    /** 触发闸门：收到即触发 / 按条件触发；迁移旧来源默认按条件触发。 */
+    val triggerMode: TriggerMode = TriggerMode.CONDITIONAL,
+    /** 按条件触发时是否勾选「@所有人」。 */
+    val triggerAtAll: Boolean = false,
+    /** 按条件触发时放行的发送人昵称列表。 */
+    val triggerSenders: List<String> = emptyList(),
+    /** 按条件触发时放行的附件载体类型。 */
+    val triggerAttachments: List<TriggerAttachmentKind> = emptyList(),
+    /** 按条件触发时放行的自定义触发词列表。 */
+    val triggerKeywords: List<String> = emptyList(),
+    /** 解析方式：纯本地识别 / AI 托管；迁移旧来源默认纯本地，零外发。 */
+    val parseMode: ParseMode = ParseMode.LOCAL_ONLY,
     val pickupPointIds: List<String> = emptyList(),
     /** 该来源上次选择的取餐点 id；预选时需仍在支持集合内才采用。 */
     val lastPickupPointId: String? = null,
     val createdAtEpochMillis: Long,
-)
+) {
+    /** CONDITIONAL 且未勾选任何条件：该来源显式关闭，暂不解析（不解析、不建活动、不调 AI）。 */
+    val hasEmptyCondition: Boolean
+        get() = triggerMode == TriggerMode.CONDITIONAL &&
+            !triggerAtAll && triggerSenders.isEmpty() && triggerAttachments.isEmpty() && triggerKeywords.isEmpty()
+}
 
 class WatchSourceRepository(
     private val database: CampusEatsDatabase,
@@ -40,6 +62,13 @@ class WatchSourceRepository(
     private val dao = database.watchSourceDao()
     private val linkDao = database.sourcePickupPointDao()
     private val pickupDao = database.pickupPointDao()
+
+    /**
+     * 先读整行再回写的写操作（改名 + 词表、启停、信号开关、触发配置）共用同一把锁：
+     * 界面上「保存来源」与「保存触发条件」是两次独立调用，并发时后写的一方若带着旧快照回写，
+     * 会把手改的字段冲掉（表现为改名没保存）。加锁后每次读-改-写串行，后执行的一方一定读到最新行。
+     */
+    private val writeLock = Mutex()
 
     fun observeAll(): Flow<List<WatchSource>> = dao.observeAll().map { entities ->
         entities.map { it.toDomain(linkDao.listPointIdsForSource(it.id)) }
@@ -55,6 +84,12 @@ class WatchSourceRepository(
         keywordList: StoredKeywordList = StoredKeywordList(),
         pickupPointIds: List<String> = emptyList(),
         signalCreatesActivity: Boolean = false,
+        triggerMode: TriggerMode = TriggerMode.ANY_NOTIFICATION,
+        triggerAtAll: Boolean = false,
+        triggerSenders: List<String> = emptyList(),
+        triggerAttachments: List<TriggerAttachmentKind> = emptyList(),
+        triggerKeywords: List<String> = emptyList(),
+        parseMode: ParseMode = ParseMode.LOCAL_ONLY,
     ): WatchSource {
         val normalized = sourceName.trim()
         val existing = dao.getAll().firstOrNull {
@@ -70,6 +105,13 @@ class WatchSourceRepository(
             ignoredKeywords = existing?.ignoredKeywords ?: emptyList(),
             keywordList = existing?.keywordList ?: keywordList.normalized(),
             signalCreatesActivity = existing?.signalCreatesActivity ?: signalCreatesActivity,
+            triggerMode = existing?.triggerMode ?: triggerMode,
+            triggerAtAll = existing?.triggerAtAll ?: triggerAtAll,
+            triggerSenders = existing?.triggerSenders ?: triggerSenders.map { it.trim() }.filter { it.isNotEmpty() },
+            triggerAttachments = existing?.triggerAttachments
+                ?: triggerAttachments.map { it.name }.distinct(),
+            triggerKeywords = existing?.triggerKeywords ?: triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() },
+            parseMode = existing?.parseMode ?: parseMode,
             lastPickupPointId = existing?.lastPickupPointId,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: clock.nowEpochMillis(),
         )
@@ -107,6 +149,12 @@ class WatchSourceRepository(
                     ignoredKeywords = existing?.ignoredKeywords ?: emptyList(),
                     keywordList = existing?.keywordList ?: globalKeywords.normalized(),
                     signalCreatesActivity = existing?.signalCreatesActivity ?: false,
+                    triggerMode = existing?.triggerMode ?: TriggerMode.CONDITIONAL,
+                    triggerAtAll = existing?.triggerAtAll ?: false,
+                    triggerSenders = existing?.triggerSenders ?: emptyList(),
+                    triggerAttachments = existing?.triggerAttachments ?: emptyList(),
+                    triggerKeywords = existing?.triggerKeywords ?: emptyList(),
+                    parseMode = existing?.parseMode ?: ParseMode.LOCAL_ONLY,
                     lastPickupPointId = existing?.lastPickupPointId,
                     createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
                 )
@@ -121,8 +169,8 @@ class WatchSourceRepository(
         sourceName: String,
         keywordList: StoredKeywordList,
         pickupPointIds: List<String> = emptyList(),
-    ) {
-        val existing = dao.get(id) ?: return
+    ) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
         dao.upsert(
             existing.copy(
                 sourceName = sourceName.trim(),
@@ -132,15 +180,38 @@ class WatchSourceRepository(
         replaceSupportedPointIds(id, pickupPointIds)
     }
 
-    suspend fun setEnabled(id: String, enabled: Boolean) {
-        val existing = dao.get(id) ?: return
+    suspend fun setEnabled(id: String, enabled: Boolean) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
         dao.upsert(existing.copy(enabled = enabled))
     }
 
     /** 切换来源级「信号即开团」开关。 */
-    suspend fun setSignalCreatesActivity(id: String, enabled: Boolean) {
-        val existing = dao.get(id) ?: return
+    suspend fun setSignalCreatesActivity(id: String, enabled: Boolean) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
         dao.upsert(existing.copy(signalCreatesActivity = enabled))
+    }
+
+    /** 整体更新来源级触发闸门与解析方式配置。 */
+    suspend fun updateTriggerConfig(
+        id: String,
+        triggerMode: TriggerMode,
+        parseMode: ParseMode,
+        triggerAtAll: Boolean,
+        triggerSenders: List<String>,
+        triggerAttachments: List<TriggerAttachmentKind>,
+        triggerKeywords: List<String>,
+    ) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
+        dao.upsert(
+            existing.copy(
+                triggerMode = triggerMode,
+                parseMode = parseMode,
+                triggerAtAll = triggerAtAll,
+                triggerSenders = triggerSenders.map { it.trim() }.filter { it.isNotEmpty() },
+                triggerAttachments = triggerAttachments.map { it.name }.distinct(),
+                triggerKeywords = triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() },
+            ),
+        )
     }
 
     /** 读取该来源上次选择的取餐点 id（未选择或已清除时为 null）。 */
@@ -219,6 +290,14 @@ class WatchSourceRepository(
         ignoredKeywords = ignoredKeywords,
         keywordList = keywordList,
         signalCreatesActivity = signalCreatesActivity,
+        triggerMode = triggerMode,
+        triggerAtAll = triggerAtAll,
+        triggerSenders = triggerSenders,
+        triggerAttachments = triggerAttachments.mapNotNull { kindName ->
+            runCatching { TriggerAttachmentKind.valueOf(kindName) }.getOrNull()
+        },
+        triggerKeywords = triggerKeywords,
+        parseMode = parseMode,
         pickupPointIds = pickupPointIds,
         lastPickupPointId = lastPickupPointId,
         createdAtEpochMillis = createdAtEpochMillis,

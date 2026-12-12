@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.campuseats.core.Clock
 import com.campuseats.core.SystemClock
+import com.campuseats.core.UsageThresholdType
 import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionSupport
 import com.campuseats.notify.NotificationHealthCodec
@@ -95,6 +96,20 @@ data class UserPreferences(
     val keepAliveNotificationEnabled: Boolean = false,
     /** 最近一次监听断连重绑的时间戳（毫秒），未重绑过为 null。 */
     val lastNotifyRebindEpochMillis: Long? = null,
+    /** 发往 AI 前是否在本机做本地脱敏（默认开启）；关闭后外发原文，由用户自行取舍隐私与解析完整度。 */
+    val aiRedactBeforeSend: Boolean = true,
+    /** 手填输入单价（元 / 百万 Token）；空串表示未填。 */
+    val usageInputPricePerMillionTokens: String = "",
+    /** 手填输出单价（元 / 百万 Token）；空串表示未填。 */
+    val usageOutputPricePerMillionTokens: String = "",
+    /** 月度提醒阈值类型；默认不提醒。 */
+    val usageThresholdType: UsageThresholdType = UsageThresholdType.NONE,
+    /** 月度提醒阈值数值（Token 整数或金额元）；阈值类型为 NONE 时为空。 */
+    val usageThresholdValue: String = "",
+    /** 已提醒标记：同一阈值同一周期只提醒一次；格式 `类型|值|yyyy-MM`。 */
+    val usageThresholdReminderMarker: String? = null,
+    /** 上次成功刷新账户余额的时间戳（毫秒），用于 60 秒手动刷新冷却。 */
+    val lastBalanceRefreshEpochMillis: Long? = null,
 )
 
 class UserPreferencesRepository(
@@ -149,6 +164,15 @@ class UserPreferencesRepository(
             notifyGuideSeen = prefs[KEY_NOTIFY_GUIDE_SEEN] ?: false,
             keepAliveNotificationEnabled = prefs[KEY_KEEP_ALIVE_NOTIFICATION_ENABLED] ?: false,
             lastNotifyRebindEpochMillis = prefs[KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS],
+            aiRedactBeforeSend = prefs[KEY_AI_REDACT_BEFORE_SEND] ?: true,
+            usageInputPricePerMillionTokens = prefs[KEY_USAGE_INPUT_PRICE_PER_MILLION] ?: "",
+            usageOutputPricePerMillionTokens = prefs[KEY_USAGE_OUTPUT_PRICE_PER_MILLION] ?: "",
+            usageThresholdType = prefs[KEY_USAGE_THRESHOLD_TYPE]
+                ?.let { runCatching { UsageThresholdType.valueOf(it) }.getOrNull() }
+                ?: UsageThresholdType.NONE,
+            usageThresholdValue = prefs[KEY_USAGE_THRESHOLD_VALUE] ?: "",
+            usageThresholdReminderMarker = prefs[KEY_USAGE_THRESHOLD_REMINDER_MARKER],
+            lastBalanceRefreshEpochMillis = prefs[KEY_LAST_BALANCE_REFRESH_EPOCH_MILLIS],
         )
     }
 
@@ -533,6 +557,52 @@ class UserPreferencesRepository(
         dataStore.edit { it[KEY_KEEP_ALIVE_NOTIFICATION_ENABLED] = enabled }
     }
 
+    /** 「发往 AI 前本地脱敏」开关：关闭后外发原文，隐私边界由用户自行承担。 */
+    suspend fun setAiRedactBeforeSend(enabled: Boolean) {
+        dataStore.edit { it[KEY_AI_REDACT_BEFORE_SEND] = enabled }
+    }
+
+    /** 保存手填输入 / 输出单价（元 / 百万 Token）；空串清除对应单价。 */
+    suspend fun setUsagePricing(inputPricePerMillionTokens: String, outputPricePerMillionTokens: String) {
+        dataStore.edit {
+            it[KEY_USAGE_INPUT_PRICE_PER_MILLION] = inputPricePerMillionTokens.trim()
+            it[KEY_USAGE_OUTPUT_PRICE_PER_MILLION] = outputPricePerMillionTokens.trim()
+        }
+    }
+
+    /** 保存月度提醒阈值类型与数值；类型为 NONE 时数值清空。 */
+    suspend fun setUsageThreshold(type: UsageThresholdType, value: String) {
+        dataStore.edit {
+            it[KEY_USAGE_THRESHOLD_TYPE] = type.name
+            if (type == UsageThresholdType.NONE) {
+                it.remove(KEY_USAGE_THRESHOLD_VALUE)
+            } else {
+                it[KEY_USAGE_THRESHOLD_VALUE] = value.trim()
+            }
+        }
+    }
+
+    /** 读取已提醒标记；无记录返回 null。 */
+    suspend fun readUsageThresholdReminderMarker(): String? =
+        dataStore.data.first()[KEY_USAGE_THRESHOLD_REMINDER_MARKER]
+
+    /** 写入 / 清除已提醒标记；提醒一次后落盘，进程重启不重复提醒。 */
+    suspend fun writeUsageThresholdReminderMarker(marker: String?) {
+        dataStore.edit { prefs ->
+            if (marker.isNullOrBlank()) prefs.remove(KEY_USAGE_THRESHOLD_REMINDER_MARKER)
+            else prefs[KEY_USAGE_THRESHOLD_REMINDER_MARKER] = marker
+        }
+    }
+
+    /** 读取上次成功刷新余额的时间戳（毫秒）；无记录返回 null。 */
+    suspend fun readLastBalanceRefreshEpochMillis(): Long? =
+        dataStore.data.first()[KEY_LAST_BALANCE_REFRESH_EPOCH_MILLIS]
+
+    /** 记录一次成功的余额刷新时间，冷却窗口从这一刻重新计时。 */
+    suspend fun markBalanceRefreshEpochMillis(epochMillis: Long) {
+        dataStore.edit { it[KEY_LAST_BALANCE_REFRESH_EPOCH_MILLIS] = epochMillis }
+    }
+
     /** 记录最近一次监听断连重绑时间。 */
     suspend fun setLastNotifyRebindEpochMillis(epochMillis: Long) {
         dataStore.edit { it[KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS] = epochMillis }
@@ -682,6 +752,13 @@ class UserPreferencesRepository(
         private val KEY_LAST_EXPIRY_SUMMARY_EPOCH_DAY = intPreferencesKey("last_expiry_summary_epoch_day")
         private val KEY_NOTIFY_GUIDE_SEEN = booleanPreferencesKey("notify_guide_seen")
         private val KEY_KEEP_ALIVE_NOTIFICATION_ENABLED = booleanPreferencesKey("keep_alive_notification_enabled")
+        private val KEY_AI_REDACT_BEFORE_SEND = booleanPreferencesKey("ai_redact_before_send")
+        private val KEY_USAGE_INPUT_PRICE_PER_MILLION = stringPreferencesKey("usage_input_price_per_million_tokens")
+        private val KEY_USAGE_OUTPUT_PRICE_PER_MILLION = stringPreferencesKey("usage_output_price_per_million_tokens")
+        private val KEY_USAGE_THRESHOLD_TYPE = stringPreferencesKey("usage_threshold_type")
+        private val KEY_USAGE_THRESHOLD_VALUE = stringPreferencesKey("usage_threshold_value")
+        private val KEY_USAGE_THRESHOLD_REMINDER_MARKER = stringPreferencesKey("usage_threshold_reminder_marker")
+        private val KEY_LAST_BALANCE_REFRESH_EPOCH_MILLIS = longPreferencesKey("last_balance_refresh_epoch_millis")
         private val KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS = longPreferencesKey("last_notify_rebind_epoch_millis")
         private val KEY_SUPPRESSED_AUTO_SESSIONS = stringSetPreferencesKey("suppressed_auto_capture_sessions")
         private val KEY_NOTIFY_HEALTH_RECORDS_JSON = stringPreferencesKey("notify_health_records_json")

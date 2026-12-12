@@ -6,6 +6,7 @@ import com.campuseats.core.VisionEnvironment
 import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.core.VisionSupport
+import com.campuseats.parser.AiModule
 import com.campuseats.parser.ByokConfig
 import com.campuseats.parser.L2NotConfiguredException
 import com.campuseats.parser.L2ParserClient
@@ -82,7 +83,14 @@ class FavoritesImportService(
         val dataUrl = imageDataUrlProvider(imageUris.first())
             ?: return Result.failure(IllegalStateException("图片读取失败"))
         val parsed = runCatching {
-            val result = l2Client.parse(ParseInput(systemPrompt = FAVORITES_SYSTEM_PROMPT, imageUri = dataUrl, text = ""))
+            val result = l2Client.parse(
+                ParseInput(
+                    systemPrompt = FAVORITES_SYSTEM_PROMPT,
+                    imageUri = dataUrl,
+                    text = "",
+                    module = AiModule.VISION,
+                ),
+            )
             FavoritesImportParser.parse(listOf(result.getOrThrow()))
         }.getOrElse { return Result.failure(it) }
         return Result.success(parsed)
@@ -150,11 +158,14 @@ class FavoritesImportService(
         if (rawText.isBlank()) {
             return Result.failure(IllegalArgumentException("没有可解析的截图文本"))
         }
-        val redacted = Redactor.redact(rawText)
+        val redaction = if (prefs.aiRedactBeforeSend) Redactor.redact(rawText) else null
+        val outboundText = redaction?.redactedText ?: rawText
         return l2Client.parse(
             ParseInput(
-                text = redacted.redactedText,
+                text = outboundText,
                 systemPrompt = FAVORITES_SYSTEM_PROMPT,
+                module = AiModule.MANUAL_TEXT,
+                redacted = prefs.aiRedactBeforeSend,
             )
         ).mapCatching { content ->
             FavoritesImportParser.parse(listOf(content), platformHint).candidates
