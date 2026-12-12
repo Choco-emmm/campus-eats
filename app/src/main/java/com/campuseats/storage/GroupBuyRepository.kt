@@ -588,6 +588,16 @@ class GroupBuyRepository(
         )
     }
 
+    /**
+     * 托管合并更新：目标不存在 / 跨商家返回 null；命中人工保护（manuallyEdited / JOINED / SKIPPED）
+     * 的既有活动原样返回，不改动手工字段；其余按场次归并补缺规则合并，模型未回传的时刻不被覆写。
+     */
+    suspend fun mergeCapturedActivity(targetId: String, draft: GroupBuyActivityDraft): GroupBuyActivity? {
+        val existing = activityDao.getById(targetId)?.toDomainWithLinks() ?: return null
+        if (existing.merchantId != draft.merchantId) return null
+        return mergeCaptured(existing, draft)
+    }
+
     private suspend fun mergeCaptured(existing: GroupBuyActivity, draft: GroupBuyActivityDraft): GroupBuyActivity {
         // 锁定以用户显式编辑（manuallyEdited）或已结束处置为准；缺省 / 旧数据默认 MANUAL
         // 不代表人工手改，不能据此拦截后续精确时刻的合并升级。

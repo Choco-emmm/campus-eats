@@ -19,12 +19,14 @@ import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.storage.WatchSource
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
@@ -119,6 +121,7 @@ class GroupBuyHostedCaptureTest {
 
     private suspend fun seedMerchantAndHostedSource(
         name: String = "甜品商家A",
+        sourceName: String = "甜品福利群",
         note: String? = null,
     ): MerchantProfile = merchants.createMerchant(
         MerchantDraft(
@@ -138,7 +141,7 @@ class GroupBuyHostedCaptureTest {
     ).also { merchant ->
         watchSources.save(
             merchantId = merchant.merchant.id,
-            sourceName = "甜品福利群",
+            sourceName = sourceName,
             sourceType = WatchSourceType.GROUP_CHAT,
             triggerMode = TriggerMode.ANY_NOTIFICATION,
             parseMode = ParseMode.AI_HOSTED,
@@ -243,7 +246,9 @@ class GroupBuyHostedCaptureTest {
                 merchantId = merchant.merchant.id,
                 openAtEpochMillis = now - 60 * 60_000L,
                 cutoffAtEpochMillis = now + 60 * 60_000L,
-                summary = "旧摘要",
+                pickupAtEpochMillis = now + 90 * 60_000L,
+                summary = "",
+                autoCaptured = true,
             ),
         )
         val l2 = FakeL2ParserClient(
@@ -266,7 +271,12 @@ class GroupBuyHostedCaptureTest {
         val activities = groupBuys.observeActivities().first()
         assertThat(activities).hasSize(1)
         assertThat(activities.first().id).isEqualTo(existing.id)
+        // 既有空白摘要由模型一句话摘要补缺。
         assertThat(activities.first().summary).isEqualTo("栗子泥奶酪球 13.8 元")
+        // 模型未回传的时刻不被 null 覆写，沿用既有值。
+        assertThat(activities.first().openAtEpochMillis).isEqualTo(existing.openAtEpochMillis)
+        assertThat(activities.first().cutoffAtEpochMillis).isEqualTo(existing.cutoffAtEpochMillis)
+        assertThat(activities.first().pickupAtEpochMillis).isEqualTo(existing.pickupAtEpochMillis)
     }
 
     @Test
@@ -315,6 +325,107 @@ class GroupBuyHostedCaptureTest {
 
         assertThat(groupBuys.observeActivities().first()).isEmpty()
         assertThat(leads.observePendingLeads().first()).isEmpty()
+    }
+
+    @Test
+    fun hostedAction_mergeUpdate_keepsProtectedActivityUntouched() = runTest {
+        val merchant = seedMerchantAndHostedSource()
+        val existing = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                pickupAtEpochMillis = now + 90 * 60_000L,
+                summary = "手工旧摘要",
+                pickupPointRaw = "三饭",
+                autoCaptured = false,
+            ),
+        )
+        val l2 = FakeL2ParserClient(
+            Result.success(
+                """
+                {
+                  "action": "MERGE_UPDATE",
+                  "targetActivityId": "${existing.id}",
+                  "openAt": "2025-10-10 09:00",
+                  "cutoffAt": "2025-10-10 08:30",
+                  "summary": "AI 新摘要",
+                  "pickupPointRaw": "二饭"
+                }
+                """.trimIndent(),
+            ),
+        )
+        val svc = service(l2)
+
+        svc.ingestNotification("甜品福利群", "m1", "甜品商家A：改一下菜单", now)
+        clock.advanceByMillis(15_000)
+        scheduler.runDue("甜品福利群")
+
+        val saved = groupBuys.observeActivities().first().single()
+        assertThat(saved.id).isEqualTo(existing.id)
+        assertThat(saved.summary).isEqualTo("手工旧摘要")
+        assertThat(saved.openAtEpochMillis).isEqualTo(existing.openAtEpochMillis)
+        assertThat(saved.cutoffAtEpochMillis).isEqualTo(existing.cutoffAtEpochMillis)
+        assertThat(saved.pickupAtEpochMillis).isEqualTo(existing.pickupAtEpochMillis)
+        assertThat(saved.pickupPointRaw).isEqualTo("三饭")
+        assertThat(saved.disposition).isEqualTo(GroupBuyDisposition.PENDING)
+        assertThat(saved.manuallyEdited).isTrue()
+    }
+
+    @Test
+    fun twoBoundSources_dueTogether_applyEachOwnSnapshot() = runTest {
+        seedMerchantAndHostedSource(name = "甜品商家A", sourceName = "群A")
+        seedMerchantAndHostedSource(name = "烘焙商家B", sourceName = "群B")
+        val l2 = FakeL2ParserClient(Result.success("""{"action":"SKIP"}"""))
+        val svc = service(l2)
+
+        svc.ingestNotification("群A", "m1", "甜品商家A 明天 11:40 开团", now)
+        svc.ingestNotification("群B", "m1", "烘焙商家B 明天 17:00 自取", now)
+        clock.advanceByMillis(15_000)
+        scheduler.runDue("群A")
+        scheduler.runDue("群B")
+
+        assertThat(l2.callCount).isEqualTo(2)
+        val callA = l2.calls.single { it.sourceLabel == "群A" }
+        assertThat(callA.text).contains("甜品商家A")
+        assertThat(callA.text).contains("甜品商家A 明天 11:40 开团")
+        val callB = l2.calls.single { it.sourceLabel == "群B" }
+        assertThat(callB.text).contains("烘焙商家B")
+        assertThat(callB.text).contains("烘焙商家B 明天 17:00 自取")
+        assertThat(callB.text).doesNotContain("甜品商家A")
+    }
+
+    @Test
+    fun hostedAction_rejectsUnknownTargetActivityId_fallsBackToLocal() = runTest {
+        val merchant = seedMerchantAndHostedSource()
+        val existing = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60 * 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                summary = "既有摘要",
+                autoCaptured = true,
+            ),
+        )
+        val l2 = FakeL2ParserClient(
+            Result.success("""{"action":"MERGE_UPDATE","targetActivityId":"unknown-id","summary":"瞎编目标"}"""),
+        )
+        val svc = service(l2)
+
+        svc.ingestNotification("甜品福利群", "m1", "甜品商家A：明天 11:40 开团下单", now)
+        clock.advanceByMillis(15_000)
+        scheduler.runDue("甜品福利群")
+
+        assertThat(l2.callCount).isEqualTo(1)
+        // 上下文必须带上既有活动 id，供模型回指；未知目标 id 视为非法并回退本地兜底。
+        assertThat(l2.calls.single().text).contains(existing.id)
+
+        val savedList = groupBuys.observeActivities().first()
+        val saved = savedList.first { it.id == existing.id }
+        assertThat(saved.summary).doesNotContain("瞎编目标")
+        assertThat(savedList.all { !it.summary.contains("瞎编目标") }).isTrue()
+        val persisted = savedList + leads.observePendingLeads().first()
+        assertThat(persisted).isNotEmpty()
     }
 
     //endregion
@@ -455,9 +566,21 @@ class GroupBuyHostedCaptureTest {
     @Test
     fun debounceTimers_drivenByVirtualScheduler_noRealWait() = runTest {
         val sourceKey = "甜品福利群"
-        coordinator.offer(sourceKey, "第一条：开团卡片", now)
+        val context = HostedSourceContext(
+            watch = WatchSource(
+                id = "w1",
+                merchantId = "m1",
+                sourceName = sourceKey,
+                sourceType = WatchSourceType.GROUP_CHAT,
+                enabled = true,
+                createdAtEpochMillis = now,
+            ),
+            channelTarget = null,
+            isOwnMessage = false,
+        )
+        coordinator.offer(sourceKey, "第一条：开团卡片", context, now)
         clock.advanceByMillis(10_000)
-        coordinator.offer(sourceKey, "第二条：菜单与时间", now)
+        coordinator.offer(sourceKey, "第二条：菜单与时间", context, now)
 
         // 距静默到期还差 5 秒、距强制到期还差 20 秒：不应触发。
         assertThat(coordinator.takeDue(now)).isEmpty()
@@ -466,7 +589,7 @@ class GroupBuyHostedCaptureTest {
         clock.advanceByMillis(15_000)
         val due = coordinator.takeDue(now)
         assertThat(due).hasSize(1)
-        assertThat(due.single().second).containsExactly("第一条：开团卡片", "第二条：菜单与时间")
+        assertThat(due.single().messages).containsExactly("第一条：开团卡片", "第二条：菜单与时间")
         assertThat(coordinator.pendingCount()).isEqualTo(0)
     }
 
