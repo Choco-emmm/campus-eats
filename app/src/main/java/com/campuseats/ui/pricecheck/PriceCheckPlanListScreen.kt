@@ -6,31 +6,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.PriceCheckPlan
 
 /**
  * 查价计划列表内容：空态、计划卡片、启停开关与编辑入口。
- * 不包裹 Scaffold / 顶栏，供「定时与提醒」设置页与独立列表页复用。
+ * 不包裹 Scaffold / 顶栏，供「定时与提醒」设置页嵌入；旧的独立列表路由已无入口并移除。
  */
 @Composable
 fun PriceCheckPlanListContent(
@@ -98,46 +91,5 @@ fun PriceCheckPlanListContent(
                 }
             }
         }
-    }
-}
-
-/**
- * 查价计划独立列表页（保留原路由入口）。列表内容见 [PriceCheckPlanListContent]，
- * 「定时与提醒」设置页直接嵌入该内容，避免两份卡片实现。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PriceCheckPlanListScreen(
-    plans: List<PriceCheckPlan>,
-    onBack: () -> Unit,
-    onCreatePlan: () -> Unit,
-    onOpenPlan: (PriceCheckPlan) -> Unit,
-    onTogglePlan: (PriceCheckPlan, Boolean) -> Unit,
-) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                title = {
-                    Text("查价计划", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                },
-            )
-        },
-    ) { innerPadding ->
-        PriceCheckPlanListContent(
-            plans = plans,
-            onCreatePlan = onCreatePlan,
-            onOpenPlan = onOpenPlan,
-            onTogglePlan = onTogglePlan,
-            modifier = Modifier.padding(innerPadding),
-        )
     }
 }

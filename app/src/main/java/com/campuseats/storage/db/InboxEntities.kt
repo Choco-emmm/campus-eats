@@ -66,13 +66,6 @@ interface DurableInboxDao {
     )
     suspend fun nextDue(now: Long, limit: Int): List<DurableInboxEntity>
 
-    /** 按来源键取一批指定状态的条目：为后续「滑动上下文 / 多动作按来源聚合」预留接缝。 */
-    @Query(
-        "SELECT * FROM durable_inbox WHERE sourceKey = :sourceKey AND status = :status " +
-            "ORDER BY receivedAt ASC",
-    )
-    suspend fun listBySourceAndStatus(sourceKey: String, status: String): List<DurableInboxEntity>
-
     /**
      * 来源级滑动上下文窗口：取该来源 `receivedAt >= sinceEpochMillis` 且尚未过期的条目，
      * 按时间正序返回最多 [limit] 条；供托管批次拼接「历史上下文 + 本次新消息」。

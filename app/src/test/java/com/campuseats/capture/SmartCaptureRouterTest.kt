@@ -218,6 +218,32 @@ class SmartCaptureRouterTest {
     }
 
     @Test
+    fun classifierMissingConfidence_keepsTabHintWithoutRedirect() = runTest {
+        env = aiEnv()
+        // 分类结果缺 confidence 字段：不得误纠偏，保持 GROUP_BUY 先验，不弹纠偏条。
+        classifyL2.response = Result.success("""{"intent":"ORDER"}""")
+
+        val result = router.routeImage("uri-group", ContextHint.GROUP_BUY)
+        assertThat(result).isInstanceOf(SmartCaptureResult.Routed::class.java)
+        val routed = result as SmartCaptureResult.Routed
+        assertThat(routed.kind).isEqualTo(CaptureKind.GROUP_BUY)
+        assertThat(routed.redirected).isFalse()
+    }
+
+    @Test
+    fun classifierUnparseableConfidence_keepsTabHintWithoutRedirect() = runTest {
+        env = aiEnv()
+        // confidence 不可解析（非数值）：同样按缺省处理，保持先验、不纠偏。
+        classifyL2.response = Result.success("""{"intent":"ORDER","confidence":"很高"}""")
+
+        val result = router.routeText("吐司 x2 ¥13.80 实付 ¥27.60", ContextHint.GROUP_BUY)
+        assertThat(result).isInstanceOf(SmartCaptureResult.Routed::class.java)
+        val routed = result as SmartCaptureResult.Routed
+        assertThat(routed.kind).isEqualTo(CaptureKind.GROUP_BUY)
+        assertThat(routed.redirected).isFalse()
+    }
+
+    @Test
     fun classifierFailureFallsBackToOfflineHintChain() = runTest {
         env = aiEnv()
         classifyL2.response = Result.failure(IllegalStateException("未配置 AI 端点"))

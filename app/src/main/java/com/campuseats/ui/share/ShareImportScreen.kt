@@ -1,5 +1,11 @@
 package com.campuseats.ui.share
 
+/**
+ * 仅系统分享旧链路 / 测试直挂：生产入口已由 [com.campuseats.capture.SmartCaptureRouter]
+ * 接管（智能捕获路由 + 各类型导入页），本屏与旧的 `share/import` 路由不再有生产导航入口；
+ * 保留供既有 UI 测试直接挂载，勿在新链路中再接线。
+ */
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi

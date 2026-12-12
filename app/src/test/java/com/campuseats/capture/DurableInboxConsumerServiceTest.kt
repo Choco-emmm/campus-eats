@@ -247,21 +247,26 @@ class DurableInboxConsumerServiceTest {
     @Test
     fun auditSummary_isNotTouchedByInboxTtlPurge() = runTest {
         val service = newService()
-        // 既有脱敏审计摘要写审计仓储；收件箱 TTL 清理只删收件箱整行，不触碰审计表。
+        // 原始正文含敏感信息；审计在写入时即脱敏。收件箱 TTL 清理只删收件箱整行，
+        // 不触碰审计表，48h 后库里只剩不可还原的脱敏摘要。
+        val sensitiveBody = "联系人 13800138000，订单号 1234567890123，收货地址 广州市天河区内环东路1号"
         auditRepository.record(
             sourceName = "甜品团",
             channelId = null,
             title = "甜品团",
-            bodyPreview = "脱敏摘要",
+            bodyPreview = sensitiveBody,
             outcome = "LeadCreated",
             cleaned = false,
         )
-        service.enqueue(InboxEnqueueRequest("旧团", "old-1", "过期原文", clock.nowEpochMillis()))
+        service.enqueue(InboxEnqueueRequest("旧团", "old-1", "过期原文 13800138000", clock.nowEpochMillis()))
         clock.advanceByMillis(49 * 60 * 60_000L)
         inbox.purgeExpired(clock.nowEpochMillis())
 
         val logs = auditRepository.observeLogs().first()
         assertThat(logs).hasSize(1)
-        assertThat(logs.single().bodyPreview).isEqualTo("脱敏摘要")
+        val preview = logs.single().bodyPreview.orEmpty()
+        assertThat(preview).doesNotContain("13800138000")
+        assertThat(preview).doesNotContain("1234567890123")
+        assertThat(preview).doesNotContain("内环东路1号")
     }
 }

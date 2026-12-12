@@ -264,8 +264,9 @@ class SmartCaptureRouter(
         val obj = element as? JsonObject ?: return null
         val intent = (obj[FIELD_INTENT] as? JsonPrimitive)?.contentOrNull?.trim()?.uppercase()
         val kind = CaptureKind.entries.firstOrNull { it.name == intent } ?: return null
+        // 置信度缺失 / 不可解析时按 0 处理：视为不足以支持跨类型纠偏，保持调用方 Tab 先验。
         val confidence = (obj[FIELD_CONFIDENCE] as? JsonPrimitive)?.contentOrNull
-            ?.trim()?.toDoubleOrNull() ?: 1.0
+            ?.trim()?.toDoubleOrNull() ?: 0.0
         return ClassifiedIntent(kind, confidence.coerceIn(0.0, 1.0))
     }
 
