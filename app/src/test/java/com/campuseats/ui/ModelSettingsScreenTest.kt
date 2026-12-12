@@ -10,12 +10,19 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import com.campuseats.core.BalanceRefreshState
+import com.campuseats.core.AccountBalance
 import com.campuseats.core.ConnectionFailureReason
 import com.campuseats.core.ConnectionTestResult
 import com.campuseats.core.ModelServicePresets
+import com.campuseats.core.UsagePricing
+import com.campuseats.core.UsageThresholdConfig
+import com.campuseats.core.UsageThresholdType
 import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionProbeOutcome
 import com.campuseats.core.VisionSupport
+import com.campuseats.parser.AiModule
+import com.campuseats.parser.TokenUsage
 import com.campuseats.ui.settings.ModelSettingsScreen
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -54,6 +61,12 @@ class ModelSettingsScreenTest {
         onSetVisionOverride: (
             url: String, model: String, key: String?, support: VisionSupport?,
         ) -> Unit = { _, _, _, _ -> },
+        todayUsage: Map<AiModule, TokenUsage> = emptyMap(),
+        monthUsage: Map<AiModule, TokenUsage> = emptyMap(),
+        pricing: UsagePricing = UsagePricing("", ""),
+        threshold: UsageThresholdConfig = UsageThresholdConfig(UsageThresholdType.NONE, ""),
+        balanceState: BalanceRefreshState = BalanceRefreshState.Idle,
+        thresholdExceeded: Boolean = false,
     ) {
         composeRule.setContent {
             ModelSettingsScreen(
@@ -72,6 +85,12 @@ class ModelSettingsScreenTest {
                 onTestConnection = onTestConnection,
                 onTestVision = onTestVision,
                 onSetVisionOverride = onSetVisionOverride,
+                todayUsage = todayUsage,
+                monthUsage = monthUsage,
+                pricing = pricing,
+                threshold = threshold,
+                balanceState = balanceState,
+                thresholdExceeded = thresholdExceeded,
             )
         }
     }
@@ -317,4 +336,87 @@ class ModelSettingsScreenTest {
         composeRule.onNodeWithTag("vision_privacy_confirm").assertIsDisplayed()
         assertThat(modes).isEmpty()
     }
+
+    @Test
+    fun usageCard_showsTodayMonthTotalsAndPerModuleSplit() {
+        render(
+            todayUsage = mapOf(
+                AiModule.NOTIFY_HOSTED to TokenUsage(10, 5, 15),
+                AiModule.VISION to TokenUsage(20, 10, 30),
+            ),
+            monthUsage = mapOf(
+                AiModule.NOTIFY_HOSTED to TokenUsage(100, 50, 150),
+                AiModule.DAILY_RECOMMENDATION to TokenUsage(200, 100, 300),
+            ),
+            balanceState = BalanceRefreshState.Unsupported,
+        )
+
+        composeRule.onNodeWithText("今日合计 45 · 本月合计 450").assertIsDisplayed()
+        composeRule.onNodeWithText("通知托管：今日 15 · 本月 150").assertIsDisplayed()
+        composeRule.onNodeWithText("识图：今日 30 · 本月 0").assertIsDisplayed()
+        composeRule.onNodeWithText("每日推荐：今日 0 · 本月 300").assertIsDisplayed()
+    }
+
+    @Test
+    fun usageCard_enteredPrices_showEstimatedCostMatchingFormula() {
+        render(
+            monthUsage = mapOf(
+                AiModule.DAILY_RECOMMENDATION to TokenUsage(1_000_000, 500_000, 1_500_000),
+            ),
+            pricing = UsagePricing("2", "8"),
+            balanceState = BalanceRefreshState.Unsupported,
+        )
+
+        // 1,000,000 输入 @ 2 元/百万 + 500,000 输出 @ 8 元/百万 = 6.00 元。
+        assertThat(tagText("usage_month_cost")).contains("¥6.00")
+    }
+
+    @Test
+    fun thresholdWarning_showsWithoutBlockingSave() {
+        render(thresholdExceeded = true, balanceState = BalanceRefreshState.Unsupported)
+
+        composeRule.onNodeWithTag("usage_threshold_warning").assertIsDisplayed()
+        composeRule.onNodeWithTag("model_save").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun unsupportedProvider_hidesBalanceColumnWithoutError() {
+        render(balanceState = BalanceRefreshState.Unsupported)
+
+        composeRule.onNodeWithTag("balance_refresh").assertDoesNotExist()
+        composeRule.onNodeWithTag("balance_value").assertDoesNotExist()
+        composeRule.onNodeWithTag("balance_failure").assertDoesNotExist()
+    }
+
+    @Test
+    fun balanceFailure_showsFallbackHint_keepsLocalUsageData() {
+        render(
+            todayUsage = mapOf(AiModule.VISION to TokenUsage(30, 10, 40)),
+            monthUsage = mapOf(AiModule.VISION to TokenUsage(300, 100, 400)),
+            balanceState = BalanceRefreshState.Failure("网络不可达，余额暂不可用"),
+        )
+
+        composeRule.onNodeWithTag("balance_failure").assertIsDisplayed()
+        assertThat(tagText("balance_failure")).contains("网络不可达")
+        composeRule.onNodeWithText("今日合计 40 · 本月合计 400").assertIsDisplayed()
+    }
+
+    @Test
+    fun balanceSuccess_showsAccountBalance() {
+        render(balanceState = BalanceRefreshState.Success(AccountBalance("CNY", "110.00")))
+
+        composeRule.onNodeWithTag("balance_value").assertIsDisplayed()
+        assertThat(tagText("balance_value")).contains("110.00")
+    }
+
+    @Test
+    fun balanceCooldown_showsHintWithoutRefresh() {
+        render(balanceState = BalanceRefreshState.Cooldown)
+
+        composeRule.onNodeWithTag("balance_cooldown").assertIsDisplayed()
+    }
+
+    private fun tagText(tag: String): String =
+        composeRule.onNodeWithTag(tag).fetchSemanticsNode()
+            .config[SemanticsProperties.Text].joinToString("") { it.text }
 }

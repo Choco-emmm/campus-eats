@@ -43,6 +43,7 @@ import com.campuseats.capture.ParsedBillOrder
 import com.campuseats.core.AppContainer
 import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.parser.L2AssistOutcome
+import com.campuseats.parser.TokenUsage
 import com.campuseats.parser.L2Draft
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.recommend.RecommendationFilters
@@ -123,6 +124,11 @@ import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
 import com.campuseats.ui.pricecheck.PriceCheckPlanListScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.core.ModelProbeForm
+import com.campuseats.core.BalanceProviders
+import com.campuseats.core.BalanceRefreshState
+import com.campuseats.core.UsagePricing
+import com.campuseats.core.UsageThresholdConfig
+import com.campuseats.core.UsageThresholdType
 import com.campuseats.core.VisionDecision
 import com.campuseats.core.VisionEntryDisabledException
 import com.campuseats.core.VisionEntryDisabledReason
@@ -2219,6 +2225,57 @@ fun CampusEatsApp(
                                 savedKey,
                             )
                         }
+                        val balanceProvider = BalanceProviders.forBaseUrl(preferences.l2BaseUrl)
+                        var balanceState by remember {
+                            mutableStateOf<BalanceRefreshState>(
+                                if (balanceProvider == null) BalanceRefreshState.Unsupported else BalanceRefreshState.Idle,
+                            )
+                        }
+                        var thresholdExceeded by remember { mutableStateOf(false) }
+
+                        LaunchedEffect(preferences.l2BaseUrl, keyConfigured) {
+                            val provider = balanceProvider
+                            if (provider == null) {
+                                balanceState = BalanceRefreshState.Unsupported
+                                return@LaunchedEffect
+                            }
+                            if (!keyConfigured) {
+                                balanceState = BalanceRefreshState.Idle
+                                return@LaunchedEffect
+                            }
+                            balanceState = BalanceRefreshState.Loading
+                            balanceState = container.accountBalanceService.refresh(
+                                provider,
+                                container.l2SecretStore.read(),
+                            )
+                        }
+
+                        LaunchedEffect(
+                            monthUsage,
+                            preferences.usageInputPricePerMillionTokens,
+                            preferences.usageOutputPricePerMillionTokens,
+                            preferences.usageThresholdType,
+                            preferences.usageThresholdValue,
+                        ) {
+                            val pricing = UsagePricing(
+                                preferences.usageInputPricePerMillionTokens,
+                                preferences.usageOutputPricePerMillionTokens,
+                            )
+                            val threshold = UsageThresholdConfig(
+                                preferences.usageThresholdType,
+                                preferences.usageThresholdValue,
+                            )
+                            val aggregated = TokenUsage(
+                                promptTokens = monthUsage.values.sumOf { it.promptTokens },
+                                completionTokens = monthUsage.values.sumOf { it.completionTokens },
+                                totalTokens = monthUsage.values.sumOf { it.totalTokens },
+                            )
+                            thresholdExceeded = container.usageThresholdReminder.evaluate(
+                                aggregated,
+                                pricing,
+                                threshold,
+                            )
+                        }
                         ModelSettingsScreen(
                             initialBaseUrl = preferences.l2BaseUrl,
                             initialModelName = preferences.l2ModelName,
@@ -2301,6 +2358,34 @@ fun CampusEatsApp(
                             },
                             todayUsage = todayUsage,
                             monthUsage = monthUsage,
+                            pricing = UsagePricing(
+                                preferences.usageInputPricePerMillionTokens,
+                                preferences.usageOutputPricePerMillionTokens,
+                            ),
+                            threshold = UsageThresholdConfig(
+                                preferences.usageThresholdType,
+                                preferences.usageThresholdValue,
+                            ),
+                            balanceState = balanceState,
+                            thresholdExceeded = thresholdExceeded,
+                            onSavePricing = { input, output ->
+                                scope.launch {
+                                    container.preferencesRepository.setUsagePricing(input, output)
+                                }
+                            },
+                            onSaveThreshold = { type, value ->
+                                scope.launch {
+                                    container.preferencesRepository.setUsageThreshold(type, value)
+                                }
+                            },
+                            onRefreshBalance = {
+                                scope.launch {
+                                    balanceState = container.accountBalanceService.refresh(
+                                        balanceProvider,
+                                        container.l2SecretStore.read(),
+                                    )
+                                }
+                            },
                         )
                     }
 
