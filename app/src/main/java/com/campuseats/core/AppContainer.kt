@@ -125,6 +125,7 @@ open class AppContainer(
     reconnectPort: NotificationReconnectPort = NoOpNotificationReconnectPort,
     keepAlivePort: KeepAlivePort = NoOpKeepAlivePort,
     appUpdateTransportOverride: com.campuseats.update.AppUpdateTransport? = null,
+    accountBalanceTransportOverride: AccountBalanceTransport? = null,
     val apkInstallerPort: com.campuseats.update.ApkInstallerPort =
         com.campuseats.update.NoOpApkInstallerPort,
     private val updatesDir: java.io.File =
@@ -135,6 +136,7 @@ open class AppContainer(
     private val injectedReconnectPort: NotificationReconnectPort = reconnectPort
     private val injectedKeepAlivePort: KeepAlivePort = keepAlivePort
     private val injectedAppUpdateTransport = appUpdateTransportOverride
+    private val injectedAccountBalanceTransport = accountBalanceTransportOverride
     private val injectedUrgentProvider: UrgentGroupMealProvider? = urgentGroupMealProviderOverride
     private val injectedSecretStore: SecretStore? = secretStoreOverride
     private val injectedL2Transport: L2Transport? = l2TransportOverride
@@ -502,6 +504,20 @@ open class AppContainer(
             cache = PreferencesVisionProbeCache(preferencesRepository),
             overrideStore = PreferencesVisionOverrideStore(preferencesRepository),
         )
+    }
+
+    /** 账户余额查询编排：只对注册服务商发官方接口，60 秒冷却，失败降级提示。 */
+    val accountBalanceService: AccountBalanceService by lazy {
+        AccountBalanceService(
+            transport = injectedAccountBalanceTransport ?: HttpUrlConnectionAccountBalanceTransport(),
+            preferences = preferencesRepository,
+            clock = clock,
+        )
+    }
+
+    /** 月度用量 / 花销阈值提醒编排：超阈只提醒一次，标记持久化在 DataStore。 */
+    val usageThresholdReminder: UsageThresholdReminder by lazy {
+        UsageThresholdReminder(preferences = preferencesRepository, clock = clock)
     }
 
     /** 三档识图策略所需的环境快照：偏好档位 + BYOK 配置 + 能力判定 + 联网状态，四条链路共用。 */

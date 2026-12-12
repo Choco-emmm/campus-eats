@@ -44,7 +44,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.campuseats.core.ConnectionTestResult
+import com.campuseats.core.BalanceRefreshState
 import com.campuseats.core.ModelServicePresets
+import com.campuseats.core.UsagePricing
+import com.campuseats.core.UsagePricingCalculator
+import com.campuseats.core.UsageThresholdConfig
+import com.campuseats.core.UsageThresholdType
 import com.campuseats.core.VisionMode
 import com.campuseats.core.VisionProbeOutcome
 import com.campuseats.core.VisionSupport
@@ -101,6 +106,13 @@ fun ModelSettingsScreen(
     onClearAiAudit: () -> Unit = {},
     todayUsage: Map<AiModule, TokenUsage> = emptyMap(),
     monthUsage: Map<AiModule, TokenUsage> = emptyMap(),
+    pricing: UsagePricing = UsagePricing("", ""),
+    threshold: UsageThresholdConfig = UsageThresholdConfig(UsageThresholdType.NONE, ""),
+    balanceState: BalanceRefreshState = BalanceRefreshState.Idle,
+    thresholdExceeded: Boolean = false,
+    onSavePricing: (inputPrice: String, outputPrice: String) -> Unit = { _, _ -> },
+    onSaveThreshold: (type: UsageThresholdType, value: String) -> Unit = { _, _ -> },
+    onRefreshBalance: () -> Unit = {},
 ) {
     var baseUrl by remember { mutableStateOf(initialBaseUrl) }
     var modelName by remember { mutableStateOf(initialModelName) }
@@ -114,6 +126,10 @@ fun ModelSettingsScreen(
     var pendingMode by remember { mutableStateOf<VisionMode?>(null) }
     var showVisionPrivacy by remember { mutableStateOf(false) }
     var aiRedactBeforeSend by remember { mutableStateOf(initialAiRedactBeforeSend) }
+    var inputPrice by remember { mutableStateOf(pricing.inputPricePerMillionTokens) }
+    var outputPrice by remember { mutableStateOf(pricing.outputPricePerMillionTokens) }
+    var thresholdType by remember { mutableStateOf(threshold.type) }
+    var thresholdValue by remember { mutableStateOf(threshold.value) }
 
     var selectedPresetId by remember { mutableStateOf(ModelServicePresets.CUSTOM_ID) }
 
@@ -154,6 +170,34 @@ fun ModelSettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            UsageBalanceCard(
+                todayUsage = todayUsage,
+                monthUsage = monthUsage,
+                inputPrice = inputPrice,
+                outputPrice = outputPrice,
+                thresholdType = thresholdType,
+                thresholdValue = thresholdValue,
+                thresholdExceeded = thresholdExceeded,
+                balanceState = balanceState,
+                onInputPriceChange = {
+                    inputPrice = it
+                    onSavePricing(it, outputPrice)
+                },
+                onOutputPriceChange = {
+                    outputPrice = it
+                    onSavePricing(inputPrice, it)
+                },
+                onThresholdTypeChange = {
+                    thresholdType = it
+                    onSaveThreshold(it, if (it == UsageThresholdType.NONE) "" else thresholdValue)
+                },
+                onThresholdValueChange = {
+                    thresholdValue = it
+                    onSaveThreshold(thresholdType, it)
+                },
+                onRefreshBalance = onRefreshBalance,
+            )
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth(),
@@ -557,38 +601,6 @@ fun ModelSettingsScreen(
                 }
             }
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "Token 用量",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "今日合计 ${todayUsage.values.sumOf { it.totalTokens }} · 本月合计 ${monthUsage.values.sumOf { it.totalTokens }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    AiModule.entries.forEach { module ->
-                        val today = todayUsage[module]
-                        val month = monthUsage[module]
-                        if (today != null || month != null) {
-                            Text(
-                                "${module.label}：今日 ${today?.totalTokens ?: 0} · 本月 ${month?.totalTokens ?: 0}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
             errorMessage?.let { message ->
                 Text(
                     text = message,
@@ -654,4 +666,181 @@ private fun formatAuditTime(epochMillis: Long): String {
     val dt = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDateTime()
     val minute = String.format("%02d", dt.minute)
     return "${dt.monthValue}-${dt.dayOfMonth} ${dt.hour}:$minute"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UsageBalanceCard(
+    todayUsage: Map<AiModule, TokenUsage>,
+    monthUsage: Map<AiModule, TokenUsage>,
+    inputPrice: String,
+    outputPrice: String,
+    thresholdType: UsageThresholdType,
+    thresholdValue: String,
+    thresholdExceeded: Boolean,
+    balanceState: BalanceRefreshState,
+    onInputPriceChange: (String) -> Unit,
+    onOutputPriceChange: (String) -> Unit,
+    onThresholdTypeChange: (UsageThresholdType) -> Unit,
+    onThresholdValueChange: (String) -> Unit,
+    onRefreshBalance: () -> Unit,
+) {
+    val monthAggregated = aggregateUsage(monthUsage)
+    val pricing = UsagePricing(inputPrice, outputPrice)
+    val monthCost = UsagePricingCalculator.estimateCostYuan(monthAggregated, pricing)
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "AI 用量与余额",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "今日合计 ${todayUsage.values.sumOf { it.totalTokens }} · 本月合计 ${monthUsage.values.sumOf { it.totalTokens }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            AiModule.entries.forEach { module ->
+                val today = todayUsage[module]
+                val month = monthUsage[module]
+                if (today != null || month != null) {
+                    Text(
+                        "${module.label}：今日 ${today?.totalTokens ?: 0} · 本月 ${month?.totalTokens ?: 0}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = inputPrice,
+                    onValueChange = onInputPriceChange,
+                    label = { Text("输入单价（元/百万 Token）") },
+                    placeholder = { Text("如 2.00") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("usage_input_price"),
+                )
+                OutlinedTextField(
+                    value = outputPrice,
+                    onValueChange = onOutputPriceChange,
+                    label = { Text("输出单价（元/百万 Token）") },
+                    placeholder = { Text("如 8.00") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("usage_output_price"),
+                )
+            }
+            Text(
+                if (monthCost != null) "本月预估花销：¥${monthCost.toPlainString()}" else "填写输入 / 输出单价后估算本月花销",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("usage_month_cost"),
+            )
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                UsageThresholdType.entries.forEach { type ->
+                    FilterChip(
+                        selected = thresholdType == type,
+                        onClick = { onThresholdTypeChange(type) },
+                        label = { Text(thresholdTypeLabel(type)) },
+                        modifier = Modifier.testTag("usage_threshold_${type.name}"),
+                    )
+                }
+            }
+            if (thresholdType != UsageThresholdType.NONE) {
+                OutlinedTextField(
+                    value = thresholdValue,
+                    onValueChange = onThresholdValueChange,
+                    label = {
+                        Text(
+                            if (thresholdType == UsageThresholdType.MONTHLY_TOKENS) {
+                                "月度 Token 阈值"
+                            } else {
+                                "月度金额阈值（元）"
+                            },
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("usage_threshold_value"),
+                )
+            }
+            if (thresholdExceeded) {
+                Text(
+                    "本月用量 / 花销已超过所设阈值，请注意控制；不影响继续操作。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("usage_threshold_warning"),
+                )
+            }
+
+            when (balanceState) {
+                BalanceRefreshState.Unsupported -> Unit
+                BalanceRefreshState.Idle -> Text(
+                    "已配置推理 Key 后可查询官方账户余额",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("balance_hint"),
+                )
+                BalanceRefreshState.Loading -> Text(
+                    "余额查询中…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("balance_loading"),
+                )
+                is BalanceRefreshState.Success -> Text(
+                    "账户余额：¥${balanceState.balance.totalBalance}（${balanceState.balance.currency}）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("balance_value"),
+                )
+                is BalanceRefreshState.Failure -> Text(
+                    balanceState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("balance_failure"),
+                )
+                BalanceRefreshState.Cooldown -> Text(
+                    "60 秒内已刷新过，请稍后再试",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("balance_cooldown"),
+                )
+            }
+            if (balanceState != BalanceRefreshState.Unsupported) {
+                OutlinedButton(
+                    onClick = onRefreshBalance,
+                    modifier = Modifier.testTag("balance_refresh"),
+                ) { Text("刷新余额") }
+            }
+        }
+    }
+}
+
+private fun aggregateUsage(usage: Map<AiModule, TokenUsage>): TokenUsage {
+    val prompt = usage.values.sumOf { it.promptTokens }
+    val completion = usage.values.sumOf { it.completionTokens }
+    return TokenUsage(
+        promptTokens = prompt,
+        completionTokens = completion,
+        totalTokens = prompt + completion,
+    )
+}
+
+private fun thresholdTypeLabel(type: UsageThresholdType): String = when (type) {
+    UsageThresholdType.NONE -> "不提醒"
+    UsageThresholdType.MONTHLY_TOKENS -> "月度 Token"
+    UsageThresholdType.MONTHLY_AMOUNT -> "月度金额"
 }
