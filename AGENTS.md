@@ -6,3 +6,4 @@
 - **Build, lint & Windows CLI** (running Gradle, ADB, git hooks, or PowerShell commands): see `docs/agents/android-dev.md`.
 - **Release & static distribution** (bumping versions, shipping an APK, server/CI secrets): see `docs/release.md`.
 - **Testing & Robolectric/Compose** (writing or debugging JVM, Room, DataStore, or Compose UI tests): see `docs/agents/android-testing.md`.
+- **AI vision troubleshooting** (vision capability overrides, probe cache, or image capture failures): see `docs/agents/ai-vision.md`.

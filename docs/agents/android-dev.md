@@ -41,18 +41,29 @@ Building several worktrees at once contends over their own `app/build` intermedi
 - Pass multi-line text to `gh` via `--body-file <path>`.
 - Never use PowerShell string `.Replace()` for multi-line source edits (CRLF/backtick mismatches silently no-op); use file edit tools instead.
 
+## Local CLI prerequisites
+
+`git` and `gh` must be on the machine-level/user `PATH`; do not hardcode a personal drive path in scripts or docs. Verify in a fresh terminal with `git --version` and `gh --version`.
+
 ## Local ADB
 
 - If `adb` is not on `PATH`, check `D:\dev\platform-tools\platform-tools\adb.exe` or `$env:ANDROID_HOME\platform-tools\adb.exe`.
-- Prefer `uiautomator` text extraction over reading many full-screen PNGs. Use `adb exec-out uiautomator dump /dev/tty` for a single-round-trip XML dump, then extract `text` / `content-desc` attributes via regex instead of printing the raw XML (raw dumps easily burn 10k+ tokens; some devices append a trailing `UI hierchary dumped to: /dev/tty` line, and PowerShell pipes may need UTF-8 output encoding for Chinese text).
+- Prefer `uiautomator` text extraction over reading many full-screen PNGs. For Chinese UI, dump to a file and pull it (`adb shell uiautomator dump /sdcard/window_dump.xml`, then `adb pull /sdcard/window_dump.xml`), then extract `text` / `content-desc` attributes via regex. `adb exec-out uiautomator dump /dev/tty` can truncate multibyte text through some PowerShell pipes; use it only when the dump is ASCII.
 - Real-device forensics & downgrade recipes:
+  - **Large APK install (>50 MB)**: `adb push <apk> /data/local/tmp/app.apk` then `adb shell pm install -r /data/local/tmp/app.apk`. Streaming `adb install` over a relay/VPN link is prone to timeout mid-transfer.
   - **Downgrade install**: `adb install -r -d <apk>` (required when testing an older `versionCode`).
   - **Backup debuggable app data**: `adb exec-out run-as com.campuseats tar cf - databases files shared_prefs > backup.tar`.
   - **Read Room/SQLite user_version without sqlite3**: read the 4-byte big-endian integer at byte offset `60` of the `.db` header.
   - **`content query --where` quoting**: pass the entire remote shell command in single quotes so PowerShell does not strip inner quotes (e.g. `adb shell 'content query --uri ... --where "col=1"'`).
   - **Multi-image share (`ACTION_SEND_MULTIPLE`)**: `adb shell am start -a android.intent.action.SEND --eu` cannot construct `EXTRA_STREAM` as a `Parcelable` `ArrayList`; verify multi-image sharing via Robolectric/instrumented tests or manual gallery share.
 - To verify the in-app update flow on a real device (local manifest server, `adb reverse`, installer permission gate), see the `真机联调更新链路` section in `docs/release.md`.
-- **Pulling the Room DB**: use `.\scripts\pull-db.ps1` (options: `-Serial <id> -OutDir dist\db`), never a bare `run-as cat databases/campus_eats.db`. Room is in WAL mode, so the single `.db` file is a stale snapshot and rows written since the last checkpoint live in `-wal`; reading only the `.db` produces false "the write never persisted" conclusions. The script pulls db + `-wal` + `-shm` into one folder and force-stops the app first.
-- **Locating UI nodes on device**: `MainActivity` sets `Modifier.semantics { testTagsAsResourceId = true }`, so every Compose `testTag` shows up in `uiautomator dump` as `resource-id`. Match on that instead of guessing pixel coordinates from text bounds — a mis-tap reads as "the button does nothing" and turns into a bogus bug report. Click with the node's own bounds centre, and re-dump after every tap before concluding anything.
+- **Pulling the Room DB**: use `.\scripts\pull-db.ps1` (options: `-Serial <id> -OutDir dist\db`), never a bare `run-as cat databases/campus_eats.db`. Room is in WAL mode, so the single `.db` file is a stale snapshot and rows written since the last checkpoint live in `-wal`; reading only the `.db` produces false "the write never persisted" conclusions. The script pulls db + `-wal` + `-shm` into one folder and force-stops the app first. For ad-hoc read-only queries over those files, use `.\scripts\dbquery.ps1 -What activities|leads|sources|audit|usage`.
+- **Locating UI nodes on device**: debug builds set `Modifier.semantics { testTagsAsResourceId = true }`, so every Compose `testTag` shows up in `uiautomator dump` as `resource-id` (release builds do not expose them). Match on that instead of guessing pixel coordinates from text bounds — a mis-tap reads as "the button does nothing" and turns into a bogus bug report. Click with the node's own bounds centre, and re-dump after every tap before concluding anything.
 - **Typing Chinese**: `adb shell input text` only accepts ASCII. Pinyin keystrokes land in the IME composition bar and must be committed with `input keyevent 66` (`ENTER`), otherwise the field stays empty or keeps stray letters; when the text content does not matter, type an ASCII placeholder instead.
-- **Counting real model calls**: each outbound BYOK request logs one line under tag `L2CALL` (model, image flag, HTTP status, elapsed ms, failures included). Run `adb logcat -c`, exercise the screen, then `adb logcat -d -s L2CALL` — zero lines means the cached result was served and no token was spent.
+- **Counting real model calls**: in debug builds each outbound BYOK request logs one line under tag `L2CALL` (model, image flag, HTTP status, elapsed ms, failures included); release builds log nothing. Run `adb logcat -c`, exercise the screen, then `adb logcat -d -s L2CALL` — zero lines means the cached result was served and no token was spent.
+
+## Device lab (generic troubleshooting)
+
+- **Relay / mesh VPN stuck at `Connecting`**: if the client's domain resolves to a proxy Fake-IP (`198.18.0.0/15`), check DNS rules or configure the connector with the relay's real address. Keep private relay addresses in the untracked `docs/agents/device-lab.local.md`.
+- **ADB over relay is slow but stable**: install large APKs with `push` + `pm install` (see above), and take screenshots with `adb shell screencap -p /sdcard/s.png` + `adb pull` instead of `exec-out screencap`.
+- **Locked device screenshots are black**: `FLAG_SECURE` blanks screencap/uiautomator on the lock screen. Wake the device and unlock first; a lock-screen dump only exposes the notification shade.

@@ -1,7 +1,7 @@
 # Issue tracker: GitHub
 
 Issues and specs for `Choco-emmm/campus-eats` live as GitHub issues. Use the `gh` CLI for all operations.
-If `gh` is not on `PATH` on this Windows machine, invoke `& 'D:\coding\agent-reach\github-cli\bin\gh.exe' ...` (or prepend its directory to `$env:PATH`).
+`gh` must be on `PATH` (user or machine scope); do not hardcode a personal install directory.
 
 **PRs as a request surface: no.**
 
@@ -18,6 +18,7 @@ If `gh` is not on `PATH` on this Windows machine, invoke `& 'D:\coding\agent-rea
 - **Close**: post the resolution with `gh issue comment <number> ...`, then `gh issue close <number>`. (On an already-closed issue, `gh issue close --comment` silently drops the comment.)
 - **Spec without sub-issues**: when a spec's `sub_issues_summary.total` is `0`, size it before acting. A small spec — no schema or domain change, and implementation needs no parallel branches — may be built straight from its Implementation Decisions and resolved by a PR that names the deviation from the ticket graph. Anything larger runs `/to-tickets` first.
 - **Stacked PRs**: this repository auto-deletes head branches on merge; before merging a lower PR in a stack, repoint the next PR's base (`gh pr edit <next> --base master`) so GitHub does not auto-close it.
+- **No silent OPEN after merge**: when code for an issue lands on master or a feature branch, the issue must reflect its real state. Verified work: comment the commit + verification, then `gh issue close`. Only device acceptance left: add the `pending-device-verify` label and comment the exact checks; never leave a merged issue looking untouched.
 
 Verify `gh repo view --json nameWithOwner` before the first write of a session if unsure of the target repo.
 
