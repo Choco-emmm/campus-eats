@@ -1535,6 +1535,9 @@ fun CampusEatsApp(
                         val trackedForMerchant by remember(merchantId) {
                             container.trackedItemRepository.observeForMerchant(merchantId)
                         }.collectAsState(initial = emptyList())
+                        val suspectedForMerchant by remember(merchantId) {
+                            container.merchantSuspectedRuleRepository.observeActive(merchantId)
+                        }.collectAsState(initial = emptyList())
                         val trackedEditor = remember(merchantId) { TrackedItemsEditorController() }
 
                         MerchantDetailScreen(
@@ -1593,6 +1596,23 @@ fun CampusEatsApp(
                             },
                             watchSources = watchSources.filter { it.merchantId == merchantId },
                             pickupPoints = pickupPoints,
+                            suspectedRules = suspectedForMerchant,
+                            onPromoteSuspectedRule = { ruleId ->
+                                scope.launch {
+                                    runCatching {
+                                        container.merchantOperatingProfileService.promoteRule(merchantId, ruleId)
+                                    }.onFailure { showMessage(it.message ?: "锁定规则失败") }
+                                        .onSuccess { showMessage("已锁定为规则") }
+                                }
+                            },
+                            onIgnoreSuspectedRule = { ruleId ->
+                                scope.launch {
+                                    runCatching {
+                                        container.merchantOperatingProfileService.ignoreRule(merchantId, ruleId)
+                                    }.onFailure { showMessage(it.message ?: "屏蔽失败") }
+                                        .onSuccess { showMessage("已划掉屏蔽") }
+                                }
+                            },
                             globalKeywords = preferences.globalKeywords,
                             onAddWatchSource = { mid, name, type, keywordList, pointIds ->
                                 watchSourceBinding.addSource(mid, name, type, keywordList, pointIds)

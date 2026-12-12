@@ -105,6 +105,9 @@ fun MerchantEditorScreen(
     var notes by remember(existingProfile?.merchant?.id) {
         mutableStateOf(existingProfile?.merchant?.notes ?: "")
     }
+    var ruleNote by remember(existingProfile?.merchant?.id) {
+        mutableStateOf(existingProfile?.merchant?.ruleNote ?: "")
+    }
     var aliasInput by remember { mutableStateOf("") }
     val aliases = remember(existingProfile?.merchant?.id) {
         mutableStateListOf<String>().apply {
@@ -187,6 +190,7 @@ fun MerchantEditorScreen(
                                             stance = stance,
                                             noteUrl = noteUrl.trim().takeIf { it.isNotEmpty() },
                                             notes = notes.trim().takeIf { it.isNotEmpty() },
+                                            ruleNote = ruleNote.trim().takeIf { it.isNotEmpty() },
                                             groupIds = selectedGroupIds,
                                             channels = validChannels.map { row ->
                                                 ChannelEntryDraft(
@@ -387,6 +391,18 @@ fun MerchantEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("merchant_notes"),
+            )
+
+            // 发团规律说明（锁定规则：只读参与 AI 托管 / AI 识图上下文，不被提炼结果改写）
+            OutlinedTextField(
+                value = ruleNote,
+                onValueChange = { ruleNote = it },
+                label = { Text("发团规律说明（锁定规则，选填）") },
+                placeholder = { Text("如：每天中午 12 点开团、周三不出摊、口令含「今天的团」") },
+                minLines = 2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("merchant_rule_note"),
             )
 
             // 攻略 / 菜单链接

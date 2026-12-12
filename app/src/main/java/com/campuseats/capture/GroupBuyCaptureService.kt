@@ -159,6 +159,8 @@ class GroupBuyCaptureService(
     /** 托管批次延迟触发排程接缝；与协调器配套，未注入时不排程。 */
     private val hostedScheduler: HostedBatchScheduler? = null,
     private val imageDataUrlProvider: suspend (String) -> String? = { null },
+    /** 商家运行画像（锁定规则 + ACTIVE 推测规律）双区上下文；未注入时不附加画像段。 */
+    private val operatingProfile: MerchantOperatingProfileService? = null,
 ) : NotificationCaptureSink {
 
     /** 同来源 30 秒内的重复横幅合并，避免群消息连发刷屏。 */
@@ -639,7 +641,8 @@ class GroupBuyCaptureService(
         val redaction = Redactor.redact(mergedText)
         val supportedPoints = watchSources?.listSupportedPoints(watch.id).orEmpty()
         val openActivities = groupBuyRepository.locateOpenActivities(profile.merchant.id, null, null, null)
-        val contextText = buildHostedContext(profile, supportedPoints, openActivities, redaction.redactedText)
+        val profileContext = operatingProfile?.buildContextText(profile.merchant.id).orEmpty()
+        val contextText = buildHostedContext(profile, supportedPoints, openActivities, redaction.redactedText, profileContext)
         // 私人备注只经 Guard 在出口兜底剔除；不进上下文拼装（ADR-0012）。
         val privateNotes = listOfNotNull(profile.merchant.notes?.trim()).filter { it.isNotEmpty() }
 
@@ -667,6 +670,7 @@ class GroupBuyCaptureService(
         supportedPoints: List<PickupPoint>,
         openActivities: List<GroupBuyActivity>,
         redactedBody: String,
+        profileContext: String = "",
     ): String {
         val pointNames = supportedPoints.map { it.name }.filter { it.isNotBlank() }
         val activityLines = openActivities.map { activity ->
@@ -681,6 +685,9 @@ class GroupBuyCaptureService(
             append("已知商家：").append(profile.merchant.name)
             append("（").append(profile.merchant.supplyMode.displayName).append("）\n")
             append("常用取餐点：").append(if (pointNames.isEmpty()) "无" else pointNames.joinToString("、")).append("\n")
+            if (profileContext.isNotEmpty()) {
+                append(profileContext).append("\n")
+            }
             append("进行中活动：").append(if (activityLines.isEmpty()) "无" else "\n" + activityLines.joinToString("\n"))
             append("\n群消息：\n").append(redactedBody)
         }
