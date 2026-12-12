@@ -1,7 +1,6 @@
 package com.campuseats.ui.home
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -63,9 +62,7 @@ import com.campuseats.storage.isEligibleForDailyPool
 import com.campuseats.ui.components.AddChannelEntryButton
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.SupplyModePill
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /**
  * 四 Tab 信息架构（ADR-0017，替代 ADR-0008 五 Tab）：今日 = 紧迫度行动台；
@@ -665,102 +662,6 @@ private fun HomeQuickMerchantCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text("直达")
-                }
-            }
-        }
-    }
-}
-
-
-/**
- * 首页「今日校园团餐」联动卡：只列今天有开团 / 截单 / 取餐时刻的校园团餐活动，
- * 点击直达活动详情，避免用户再从「开团」Tab 里翻找。
- */
-@Composable
-fun TodayCampusMealsSection(
-    activities: List<GroupBuyActivity>,
-    merchantNames: Map<String, String>,
-    zoneId: ZoneId,
-    onOpenActivity: (GroupBuyActivity) -> Unit,
-) {
-    val timeFormat = remember { DateTimeFormatter.ofPattern("HH:mm") }
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("today_campus_meals"),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "今日校园团餐",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = if (activities.isEmpty()) "今天暂无" else "${activities.size} 场",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (activities.isEmpty()) {
-                Text(
-                    text = "群消息或截屏捕获到校园团餐后，会自动汇总到这里。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                activities.take(3).forEach { activity ->
-                    val times = buildList {
-                        activity.openAtEpochMillis?.let { add("开团 " + Instant.ofEpochMilli(it).atZone(zoneId).format(timeFormat)) }
-                        activity.cutoffAtEpochMillis?.let { add("截单 " + Instant.ofEpochMilli(it).atZone(zoneId).format(timeFormat)) }
-                        activity.pickupAtEpochMillis?.let { add("取餐 " + Instant.ofEpochMilli(it).atZone(zoneId).format(timeFormat)) }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenActivity(activity) }
-                            .padding(vertical = 6.dp)
-                            .testTag("today_meal_${activity.id}"),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = times.joinToString(" · ").ifEmpty { "今日" },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = merchantNames[activity.merchantId] ?: "商家已删除",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            if (activity.summary.isNotBlank()) {
-                                Text(
-                                    text = activity.summary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Text(
-                            text = activity.disposition.displayName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
         }
