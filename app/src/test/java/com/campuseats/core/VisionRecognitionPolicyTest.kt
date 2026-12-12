@@ -37,7 +37,7 @@ class VisionRecognitionPolicyTest {
                 VisionDecision.OfflineOcr,
             ),
             Case(
-                "自动 + 能力未知 → 不直传但仍可 OCR，不禁用整条链路",
+                "自动 + 能力未知 → 不直传但仍可走本地规则，不禁用整条链路",
                 VisionMode.AUTO, configured = true, support = VisionSupport.UNKNOWN, isOnline = true,
                 VisionDecision.OfflineOcr,
             ),
@@ -47,39 +47,39 @@ class VisionRecognitionPolicyTest {
                 VisionDecision.OfflineOcr,
             ),
             Case(
-                "仅离线 OCR + 已配置支持联网 → 仍只走离线 OCR",
+                "仅本地 + 已配置支持联网 → 仍只走本地规则",
                 VisionMode.OFFLINE_ONLY, configured = true, support = VisionSupport.SUPPORTED, isOnline = true,
                 VisionDecision.OfflineOcr,
             ),
             Case(
-                "仅离线 OCR + 未配置 → 离线 OCR",
+                "仅本地 + 未配置 → 本地规则",
                 VisionMode.OFFLINE_ONLY, configured = false, support = VisionSupport.NOT_SUPPORTED, isOnline = false,
                 VisionDecision.OfflineOcr,
             ),
             Case(
-                "仅 AI 直传 + 未配置 → 入口禁用，引导去配置",
+                "仅 AI + 未配置 → 入口禁用，引导去配置",
                 VisionMode.AI_ONLY, configured = false, support = VisionSupport.SUPPORTED, isOnline = true,
                 VisionDecision.EntryDisabled(VisionEntryDisabledReason.NOT_CONFIGURED),
             ),
             Case(
-                "仅 AI 直传 + 明确不支持 → 入口禁用",
+                "仅 AI + 明确不支持 → 入口禁用",
                 VisionMode.AI_ONLY, configured = true, support = VisionSupport.NOT_SUPPORTED, isOnline = true,
                 VisionDecision.EntryDisabled(VisionEntryDisabledReason.NOT_SUPPORTED),
             ),
             Case(
-                "仅 AI 直传 + 能力未知 → 不禁用，回落离线 OCR",
+                "仅 AI + 能力未知 → 不禁用，仍直接尝试直传图片",
                 VisionMode.AI_ONLY, configured = true, support = VisionSupport.UNKNOWN, isOnline = true,
-                VisionDecision.OfflineOcr,
+                VisionDecision.DirectUpload(fallbackToOffline = false),
             ),
             Case(
-                "仅 AI 直传 + 已配置 + 支持 + 联网 → 直传，不跑离线 OCR",
+                "仅 AI + 已配置 + 支持 + 联网 → 直传，不跑本地规则",
                 VisionMode.AI_ONLY, configured = true, support = VisionSupport.SUPPORTED, isOnline = true,
                 VisionDecision.DirectUpload(fallbackToOffline = false),
             ),
             Case(
-                "仅 AI 直传 + 离线 → 回落离线 OCR，避免死路",
+                "仅 AI + 离线 → 仍直传尝试，不静默回退本地规则",
                 VisionMode.AI_ONLY, configured = true, support = VisionSupport.SUPPORTED, isOnline = false,
-                VisionDecision.OfflineOcr,
+                VisionDecision.DirectUpload(fallbackToOffline = false),
             ),
         )
 
@@ -97,7 +97,7 @@ class VisionRecognitionPolicyTest {
     @Test
     fun mode_labelsMatchUserVisibleTierNames() {
         assertThat(VisionMode.AUTO.label).isEqualTo("自动")
-        assertThat(VisionMode.OFFLINE_ONLY.label).isEqualTo("仅离线 OCR")
-        assertThat(VisionMode.AI_ONLY.label).isEqualTo("仅 AI 直传")
+        assertThat(VisionMode.OFFLINE_ONLY.label).isEqualTo("仅本地")
+        assertThat(VisionMode.AI_ONLY.label).isEqualTo("仅 AI")
     }
 }
