@@ -811,10 +811,10 @@ class CaptureLeadRepository(
         val cleanedText = rawText?.trim()?.takeIf { it.isNotEmpty() }
         val pending = leadDao.observePending().first().map { it.toDomain() }
 
-        // 同一群同一团只留一条线索：同名商家 / 同绑定商家且场次落在同一天时，合并正文与场次。
+        // #212 同源线索按线程键归并：仅在 PENDING 候选集内，按
+        // merchantId + 用餐日 + 餐段 + bookingKey 判定同线程；任一维度有明确取值且不一致即分叉。
         val duplicate = pending.firstOrNull { existing ->
-            sameLeadIdentity(existing, merchantId, cleanedName) &&
-                sameLeadDay(existing.slots, slots)
+            sameLeadThread(existing, merchantId, cleanedName, slots, cleanedText)
         }
         if (duplicate != null) {
             val merged = duplicate.copy(
@@ -854,6 +854,31 @@ class CaptureLeadRepository(
         return entity.toDomain()
     }
 
+    /**
+     * #212 线索线程键：同一未处理（PENDING）线索的归并 / 分叉边界。
+     *
+     * 候选集已经 [leadDao.observePending] 过滤：CONVERTED / DISCARDED / AUTO_CAPTURED /
+     * SUPERSEDED 等已处置线索不参与再次归并。线程键为
+     * `merchantId + 用餐日 + 餐段 + bookingKey`：
+     * - 身份：任一侧已绑定商家时按 merchantId 归属，不同商家（跨来源）不合并；两侧都未绑定时
+     *   才保留候选名归一化后的同名兜底归并；
+     * - 用餐日相同（任一侧无场次日期时不约束该维度）；
+     * - 餐段：两侧都有明确午 / 晚取值且不一致即分叉，缺省不约束；
+     * - bookingKey：取自线索正文（小程序链接 / 接龙 token），两侧都有明确取值且不一致即分叉；
+     *   缺省不约束该维度（同日同餐段仍视为同一场）。
+     */
+    private fun sameLeadThread(
+        existing: CaptureLead,
+        merchantId: String?,
+        cleanedName: String?,
+        slots: List<LeadSlot>,
+        cleanedText: String?,
+    ): Boolean =
+        sameLeadIdentity(existing, merchantId, cleanedName) &&
+            sameLeadDay(existing.slots, slots) &&
+            sameMealSlot(existing.slots, slots) &&
+            sameBookingKey(existing.rawText, cleanedText)
+
     private fun sameLeadIdentity(
         existing: CaptureLead,
         merchantId: String?,
@@ -861,8 +886,9 @@ class CaptureLeadRepository(
     ): Boolean {
         val existingMerchant = existing.merchantId
         val incomingMerchant = merchantId?.takeIf { it.isNotBlank() }
-        if (existingMerchant != null && incomingMerchant != null) {
-            return existingMerchant == incomingMerchant
+        // 任一侧已绑定商家：必须同 merchantId，跨来源 / 跨商家不合并。
+        if (existingMerchant != null || incomingMerchant != null) {
+            return existingMerchant != null && existingMerchant == incomingMerchant
         }
         val a = normalizeLeadName(existing.candidateMerchantName)
         val b = normalizeLeadName(candidateName)
@@ -873,6 +899,20 @@ class CaptureLeadRepository(
         if (existing.isEmpty() || incoming.isEmpty()) return true
         val existingDays = existing.map { it.dateEpochDay }.toSet()
         return incoming.any { it.dateEpochDay in existingDays }
+    }
+
+    private fun sameMealSlot(existingSlots: List<LeadSlot>, incomingSlots: List<LeadSlot>): Boolean {
+        val existingSlot = existingSlots.firstNotNullOfOrNull { it.mealSlot }
+        val incomingSlot = incomingSlots.firstNotNullOfOrNull { it.mealSlot }
+        if (existingSlot != null && incomingSlot != null) return existingSlot == incomingSlot
+        return true
+    }
+
+    private fun sameBookingKey(existingRawText: String?, incomingText: String?): Boolean {
+        val existingKey = BookingIdentityKey.fromText(existingRawText)
+        val incomingKey = BookingIdentityKey.fromText(incomingText)
+        if (existingKey != null && incomingKey != null) return existingKey == incomingKey
+        return true
     }
 
     private fun normalizeLeadName(raw: String?): String =
