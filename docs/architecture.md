@@ -32,10 +32,10 @@ All external side effects are injected through `AppContainer` constructor parame
 ## UI routing & slots
 
 - `ui/CampusEatsApp.kt` owns `AppRoutes` and the `NavHost`, passing `HomeScreenSlots` into `ui/home/HomeScreen.kt`.
-- Root navigation is the five first-level tabs `首页` / `开团` / `商家` / `用餐记录` / `我的` (`HomeTab` in `ui/home/HomeScreen.kt`). The `商家` tab body is mounted through the `merchantManagementBody` slot and owned by `ui/merchant/MerchantManagementTab.kt` (filter state stays in the merchant feature package); the `MERCHANTS` sub-route reuses the same tab composable for entries reached from home / group-buy banners.
+- Root navigation is the four first-level tabs `今日` / `开团·囤货` / `商家` / `我的` (`HomeTab` in `ui/home/HomeScreen.kt`; ADR-0017 替代 ADR-0008 五 Tab). 用餐记录不再独占底部 Tab，经今日顶栏图标与我的页「用餐复盘」卡片双入口进入 `AppRoutes.MEAL_LEDGER`。The `商家` tab body is mounted through the `merchantManagementBody` slot and owned by `ui/merchant/MerchantManagementTab.kt` (filter state stays in the merchant feature package); the `MERCHANTS` sub-route reuses the same tab composable for entries reached from home / group-buy banners.
 - Keep new feature state and route subgraphs extracted into their feature packages rather than growing `CampusEatsApp.kt`.
 - Incoming `ACTION_SEND` / `ACTION_SEND_MULTIPLE` images land on `ui/share/ShareImageChooserSheet.kt` (识团 / 录跟团订单 / 记一餐 / 批量导入收藏) and only then fan out to `capture/` or `favorites/import`; never bind the share intent straight to one OCR flow.
-- `WhatToEatTabBody` fixes the「今天吃什么」first-screen order: urgent cutoff banner (only when one exists) → flip card / empty guide → secondary quick-capture strip → price-check plans. Secondary sections stay on `surfaceContainer` without elevation; only the flip card uses `surface` + outline + elevation.
+- `TodayActionHomeBody` fixes the 今日 action-home first-screen order: 单行异常 / 紧急状态条（仅在出现时占位）→ 此刻能跟的团（无团折叠为单行）→ 今日待办（待取餐 + 临期囤货合区，无事项整区隐藏）→ 下一顿吃什么（`ui/eat/WhatToEatSection` 宿主，预留规则按钮槽位）。Secondary sections stay on `surfaceContainer` without elevation; only the flip card uses `surface` + outline + elevation.
 - Theme tokens live in `ui/theme/`: warm light scheme plus a warm roasted-coffee dark scheme following `isSystemInDarkTheme()` (`CampusEatsTheme(darkTheme = …)` pins it for tests). Prices, countdowns and counters use `TextStyle.tabularNumerals()`.
 
 ## Room schema rule for parallel branches

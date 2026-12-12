@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 「我的」Tab：只保留设置与数据动作（备份、默认省份、捕获设置、AI 辅助、关于）。
- * 商家库在一级「商家」Tab，用餐记录在一级「用餐记录」Tab，避免与「我的」重复。
+ * 商家库在一级「商家」Tab；用餐记录通过本页「用餐复盘」卡片与今日顶栏图标双入口进入。
  */
 @Composable
 fun ProfileTabBody(
@@ -37,6 +37,7 @@ fun ProfileTabBody(
     onOpenByokSettings: () -> Unit,
     onOpenPickupPoints: () -> Unit = {},
     onOpenPriceCheckPlans: () -> Unit = {},
+    onOpenMealLedger: () -> Unit = {},
     updateEntry: (@Composable () -> Unit)? = null,
     tasteProfileEntry: @Composable () -> Unit = {},
     copyGuideDirectJump: Boolean = false,
@@ -56,6 +57,12 @@ fun ProfileTabBody(
             "数据与档案",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ProfileEntryCard(
+            title = "用餐复盘",
+            description = "回看全部用餐记录，补录价格、体感与照片。",
+            tag = "profile_meal_ledger",
+            onClick = onOpenMealLedger,
         )
         ProfileEntryCard(
             title = "备份与同校分享",
