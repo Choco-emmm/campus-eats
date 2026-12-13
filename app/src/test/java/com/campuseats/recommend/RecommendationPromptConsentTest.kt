@@ -72,8 +72,9 @@ class RecommendationPromptConsentTest {
             val secret: String,
             val shouldReachPrompt: Boolean,
         )
+        // #237 修订 ADR-0012：默认开启「允许将商家备注用于 AI 推荐与采购」，关闭时彻底剔除。
         val rows = listOf(
-            Row(NoteKind.MERCHANT_PRIVATE, "老板留的暗号m9x2", shouldReachPrompt = false),
+            Row(NoteKind.MERCHANT_PRIVATE, "老板留的暗号m9x2", shouldReachPrompt = true),
             Row(NoteKind.TASTE_SUPPLEMENT, "口味补充暗号k7q4", shouldReachPrompt = true),
             Row(NoteKind.TRACKED_ITEM_NOTE, "单品备注暗号p3w8", shouldReachPrompt = true),
         )

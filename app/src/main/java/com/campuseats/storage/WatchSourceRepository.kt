@@ -93,7 +93,7 @@ class WatchSourceRepository(
         keywordList: StoredKeywordList = StoredKeywordList(),
         pickupPointIds: List<String> = emptyList(),
         signalCreatesActivity: Boolean = false,
-        triggerMode: TriggerMode = if (signalCreatesActivity) TriggerMode.ANY_NOTIFICATION else TriggerMode.CONDITIONAL,
+        triggerMode: TriggerMode = TriggerMode.ANY_NOTIFICATION,
         triggerAtAll: Boolean = false,
         triggerSenders: List<String> = emptyList(),
         triggerAttachments: List<TriggerAttachmentKind> = emptyList(),
@@ -107,13 +107,7 @@ class WatchSourceRepository(
         }
         val normalizedKeywords = keywordList.normalized()
         val cleanedTriggerKw = triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        val unifiedOpen = when {
-            normalizedKeywords.open.isNotEmpty() -> normalizedKeywords.open
-            cleanedTriggerKw.isNotEmpty() -> cleanedTriggerKw
-            triggerMode == TriggerMode.CONDITIONAL && !triggerAtAll && triggerSenders.isEmpty() && triggerAttachments.isEmpty() ->
-                StoredKeywordList.seed().open
-            else -> emptyList()
-        }
+        val unifiedOpen = normalizedKeywords.open.ifEmpty { cleanedTriggerKw }
         val resolvedKeywordList = if (normalizedKeywords.open.isEmpty() && unifiedOpen.isNotEmpty()) {
             normalizedKeywords.copy(open = unifiedOpen)
         } else {

@@ -691,13 +691,13 @@ class GroupBuyRepository(
         return activityDao.listByMerchant(draft.merchantId)
             .toDomainWithLinks()
             .firstOrNull { activity ->
-                !activity.isClosed &&
-                    !isCutoffPassedForPostCutoffSplit(activity, now) &&
-                    matchesScope(draft, mode, activity, zone) && (
-                    activity.manuallyEdited ||
-                        activity.disposition == GroupBuyDisposition.JOINED ||
-                        activity.disposition == GroupBuyDisposition.SKIPPED
-                    )
+                val protectedByUser = activity.manuallyEdited ||
+                    activity.disposition == GroupBuyDisposition.JOINED ||
+                    activity.disposition == GroupBuyDisposition.SKIPPED
+                val splitAfterCutoff = !activity.isClosed &&
+                    isCutoffPassedForPostCutoffSplit(activity, mode, now) &&
+                    activity.disposition == GroupBuyDisposition.PENDING
+                matchesScope(draft, mode, activity, zone) && protectedByUser && !splitAfterCutoff
             }
     }
 
@@ -711,15 +711,20 @@ class GroupBuyRepository(
             .toDomainWithLinks()
             .firstOrNull { activity ->
                 !activity.isClosed &&
-                    !isCutoffPassedForPostCutoffSplit(activity, now) &&
+                    !isCutoffPassedForPostCutoffSplit(activity, mode, now) &&
                     matchesScope(draft, mode, activity, zone)
             }
     }
 
-    /** 判定活动是否已过截单（排除同毫秒内同批多候选槽位的即时归并）。 */
-    private fun isCutoffPassedForPostCutoffSplit(activity: GroupBuyActivity, now: Long): Boolean {
+    /** 判定活动是否已过截单：线上团购过截单即不合并；校园团餐仅对截单前创建的活动在截单后分流新场。 */
+    private fun isCutoffPassedForPostCutoffSplit(
+        activity: GroupBuyActivity,
+        mode: GroupBuyActivityMode,
+        now: Long,
+    ): Boolean {
         val cutoff = activity.cutoffAtEpochMillis ?: return false
-        return cutoff <= now && (activity.createdAtEpochMillis < cutoff || now > activity.createdAtEpochMillis)
+        if (cutoff > now) return false
+        return mode == GroupBuyActivityMode.ONLINE_GROUP_BUY || activity.createdAtEpochMillis < cutoff
     }
 
     /** 线上团购进行中：未关闭，且未过截单；截单时刻为空视为仍在接单。 */

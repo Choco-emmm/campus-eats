@@ -766,7 +766,7 @@ private fun WatchSourceCard(
         }
         AlertDialog(
             onDismissRequest = { editingTriggerFor = null },
-            title = { Text("「${source.sourceName}」的触发与解析") },
+            title = { Text("「${source.sourceName}」的触发条件") },
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),

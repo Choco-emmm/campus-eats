@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.parser.StoredKeywordList
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.CaptureLeadRepository
@@ -198,7 +199,11 @@ class WatchCaptureServiceTest {
     @Test
     fun watchDmSmallTalkWithoutAttachmentIsIgnored() = runTest {
         val target = merchant("甜品商家A")
-        watchSources.save(target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM)
+        watchSources.save(
+            target.merchant.id, "甜品商家A客服", WatchSourceType.MERCHANT_DM,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerKeywords = listOf("开团", "下单", "接龙"),
+        )
 
         val outcome = service.ingestNotification(
             groupKey = "甜品商家A客服",
@@ -572,7 +577,11 @@ class WatchCaptureServiceTest {
     @Test
     fun genericPhraseWithSwitchOff_doesNotAutoCreateActivity() = runTest {
         val target = merchant("甜品商家A")
-        watchSources.save(target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT)
+        watchSources.save(
+            target.merchant.id, "甜品商家A团购群", WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerKeywords = listOf("开团", "下单", "接龙"),
+        )
 
         service.ingestNotification(
             groupKey = "甜品商家A团购群",
@@ -611,6 +620,7 @@ class WatchCaptureServiceTest {
             "线上吐司客服",
             WatchSourceType.MERCHANT_DM,
             keywordList = StoredKeywordList(open = listOf("补单")),
+            triggerMode = TriggerMode.CONDITIONAL,
         )
         val serviceWithEmptyLexicon = GroupBuyCaptureService(
             ocrEngine = FakeOcrEngine(),

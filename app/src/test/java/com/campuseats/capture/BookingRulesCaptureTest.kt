@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.parser.StoredKeywordList
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingWindowRule
@@ -230,7 +231,11 @@ class BookingRulesCaptureTest {
     @Test
     fun rulesAlone_doNotSeedActivityOrReminder() = runTest {
         val target = merchant("黄焖鸡")
-        watchSources.save(target.merchant.id, "黄焖鸡团购群", WatchSourceType.GROUP_CHAT)
+        watchSources.save(
+            target.merchant.id, "黄焖鸡团购群", WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerKeywords = listOf("开团", "下单", "接龙"),
+        )
         merchants.updateBookingWindowRules(
             target.merchant.id,
             listOf(

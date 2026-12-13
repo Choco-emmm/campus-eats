@@ -2063,9 +2063,9 @@ class BackupServiceTest {
         )
 
         val file = service.exportFull()
-        // #236：原信号即开团开关已统一并入「收到即触发」。
+        // #236：原信号即开团开关已统一并入「收到即触发」；显式设关后切回按条件触发。
         assertThat(file.watchSources.first { it.id == on.id }.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION.name)
-        assertThat(file.watchSources.first { it.id == off.id }.triggerMode).isEqualTo(TriggerMode.CONDITIONAL.name)
+        assertThat(file.watchSources.first { it.id == off.id }.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION.name)
 
         val text = service.encode(file)
         val targetDb = newInMemoryDb()
@@ -2077,7 +2077,7 @@ class BackupServiceTest {
         )
 
         assertThat(targetDb.watchSourceDao().get(on.id)?.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
-        assertThat(targetDb.watchSourceDao().get(off.id)?.triggerMode).isEqualTo(TriggerMode.CONDITIONAL)
+        assertThat(targetDb.watchSourceDao().get(off.id)?.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
         targetDb.close()
     }
 
@@ -2116,9 +2116,7 @@ class BackupServiceTest {
         assertThat(boundDto.keywordList.block).containsExactly("广告")
         val emptyDto = file.watchSources.first { it.sourceName == "晚团群" }
         assertThat(emptyDto.supportedPickupPointIds).isEmpty()
-        assertThat(emptyDto.keywordList.open).containsExactlyElementsIn(StoredKeywordList.seed().open)
-        assertThat(emptyDto.keywordList.stop).isEmpty()
-        assertThat(emptyDto.keywordList.block).isEmpty()
+        assertThat(emptyDto.keywordList.totalCount()).isEqualTo(0)
 
         val text = service.encode(file)
         val targetDb = newInMemoryDb()

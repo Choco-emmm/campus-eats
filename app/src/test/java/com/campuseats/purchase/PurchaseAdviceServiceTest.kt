@@ -697,6 +697,8 @@ class PurchaseAdviceServiceTest {
         )
         transport.response = openAiBody(emptyInner)
 
+        // #237 修订 ADR-0012：关闭「允许将商家备注用于 AI 推荐与采购」后彻底不进入采购请求体。
+        preferences.setAiIncludeMerchantNotes(false)
         svc.advise(oneShotDemand = "想补点干货")
 
         val body = transport.requests.single().let { it.systemPrompt + "\n" + it.userText }

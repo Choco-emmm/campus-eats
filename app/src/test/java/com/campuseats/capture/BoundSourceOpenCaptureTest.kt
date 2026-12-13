@@ -127,7 +127,11 @@ class BoundSourceOpenCaptureTest {
     @Test
     fun boundGroupAtAllAlone_isIgnoredWithoutLeadOrAlert() = runTest {
         val target = createMerchant("甜品商家A")
-        bindGroup(target.merchant.id, "甜品福利群")
+        watchSources.save(
+            target.merchant.id, "甜品福利群", WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerKeywords = listOf("开团", "下单", "接龙"),
+        )
 
         val outcome = service.ingestNotification(
             groupKey = "甜品福利群", messageId = "m1", text = "@所有人", epochMillis = now,
@@ -142,7 +146,11 @@ class BoundSourceOpenCaptureTest {
     @Test
     fun boundGenericMiniProgramCard_isIgnoredWithoutLeadOrAlert() = runTest {
         val target = createMerchant("甜品商家A")
-        bindGroup(target.merchant.id, "甜品福利群")
+        watchSources.save(
+            target.merchant.id, "甜品福利群", WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.CONDITIONAL,
+            triggerKeywords = listOf("开团", "下单", "接龙"),
+        )
 
         val outcome = service.ingestNotification(
             groupKey = "甜品福利群",
