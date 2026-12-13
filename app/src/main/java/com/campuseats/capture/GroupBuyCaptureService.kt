@@ -106,10 +106,11 @@ sealed interface GroupBuyCaptureOutcome {
     data object Ignored : GroupBuyCaptureOutcome
 }
 
-/** 截屏识别编排结果；[fallbackHint] 为 AI 不可用后回退离线识别的用户可见提示。 */
+/** 截屏识别编排结果；[fallbackHint] 为 AI 不可用后回退离线识别的用户可见提示；[windowSuggestion] 为 #241 预订窗口轻量建议。 */
 data class GroupBuyCaptureResult(
     val outcome: GroupBuyCaptureOutcome,
     val fallbackHint: String? = null,
+    val windowSuggestion: BookingWindowSuggestion? = null,
 )
 
 /**
@@ -200,16 +201,19 @@ class GroupBuyCaptureService(
     private suspend fun runOcr(imageUri: String): Result<GroupBuyCaptureResult> {
         val recognized = ocrEngine.recognizeText(imageUri)
         val text = recognized.getOrElse { return Result.failure(it) }
+        val outcome = process(
+            text = text,
+            source = CaptureLeadSource.SCREENSHOT_OCR,
+            channelTarget = null,
+            imageUri = imageUri,
+            requireActionSignal = false,
+            activeImport = true,
+        )
+        val suggestion = evaluateSuggestionForOutcome(outcome, fromActiveVision = false)
         return Result.success(
             GroupBuyCaptureResult(
-                process(
-                    text = text,
-                    source = CaptureLeadSource.SCREENSHOT_OCR,
-                    channelTarget = null,
-                    imageUri = imageUri,
-                    requireActionSignal = false,
-                    activeImport = true,
-                ),
+                outcome = outcome,
+                windowSuggestion = suggestion,
             ),
         )
     }
@@ -230,17 +234,38 @@ class GroupBuyCaptureService(
             )
             result.getOrThrow()
         }.getOrElse { return Result.failure(it) }
+        val outcome = process(
+            text = text,
+            source = CaptureLeadSource.SCREENSHOT_OCR,
+            channelTarget = null,
+            imageUri = imageUri,
+            requireActionSignal = false,
+            activeImport = true,
+        )
+        val suggestion = evaluateSuggestionForOutcome(outcome, fromActiveVision = true)
         return Result.success(
             GroupBuyCaptureResult(
-                process(
-                    text = text,
-                    source = CaptureLeadSource.SCREENSHOT_OCR,
-                    channelTarget = null,
-                    imageUri = imageUri,
-                    requireActionSignal = false,
-                    activeImport = true,
-                ),
+                outcome = outcome,
+                windowSuggestion = suggestion,
             ),
+        )
+    }
+
+    /** 评估活动落盘后是否需要弹出预订窗口轻量建议（#241）。 */
+    suspend fun evaluateSuggestionForOutcome(
+        outcome: GroupBuyCaptureOutcome,
+        fromActiveVision: Boolean,
+    ): BookingWindowSuggestion? {
+        val promoted = (outcome as? GroupBuyCaptureOutcome.AutoPromoted)?.activities?.firstOrNull() ?: return null
+        val merchantId = promoted.merchantId ?: return null
+        val merchant = merchants.getMerchant(merchantId) ?: return null
+        val recent = groupBuyRepository.observeActivities().first().filter { it.merchantId == merchantId }
+        return BookingWindowSuggestionEvaluator.evaluate(
+            merchant = merchant,
+            landedActivity = promoted,
+            recentMerchantActivities = recent,
+            fromActiveVision = fromActiveVision,
+            zoneId = clock.zoneId(),
         )
     }
 
