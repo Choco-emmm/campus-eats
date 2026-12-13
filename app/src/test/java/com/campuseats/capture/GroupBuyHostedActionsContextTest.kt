@@ -340,7 +340,8 @@ class GroupBuyHostedActionsContextTest {
         assertThat(activity.bookingState).isEqualTo(BookingState.UNKNOWN)
         assertThat(activity.mealDateEpochDay).isNull()
         assertThat(activity.mealSlot).isNull()
-        assertThat(activity.summary).startsWith("AI 推测·待核实：")
+        assertThat(activity.summary).isEqualTo("好像有甜品团")
+        assertThat(activity.summary).doesNotContain("AI 推测·待核实")
         assertThat(ActivityStageRules.derive(activity, now).toString()).isEqualTo("PENDING_VERIFICATION")
 
         // 直落待核实活动，不写捕获线索。
@@ -365,7 +366,8 @@ class GroupBuyHostedActionsContextTest {
         assertThat(activities).hasSize(1)
         val activity = activities.single()
         assertThat(ActivityStageRules.derive(activity, now).toString()).isEqualTo("PENDING_VERIFICATION")
-        assertThat(activity.summary).startsWith("AI 推测·待核实：")
+        assertThat(activity.summary).isEqualTo("栗子泥奶酪球合集")
+        assertThat(activity.summary).doesNotContain("AI 推测·待核实")
         assertThat(leads.observePendingLeads().first()).isEmpty()
     }
 

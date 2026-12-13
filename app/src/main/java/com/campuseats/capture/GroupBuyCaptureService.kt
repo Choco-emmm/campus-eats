@@ -133,9 +133,9 @@ private val HOSTED_ACTION_PROMPT = """
   "pickupAt": "yyyy-M-d HH:mm 或空",
   "pickupPointId": "命中的常用取餐点 id，没有则空",
   "pickupPointRaw": "原文取餐点描述",
-  "summary": "一句话摘要"
+  "summary": "面向用户的简短活动内容（如「周一午餐接龙」「新品司康开团」），严禁写入推理过程、动作名称、锁定规则说明或「未明确取餐点」等元描述，不要加「AI 推测·待核实：」前缀"
 }
-结论存疑或缺关键时间时 confidence 标 LOW；只能依据消息、历史上下文与已知事实，不要编造价格、时间或商家名；无法判定就 SKIP。
+只要开订或截单时间已明确（含依据商家预订窗口推算），即使消息未写取餐点或取餐时间，confidence 仍标 HIGH；仅在开订与截单都无法推算，或无法确认该消息是否为开团通知时标 LOW；只能依据消息、历史上下文与已知事实，不要编造价格、时间或商家名；无法判定就 SKIP。
 若今日某场次已在「今日已截团/已结束活动」中，且本次是无日期的新开团通知，请结合商家的「预订窗口」与「发团规律说明」判断归入明日对应场次还是当日加开场次（动作 CREATE）；若仅为纯取餐提醒/到货通知则输出 SKIP。
 """.trimIndent()
 
@@ -838,8 +838,10 @@ class GroupBuyCaptureService(
                     closed += closedActivity
                 }
                 HostedActionType.CREATE, HostedActionType.MERGE_UPDATE -> {
+                    // #260：只要开订或截单时刻已确定，不再仅因缺少取餐点/取餐时间降为待核实；
+                    // 仅当开订与截单均缺失时才标待核实。
                     val verificationPending = action.type == HostedActionType.CREATE &&
-                        (action.confidence == HostedConfidence.LOW || action.hasNoKeyTime())
+                        action.hasNoBookingTime()
                     val draft = hostedDraft(profile, action, mergedText, verificationPending)
                     val activity = if (action.type == HostedActionType.MERGE_UPDATE) {
                         val targetId = action.targetActivityId
@@ -877,9 +879,13 @@ class GroupBuyCaptureService(
         }
     }
 
-    /** CREATE 动作是否缺关键时间：开团 / 截单 / 取餐三个时刻均未识别到。 */
-    private fun HostedAction.hasNoKeyTime(): Boolean =
-        openAtEpochMillis == null && cutoffAtEpochMillis == null && pickupAtEpochMillis == null
+    /** CREATE 动作是否缺开订与截单时刻：仅有取餐或三时间全空才归待核实（#260）。 */
+    private fun HostedAction.hasNoBookingTime(): Boolean =
+        openAtEpochMillis == null && cutoffAtEpochMillis == null
+
+    /** 清理模型偶发带出的「AI 推测·待核实：」前缀，摘要正文只保留人话内容（#260）。 */
+    private fun sanitizeHostedSummary(raw: String): String =
+        raw.trim().replace(Regex("^AI\\s*推测\\s*[·:：\\-]\\s*待核实\\s*[:：]?\\s*"), "").trim()
 
     /** AI 结构化草稿：时间 / 取餐点 / 摘要回填，缺省回退商家既有值；场次归并与去重仍由仓储完成。 */
     private fun hostedDraft(
@@ -904,8 +910,8 @@ class GroupBuyCaptureService(
         }
         val rawSummary = action.summary?.takeIf { it.isNotBlank() }
             ?: rawText.lineSequence().firstOrNull().orEmpty()
-        // 低置信度 / 缺关键时间直落待核实活动：摘要带「AI 推测·待核实」标记，场次归属保留待人工补全。
-        val summary = if (verificationPending) "AI 推测·待核实：$rawSummary" else rawSummary
+        // #260：不再往摘要正文拼接「AI 推测·待核实：」前缀，界面以独立轻量徽章展示。
+        val summary = sanitizeHostedSummary(rawSummary)
         return GroupBuyActivityDraft(
             id = action.targetActivityId,
             merchantId = profile.merchant.id,

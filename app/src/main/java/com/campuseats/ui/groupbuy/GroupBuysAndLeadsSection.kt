@@ -1249,12 +1249,26 @@ private fun ActivityCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            StatusPill(
-                text = activity.timeSource.displayName,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                textModifier = Modifier.testTag("activity_time_source_${activity.id}"),
-            )
+            val stage = ActivityStageRules.derive(activity, nowEpochMillis, zoneId)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusPill(
+                    text = activity.timeSource.displayName,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    textModifier = Modifier.testTag("activity_time_source_${activity.id}"),
+                )
+                if (stage == ActivityStage.PENDING_VERIFICATION) {
+                    StatusPill(
+                        text = ActivityStage.PENDING_VERIFICATION.displayName,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        textModifier = Modifier.testTag("activity_pending_badge_${activity.id}"),
+                    )
+                }
+            }
 
             if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders &&
                 activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
