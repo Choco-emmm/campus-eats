@@ -132,6 +132,8 @@ fun MerchantDetailScreen(
     onPromoteSuspectedRule: (String) -> Unit = {},
     /** 划掉屏蔽：置为 IGNORED，后续提炼不得复活同一条。 */
     onIgnoreSuspectedRule: (String) -> Unit = {},
+    /** #237：在商家详情页或编辑发团来源弹窗里直接保存/清空「发团规律说明」。 */
+    onUpdateRuleNote: (String?) -> Unit = {},
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showArchiveConfirm by remember { mutableStateOf(false) }
@@ -139,6 +141,7 @@ fun MerchantDetailScreen(
     var editingSource by remember { mutableStateOf<WatchSource?>(null) }
     var showRuleDialog by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<BookingWindowRule?>(null) }
+    var showRuleNoteDialog by remember { mutableStateOf(false) }
     // 空来源区块默认收起；已有来源时默认展开。数量变化（新增 / 解绑）时按当前是否有内容重置默认态。
     var sourceExpanded by remember(watchSources.size) { mutableStateOf(watchSources.isNotEmpty()) }
 
@@ -328,6 +331,7 @@ fun MerchantDetailScreen(
                 suspectedRules = suspectedRules,
                 onPromote = onPromoteSuspectedRule,
                 onIgnore = onIgnoreSuspectedRule,
+                onEditRuleNote = { showRuleNoteDialog = true },
             )
 
             // 常用预订窗口：日 / 周 / 月重复规则，辅助通知归属场次；可增 / 改 / 删。
@@ -647,10 +651,12 @@ fun MerchantDetailScreen(
             source = source,
             points = pickupPoints,
             globalKeywords = globalKeywords,
+            initialRuleNote = profile?.merchant?.ruleNote.orEmpty(),
             onDismiss = { editingSource = null },
             onAddPickupPoint = onAddPickupPoint,
-            onSave = { name, keywordList, pointIds ->
+            onSave = { name, keywordList, pointIds, ruleNoteDraft ->
                 onUpdateWatchSource(source.id, name, keywordList, pointIds)
+                onUpdateRuleNote(ruleNoteDraft)
                 editingSource = null
             },
             onDelete = {
@@ -660,6 +666,50 @@ fun MerchantDetailScreen(
             onSaveTrigger = { mode, parse, atAll, senders, attachments, keywords ->
                 onUpdateWatchTriggerConfig(source.id, mode, parse, atAll, senders, attachments, keywords)
                 editingSource = null
+            },
+        )
+    }
+
+    if (showRuleNoteDialog) {
+        var ruleNoteDraft by remember(profile?.merchant?.ruleNote) {
+            mutableStateOf(profile?.merchant?.ruleNote.orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { showRuleNoteDialog = false },
+            modifier = Modifier.testTag("detail_rule_note_dialog"),
+            title = { Text("发团规律说明") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "专发给 AI 托管与 AI 识图（只读锁定规则，不进入 AI 每日推荐或 AI 采购建议）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = ruleNoteDraft,
+                        onValueChange = { ruleNoteDraft = it },
+                        label = { Text("发团规律说明（选填）") },
+                        placeholder = { Text("如：每天中午 12 点开团、周三不出摊") },
+                        minLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_rule_note_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                FilledTonalButton(
+                    onClick = {
+                        onUpdateRuleNote(ruleNoteDraft.trim().takeIf { it.isNotEmpty() })
+                        showRuleNoteDialog = false
+                    },
+                    modifier = Modifier.testTag("detail_rule_note_save"),
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRuleNoteDialog = false }) { Text("取消") }
             },
         )
     }
@@ -987,9 +1037,10 @@ private fun WatchSourceEditDialog(
     source: WatchSource,
     points: List<PickupPoint>,
     globalKeywords: StoredKeywordList,
+    initialRuleNote: String = "",
     onDismiss: () -> Unit,
     onAddPickupPoint: suspend (String) -> PickupPoint?,
-    onSave: (name: String, keywordList: StoredKeywordList, pointIds: List<String>) -> Unit,
+    onSave: (name: String, keywordList: StoredKeywordList, pointIds: List<String>, ruleNote: String?) -> Unit,
     onDelete: () -> Unit,
     onSaveTrigger: (
         triggerMode: TriggerMode,
@@ -1011,6 +1062,7 @@ private fun WatchSourceEditDialog(
     var draftSenders by remember(source.id) { mutableStateOf(source.triggerSenders.joinToString("，")) }
     var draftAttachments by remember(source.id) { mutableStateOf(source.triggerAttachments.toSet()) }
     var draftKeywords by remember(source.id) { mutableStateOf(source.triggerKeywords.joinToString("，")) }
+    var ruleNoteDraft by remember(source.id, initialRuleNote) { mutableStateOf(initialRuleNote) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("编辑发团来源") },
@@ -1118,6 +1170,16 @@ private fun WatchSourceEditDialog(
                             .testTag("detail_source_edit_keywords"),
                     )
                 }
+                OutlinedTextField(
+                    value = ruleNoteDraft,
+                    onValueChange = { ruleNoteDraft = it },
+                    label = { Text("发团规律说明（专发给 AI 托管与 AI 识图）") },
+                    placeholder = { Text("如：每天 11 点截单、周三不发团") },
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_source_edit_rule_note"),
+                )
             }
         },
         confirmButton = {
@@ -1132,7 +1194,14 @@ private fun WatchSourceEditDialog(
                     Text("解绑")
                 }
                 TextButton(
-                    onClick = { onSave(name.trim(), globalKeywords, selectedPointIds.toList()) },
+                    onClick = {
+                        onSave(
+                            name.trim(),
+                            globalKeywords,
+                            selectedPointIds.toList(),
+                            ruleNoteDraft.trim().takeIf { it.isNotEmpty() },
+                        )
+                    },
                     modifier = Modifier.testTag("detail_source_edit_restore_global"),
                 ) {
                     Text("恢复为当前全局词表")
@@ -1147,6 +1216,7 @@ private fun WatchSourceEditDialog(
                                 block = parseWatchKeywords(blockDraft),
                             ),
                             selectedPointIds.toList(),
+                            ruleNoteDraft.trim().takeIf { it.isNotEmpty() },
                         )
                         onSaveTrigger(
                             draftMode,
@@ -1175,6 +1245,7 @@ private fun OperatingProfileSection(
     suspectedRules: List<SuspectedRule>,
     onPromote: (String) -> Unit,
     onIgnore: (String) -> Unit,
+    onEditRuleNote: () -> Unit = {},
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -1195,11 +1266,12 @@ private fun OperatingProfileSection(
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.weight(1f))
-                Text(
-                    "只读 · AI 不得覆盖",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                TextButton(
+                    onClick = onEditRuleNote,
+                    modifier = Modifier.testTag("detail_edit_rule_note_button"),
+                ) {
+                    Text("编辑发团规律")
+                }
             }
             if (lockedRules.isEmpty()) {
                 Text(

@@ -153,6 +153,8 @@ class GroupBuyCaptureService(
     private val activitySavedPort: GroupBuyActivitySavePort = NoOpGroupBuyActivitySavePort,
     /** 全局词表；群词表在绑定时复制自该快照，此后全局改动不跟随。 */
     private val globalKeywordsProvider: suspend () -> StoredKeywordList = { StoredKeywordList.seed() },
+    /** 发往 AI 前是否在本机脱敏（读取全局设置）；关闭时后台 AI 托管原文直发并如实记审计标记。 */
+    private val redactBeforeSendProvider: suspend () -> Boolean = { true },
     /** 「发团来源」；为空时退化为普通通知门槛。 */
     private val watchSources: WatchSourceRepository? = null,
     /** 高优先级捕获横幅；默认关闭，测试注入 Fake。 */
@@ -632,15 +634,20 @@ class GroupBuyCaptureService(
             return fallback()
         }
 
-        val redactedCurrent = Redactor.redact(mergedCurrent).redactedText
-        val redactedHistory = history.joinToString("\n") { Redactor.redact(it.text).redactedText }
+        val redactEnabled = redactBeforeSendProvider()
+        val outboundCurrent = if (redactEnabled) Redactor.redact(mergedCurrent).redactedText else mergedCurrent
+        val outboundHistory = if (redactEnabled) {
+            history.joinToString("\n") { Redactor.redact(it.text).redactedText }
+        } else {
+            history.joinToString("\n") { it.text }
+        }
         val supportedPoints = watchSources?.listSupportedPoints(watch.id).orEmpty()
         val openActivities = groupBuyRepository.locateOpenActivities(profile.merchant.id, null, null, null)
         val profileContext = operatingProfile?.buildContextText(profile.merchant.id).orEmpty()
         val contextText = buildHostedContext(
-            profile, supportedPoints, openActivities, redactedHistory, redactedCurrent, profileContext,
+            profile, supportedPoints, openActivities, outboundHistory, outboundCurrent, profileContext,
         )
-        // 私人备注只经 Guard 在出口兜底剔除；不进上下文拼装（ADR-0012）。
+        // 私人备注只经 Guard 在出口兜底剔除；不进上下文拼装（ADR-0012 / #237）。
         val privateNotes = listOfNotNull(profile.merchant.notes?.trim()).filter { it.isNotEmpty() }
 
         val result = l2.parse(
@@ -649,7 +656,7 @@ class GroupBuyCaptureService(
                 text = contextText,
                 module = AiModule.NOTIFY_HOSTED,
                 sourceLabel = watch.sourceName,
-                redacted = true,
+                redacted = redactEnabled,
                 privateNotes = privateNotes,
             ),
         )

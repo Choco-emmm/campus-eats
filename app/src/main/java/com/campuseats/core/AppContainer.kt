@@ -410,6 +410,9 @@ open class AppContainer(
             globalKeywordsProvider = {
                 preferencesRepository.observeGlobalKeywords().first()
             },
+            redactBeforeSendProvider = {
+                preferencesRepository.observePreferences().first().aiRedactBeforeSend
+            },
             watchSources = watchSourceRepository,
             alerts = captureAlertPort,
             alertsEnabled = {

@@ -66,7 +66,8 @@ class PurchaseAdviceService(
         }
 
         return runCatching {
-            val assembly = builder.build(context)
+            val includeNotes = preferencesRepository.observePreferences().first().aiIncludeMerchantNotes
+            val assembly = builder.build(context, includeMerchantNotes = includeNotes)
             val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
             // 是否脱敏由外发出口（AuditedL2Transport）按用户开关统一决定并如实写审计标记。
             val request = L2ChatRequest(

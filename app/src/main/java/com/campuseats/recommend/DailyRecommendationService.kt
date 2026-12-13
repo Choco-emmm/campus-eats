@@ -112,6 +112,7 @@ class DailyRecommendationService(
         return runCatching {
             val recentRecords = recentRecords(records)
             val ratio = SlotContract.ratio(profile.userLocked.explorationLevel)
+            val includeNotes = preferencesRepository.observePreferences().first().aiIncludeMerchantNotes
             val assembly = promptBuilder.build(
                 candidates = candidates,
                 profile = profile,
@@ -123,6 +124,7 @@ class DailyRecommendationService(
                 pantryItems = pantryRows,
                 trackedItems = trackedRows,
                 knownItems = knownItems,
+                includeMerchantNotes = includeNotes,
             )
             val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
             // 是否脱敏由外发出口（AuditedL2Transport）按用户开关统一决定并如实写审计标记。

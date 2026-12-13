@@ -31,10 +31,14 @@ class PurchaseContextBuilder {
 
     private val zoneId: ZoneId = ZoneId.systemDefault()
 
-    fun build(context: AdviceContext): AdviceAssembly {
+    fun build(
+        context: AdviceContext,
+        /** #237：由全局「允许将商家备注用于 AI 推荐与采购」控制；发团规律说明永不进入采购上下文。 */
+        includeMerchantNotes: Boolean = true,
+    ): AdviceAssembly {
         return AdviceAssembly(
             systemPrompt = systemPrompt(),
-            userText = assembleUserText(context),
+            userText = assembleUserText(context, includeMerchantNotes),
         )
     }
 
@@ -48,7 +52,7 @@ class PurchaseContextBuilder {
         - openInspirations 只允许品类或品名方向，不要给任何链接、价格或具体渠道。
     """.trimIndent()
 
-    private fun assembleUserText(context: AdviceContext): String = buildString {
+    private fun assembleUserText(context: AdviceContext, includeMerchantNotes: Boolean): String = buildString {
         appendLine("【本次当下需求】")
         appendLine(context.oneShotDemand?.takeIf { it.isNotBlank() } ?: "（未填写）")
 
@@ -93,10 +97,17 @@ class PurchaseContextBuilder {
                 val bad = records.count { it.sentiment == MealSentiment.BAD }
                 val liked = records.filter { it.sentiment == MealSentiment.GOOD }
                     .flatMap { it.itemNames }.distinct().joinToString("、")
+                val noteSuffix = if (includeMerchantNotes) {
+                    profile.merchant.notes?.trim()?.replace('\n', ' ')?.takeIf { it.isNotEmpty() }
+                        ?.let { "｜备注：$it" } ?: ""
+                } else {
+                    ""
+                }
                 appendLine(
                     "- ID ${profile.merchant.id}｜${profile.merchant.name}｜印象 ${profile.merchant.stance.displayName}" +
                         "｜历史好评 $good 次、踩雷 $bad 次" +
-                        (liked.ifEmpty { "" }.let { if (it.isNotEmpty()) "｜常点：$it" else "" }),
+                        (liked.ifEmpty { "" }.let { if (it.isNotEmpty()) "｜常点：$it" else "" }) +
+                        noteSuffix,
                 )
             }
         }
