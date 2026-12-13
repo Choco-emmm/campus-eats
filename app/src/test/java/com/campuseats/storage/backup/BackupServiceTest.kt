@@ -2063,8 +2063,9 @@ class BackupServiceTest {
         )
 
         val file = service.exportFull()
-        assertThat(file.watchSources.first { it.id == on.id }.signalCreatesActivity).isTrue()
-        assertThat(file.watchSources.first { it.id == off.id }.signalCreatesActivity).isFalse()
+        // #236：原信号即开团开关已统一并入「收到即触发」；显式设关后切回按条件触发。
+        assertThat(file.watchSources.first { it.id == on.id }.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION.name)
+        assertThat(file.watchSources.first { it.id == off.id }.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION.name)
 
         val text = service.encode(file)
         val targetDb = newInMemoryDb()
@@ -2075,8 +2076,8 @@ class BackupServiceTest {
             DirectoryBackupFileStore(File(tempFolder.root, "snapshots-signal")),
         )
 
-        assertThat(targetDb.watchSourceDao().get(on.id)?.signalCreatesActivity).isTrue()
-        assertThat(targetDb.watchSourceDao().get(off.id)?.signalCreatesActivity).isFalse()
+        assertThat(targetDb.watchSourceDao().get(on.id)?.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
+        assertThat(targetDb.watchSourceDao().get(off.id)?.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
         targetDb.close()
     }
 

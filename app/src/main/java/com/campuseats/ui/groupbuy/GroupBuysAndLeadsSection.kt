@@ -45,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.capture.BookingWindowSuggestion
 import com.campuseats.capture.StopClosureLeadClassifier
 import com.campuseats.core.Money
 import com.campuseats.parser.L2AssistOutcome
@@ -110,6 +112,8 @@ fun GroupBuysAndLeadsSection(
     merchants: List<MerchantProfile>,
     zoneId: ZoneId,
     nowEpochMillis: Long,
+    /** 进入区段时默认选中的分段；首页兜底直达时可指定「待核实」。 */
+    initialSegment: ActivityListSegment = ActivityListSegment.BOOKABLE,
     onConvertLead: (CaptureLead, String?, List<LeadSlotSelection>, String?, Boolean, Boolean) -> Unit,
     onConfirmStopClosure: (CaptureLead, GroupBuyActivity) -> Unit = { _, _ -> },
     onDiscardLead: (CaptureLead) -> Unit,
@@ -160,6 +164,10 @@ fun GroupBuysAndLeadsSection(
     pickupPointName: (String?) -> String? = { null },
     /** 按商家归属解析的发团来源群名，供关键词搜索；空表示该商家未绑定来源。 */
     sourceNamesByMerchant: Map<String, List<String>> = emptyMap(),
+    /** #241：活动落盘后的预订窗口轻量建议条；非空时展示在时间线顶部，可一键应用或忽略。 */
+    windowSuggestion: BookingWindowSuggestion? = null,
+    onApplyWindowSuggestion: (BookingWindowSuggestion) -> Unit = {},
+    onDismissWindowSuggestion: () -> Unit = {},
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -173,7 +181,9 @@ fun GroupBuysAndLeadsSection(
 
     var selectedMode by remember { mutableStateOf<GroupBuyActivityMode?>(null) }
     var selectedTag by remember { mutableStateOf<String?>(null) }
-    var segment by remember { mutableStateOf(ActivityListSegment.BOOKABLE) }
+    var segment by remember { mutableStateOf(initialSegment) }
+    // 外部预选值变化时（首页兜底再次直达）同步分段，避免沿用上次手动选择。
+    LaunchedEffect(initialSegment) { segment = initialSegment }
     var cutoffExpanded by remember { mutableStateOf(false) }
     var keyword by remember { mutableStateOf("") }
 
@@ -187,6 +197,7 @@ fun GroupBuysAndLeadsSection(
 
     val segmentActivities = when (segment) {
         ActivityListSegment.BOOKABLE -> bucket.bookable
+        ActivityListSegment.PENDING_VERIFICATION -> bucket.pending
         ActivityListSegment.ALL -> bucket.all
         ActivityListSegment.HISTORY -> bucket.history
     }
@@ -215,6 +226,13 @@ fun GroupBuysAndLeadsSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (windowSuggestion != null) {
+            BookingWindowSuggestionBar(
+                suggestion = windowSuggestion,
+                onApply = onApplyWindowSuggestion,
+                onDismiss = onDismissWindowSuggestion,
+            )
+        }
         ReminderSettingsCard(
             defaultLeadMinutes = defaultLeadMinutes,
             calendarSyncEnabled = calendarSyncEnabled,
@@ -294,7 +312,7 @@ fun GroupBuysAndLeadsSection(
             }
         }
 
-        // 视图分区：默认只看可订中；已截单在「全部」里折叠，历史分区承载归档场。
+        // 视图分区：默认只看可订中；待核实独立成档并带数量后缀；已截单在「全部」里折叠，历史分区承载归档场。
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ActivityListSegment.entries.forEach { candidate ->
                 FilterChip(
@@ -303,7 +321,15 @@ fun GroupBuysAndLeadsSection(
                         segment = candidate
                         cutoffExpanded = false
                     },
-                    label = { Text(candidate.displayName) },
+                    label = {
+                        Text(
+                            if (candidate == ActivityListSegment.PENDING_VERIFICATION) {
+                                "${candidate.displayName} ${bucket.pending.size}"
+                            } else {
+                                candidate.displayName
+                            },
+                        )
+                    },
                     modifier = Modifier.testTag("segment_${candidate.name}"),
                 )
             }
@@ -368,10 +394,14 @@ fun GroupBuysAndLeadsSection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = if (activities.isEmpty()) {
-                        "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。"
-                    } else {
-                        "当前筛选条件下没有开团活动。"
+                    text = when {
+                        activities.isEmpty() -> {
+                            "还没有开团活动。可以从上面的捕获线索 1 键转化，或手动新建一场校园团餐 / 线上团购开团。"
+                        }
+                        segment == ActivityListSegment.PENDING_VERIFICATION -> {
+                            "暂无待核实活动：缺开团/截单时刻或 AI 低置信度落库的活动会先放这里，补全时间后自动移出"
+                        }
+                        else -> "当前筛选条件下没有开团活动。"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -379,7 +409,9 @@ fun GroupBuysAndLeadsSection(
                 )
             }
         } else when (segment) {
-            ActivityListSegment.BOOKABLE, ActivityListSegment.HISTORY -> timeline(filteredActivities)
+            ActivityListSegment.BOOKABLE,
+            ActivityListSegment.PENDING_VERIFICATION,
+            ActivityListSegment.HISTORY -> timeline(filteredActivities)
             ActivityListSegment.ALL -> {
                 val primary = filteredActivities.filter {
                     ActivityStageRules.derive(it, nowEpochMillis) != ActivityStage.CUTOFF

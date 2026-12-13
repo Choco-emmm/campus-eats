@@ -38,6 +38,7 @@ import com.campuseats.parser.OpenEvidence
 import com.campuseats.parser.OpenIntentClassifier
 import com.campuseats.parser.SourceTriggerPolicy
 import com.campuseats.parser.TriggerContext
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.resolveKeywords
 import com.campuseats.parser.TimeBucket
 import com.campuseats.parser.L1ParseResult
@@ -53,7 +54,10 @@ import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.TimeSource
 import com.campuseats.storage.BookingWindowResolver
+import com.campuseats.storage.BookingRepeat
+import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.CampusMealSlot
+import com.campuseats.storage.MealBookingWindow
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.toMealSlot
@@ -103,10 +107,11 @@ sealed interface GroupBuyCaptureOutcome {
     data object Ignored : GroupBuyCaptureOutcome
 }
 
-/** 截屏识别编排结果；[fallbackHint] 为 AI 不可用后回退离线识别的用户可见提示。 */
+/** 截屏识别编排结果；[fallbackHint] 为 AI 不可用后回退离线识别的用户可见提示；[windowSuggestion] 为 #241 预订窗口轻量建议。 */
 data class GroupBuyCaptureResult(
     val outcome: GroupBuyCaptureOutcome,
     val fallbackHint: String? = null,
+    val windowSuggestion: BookingWindowSuggestion? = null,
 )
 
 /**
@@ -131,6 +136,7 @@ private val HOSTED_ACTION_PROMPT = """
   "summary": "一句话摘要"
 }
 结论存疑或缺关键时间时 confidence 标 LOW；只能依据消息、历史上下文与已知事实，不要编造价格、时间或商家名；无法判定就 SKIP。
+若今日某场次已在「今日已截团/已结束活动」中，且本次是无日期的新开团通知，请结合商家的「预订窗口」与「发团规律说明」判断归入明日对应场次还是当日加开场次（动作 CREATE）；若仅为纯取餐提醒/到货通知则输出 SKIP。
 """.trimIndent()
 
 /**
@@ -153,6 +159,8 @@ class GroupBuyCaptureService(
     private val activitySavedPort: GroupBuyActivitySavePort = NoOpGroupBuyActivitySavePort,
     /** 全局词表；群词表在绑定时复制自该快照，此后全局改动不跟随。 */
     private val globalKeywordsProvider: suspend () -> StoredKeywordList = { StoredKeywordList.seed() },
+    /** 发往 AI 前是否在本机脱敏（读取全局设置）；关闭时后台 AI 托管原文直发并如实记审计标记。 */
+    private val redactBeforeSendProvider: suspend () -> Boolean = { true },
     /** 「发团来源」；为空时退化为普通通知门槛。 */
     private val watchSources: WatchSourceRepository? = null,
     /** 高优先级捕获横幅；默认关闭，测试注入 Fake。 */
@@ -194,47 +202,94 @@ class GroupBuyCaptureService(
     private suspend fun runOcr(imageUri: String): Result<GroupBuyCaptureResult> {
         val recognized = ocrEngine.recognizeText(imageUri)
         val text = recognized.getOrElse { return Result.failure(it) }
+        val outcome = process(
+            text = text,
+            source = CaptureLeadSource.SCREENSHOT_OCR,
+            channelTarget = null,
+            imageUri = imageUri,
+            requireActionSignal = false,
+            activeImport = true,
+        )
+        val suggestion = evaluateSuggestionForOutcome(outcome, fromActiveVision = false)
         return Result.success(
             GroupBuyCaptureResult(
-                process(
-                    text = text,
-                    source = CaptureLeadSource.SCREENSHOT_OCR,
-                    channelTarget = null,
-                    imageUri = imageUri,
-                    requireActionSignal = false,
-                    activeImport = true,
-                ),
+                outcome = outcome,
+                windowSuggestion = suggestion,
             ),
         )
     }
 
-    private suspend fun parseImage(imageUri: String): Result<GroupBuyCaptureResult> {
+    private suspend fun parseImage(imageUri: String, merchantId: String? = null): Result<GroupBuyCaptureResult> {
         val client = l2Client ?: return Result.failure(IllegalStateException("AI 客户端未装配"))
         val dataUrl = imageDataUrlProvider(imageUri)
             ?: return Result.failure(IllegalStateException("图片读取失败"))
+        val visionContext = buildVisionMerchantContext(merchantId)
         val text = runCatching {
             val result = client.parse(
                 ParseInput(
                     systemPrompt = GROUPBUY_SYSTEM_PROMPT,
                     imageUri = dataUrl,
-                    text = "",
+                    text = visionContext,
                     module = AiModule.VISION,
                 ),
             )
             result.getOrThrow()
         }.getOrElse { return Result.failure(it) }
+        val outcome = process(
+            text = text,
+            source = CaptureLeadSource.SCREENSHOT_OCR,
+            channelTarget = null,
+            imageUri = imageUri,
+            requireActionSignal = false,
+            activeImport = true,
+        )
+        val suggestion = evaluateSuggestionForOutcome(outcome, fromActiveVision = true)
         return Result.success(
             GroupBuyCaptureResult(
-                process(
-                    text = text,
-                    source = CaptureLeadSource.SCREENSHOT_OCR,
-                    channelTarget = null,
-                    imageUri = imageUri,
-                    requireActionSignal = false,
-                    activeImport = true,
-                ),
+                outcome = outcome,
+                windowSuggestion = suggestion,
             ),
         )
+    }
+
+    /** 评估活动落盘后是否需要弹出预订窗口轻量建议（#241）。 */
+    suspend fun evaluateSuggestionForOutcome(
+        outcome: GroupBuyCaptureOutcome,
+        fromActiveVision: Boolean,
+    ): BookingWindowSuggestion? {
+        val promoted = (outcome as? GroupBuyCaptureOutcome.AutoPromoted)?.activities?.firstOrNull() ?: return null
+        val merchantId = promoted.merchantId ?: return null
+        val merchant = merchants.getMerchant(merchantId) ?: return null
+        val recent = groupBuyRepository.observeActivities().first().filter { it.merchantId == merchantId }
+        return BookingWindowSuggestionEvaluator.evaluate(
+            merchant = merchant,
+            landedActivity = promoted,
+            recentMerchantActivities = recent,
+            fromActiveVision = fromActiveVision,
+            zoneId = clock.zoneId(),
+        )
+    }
+
+    /** 主动 AI 识图外发上下文：注入商家的预订窗口摘要与发团规律说明，绝不注入商家私人备注。 */
+    internal suspend fun buildVisionMerchantContext(merchantId: String? = null): String {
+        val targets = if (merchantId != null) {
+            listOfNotNull(merchants.getMerchant(merchantId))
+        } else {
+            merchants.observeMerchants().first().filter { profile ->
+                profile.merchant.bookingWindowRules.isNotEmpty() ||
+                    !profile.merchant.ruleNote.isNullOrBlank()
+            }.take(10)
+        }
+        if (targets.isEmpty()) return ""
+        return buildString {
+            appendLine("【已知商家预订窗口与发团规律（仅供参考，不覆盖图内明确时间）】")
+            targets.forEach { profile ->
+                val summary = formatMerchantRuleSummary(profile)
+                if (summary.isNotEmpty()) {
+                    appendLine("- ${profile.merchant.name}：$summary")
+                }
+            }
+        }.trim()
     }
 
     /**
@@ -303,7 +358,7 @@ class GroupBuyCaptureService(
                 triggerAtAll = watch.triggerAtAll,
                 triggerSenders = watch.triggerSenders,
                 triggerAttachments = watch.triggerAttachments,
-                triggerKeywords = watch.triggerKeywords,
+                triggerKeywords = watch.unifiedTriggerKeywords,
                 context = triggerContext,
             )
             if (!passed) return GroupBuyCaptureOutcome.Ignored
@@ -319,7 +374,7 @@ class GroupBuyCaptureService(
             requireActionSignal = true,
             watchType = watch?.sourceType,
             watchMerchantId = watch?.merchantId,
-            watchSignalCreates = watch?.signalCreatesActivity == true,
+            watchSignalCreates = watch?.triggerMode == TriggerMode.ANY_NOTIFICATION || watch?.signalCreatesActivity == true,
             sourceKey = groupKey,
             watchKeywords = watch?.effectiveKeywordList(),
             isOwnMessage = isOwnMessage,
@@ -632,15 +687,22 @@ class GroupBuyCaptureService(
             return fallback()
         }
 
-        val redactedCurrent = Redactor.redact(mergedCurrent).redactedText
-        val redactedHistory = history.joinToString("\n") { Redactor.redact(it.text).redactedText }
+        val redactEnabled = redactBeforeSendProvider()
+        val outboundCurrent = if (redactEnabled) Redactor.redact(mergedCurrent).redactedText else mergedCurrent
+        val outboundHistory = if (redactEnabled) {
+            history.joinToString("\n") { Redactor.redact(it.text).redactedText }
+        } else {
+            history.joinToString("\n") { it.text }
+        }
         val supportedPoints = watchSources?.listSupportedPoints(watch.id).orEmpty()
         val openActivities = groupBuyRepository.locateOpenActivities(profile.merchant.id, null, null, null)
+        val todayClosedActivities = groupBuyRepository.listTodayClosedOrCutoffActivities(profile.merchant.id)
         val profileContext = operatingProfile?.buildContextText(profile.merchant.id).orEmpty()
         val contextText = buildHostedContext(
-            profile, supportedPoints, openActivities, redactedHistory, redactedCurrent, profileContext,
+            profile, supportedPoints, openActivities, todayClosedActivities,
+            outboundHistory, outboundCurrent, profileContext,
         )
-        // 私人备注只经 Guard 在出口兜底剔除；不进上下文拼装（ADR-0012）。
+        // 私人备注只经 Guard 在出口兜底剔除；不进上下文拼装（ADR-0012 / #237）。
         val privateNotes = listOfNotNull(profile.merchant.notes?.trim()).filter { it.isNotEmpty() }
 
         val result = l2.parse(
@@ -649,7 +711,7 @@ class GroupBuyCaptureService(
                 text = contextText,
                 module = AiModule.NOTIFY_HOSTED,
                 sourceLabel = watch.sourceName,
-                redacted = true,
+                redacted = redactEnabled,
                 privateNotes = privateNotes,
             ),
         )
@@ -666,15 +728,17 @@ class GroupBuyCaptureService(
             .reduceOrNull { acc, item -> MessageLineDedupe.mergeDistinct(acc, item) ?: acc }
             .orEmpty()
 
-    /** 组装托管上下文：商家基本信息 + 来源常用取餐点 + 画像规律 + 进行中活动摘要；历史上下文与本次新消息分段标注；私人备注不出现。 */
+    /** 组装托管上下文：商家基本信息 + 预订窗口与发团规律 + 来源常用取餐点 + 画像规律 + 进行中活动 + 今日已截团摘要；私人备注不出现。 */
     private fun buildHostedContext(
         profile: MerchantProfile,
         supportedPoints: List<PickupPoint>,
         openActivities: List<GroupBuyActivity>,
+        todayClosedActivities: List<GroupBuyActivity>,
         redactedHistory: String,
         redactedBody: String,
         profileContext: String = "",
     ): String {
+        val zone = clock.zoneId()
         val pointNames = supportedPoints.map { it.name }.filter { it.isNotBlank() }
         val activityLines = openActivities.map { activity ->
             val date = activity.mealDateEpochDay
@@ -684,19 +748,61 @@ class GroupBuyCaptureService(
             val summary = activity.summary.ifBlank { "未填摘要" }
             "· [${activity.id}] $date $slot：$summary"
         }
+        val closedLines = todayClosedActivities.map { activity ->
+            val slot = activity.mealSlot?.displayName.orEmpty()
+            val cutoffStr = activity.cutoffAtEpochMillis?.let {
+                Instant.ofEpochMilli(it).atZone(zone).toLocalTime().let { t -> "%02d:%02d".format(t.hour, t.minute) }
+            } ?: "已关闭"
+            val summary = activity.summary.ifBlank { "未填摘要" }
+            "· [${activity.id}] 今日$slot（截单 $cutoffStr）：$summary"
+        }
+        val ruleSummary = formatMerchantRuleSummary(profile)
         return buildString {
             append("已知商家：").append(profile.merchant.name)
             append("（").append(profile.merchant.supplyMode.displayName).append("）\n")
+            if (ruleSummary.isNotEmpty()) {
+                append("商家预订窗口与发团规律：").append(ruleSummary).append("\n")
+            }
             append("常用取餐点：").append(if (pointNames.isEmpty()) "无" else pointNames.joinToString("、")).append("\n")
             if (profileContext.isNotEmpty()) {
                 append(profileContext).append("\n")
             }
             append("进行中活动：").append(if (activityLines.isEmpty()) "无" else "\n" + activityLines.joinToString("\n"))
+            if (closedLines.isNotEmpty()) {
+                append("\n今日已截团/已结束活动：\n").append(closedLines.joinToString("\n"))
+            }
             if (redactedHistory.isNotBlank()) {
                 append("\n历史上下文（此前通知，仅供参考）：\n").append(redactedHistory)
             }
             append("\n本次待处理新消息：\n").append(redactedBody)
         }
+    }
+
+    private fun formatMerchantRuleSummary(profile: MerchantProfile): String {
+        val parts = mutableListOf<String>()
+        val rules = profile.merchant.bookingWindowRules
+        if (rules.isNotEmpty()) {
+            val winText = rules.joinToString("；") { r ->
+                val open = MealBookingWindow.formatMinute(r.openMinuteOfDay)
+                val cutoff = MealBookingWindow.formatMinute(r.cutoffMinuteOfDay)
+                val offset = when (r.openDayOffset) {
+                    0 -> "当日"
+                    1 -> "前一天"
+                    else -> "提前${r.openDayOffset}天"
+                }
+                val repeat = when (r.repeat) {
+                    BookingRepeat.DAILY -> "每天"
+                    BookingRepeat.WEEKLY -> "每周"
+                    BookingRepeat.MONTHLY -> "每月"
+                }
+                "${r.slot.displayName}($repeat $offset $open 开订→$cutoff 截单)"
+            }
+            parts += "预订窗口：$winText"
+        }
+        profile.merchant.ruleNote?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            parts += "发团规律说明：$it"
+        }
+        return parts.joinToString("｜")
     }
 
     /**
@@ -785,7 +891,8 @@ class GroupBuyCaptureService(
         val supplyMode = action.supplyMode ?: profile.merchant.supplyMode
         val mode = GroupBuyActivityMode.fromSupplyMode(supplyMode)
         val zone = clock.zoneId()
-        val anchor = action.openAtEpochMillis ?: action.cutoffAtEpochMillis ?: action.pickupAtEpochMillis
+        // 用餐日与餐段优先以取餐/截单时刻为锚点，避免前晚开订（openAt 在前一天）误落到前一天晚餐。
+        val anchor = action.pickupAtEpochMillis ?: action.cutoffAtEpochMillis ?: action.openAtEpochMillis
         val mealDate = anchor?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay() }
         val mealSlot = if (supplyMode.supportsMealSlot && anchor != null) {
             when (MealSession.sessionOf(anchor, zone)) {
@@ -1054,13 +1161,22 @@ class GroupBuyCaptureService(
         val merchant = match.profile.merchant
         val mode = GroupBuyActivityMode.fromSupplyMode(merchant.supplyMode)
         val isCampusMeal = mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
-        val today = slot?.dateEpochDay ?: clock.today().toEpochDay()
+        // #238 AC3：当日已有已截团/已结束活动且消息未写明确日期时，若当前时刻已落入下一场预订窗口，
+        // 自动归入下一场（如明日午场 / 今晚晚场）新建活动；未落入窗口时也不硬合并进已截团活动。
+        val todayClosed = if (isCampusMeal && slot?.hasExplicitDate != true) {
+            groupBuyRepository.listTodayClosedOrCutoffActivities(merchant.id)
+        } else emptyList()
+        val windowMatch = if (todayClosed.isNotEmpty() && merchant.bookingWindowRules.isNotEmpty()) {
+            BookingWindowResolver.resolve(clock.nowEpochMillis(), zone, merchant.bookingWindowRules)
+        } else null
+        val today = windowMatch?.mealDateEpochDay ?: slot?.dateEpochDay ?: clock.today().toEpochDay()
         val reuse = slot == null ||
             (slot.openMinuteOfDay == null && slot.cutoffMinuteOfDay == null && slot.pickupMinuteOfDay == null)
 
-        // 缺明确餐段时刻时以 13:00 为界推午 / 晚场；历史沿用按推断出的同餐段场次查找。
+        // 缺明确餐段时刻时优先采用窗口命中的餐段，其次以 13:00 为界推午 / 晚场；历史沿用按推断出的同餐段场次查找。
         val inferredMealSlot = if (isCampusMeal) {
-            slot?.bucket?.toMealSlot() ?: MealSession.sessionOf(clock.nowEpochMillis(), zone).toMealSlot()
+            windowMatch?.slot ?: slot?.bucket?.toMealSlot()
+                ?: MealSession.sessionOf(clock.nowEpochMillis(), zone).toMealSlot()
         } else null
         val history = if (isCampusMeal && reuse) {
             val session = inferredMealSlot?.let {
@@ -1110,7 +1226,7 @@ class GroupBuyCaptureService(
         } else {
             null
         }
-        val resolvedDate = slot?.dateEpochDay ?: fallbackDateEpochDay
+        val resolvedDate = windowMatch?.mealDateEpochDay ?: slot?.dateEpochDay ?: fallbackDateEpochDay
         return GroupBuyActivityDraft(
             merchantId = merchant.id,
             activityMode = mode,
@@ -1124,8 +1240,8 @@ class GroupBuyCaptureService(
             // 线上团购：取餐时刻与餐段恒空，日期只作分组 / 去重键，不是「用餐日期」语义。
             mealDateEpochDay = resolvedDate,
             mealSlot = inferredMealSlot,
-            mealDateResolved = slot?.hasExplicitDate == true,
-            mealSlotResolved = isCampusMeal && slot?.bucket != TimeBucket.ALL_DAY,
+            mealDateResolved = slot?.hasExplicitDate == true || windowMatch != null,
+            mealSlotResolved = isCampusMeal && (slot?.bucket != TimeBucket.ALL_DAY || windowMatch != null),
             bookingKey = BookingIdentityKey.fromText(rawText),
         )
     }

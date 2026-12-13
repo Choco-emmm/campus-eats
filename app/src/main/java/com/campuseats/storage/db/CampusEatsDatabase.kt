@@ -53,7 +53,8 @@ import com.campuseats.storage.ChannelPlatform
     // #245 商家运行画像：新增商家 AI 推测规律表 + 商家发团规律说明列（锁定规则），升到 30。
     // ADR-0017 持久化通知短期收件箱（48h TTL 队列 + 退避重试），升到 31。
     // #246 商家学习反馈样本表（纠偏 / 核实 / 确认 / 误判 / 落库佐证），升到 32。
-    version = 32,
+    // #236 发团来源两层配置瘦身：旧「信号即开团」开关平滑迁入「收到即触发」，升到 33。
+    version = 33,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -1002,6 +1003,20 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 32 → 33：#236 发团来源两层配置瘦身。
+         * - 既有开启「信号即开团」（`signalCreatesActivity = 1`）的来源自动迁移为
+         *   `triggerMode = 'ANY_NOTIFICATION'`，并归零旧开关列，保留自动成场行为不回退。
+         */
+        internal val MIGRATION_32_33 = object : Migration(32, 33) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE `watch_sources` SET `triggerMode` = 'ANY_NOTIFICATION', " +
+                        "`signalCreatesActivity` = 0 WHERE `signalCreatesActivity` = 1",
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -1034,6 +1049,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_29_30,
                     MIGRATION_30_31,
                     MIGRATION_31_32,
+                    MIGRATION_32_33,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

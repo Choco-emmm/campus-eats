@@ -84,14 +84,19 @@ jobs:
           cat dist/latest.json
 
       # 部署凭证未配置时跳过同步，Tag 构建仍会产出 GitHub Release 归档。
+      # 注意：`if:` 里不能直接引用 `secrets` 上下文（GitHub 会在校验阶段判定
+      # "Unrecognized named-value: 'secrets'"，导致整个 workflow 无法生成 job、
+      # 每次 push 都留下一条无 job 的 failure run）。这里先落到 env，再用 env 判断。
       - name: Set up SSH for static host sync
-        if: ${{ secrets.DEPLOY_HOST != '' }}
+        if: env.DEPLOY_HOST != ''
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         uses: webfactory/ssh-agent@v0.9.0
         with:
           ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
 
       - name: Sync distribution to personal subdomain and prune old APKs
-        if: ${{ secrets.DEPLOY_HOST != '' }}
+        if: env.DEPLOY_HOST != ''
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}

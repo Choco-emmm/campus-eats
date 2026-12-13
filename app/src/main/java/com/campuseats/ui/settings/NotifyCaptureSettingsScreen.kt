@@ -761,7 +761,9 @@ private fun WatchSourceCard(
         var draftAtAll by remember(source.id) { mutableStateOf(source.triggerAtAll) }
         var draftSenders by remember(source.id) { mutableStateOf(source.triggerSenders.joinToString("，")) }
         var draftAttachments by remember(source.id) { mutableStateOf(source.triggerAttachments.toSet()) }
-        var draftKeywords by remember(source.id) { mutableStateOf(source.triggerKeywords.joinToString("，")) }
+        var draftKeywords by remember(source.id) {
+            mutableStateOf(source.unifiedTriggerKeywords.joinToString("，"))
+        }
         AlertDialog(
             onDismissRequest = { editingTriggerFor = null },
             title = { Text("「${source.sourceName}」的触发条件") },
@@ -773,12 +775,16 @@ private fun WatchSourceCard(
                         .heightIn(max = 520.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
+                    Text("第一步：什么时候触发", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "按条件触发时，一项都不勾选会暂不解析该来源的通知；显式取消全部勾选即进入此态。",
+                        if (draftMode == TriggerMode.ANY_NOTIFICATION) {
+                            "该来源任意新消息都会触发识别并自动成场，适合专属接龙群或少闲聊群。"
+                        } else {
+                            "仅当消息命中下方任一条件时触发；若全部留空则暂不解析该来源。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text("触发方式", style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TriggerMode.entries.forEach { option ->
                             FilterChip(
@@ -786,17 +792,6 @@ private fun WatchSourceCard(
                                 onClick = { draftMode = option },
                                 label = { Text(option.displayName) },
                                 modifier = Modifier.testTag("watch_trigger_edit_mode_${option.name}"),
-                            )
-                        }
-                    }
-                    Text("解析方式", style = MaterialTheme.typography.labelMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ParseMode.entries.forEach { option ->
-                            FilterChip(
-                                selected = draftParse == option,
-                                onClick = { draftParse = option },
-                                label = { Text(option.displayName) },
-                                modifier = Modifier.testTag("watch_trigger_edit_parse_${option.name}"),
                             )
                         }
                     }
@@ -840,12 +835,32 @@ private fun WatchSourceCard(
                         OutlinedTextField(
                             value = draftKeywords,
                             onValueChange = { draftKeywords = it },
-                            label = { Text("触发词（逗号分隔）") },
+                            label = { Text("开团触发词（复用本群开团词，逗号分隔）") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("watch_trigger_edit_keywords"),
                         )
+                    }
+                    Text("第二步：交给谁解析", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (draftParse == ParseMode.LOCAL_ONLY) {
+                            "仅用本机规则识别时间与餐段，零外发、无 AI 费用。"
+                        } else {
+                            "触发后自动交给已配置的 AI 模型解析复杂接龙，需先配置模型 Key。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ParseMode.entries.forEach { option ->
+                            FilterChip(
+                                selected = draftParse == option,
+                                onClick = { draftParse = option },
+                                label = { Text(option.displayName) },
+                                modifier = Modifier.testTag("watch_trigger_edit_parse_${option.name}"),
+                            )
+                        }
                     }
                 }
             },
@@ -902,8 +917,9 @@ internal fun WatchSource.triggerParseSummary(): String {
     }
     val segments = mutableListOf(triggerLabel)
     if (triggerMode == TriggerMode.CONDITIONAL) {
+        val openTriggers = unifiedTriggerKeywords
         val conditionParts = buildList {
-            if (triggerKeywords.isNotEmpty()) add("命中 ${triggerKeywords.size} 词")
+            if (openTriggers.isNotEmpty()) add("命中 ${openTriggers.size} 词")
             if (triggerSenders.isNotEmpty()) add("放行 ${triggerSenders.size} 人")
             if (triggerAttachments.isNotEmpty()) add("附件 ${triggerAttachments.size} 类")
             if (triggerAtAll) add("@所有人")

@@ -36,16 +36,24 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -126,12 +134,16 @@ fun MerchantDetailScreen(
     recordsSlot: @Composable (String) -> Unit = {},
     pantrySlot: @Composable (String) -> Unit = {},
     trackedSlot: @Composable (String) -> Unit = {},
+    /** 「正在开的团」区块插槽：宿主注入该商家的开团活动列表。 */
+    activitiesSlot: @Composable (String) -> Unit = {},
     /** AI 推测规律（ACTIVE）；锁定规则由商家资料与来源常用取餐点只读汇总。 */
     suspectedRules: List<SuspectedRule> = emptyList(),
     /** 升格：把某条推测规律写入对应锁定字段 / 追加进发团规律说明并移出推测区。 */
     onPromoteSuspectedRule: (String) -> Unit = {},
     /** 划掉屏蔽：置为 IGNORED，后续提炼不得复活同一条。 */
     onIgnoreSuspectedRule: (String) -> Unit = {},
+    /** #237：在商家详情页或编辑发团来源弹窗里直接保存/清空「发团规律说明」。 */
+    onUpdateRuleNote: (String?) -> Unit = {},
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showArchiveConfirm by remember { mutableStateOf(false) }
@@ -139,6 +151,7 @@ fun MerchantDetailScreen(
     var editingSource by remember { mutableStateOf<WatchSource?>(null) }
     var showRuleDialog by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<BookingWindowRule?>(null) }
+    var showRuleNoteDialog by remember { mutableStateOf(false) }
     // 空来源区块默认收起；已有来源时默认展开。数量变化（新增 / 解绑）时按当前是否有内容重置默认态。
     var sourceExpanded by remember(watchSources.size) { mutableStateOf(watchSources.isNotEmpty()) }
 
@@ -328,6 +341,7 @@ fun MerchantDetailScreen(
                 suspectedRules = suspectedRules,
                 onPromote = onPromoteSuspectedRule,
                 onIgnore = onIgnoreSuspectedRule,
+                onEditRuleNote = { showRuleNoteDialog = true },
             )
 
             // 常用预订窗口：日 / 周 / 月重复规则，辅助通知归属场次；可增 / 改 / 删。
@@ -519,9 +533,15 @@ fun MerchantDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    source.keywordListSummary(),
+                                    source.keywordListSummary(globalKeywords),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    "${source.triggerMode.displayName} · ${source.parseMode.displayName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("detail_source_mode_summary_$index"),
                                 )
                                 Text(
                                     source.pickupPointSummary(pickupPoints),
@@ -538,29 +558,17 @@ fun MerchantDetailScreen(
                                     )
                                 }
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Checkbox(
-                                    checked = source.enabled,
-                                    onCheckedChange = { onToggleWatchSource(source.id, it) },
-                                    modifier = Modifier.testTag("detail_source_switch_$index"),
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "信号即开团",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Checkbox(
-                                        checked = source.signalCreatesActivity,
-                                        onCheckedChange = { onToggleSignalCreatesActivity(source.id, it) },
-                                        modifier = Modifier.testTag("detail_source_signal_$index"),
-                                    )
-                                }
-                            }
+                            Checkbox(
+                                checked = source.enabled,
+                                onCheckedChange = { onToggleWatchSource(source.id, it) },
+                                modifier = Modifier.testTag("detail_source_switch_$index"),
+                            )
                         }
                     }
                 }
             }
+
+            activitiesSlot(profile.merchant.id)
 
             pantrySlot(profile.merchant.id)
 
@@ -647,10 +655,12 @@ fun MerchantDetailScreen(
             source = source,
             points = pickupPoints,
             globalKeywords = globalKeywords,
+            initialRuleNote = profile?.merchant?.ruleNote.orEmpty(),
             onDismiss = { editingSource = null },
             onAddPickupPoint = onAddPickupPoint,
-            onSave = { name, keywordList, pointIds ->
+            onSave = { name, keywordList, pointIds, ruleNoteDraft ->
                 onUpdateWatchSource(source.id, name, keywordList, pointIds)
+                onUpdateRuleNote(ruleNoteDraft)
                 editingSource = null
             },
             onDelete = {
@@ -660,6 +670,50 @@ fun MerchantDetailScreen(
             onSaveTrigger = { mode, parse, atAll, senders, attachments, keywords ->
                 onUpdateWatchTriggerConfig(source.id, mode, parse, atAll, senders, attachments, keywords)
                 editingSource = null
+            },
+        )
+    }
+
+    if (showRuleNoteDialog) {
+        var ruleNoteDraft by remember(profile?.merchant?.ruleNote) {
+            mutableStateOf(profile?.merchant?.ruleNote.orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { showRuleNoteDialog = false },
+            modifier = Modifier.testTag("detail_rule_note_dialog"),
+            title = { Text("发团规律说明") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "专发给 AI 托管与 AI 识图（只读锁定规则，不进入 AI 每日推荐或 AI 采购建议）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = ruleNoteDraft,
+                        onValueChange = { ruleNoteDraft = it },
+                        label = { Text("发团规律说明（选填）") },
+                        placeholder = { Text("如：每天中午 12 点开团、周三不出摊") },
+                        minLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_rule_note_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                FilledTonalButton(
+                    onClick = {
+                        onUpdateRuleNote(ruleNoteDraft.trim().takeIf { it.isNotEmpty() })
+                        showRuleNoteDialog = false
+                    },
+                    modifier = Modifier.testTag("detail_rule_note_save"),
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRuleNoteDialog = false }) { Text("取消") }
             },
         )
     }
@@ -751,6 +805,9 @@ private fun BookingRuleCard(
     }
 }
 
+private enum class BookingTimeTarget { OPEN, CUTOFF }
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun BookingRuleDialog(
     existing: BookingWindowRule?,
@@ -761,16 +818,64 @@ private fun BookingRuleDialog(
     var repeat by remember { mutableStateOf(existing?.repeat ?: BookingRepeat.DAILY) }
     var weekDays by remember { mutableStateOf(existing?.weekDays?.toSet() ?: emptySet()) }
     var monthDays by remember { mutableStateOf(existing?.monthDays?.toSet() ?: emptySet()) }
-    var openText by remember { mutableStateOf(MealBookingWindow.formatMinute(existing?.openMinuteOfDay)) }
-    var cutoffText by remember { mutableStateOf(MealBookingWindow.formatMinute(existing?.cutoffMinuteOfDay)) }
-    var offsetText by remember { mutableStateOf((existing?.openDayOffset ?: 0).toString()) }
+    var openMinute by remember { mutableStateOf(existing?.openMinuteOfDay ?: (9 * 60)) }
+    var cutoffMinute by remember { mutableStateOf(existing?.cutoffMinuteOfDay ?: (11 * 60)) }
+    var openDayOffset by remember {
+        mutableStateOf((existing?.openDayOffset ?: 0).coerceIn(0, MAX_CUSTOM_OPEN_DAY_OFFSET))
+    }
+    var customOffsetExpanded by remember {
+        mutableStateOf((existing?.openDayOffset ?: 0) >= MIN_CUSTOM_OPEN_DAY_OFFSET)
+    }
+    var timePickerTarget by remember { mutableStateOf<BookingTimeTarget?>(null) }
     var invalid by remember { mutableStateOf(false) }
+
+    val openDayMode = if (customOffsetExpanded) OpenDayMode.CUSTOM else openDayModeFor(openDayOffset)
+    val previewText = formatBookingRulePreview(
+        repeat = repeat,
+        weekDays = weekDays,
+        monthDays = monthDays,
+        openMinuteOfDay = openMinute,
+        cutoffMinuteOfDay = cutoffMinute,
+        openDayOffset = openDayOffset,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "添加预订规则" else "编辑预订规则") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = "常用快捷预设",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BOOKING_WINDOW_PRESETS.forEach { preset ->
+                        val matched = slot == preset.slot &&
+                            openMinute == preset.openMinuteOfDay &&
+                            cutoffMinute == preset.cutoffMinuteOfDay &&
+                            openDayOffset == preset.openDayOffset
+                        FilterChip(
+                            selected = matched,
+                            onClick = {
+                                slot = preset.slot
+                                openMinute = preset.openMinuteOfDay
+                                cutoffMinute = preset.cutoffMinuteOfDay
+                                openDayOffset = preset.openDayOffset
+                                customOffsetExpanded = preset.openDayOffset >= MIN_CUSTOM_OPEN_DAY_OFFSET
+                                invalid = false
+                            },
+                            label = { Text(preset.label) },
+                            modifier = Modifier.testTag("rule_dialog_preset_${preset.id}"),
+                        )
+                    }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CampusMealSlot.entries.forEach { s ->
                         FilterChip(
@@ -785,7 +890,7 @@ private fun BookingRuleDialog(
                     BookingRepeat.entries.forEach { r ->
                         FilterChip(
                             selected = repeat == r,
-                            onClick = { repeat = r },
+                            onClick = { repeat = r; invalid = false },
                             label = { Text(repeatShortLabel(r)) },
                             modifier = Modifier.testTag("rule_dialog_repeat_${r.name.lowercase()}"),
                         )
@@ -799,6 +904,7 @@ private fun BookingRuleDialog(
                                 selected = iso in weekDays,
                                 onClick = {
                                     weekDays = if (iso in weekDays) weekDays - iso else weekDays + iso
+                                    invalid = false
                                 },
                                 label = { Text(label) },
                                 modifier = Modifier.testTag("rule_dialog_weekday_$iso"),
@@ -813,6 +919,7 @@ private fun BookingRuleDialog(
                                 selected = day in monthDays,
                                 onClick = {
                                     monthDays = if (day in monthDays) monthDays - day else monthDays + day
+                                    invalid = false
                                 },
                                 label = { Text(day.toString()) },
                                 modifier = Modifier.testTag("rule_dialog_monthday_$day"),
@@ -820,36 +927,108 @@ private fun BookingRuleDialog(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = openText,
-                        onValueChange = { openText = it; invalid = false },
-                        label = { Text("开订 HH:mm") },
-                        singleLine = true,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedButton(
+                        onClick = { timePickerTarget = BookingTimeTarget.OPEN },
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("rule_dialog_open_input"),
+                            .testTag("rule_dialog_open_time"),
+                    ) {
+                        Text("开订 ${MealBookingWindow.formatMinute(openMinute)}")
+                    }
+                    OutlinedButton(
+                        onClick = { timePickerTarget = BookingTimeTarget.CUTOFF },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("rule_dialog_cutoff_time"),
+                    ) {
+                        Text("截单 ${MealBookingWindow.formatMinute(cutoffMinute)}")
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = openDayMode == OpenDayMode.SAME_DAY,
+                        onClick = {
+                            openDayOffset = 0
+                            customOffsetExpanded = false
+                        },
+                        label = { Text(OpenDayMode.SAME_DAY.label) },
+                        modifier = Modifier.testTag("rule_dialog_offset_same_day"),
                     )
-                    OutlinedTextField(
-                        value = cutoffText,
-                        onValueChange = { cutoffText = it; invalid = false },
-                        label = { Text("截单 HH:mm") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("rule_dialog_cutoff_input"),
+                    FilterChip(
+                        selected = openDayMode == OpenDayMode.PREVIOUS_DAY,
+                        onClick = {
+                            openDayOffset = 1
+                            customOffsetExpanded = false
+                        },
+                        label = { Text(OpenDayMode.PREVIOUS_DAY.label) },
+                        modifier = Modifier.testTag("rule_dialog_offset_prev_day"),
+                    )
+                    FilterChip(
+                        selected = openDayMode == OpenDayMode.CUSTOM,
+                        onClick = {
+                            customOffsetExpanded = true
+                            if (openDayOffset < MIN_CUSTOM_OPEN_DAY_OFFSET) {
+                                openDayOffset = MIN_CUSTOM_OPEN_DAY_OFFSET
+                            }
+                        },
+                        label = { Text(OpenDayMode.CUSTOM.label) },
+                        modifier = Modifier.testTag("rule_dialog_offset_custom"),
                     )
                 }
-                OutlinedTextField(
-                    value = offsetText,
-                    onValueChange = { offsetText = it },
-                    label = { Text("提前天数（0 当日，1 前一日傍晚）") },
-                    singleLine = true,
-                    modifier = Modifier.testTag("rule_dialog_offset_input"),
-                )
+                if (customOffsetExpanded) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.testTag("rule_dialog_offset_stepper"),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                openDayOffset = (openDayOffset - 1).coerceAtLeast(MIN_CUSTOM_OPEN_DAY_OFFSET)
+                            },
+                            enabled = openDayOffset > MIN_CUSTOM_OPEN_DAY_OFFSET,
+                            modifier = Modifier.testTag("rule_dialog_offset_dec"),
+                        ) {
+                            Text("-")
+                        }
+                        Text(
+                            text = "提前 $openDayOffset 天开订",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.testTag("rule_dialog_offset_value"),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                openDayOffset = (openDayOffset + 1).coerceAtMost(MAX_CUSTOM_OPEN_DAY_OFFSET)
+                            },
+                            enabled = openDayOffset < MAX_CUSTOM_OPEN_DAY_OFFSET,
+                            modifier = Modifier.testTag("rule_dialog_offset_inc"),
+                        ) {
+                            Text("+")
+                        }
+                    }
+                }
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = previewText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .testTag("rule_dialog_preview"),
+                    )
+                }
                 if (invalid) {
                     Text(
-                        "请填写合法 HH:mm；每周 / 每月需至少选一天",
+                        "每周 / 每月规则需至少选择一天",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -859,12 +1038,9 @@ private fun BookingRuleDialog(
         confirmButton = {
             FilledTonalButton(
                 onClick = {
-                    val open = MealBookingWindow.parseMinute(openText)
-                    val cutoff = MealBookingWindow.parseMinute(cutoffText)
-                    val offset = offsetText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
                     val weekdayOk = repeat != BookingRepeat.WEEKLY || weekDays.isNotEmpty()
                     val monthdayOk = repeat != BookingRepeat.MONTHLY || monthDays.isNotEmpty()
-                    if (open != null && cutoff != null && weekdayOk && monthdayOk) {
+                    if (weekdayOk && monthdayOk) {
                         onSave(
                             BookingWindowRule(
                                 id = existing?.id ?: java.util.UUID.randomUUID().toString(),
@@ -872,9 +1048,9 @@ private fun BookingRuleDialog(
                                 repeat = repeat,
                                 weekDays = weekDays.sorted(),
                                 monthDays = monthDays.sorted(),
-                                openMinuteOfDay = open,
-                                cutoffMinuteOfDay = cutoff,
-                                openDayOffset = offset,
+                                openMinuteOfDay = openMinute,
+                                cutoffMinuteOfDay = cutoffMinute,
+                                openDayOffset = openDayOffset,
                             ),
                         )
                     } else {
@@ -895,6 +1071,69 @@ private fun BookingRuleDialog(
             }
         },
     )
+
+    timePickerTarget?.let { target ->
+        val initialMinute = if (target == BookingTimeTarget.OPEN) openMinute else cutoffMinute
+        val pickerState = rememberTimePickerState(
+            initialHour = initialMinute / 60,
+            initialMinute = initialMinute % 60,
+            is24Hour = true,
+        )
+        var useKeyboardInput by remember(target) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { timePickerTarget = null },
+            modifier = Modifier.testTag("rule_dialog_time_picker"),
+            title = { Text(if (target == BookingTimeTarget.OPEN) "选择开订时间" else "选择截单时间") },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
+                    TextButton(
+                        onClick = { useKeyboardInput = !useKeyboardInput },
+                        modifier = Modifier.testTag("rule_dialog_time_picker_toggle_input"),
+                    ) {
+                        Text(if (useKeyboardInput) "切回表盘选择" else "切换数字输入")
+                    }
+                    if (useKeyboardInput) {
+                        TimeInput(state = pickerState)
+                    } else {
+                        TimePicker(state = pickerState)
+                    }
+                }
+            },
+            confirmButton = {
+                FilledTonalButton(
+                    onClick = {
+                        val chosen = pickerState.hour * 60 + pickerState.minute
+                        if (target == BookingTimeTarget.OPEN) {
+                            openMinute = chosen
+                        } else {
+                            cutoffMinute = chosen
+                        }
+                        val nextOffset = inferOpenDayOffset(openMinute, cutoffMinute, openDayOffset)
+                        openDayOffset = nextOffset
+                        if (nextOffset >= MIN_CUSTOM_OPEN_DAY_OFFSET) {
+                            customOffsetExpanded = true
+                        }
+                        timePickerTarget = null
+                    },
+                    modifier = Modifier.testTag("rule_dialog_time_picker_confirm"),
+                ) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { timePickerTarget = null },
+                    modifier = Modifier.testTag("rule_dialog_time_picker_cancel"),
+                ) {
+                    Text("取消")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -982,14 +1221,16 @@ private fun WatchSourceAddDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WatchSourceEditDialog(
     source: WatchSource,
     points: List<PickupPoint>,
     globalKeywords: StoredKeywordList,
+    initialRuleNote: String = "",
     onDismiss: () -> Unit,
     onAddPickupPoint: suspend (String) -> PickupPoint?,
-    onSave: (name: String, keywordList: StoredKeywordList, pointIds: List<String>) -> Unit,
+    onSave: (name: String, keywordList: StoredKeywordList, pointIds: List<String>, ruleNote: String?) -> Unit,
     onDelete: () -> Unit,
     onSaveTrigger: (
         triggerMode: TriggerMode,
@@ -1010,163 +1251,277 @@ private fun WatchSourceEditDialog(
     var draftAtAll by remember(source.id) { mutableStateOf(source.triggerAtAll) }
     var draftSenders by remember(source.id) { mutableStateOf(source.triggerSenders.joinToString("，")) }
     var draftAttachments by remember(source.id) { mutableStateOf(source.triggerAttachments.toSet()) }
-    var draftKeywords by remember(source.id) { mutableStateOf(source.triggerKeywords.joinToString("，")) }
-    AlertDialog(
+    var draftKeywords by remember(source.id) {
+        mutableStateOf(source.unifiedTriggerKeywords.joinToString("，"))
+    }
+    var ruleNoteDraft by remember(source.id, initialRuleNote) { mutableStateOf(initialRuleNote) }
+    val parsedDraftKeywords = parseWatchKeywords(draftKeywords)
+    val followingGlobal = globalKeywords.open.isNotEmpty() && parsedDraftKeywords == globalKeywords.open
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑发团来源") },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("群名 / 好友名") },
-                    singleLine = true,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .heightIn(max = 620.dp)
+                .testTag("detail_source_edit_dialog"),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "编辑发团来源",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp),
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .fillMaxWidth()
-                        .testTag("detail_source_edit_name_input"),
-                )
-                OutlinedTextField(
-                    value = blockDraft,
-                    onValueChange = { blockDraft = it },
-                    label = { Text("屏蔽词（逗号 / 空格分隔）") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("detail_source_edit_block_input"),
-                )
-                SourcePickupPointPicker(
-                    points = points,
-                    selectedIds = selectedPointIds,
-                    onToggle = { id ->
-                        selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
-                    },
-                    onAddPickupPoint = onAddPickupPoint,
-                    tagPrefix = "detail_source_edit",
-                )
-                Text("触发方式", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TriggerMode.entries.forEach { option ->
-                        FilterChip(
-                            selected = draftMode == option,
-                            onClick = { draftMode = option },
-                            label = { Text(option.displayName) },
-                            modifier = Modifier.testTag("detail_source_edit_mode_${option.name}"),
-                        )
-                    }
-                }
-                Text("解析方式", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ParseMode.entries.forEach { option ->
-                        FilterChip(
-                            selected = draftParse == option,
-                            onClick = { draftParse = option },
-                            label = { Text(option.displayName) },
-                            modifier = Modifier.testTag("detail_source_edit_parse_${option.name}"),
-                        )
-                    }
-                }
-                if (draftMode == TriggerMode.CONDITIONAL) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = draftAtAll,
-                            onCheckedChange = { draftAtAll = it },
-                            modifier = Modifier.testTag("detail_source_edit_at_all"),
-                        )
-                        Text("@所有人 全员消息", style = MaterialTheme.typography.labelMedium)
-                    }
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp)
+                        .testTag("detail_source_edit_scroll_body"),
+                ) {
                     OutlinedTextField(
-                        value = draftSenders,
-                        onValueChange = { draftSenders = it },
-                        label = { Text("放行发送人昵称（逗号分隔）") },
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("群名 / 好友名") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("detail_source_edit_senders"),
+                            .testTag("detail_source_edit_name_input"),
                     )
-                    Text("附件载体", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TriggerAttachmentKind.entries.forEach { option ->
+                    SourcePickupPointPicker(
+                        points = points,
+                        selectedIds = selectedPointIds,
+                        onToggle = { id ->
+                            selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
+                        },
+                        onAddPickupPoint = onAddPickupPoint,
+                        tagPrefix = "detail_source_edit",
+                    )
+
+                    Text(
+                        text = "第一步：什么时候触发",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (draftMode == TriggerMode.ANY_NOTIFICATION) {
+                            "该来源任意新消息都会触发识别并自动成场，适合专属接龙群或少闲聊群。"
+                        } else {
+                            "仅当消息命中下方任一条件（开团触发词 / @所有人 / 指定发送人 / 附件）时触发，适合闲聊较多的群。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TriggerMode.entries.forEach { option ->
                             FilterChip(
-                                selected = option in draftAttachments,
-                                onClick = {
-                                    draftAttachments = if (option in draftAttachments) {
-                                        draftAttachments - option
-                                    } else {
-                                        draftAttachments + option
-                                    }
-                                },
-                                label = { Text(option.displayName) },
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .testTag("detail_source_edit_attachment_${option.name}"),
+                                selected = draftMode == option,
+                                onClick = { draftMode = option },
+                                label = { Text(option.displayName, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("detail_source_edit_mode_${option.name}"),
                             )
                         }
                     }
+                    if (draftMode == TriggerMode.CONDITIONAL) {
+                        OutlinedTextField(
+                            value = draftKeywords,
+                            onValueChange = { draftKeywords = it },
+                            label = { Text("开团触发词（逗号分隔）") },
+                            supportingText = {
+                                Text(
+                                    when {
+                                        followingGlobal -> "当前跟随全局开团词（${parsedDraftKeywords.size} 词）"
+                                        parsedDraftKeywords.isEmpty() -> "未填触发词；若未勾选其他条件将暂不解析"
+                                        else -> "已自定义本群开团触发词（${parsedDraftKeywords.size} 词）"
+                                    },
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_source_edit_keywords"),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = draftAtAll,
+                                onCheckedChange = { draftAtAll = it },
+                                modifier = Modifier.testTag("detail_source_edit_at_all"),
+                            )
+                            Text("@所有人 全员消息", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedTextField(
+                            value = draftSenders,
+                            onValueChange = { draftSenders = it },
+                            label = { Text("放行发送人昵称（逗号分隔）") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_source_edit_senders"),
+                        )
+                        Text("附件载体", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TriggerAttachmentKind.entries.forEach { option ->
+                                FilterChip(
+                                    selected = option in draftAttachments,
+                                    onClick = {
+                                        draftAttachments = if (option in draftAttachments) {
+                                            draftAttachments - option
+                                        } else {
+                                            draftAttachments + option
+                                        }
+                                    },
+                                    label = { Text(option.displayName) },
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .testTag("detail_source_edit_attachment_${option.name}"),
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "第二步：交给谁解析",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (draftParse == ParseMode.LOCAL_ONLY) {
+                            "仅用本机规则识别时间与餐段，零外发、无 AI 费用。"
+                        } else {
+                            "触发后自动将消息交给已配置的 AI 模型解析复杂接龙，需先配置 AI Key。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ParseMode.entries.forEach { option ->
+                            FilterChip(
+                                selected = draftParse == option,
+                                onClick = { draftParse = option },
+                                label = { Text(option.displayName, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("detail_source_edit_parse_${option.name}"),
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
-                        value = draftKeywords,
-                        onValueChange = { draftKeywords = it },
-                        label = { Text("触发词（逗号分隔）") },
+                        value = blockDraft,
+                        onValueChange = { blockDraft = it },
+                        label = { Text("屏蔽词（逗号 / 空格分隔）") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("detail_source_edit_keywords"),
+                            .testTag("detail_source_edit_block_input"),
                     )
+                    OutlinedTextField(
+                        value = ruleNoteDraft,
+                        onValueChange = { ruleNoteDraft = it },
+                        label = { Text("发团规律说明（专发给 AI 托管与 AI 识图）") },
+                        placeholder = { Text("如：每天 11 点截单、周三不发团") },
+                        minLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_source_edit_rule_note"),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+                HorizontalDivider()
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("detail_source_edit_footer"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.testTag("detail_source_edit_delete"),
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("解绑", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        TextButton(
+                            onClick = {
+                                draftKeywords = globalKeywords.open.joinToString("，")
+                                blockDraft = globalKeywords.block.joinToString("，")
+                                onSave(
+                                    name.trim(),
+                                    globalKeywords,
+                                    selectedPointIds.toList(),
+                                    ruleNoteDraft.trim().takeIf { it.isNotEmpty() },
+                                )
+                                onSaveTrigger(
+                                    draftMode,
+                                    draftParse,
+                                    draftAtAll,
+                                    parseWatchKeywords(draftSenders),
+                                    draftAttachments.toList(),
+                                    globalKeywords.open,
+                                )
+                            },
+                            modifier = Modifier.testTag("detail_source_edit_restore_global"),
+                        ) {
+                            Text("恢复全局词表", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("detail_source_edit_cancel"),
+                        ) {
+                            Text("取消", maxLines = 1, softWrap = false)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                val unifiedOpen = parseWatchKeywords(draftKeywords)
+                                onSave(
+                                    name.trim(),
+                                    StoredKeywordList(
+                                        open = unifiedOpen,
+                                        stop = source.keywordList.stop,
+                                        block = parseWatchKeywords(blockDraft),
+                                    ),
+                                    selectedPointIds.toList(),
+                                    ruleNoteDraft.trim().takeIf { it.isNotEmpty() },
+                                )
+                                onSaveTrigger(
+                                    draftMode,
+                                    draftParse,
+                                    draftAtAll,
+                                    parseWatchKeywords(draftSenders),
+                                    draftAttachments.toList(),
+                                    unifiedOpen,
+                                )
+                            },
+                            modifier = Modifier.testTag("detail_source_edit_save"),
+                        ) {
+                            Text("保存", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    onClick = onDelete,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("detail_source_edit_delete"),
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("解绑")
-                }
-                TextButton(
-                    onClick = { onSave(name.trim(), globalKeywords, selectedPointIds.toList()) },
-                    modifier = Modifier.testTag("detail_source_edit_restore_global"),
-                ) {
-                    Text("恢复为当前全局词表")
-                }
-                TextButton(
-                    onClick = {
-                        onSave(
-                            name.trim(),
-                            StoredKeywordList(
-                                open = source.keywordList.open,
-                                stop = source.keywordList.stop,
-                                block = parseWatchKeywords(blockDraft),
-                            ),
-                            selectedPointIds.toList(),
-                        )
-                        onSaveTrigger(
-                            draftMode,
-                            draftParse,
-                            draftAtAll,
-                            parseWatchKeywords(draftSenders),
-                            draftAttachments.toList(),
-                            parseWatchKeywords(draftKeywords),
-                        )
-                    },
-                    modifier = Modifier.testTag("detail_source_edit_save"),
-                ) {
-                    Text("保存")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -1175,6 +1530,7 @@ private fun OperatingProfileSection(
     suspectedRules: List<SuspectedRule>,
     onPromote: (String) -> Unit,
     onIgnore: (String) -> Unit,
+    onEditRuleNote: () -> Unit = {},
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -1195,11 +1551,12 @@ private fun OperatingProfileSection(
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.weight(1f))
-                Text(
-                    "只读 · AI 不得覆盖",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                TextButton(
+                    onClick = onEditRuleNote,
+                    modifier = Modifier.testTag("detail_edit_rule_note_button"),
+                ) {
+                    Text("编辑发团规律")
+                }
             }
             if (lockedRules.isEmpty()) {
                 Text(
@@ -1342,9 +1699,14 @@ private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
     return if (names.isEmpty()) "取餐点：未配置（点开来源可添加）" else "取餐点：${names.joinToString("、")}"
 }
 
-private fun WatchSource.keywordListSummary(): String {
-    val list = keywordList
-    if (list.totalCount() == 0) return "词表：继承全局"
-    return "群词表：开团 ${list.open.size} · 停接 ${list.stop.size} · 屏蔽 ${list.block.size}"
+private fun WatchSource.keywordListSummary(globalKeywords: StoredKeywordList): String {
+    val openWords = unifiedTriggerKeywords
+    if (openWords.isEmpty()) {
+        return "词表：未配置开团词 · 停接 ${keywordList.stop.size} · 屏蔽 ${keywordList.block.size}"
+    }
+    if (globalKeywords.open.isNotEmpty() && openWords == globalKeywords.open) {
+        return "词表：跟随全局开团词（${openWords.size} 词）"
+    }
+    return "群词表：开团 ${openWords.size} · 停接 ${keywordList.stop.size} · 屏蔽 ${keywordList.block.size}"
 }
 

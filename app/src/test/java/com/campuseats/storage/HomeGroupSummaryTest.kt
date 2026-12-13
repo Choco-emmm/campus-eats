@@ -26,6 +26,7 @@ class HomeGroupSummaryTest {
         openAt: Long? = null,
         cutoffAt: Long? = null,
         pickupAt: Long? = null,
+        createdAt: Long = nowMillis,
     ): GroupBuyActivity = GroupBuyActivity(
         id = id,
         merchantId = "m-$id",
@@ -42,7 +43,7 @@ class HomeGroupSummaryTest {
         mealDateEpochDay = mealDate?.toEpochDay(),
         mealSlot = mealSlot,
         bookingState = bookingState,
-        createdAtEpochMillis = nowMillis,
+        createdAtEpochMillis = createdAt,
         updatedAtEpochMillis = nowMillis,
     )
 
@@ -183,5 +184,63 @@ class HomeGroupSummaryTest {
     @Test
     fun pendingPickup_missingActivityIsHidden() {
         assertThat(HomeGroupSummary.isPendingPickup(order("o-1", "missing"), null)).isFalse()
+    }
+
+    // ---- 首页待核实兜底 ----
+
+    @Test
+    fun pendingVerification_recentMissingTimesIsShown() {
+        val recent = activity(
+            "recent",
+            bookingState = BookingState.UNKNOWN,
+            openAt = null,
+            cutoffAt = null,
+            pickupAt = null,
+            mealDate = null,
+            mealSlot = null,
+            createdAt = nowMillis - 3_600_000L,
+        )
+        assertThat(HomeGroupSummary.isHomePendingVerification(recent, nowMillis)).isTrue()
+    }
+
+    @Test
+    fun pendingVerification_olderThan24hIsHidden() {
+        val stale = activity(
+            "stale",
+            bookingState = BookingState.UNKNOWN,
+            openAt = null,
+            cutoffAt = null,
+            pickupAt = null,
+            mealDate = null,
+            mealSlot = null,
+            createdAt = nowMillis - 25 * 3_600_000L,
+        )
+        assertThat(HomeGroupSummary.isHomePendingVerification(stale, nowMillis)).isFalse()
+    }
+
+    @Test
+    fun pendingVerification_closedActivityIsHidden() {
+        val closed = activity(
+            "closed",
+            bookingState = BookingState.UNKNOWN,
+            isClosed = true,
+            openAt = null,
+            cutoffAt = null,
+            pickupAt = null,
+            mealDate = null,
+            mealSlot = null,
+        )
+        assertThat(HomeGroupSummary.isHomePendingVerification(closed, nowMillis)).isFalse()
+    }
+
+    @Test
+    fun pendingVerification_bookableActivityIsHidden() {
+        val bookable = activity(
+            "bookable",
+            bookingState = BookingState.ACCEPTING,
+            openAt = nowMillis - 3_600_000L,
+            cutoffAt = nowMillis + 3_600_000L,
+        )
+        assertThat(HomeGroupSummary.isHomePendingVerification(bookable, nowMillis)).isFalse()
     }
 }

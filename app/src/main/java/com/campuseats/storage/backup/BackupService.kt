@@ -1261,25 +1261,33 @@ class BackupService(
         createdAtEpochMillis = createdAtEpochMillis,
     )
 
-    private fun WatchSourceDto.toEntity(): WatchSourceEntity = WatchSourceEntity(
-        id = id,
-        merchantId = merchantId,
-        sourceName = sourceName.trim(),
-        sourceType = runCatching { WatchSourceType.valueOf(sourceType) }.getOrDefault(WatchSourceType.GROUP_CHAT),
-        enabled = enabled,
-        keywordList = keywordList.normalized(),
-        signalCreatesActivity = signalCreatesActivity,
-        triggerMode = runCatching { TriggerMode.valueOf(triggerMode) }.getOrDefault(TriggerMode.CONDITIONAL),
-        triggerAtAll = triggerAtAll,
-        triggerSenders = triggerSenders.map { it.trim() }.filter { it.isNotEmpty() },
-        triggerAttachments = triggerAttachments.mapNotNull { kindName ->
-            runCatching { TriggerAttachmentKind.valueOf(kindName) }.getOrNull()
-        }.map { it.name }.distinct(),
-        triggerKeywords = triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() },
-        parseMode = runCatching { ParseMode.valueOf(parseMode) }.getOrDefault(ParseMode.LOCAL_ONLY),
-        lastPickupPointId = lastPickupPointId,
-        createdAtEpochMillis = createdAtEpochMillis,
-    )
+    private fun WatchSourceDto.toEntity(): WatchSourceEntity {
+        val parsedTriggerMode = runCatching { TriggerMode.valueOf(triggerMode) }.getOrDefault(TriggerMode.CONDITIONAL)
+        // #236：旧备份开启了「信号即开团」开关时，平滑迁移为「收到即触发」且不回退自动成场行为。
+        val effectiveTriggerMode = if (signalCreatesActivity) TriggerMode.ANY_NOTIFICATION else parsedTriggerMode
+        val normalizedKeywords = keywordList.normalized()
+        val cleanedTriggerKw = triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val unifiedOpen = normalizedKeywords.open.ifEmpty { cleanedTriggerKw }
+        return WatchSourceEntity(
+            id = id,
+            merchantId = merchantId,
+            sourceName = sourceName.trim(),
+            sourceType = runCatching { WatchSourceType.valueOf(sourceType) }.getOrDefault(WatchSourceType.GROUP_CHAT),
+            enabled = enabled,
+            keywordList = normalizedKeywords.copy(open = unifiedOpen),
+            signalCreatesActivity = false,
+            triggerMode = effectiveTriggerMode,
+            triggerAtAll = triggerAtAll,
+            triggerSenders = triggerSenders.map { it.trim() }.filter { it.isNotEmpty() },
+            triggerAttachments = triggerAttachments.mapNotNull { kindName ->
+                runCatching { TriggerAttachmentKind.valueOf(kindName) }.getOrNull()
+            }.map { it.name }.distinct(),
+            triggerKeywords = unifiedOpen,
+            parseMode = runCatching { ParseMode.valueOf(parseMode) }.getOrDefault(ParseMode.LOCAL_ONLY),
+            lastPickupPointId = lastPickupPointId,
+            createdAtEpochMillis = createdAtEpochMillis,
+        )
+    }
 
     private fun TrackedItemDto.toEntity(targetMerchantId: String): TrackedItemEntity = TrackedItemEntity(
         id = id,

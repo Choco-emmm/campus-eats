@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.campuseats.storage.ActivityListSegment
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.displayTitle
@@ -91,7 +92,7 @@ data class HomeScreenSlots(
     val eatDecisionContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
     val priceCheckSection: @Composable () -> Unit = {},
     val groupQuickCapture: @Composable () -> Unit = {},
-    val groupActivityContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
+    val groupActivityContent: (@Composable (List<MerchantProfile>, ActivityListSegment) -> Unit)? = null,
     val pantryBody: @Composable (Modifier, PaddingValues) -> Unit = { _, _ -> },
     val pantryPurchaseEntry: @Composable () -> Unit = {},
     val groupPurchaseGuide: @Composable () -> Unit = {},
@@ -129,6 +130,7 @@ fun HomeScreen(
     todayEpochDay: Int = 0,
     zoneId: ZoneId = ZoneId.systemDefault(),
     bookableActivities: List<GroupBuyActivity> = emptyList(),
+    pendingVerificationActivities: List<GroupBuyActivity> = emptyList(),
     pendingPickupEntries: List<PendingPickupEntry> = emptyList(),
     homeMerchantNames: Map<String, String> = emptyMap(),
     onOpenGroupActivity: (GroupBuyActivity) -> Unit = {},
@@ -136,6 +138,8 @@ fun HomeScreen(
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.TODAY) }
     var groupSubtab by rememberSaveable { mutableStateOf(GroupSubtab.GROUP) }
+    // 进入开团 Tab 时分段的预选值：首页兜底直达「待核实」时写入，普通「查看全部」回到可订中。
+    var groupInitialSegment by remember { mutableStateOf(ActivityListSegment.BOOKABLE) }
 
     val dailyMerchants = merchants.filter {
         it.merchant.supplyMode.feedsDailyRecommendation &&
@@ -242,6 +246,7 @@ fun HomeScreen(
                 todayEpochDay = todayEpochDay,
                 zoneId = zoneId,
                 bookableActivities = bookableActivities,
+                pendingVerificationActivities = pendingVerificationActivities,
                 pendingPickupEntries = pendingPickupEntries,
                 homeMerchantNames = homeMerchantNames,
                 onOpenGroupActivity = onOpenGroupActivity,
@@ -251,6 +256,12 @@ fun HomeScreen(
                     groupSubtab = GroupSubtab.PANTRY
                 },
                 onOpenAllGroupBuys = {
+                    groupInitialSegment = ActivityListSegment.BOOKABLE
+                    selectedTab = HomeTab.GROUP_BUYS
+                    groupSubtab = GroupSubtab.GROUP
+                },
+                onOpenPendingVerification = {
+                    groupInitialSegment = ActivityListSegment.PENDING_VERIFICATION
                     selectedTab = HomeTab.GROUP_BUYS
                     groupSubtab = GroupSubtab.GROUP
                 },
@@ -283,6 +294,7 @@ fun HomeScreen(
                             merchants = groupBuyMerchants,
                             slots = slots,
                             contentPadding = PaddingValues(0.dp),
+                            initialSegment = groupInitialSegment,
                             onCreateMerchant = { onCreateMerchant(SupplyMode.ONLINE_BAKERY) },
                             onOpenMerchants = onOpenMerchants,
                             onOpenMerchantDetail = onOpenMerchantDetail,
@@ -355,12 +367,14 @@ private fun TodayActionHomeBody(
     todayEpochDay: Int,
     zoneId: ZoneId,
     bookableActivities: List<GroupBuyActivity>,
+    pendingVerificationActivities: List<GroupBuyActivity>,
     pendingPickupEntries: List<PendingPickupEntry>,
     homeMerchantNames: Map<String, String>,
     onOpenGroupActivity: (GroupBuyActivity) -> Unit,
     pickupPointName: (String?) -> String?,
     onOpenPantry: () -> Unit,
     onOpenAllGroupBuys: () -> Unit,
+    onOpenPendingVerification: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier
@@ -388,6 +402,14 @@ private fun TodayActionHomeBody(
                     onOpenAll = onOpenAllGroupBuys,
                 )
             }
+        }
+
+        // ②.5 待核实开团兜底：近 24 小时新落库、缺时间 / 低置信度、尚未归档的活动。
+        item {
+            HomePendingVerificationSection(
+                activities = pendingVerificationActivities,
+                onClick = onOpenPendingVerification,
+            )
         }
 
         // ③ 今日待办：待取餐 + 临期囤货合区，两边都空时整区隐藏。
@@ -475,6 +497,7 @@ private fun GroupBuysAndLeadsTabBody(
     merchants: List<MerchantProfile>,
     slots: HomeScreenSlots,
     contentPadding: PaddingValues,
+    initialSegment: ActivityListSegment,
     onCreateMerchant: () -> Unit,
     onOpenMerchants: () -> Unit,
     onOpenMerchantDetail: (String) -> Unit,
@@ -493,7 +516,7 @@ private fun GroupBuysAndLeadsTabBody(
         item { slots.groupQuickCapture() }
 
         if (slots.groupActivityContent != null) {
-            item { slots.groupActivityContent.invoke(merchants) }
+            item { slots.groupActivityContent.invoke(merchants, initialSegment) }
         } else if (merchants.isEmpty()) {
             item {
                 HomeEmptyGuideCard(

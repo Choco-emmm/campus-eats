@@ -73,13 +73,25 @@ class TasteProfileService(
         if (!config.isConfigured) return DistillOutcome.NotConfigured
 
         val merchants = merchantRepository.observeMerchants().first()
+        val includeNotes = preferences.observePreferences().first().aiIncludeMerchantNotes
         val nameById = merchants.associate { it.merchant.id to it.merchant.name }
         val stats = statsCalculator.compute(records) { nameById[it] }
         val undistilled = undistilledRecords(valid, profile.aiInferred)
 
+        val merchantNotesSection = if (includeNotes) {
+            val referencedIds = valid.mapNotNull { it.merchantId }.toSet()
+            merchants.filter { it.merchant.id in referencedIds }
+                .mapNotNull { m ->
+                    val note = m.merchant.notes?.trim()?.replace('\n', ' ')?.takeIf { it.isNotEmpty() }
+                    note?.let { "- ${m.merchant.name}：$it" }
+                }
+        } else {
+            emptyList()
+        }
+
         val result = l2Client.parse(
             ParseInput(
-                text = buildUserPrompt(profile, stats, undistilled),
+                text = buildUserPrompt(profile, stats, undistilled, merchantNotesSection),
                 systemPrompt = SYSTEM_PROMPT,
             ),
         )
@@ -127,6 +139,7 @@ class TasteProfileService(
         profile: TasteProfile,
         stats: TasteStatsSnapshot,
         records: List<MealRecord>,
+        merchantNoteLines: List<String> = emptyList(),
     ): String {
         val locked = profile.userLocked
         val ai = profile.aiInferred
@@ -156,6 +169,10 @@ class TasteProfileService(
                 val items = it.likedItems.joinToString("、")
                 "${it.name ?: it.merchantId}（${it.goodRecordCount} 次）$items"
             }
+        }
+        if (merchantNoteLines.isNotEmpty()) {
+            sections += "\n【商家备注参考】"
+            sections += merchantNoteLines.joinToString("\n")
         }
         if (stats.favoriteItems.isNotEmpty()) {
             sections += "高频好评品名：" + stats.favoriteItems.joinToString("、") { "${it.name}×${it.count}" }

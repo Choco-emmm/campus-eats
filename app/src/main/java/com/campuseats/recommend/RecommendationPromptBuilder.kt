@@ -50,6 +50,8 @@ class RecommendationPromptBuilder {
         pantryItems: List<PantryContextRow> = emptyList(),
         trackedItems: List<TrackedContextRow> = emptyList(),
         knownItems: List<String> = emptyList(),
+        /** #237：由全局「允许将商家备注用于 AI 推荐与采购」控制；发团规律说明永不进入推荐上下文。 */
+        includeMerchantNotes: Boolean = true,
     ): Assembly {
         val codeToMerchant = LinkedHashMap<String, String>()
         val merchantToCode = LinkedHashMap<String, String>()
@@ -66,16 +68,22 @@ class RecommendationPromptBuilder {
             val liked = candidate.likedItems.joinToString("、").ifEmpty { "-" }
             val disliked = candidate.dislikedItems.joinToString("、").ifEmpty { "-" }
             val cutoff = candidate.urgentCutoffAtEpochMillis?.let { "今日团餐" } ?: "-"
-            listOf(
-                code,
-                candidate.profile.merchant.name,
-                candidate.profile.merchant.stance.displayName,
-                price,
-                days,
-                liked,
-                disliked,
-                cutoff,
-            ).joinToString(" | ")
+            val noteCell = if (includeMerchantNotes) {
+                candidate.profile.merchant.notes?.trim()?.replace('\n', ' ')?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            buildList {
+                add(code)
+                add(candidate.profile.merchant.name)
+                add(candidate.profile.merchant.stance.displayName)
+                add(price)
+                add(days)
+                add(liked)
+                add(disliked)
+                add(cutoff)
+                noteCell?.let { add("备注:$it") }
+            }.joinToString(" | ")
         }
 
         val sections = buildList {

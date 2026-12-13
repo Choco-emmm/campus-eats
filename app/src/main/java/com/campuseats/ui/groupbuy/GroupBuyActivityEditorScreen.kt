@@ -2,7 +2,6 @@ package com.campuseats.ui.groupbuy
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -103,10 +102,8 @@ fun GroupBuyActivityEditorScreen(
     /** 本机已有活动标签，供编辑时复用；按归一结果去重展示。 */
     existingTags: List<String> = emptyList(),
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)? = null,
-    /** 进入归属商家的编辑表单；返回后本页草稿保持不变。 */
-    onEditMerchant: (String) -> Unit = {},
-    /** 商家编辑表单插槽：宿主注入真实 MerchantEditorScreen，默认直接返回。 */
-    merchantEditorSlot: @Composable (MerchantProfile, onBack: () -> Unit) -> Unit = { _, onBack -> onBack() },
+    /** 跳转归属商家的商家详情页（不是编辑表单）；便于顺手维护预订窗口、来源与渠道入口。 */
+    onOpenMerchantDetail: (String) -> Unit = {},
     /** 按当前归属商家解析其发团来源支持的常用取餐点。 */
     pickupPointsForMerchant: (String?) -> List<PickupPoint> = { emptyList() },
     /** 按当前归属商家读取该来源上次选择的取餐点 id。 */
@@ -181,7 +178,6 @@ fun GroupBuyActivityEditorScreen(
         mutableStateOf((initialChannelChoice as? ActivityChannelChoice.Custom)?.entry?.rawTarget.orEmpty())
     }
     var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
-    var showMerchantEditor by remember { mutableStateOf(false) }
     var datePickerTarget by remember { mutableStateOf<DateTarget?>(null) }
     var timePickerTarget by remember { mutableStateOf<TimeTarget?>(null) }
 
@@ -344,10 +340,7 @@ fun GroupBuyActivityEditorScreen(
                 Text("归属商家", style = MaterialTheme.typography.labelMedium)
                 TextButton(
                     onClick = {
-                        selectedProfile?.let {
-                            onEditMerchant(it.merchant.id)
-                            showMerchantEditor = true
-                        }
+                        selectedProfile?.let { onOpenMerchantDetail(it.merchant.id) }
                     },
                     enabled = selectedProfile != null,
                     modifier = Modifier.testTag("activity_edit_merchant"),
@@ -777,12 +770,6 @@ fun GroupBuyActivityEditorScreen(
             }
 
             Spacer(Modifier.height(12.dp))
-        }
-    }
-
-    if (showMerchantEditor && selectedProfile != null) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            merchantEditorSlot(selectedProfile) { showMerchantEditor = false }
         }
     }
 

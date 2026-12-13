@@ -187,9 +187,9 @@ class GroupBuyActivityPolishUiTest {
     }
 
     @Test
-    fun editMerchantOverlay_keepsActivityDraftOnReturn() {
+    fun editMerchantButton_opensMerchantDetail_notInlineForm() {
         val merchant = profile("m-a", "甜品商家A")
-        var returned = false
+        val openedIds = mutableListOf<String>()
 
         composeRule.setContent {
             GroupBuyActivityEditorScreen(
@@ -199,31 +199,18 @@ class GroupBuyActivityPolishUiTest {
                 nowEpochMillis = now,
                 onBack = {},
                 onSave = {},
-                merchantEditorSlot = { _, onBack ->
-                    Column(Modifier.fillMaxSize()) {
-                        androidx.compose.material3.Text(
-                            "商家编辑面板",
-                            modifier = Modifier.testTag("merchant_editor_panel"),
-                        )
-                        androidx.compose.material3.TextButton(
-                            onClick = {
-                                returned = true
-                                onBack()
-                            },
-                            modifier = Modifier.testTag("merchant_editor_back"),
-                        ) { androidx.compose.material3.Text("返回") }
-                    }
-                },
+                onOpenMerchantDetail = { openedIds += it },
             )
         }
 
         composeRule.onNodeWithTag("activity_summary").performTextInput("留个活动草稿")
         composeRule.onNodeWithTag("activity_edit_merchant").performScrollTo().performClick()
-        composeRule.onNodeWithTag("merchant_editor_panel").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("merchant_editor_back").performClick()
-        assertThat(returned).isTrue()
+        // 点击「编辑商家」直接回调跳转商家详情页，而不是打开内联编辑表单。
+        assertThat(openedIds).containsExactly("m-a")
+        composeRule.onNodeWithTag("merchant_editor_panel").assertDoesNotExist()
 
+        // 活动草稿仍保留在本页。
         composeRule.onNodeWithTag("activity_summary").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("留个活动草稿").performScrollTo().assertIsDisplayed()
     }
