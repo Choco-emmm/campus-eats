@@ -124,6 +124,7 @@ import com.campuseats.ui.purchase.PurchaseAdviceEntryCard
 import com.campuseats.ui.purchase.PurchaseAdviceGuideBar
 import com.campuseats.ui.purchase.PurchaseAdviceSheet
 import com.campuseats.ui.purchase.rememberPurchaseAdviceHost
+import com.campuseats.ui.merchant.MerchantActiveActivitiesSection
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
@@ -497,6 +498,12 @@ fun CampusEatsApp(
             }
         }
 
+        // 首页「待核实开团」兜底：近 24 小时新落库的待核实活动；超过 24 小时或已关闭自动退出。
+        val homePendingVerificationActivities = remember(groupBuyActivities) {
+            val now = container.clock.nowEpochMillis()
+            groupBuyActivities.filter { HomeGroupSummary.isHomePendingVerification(it, now) }
+        }
+
         // 首页「待取餐」：已跟团且未取餐的订单；活动停接 / 关闭与可订状态分别判断。
         val pendingPickupEntries = remember(groupBuyActivities, groupBuyOrders) {
             val byActivity = groupBuyActivities.associateBy { it.id }
@@ -555,34 +562,6 @@ fun CampusEatsApp(
         }
         val existingActivityTags = remember(groupBuyActivities) {
             groupBuyActivities.flatMap { it.tags }.distinct()
-        }
-
-        // 活动编辑页内嵌的商家编辑表单：覆盖层返回后活动草稿保持不变。
-        val activityMerchantEditorSlot: @Composable (MerchantProfile, () -> Unit) -> Unit = { profile, onBack ->
-            MerchantEditorScreen(
-                existingProfile = profile,
-                initialSupplyMode = profile.merchant.supplyMode,
-                groups = groups,
-                onBack = onBack,
-                onCreateGroupInline = { groupName, onCreated ->
-                    scope.launch {
-                        runCatching { container.merchantRepository.createGroup(groupName) }
-                            .onSuccess(onCreated)
-                            .onFailure { showMessage(it.message ?: "创建分组失败") }
-                    }
-                },
-                onSave = { draft ->
-                    scope.launch {
-                        runCatching { container.merchantRepository.updateMerchant(draft) }
-                            .onSuccess {
-                                watchSourceBinding.bindFlagged(it.merchant.id, draft)
-                                onBack()
-                                showMessage("已更新商家「${it.merchant.name}」")
-                            }
-                            .onFailure { showMessage(it.message ?: "更新失败") }
-                    }
-                },
-            )
         }
 
         // 系统分享文本：无先验，直接交智能捕获路由判别意图。
@@ -982,7 +961,7 @@ fun CampusEatsApp(
                     },
                 )
             },
-            groupActivityContent = { merchants ->
+            groupActivityContent = { merchants, initialSegment ->
                 GroupBuysAndLeadsSection(
                     activities = groupBuyActivities,
                     leads = pendingLeads,
@@ -991,6 +970,7 @@ fun CampusEatsApp(
                     recentMerchantIds = recentMerchantIds,
                     zoneId = container.clock.zoneId(),
                     nowEpochMillis = container.clock.nowEpochMillis(),
+                    initialSegment = initialSegment,
                     onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource, rememberAlias ->
                         scope.launch {
                             var manuallyCompleted = false
@@ -1470,6 +1450,7 @@ fun CampusEatsApp(
                             todayEpochDay = todayEpochDay,
                             zoneId = container.clock.zoneId(),
                             bookableActivities = homeBookableActivities,
+                            pendingVerificationActivities = homePendingVerificationActivities,
                             pendingPickupEntries = pendingPickupEntries,
                             homeMerchantNames = merchantNames,
                             onOpenGroupActivity = { activity ->
@@ -1786,6 +1767,17 @@ fun CampusEatsApp(
                             },
                             onAddPickupPoint = { name -> addPickupFavorite(name) },
                             recordsSlot = merchantRecordsSlot ?: defaultRecordsSlot,
+                            activitiesSlot = { mid ->
+                                MerchantActiveActivitiesSection(
+                                    merchantId = mid,
+                                    activities = groupBuyActivities,
+                                    ordersByActivity = ordersByActivity,
+                                    nowEpochMillis = container.clock.nowEpochMillis(),
+                                    onOpenActivity = { activity ->
+                                        navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                                    },
+                                )
+                            },
                             pantrySlot = { mid ->
                                 PantryMerchantSectionHost(
                                     merchantId = mid,
@@ -2874,7 +2866,7 @@ fun CampusEatsApp(
                             recentMerchantIds = recentMerchantIds,
                             existingTags = existingActivityTags,
                             onQuickCreateMerchant = quickCreateMerchant,
-                            merchantEditorSlot = activityMerchantEditorSlot,
+                            onOpenMerchantDetail = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
                             pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
                             rememberedPickupPointIdForMerchant = { mid -> rememberedPickupPointId(mid) },
                             onAddPickupFavorite = { name -> addPickupFavorite(name) },
@@ -2938,7 +2930,7 @@ fun CampusEatsApp(
                                 recentMerchantIds = recentMerchantIds,
                                 existingTags = existingActivityTags,
                                 onQuickCreateMerchant = quickCreateMerchant,
-                                merchantEditorSlot = activityMerchantEditorSlot,
+                                onOpenMerchantDetail = { id -> navController.navigate(AppRoutes.merchantDetail(id)) },
                                 pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
                                 rememberedPickupPointIdForMerchant = { mid -> rememberedPickupPointId(mid) },
                                 onAddPickupFavorite = { name -> addPickupFavorite(name) },

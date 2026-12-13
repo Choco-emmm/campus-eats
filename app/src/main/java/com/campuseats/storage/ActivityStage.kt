@@ -109,16 +109,18 @@ object ActivityStageRules {
     }
 }
 
-/** 开团列表视图分区：默认只看可订中，可切换到全部与历史。 */
+/** 开团列表视图分区：可订中 / 待核实 / 全部 / 历史；默认只看可订中。 */
 enum class ActivityListSegment(val displayName: String) {
     BOOKABLE("可订中"),
+    PENDING_VERIFICATION("待核实"),
     ALL("全部"),
     HISTORY("历史"),
 }
 
-/** 列表分区结果：可订中 / 全部（未归档）/ 历史。 */
+/** 列表分区结果：可订中 / 待核实 / 全部（未归档，含待核实）/ 历史。 */
 data class ActivityListBucket(
     val bookable: List<GroupBuyActivity>,
+    val pending: List<GroupBuyActivity>,
     val all: List<GroupBuyActivity>,
     val history: List<GroupBuyActivity>,
 )
@@ -153,6 +155,29 @@ object ActivityListAssembler {
                     { it.pickupAtEpochMillis ?: Long.MAX_VALUE },
                 ),
             )
-        return ActivityListBucket(bookable = bookable, all = active, history = history)
+        // 待核实与可订中互斥；「全部」保留全部未归档活动（含待核实）。
+        val pending = active
+            .filter { ActivityStageRules.derive(it, nowMillis) == ActivityStage.PENDING_VERIFICATION }
+        return ActivityListBucket(bookable = bookable, pending = pending, all = active, history = history)
+    }
+}
+
+/** 商家详情「正在开的团」区块准入：未归档，且阶段属于可订中 / 临近截单 / 待开订 / 待核实。 */
+object MerchantActiveActivitySummary {
+    private val visibleStages = setOf(
+        ActivityStage.BOOKABLE,
+        ActivityStage.CUTOFF,
+        ActivityStage.UPCOMING,
+        ActivityStage.PENDING_VERIFICATION,
+    )
+
+    fun isVisible(
+        activity: GroupBuyActivity,
+        orders: List<GroupBuyOrder>,
+        importedOrderIds: Set<String>,
+        nowMillis: Long,
+    ): Boolean {
+        if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis)) return false
+        return ActivityStageRules.derive(activity, nowMillis) in visibleStages
     }
 }

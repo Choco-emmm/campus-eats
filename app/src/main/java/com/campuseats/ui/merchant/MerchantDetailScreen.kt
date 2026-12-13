@@ -126,6 +126,8 @@ fun MerchantDetailScreen(
     recordsSlot: @Composable (String) -> Unit = {},
     pantrySlot: @Composable (String) -> Unit = {},
     trackedSlot: @Composable (String) -> Unit = {},
+    /** 「正在开的团」区块插槽：宿主注入该商家的开团活动列表。 */
+    activitiesSlot: @Composable (String) -> Unit = {},
     /** AI 推测规律（ACTIVE）；锁定规则由商家资料与来源常用取餐点只读汇总。 */
     suspectedRules: List<SuspectedRule> = emptyList(),
     /** 升格：把某条推测规律写入对应锁定字段 / 追加进发团规律说明并移出推测区。 */
@@ -561,6 +563,8 @@ fun MerchantDetailScreen(
                     }
                 }
             }
+
+            activitiesSlot(profile.merchant.id)
 
             pantrySlot(profile.merchant.id)
 
