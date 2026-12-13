@@ -183,6 +183,19 @@ class MerchantRepository(
         return requireNotNull(merchantDao.getMerchantWithRelations(merchantId)?.toDomain())
     }
 
+    /** 独立更新商家「发团规律说明」（锁定规则，专发给 AI 托管与 AI 识图）；传空白清空。 */
+    suspend fun updateRuleNote(merchantId: String, ruleNote: String?): MerchantProfile? {
+        val existing = merchantDao.getMerchantWithRelations(merchantId)?.merchant ?: return null
+        val cleaned = ruleNote?.trim()?.takeIf { it.isNotEmpty() }
+        merchantDao.updateMerchant(
+            existing.copy(
+                ruleNote = cleaned,
+                updatedAtEpochMillis = clock.nowEpochMillis(),
+            ),
+        )
+        return merchantDao.getMerchantWithRelations(merchantId)?.toDomain()
+    }
+
     suspend fun updateStance(merchantId: String, stance: MerchantStance) {
         val existing = requireNotNull(merchantDao.getMerchantWithRelations(merchantId)) { "商家不存在" }
         merchantDao.updateMerchant(

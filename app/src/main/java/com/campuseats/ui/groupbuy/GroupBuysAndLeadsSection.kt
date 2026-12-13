@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.capture.BookingWindowSuggestion
 import com.campuseats.capture.StopClosureLeadClassifier
 import com.campuseats.core.Money
 import com.campuseats.parser.L2AssistOutcome
@@ -163,6 +164,10 @@ fun GroupBuysAndLeadsSection(
     pickupPointName: (String?) -> String? = { null },
     /** 按商家归属解析的发团来源群名，供关键词搜索；空表示该商家未绑定来源。 */
     sourceNamesByMerchant: Map<String, List<String>> = emptyMap(),
+    /** #241：活动落盘后的预订窗口轻量建议条；非空时展示在时间线顶部，可一键应用或忽略。 */
+    windowSuggestion: BookingWindowSuggestion? = null,
+    onApplyWindowSuggestion: (BookingWindowSuggestion) -> Unit = {},
+    onDismissWindowSuggestion: () -> Unit = {},
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -221,6 +226,13 @@ fun GroupBuysAndLeadsSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (windowSuggestion != null) {
+            BookingWindowSuggestionBar(
+                suggestion = windowSuggestion,
+                onApply = onApplyWindowSuggestion,
+                onDismiss = onDismissWindowSuggestion,
+            )
+        }
         ReminderSettingsCard(
             defaultLeadMinutes = defaultLeadMinutes,
             calendarSyncEnabled = calendarSyncEnabled,

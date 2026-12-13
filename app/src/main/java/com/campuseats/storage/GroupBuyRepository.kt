@@ -420,6 +420,24 @@ class GroupBuyRepository(
      * 按作用域定位未结束活动；[mealDateEpochDay] / [mealSlot] / [bookingKey] 为 null 时不约束该维度。
      * 已停接、已跟团、本期跳过的活动不作为倒计时 / 停接联动的目标。
      */
+    /** 今日已截团或已结束的活动列表（供 #238 AI 托管上下文与截团后分流判断）。 */
+    suspend fun listTodayClosedOrCutoffActivities(merchantId: String): List<GroupBuyActivity> {
+        val zone = clock.zoneId()
+        val now = clock.nowEpochMillis()
+        val today = clock.today().toEpochDay()
+        return activityDao.listByMerchant(merchantId)
+            .map { it.toActivityDomain() }
+            .filter { activity ->
+                val activityDay = activity.mealDateEpochDay
+                    ?: activity.openAtEpochMillis?.let {
+                        java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay()
+                    }
+                val isToday = activityDay == today
+                val isCutoffPassed = activity.cutoffAtEpochMillis != null && activity.cutoffAtEpochMillis <= now
+                isToday && (activity.isClosed || isCutoffPassed)
+            }
+    }
+
     suspend fun locateOpenActivities(
         merchantId: String,
         mealDateEpochDay: Long?,
@@ -669,14 +687,17 @@ class GroupBuyRepository(
         mode: GroupBuyActivityMode,
     ): GroupBuyActivity? {
         val zone = clock.zoneId()
+        val now = clock.nowEpochMillis()
         return activityDao.listByMerchant(draft.merchantId)
             .toDomainWithLinks()
             .firstOrNull { activity ->
-                matchesScope(draft, mode, activity, zone) && (
+                !activity.isClosed &&
+                    !isCutoffPassedForPostCutoffSplit(activity, now) &&
+                    matchesScope(draft, mode, activity, zone) && (
                     activity.manuallyEdited ||
                         activity.disposition == GroupBuyDisposition.JOINED ||
                         activity.disposition == GroupBuyDisposition.SKIPPED
-                )
+                    )
             }
     }
 
@@ -690,9 +711,15 @@ class GroupBuyRepository(
             .toDomainWithLinks()
             .firstOrNull { activity ->
                 !activity.isClosed &&
-                    matchesScope(draft, mode, activity, zone) &&
-                    (mode != GroupBuyActivityMode.ONLINE_GROUP_BUY || onlineInProgress(activity, now))
+                    !isCutoffPassedForPostCutoffSplit(activity, now) &&
+                    matchesScope(draft, mode, activity, zone)
             }
+    }
+
+    /** 判定活动是否已过截单（排除同毫秒内同批多候选槽位的即时归并）。 */
+    private fun isCutoffPassedForPostCutoffSplit(activity: GroupBuyActivity, now: Long): Boolean {
+        val cutoff = activity.cutoffAtEpochMillis ?: return false
+        return cutoff <= now && (activity.createdAtEpochMillis < cutoff || now > activity.createdAtEpochMillis)
     }
 
     /** 线上团购进行中：未关闭，且未过截单；截单时刻为空视为仍在接单。 */

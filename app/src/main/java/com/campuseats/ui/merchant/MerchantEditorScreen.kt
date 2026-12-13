@@ -393,11 +393,11 @@ fun MerchantEditorScreen(
                     .testTag("merchant_notes"),
             )
 
-            // 发团规律说明（锁定规则：只读参与 AI 托管 / AI 识图上下文，不被提炼结果改写）
+            // 发团规律说明（锁定规则：专发给 AI 托管与 AI 识图，不被提炼结果改写）
             OutlinedTextField(
                 value = ruleNote,
                 onValueChange = { ruleNote = it },
-                label = { Text("发团规律说明（锁定规则，选填）") },
+                label = { Text("发团规律说明（专发给 AI 托管与 AI 识图，选填）") },
                 placeholder = { Text("如：每天中午 12 点开团、周三不出摊、口令含「今天的团」") },
                 minLines = 2,
                 modifier = Modifier

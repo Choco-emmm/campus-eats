@@ -102,6 +102,8 @@ fun ModelSettingsScreen(
     ) -> Unit = { _, _, _, _ -> },
     initialAiRedactBeforeSend: Boolean = true,
     onSetAiRedactBeforeSend: (Boolean) -> Unit = {},
+    initialAiIncludeMerchantNotes: Boolean = true,
+    onSetAiIncludeMerchantNotes: (Boolean) -> Unit = {},
     aiAuditLogs: List<AiEgressAuditLog> = emptyList(),
     onClearAiAudit: () -> Unit = {},
     todayUsage: Map<AiModule, TokenUsage> = emptyMap(),
@@ -126,6 +128,7 @@ fun ModelSettingsScreen(
     var pendingMode by remember { mutableStateOf<VisionMode?>(null) }
     var showVisionPrivacy by remember { mutableStateOf(false) }
     var aiRedactBeforeSend by remember { mutableStateOf(initialAiRedactBeforeSend) }
+    var aiIncludeMerchantNotes by remember { mutableStateOf(initialAiIncludeMerchantNotes) }
     var inputPrice by remember { mutableStateOf(pricing.inputPricePerMillionTokens) }
     var outputPrice by remember { mutableStateOf(pricing.outputPricePerMillionTokens) }
     var thresholdType by remember { mutableStateOf(threshold.type) }
@@ -254,6 +257,43 @@ fun ModelSettingsScreen(
                                     "校园楼栋取餐点（如 3 号楼、A 栋）原样保留。"
                             } else {
                                 "已关闭：将直发原文，请自行确认隐私边界。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "允许将商家备注用于 AI 推荐与采购",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(
+                            checked = aiIncludeMerchantNotes,
+                            onCheckedChange = {
+                                aiIncludeMerchantNotes = it
+                                onSetAiIncludeMerchantNotes(it)
+                            },
+                            modifier = Modifier.testTag("ai_include_merchant_notes_switch"),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (aiIncludeMerchantNotes) {
+                                "已开启：商家备注将随上下文参与 AI 每日推荐、AI 采购建议与饮食偏好提炼；" +
+                                    "后台 AI 托管在任何情况下都不会发送商家备注。"
+                            } else {
+                                "已关闭：商家备注仅保存在本机，不会进入推荐、采购、偏好或后台托管。"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

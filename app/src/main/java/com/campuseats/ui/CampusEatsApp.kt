@@ -1679,6 +1679,12 @@ fun CampusEatsApp(
                                     showMessage("已更新常用预订窗口（${rules.size} 条规则）")
                                 }
                             },
+                            onUpdateRuleNote = { ruleNote ->
+                                scope.launch {
+                                    container.merchantRepository.updateRuleNote(merchantId, ruleNote)
+                                    showMessage(if (ruleNote.isNullOrBlank()) "已清空发团规律说明" else "已保存发团规律说明")
+                                }
+                            },
                             onSoftDelete = {
                                 scope.launch {
                                     container.merchantRepository.softDeleteMerchant(merchantId)
@@ -2518,6 +2524,12 @@ fun CampusEatsApp(
                             onSetAiRedactBeforeSend = { enabled ->
                                 scope.launch {
                                     container.preferencesRepository.setAiRedactBeforeSend(enabled)
+                                }
+                            },
+                            initialAiIncludeMerchantNotes = preferences.aiIncludeMerchantNotes,
+                            onSetAiIncludeMerchantNotes = { enabled ->
+                                scope.launch {
+                                    container.preferencesRepository.setAiIncludeMerchantNotes(enabled)
                                 }
                             },
                             aiAuditLogs = aiAuditLogs,
