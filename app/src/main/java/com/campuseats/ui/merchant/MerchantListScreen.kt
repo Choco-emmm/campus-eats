@@ -1,7 +1,9 @@
 package com.campuseats.ui.merchant
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,22 +18,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -39,6 +49,8 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -47,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +100,19 @@ fun MerchantListScreen(
     showTopBar: Boolean = true,
 ) {
     var showGroupDialog by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showFilterSheet by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val activeFilterCount = listOf(
+        filter.supplyMode != null,
+        filter.stance != null,
+        filter.groupId != null,
+        filter.includeArchived,
+    ).count { it }
+
+    LaunchedEffect(filter.supplyMode, filter.stance, filter.groupId, filter.includeArchived) {
+        listState.scrollToItem(0)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -129,147 +155,257 @@ fun MerchantListScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            // 顶部仅固定单行紧凑搜索栏 + 筛选按钮（带激活角标）+ 更多菜单
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.End,
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("merchant_compact_top_bar"),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                TextButton(
-                    onClick = onImportGroupList,
-                    modifier = Modifier.testTag("merchant_import_group_list"),
-                ) {
-                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("群列表导入")
-                }
-                TextButton(onClick = { showGroupDialog = true }) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("分组")
-                }
-            }
-
-            OutlinedTextField(
-                value = filter.query,
-                onValueChange = { onFilterChange(filter.copy(query = it)) },
-                placeholder = { Text("搜索商家名称或别名") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .testTag("merchant_search_input"),
-            )
-
-            OutlinedButton(
-                onClick = onImportFavorites,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .testTag("merchant_import_favorites"),
-            ) {
-                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("导入美团 / 淘宝闪购收藏截图")
-            }
-
-            // 供给形态 filter row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = filter.supplyMode == null,
-                    onClick = { onFilterChange(filter.copy(supplyMode = null)) },
-                    label = { Text("全部形态") },
-                )
-                SupplyMode.all.forEach { mode ->
-                    FilterChip(
-                        selected = filter.supplyMode == mode,
-                        onClick = {
-                            onFilterChange(
-                                filter.copy(supplyMode = if (filter.supplyMode == mode) null else mode)
-                            )
-                        },
-                        label = { Text(mode.displayName) },
-                    )
-                }
-            }
-
-            // 商家印象 + 自定义分组 + 归档 filter row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MerchantStance.entries.forEach { stance ->
-                    FilterChip(
-                        selected = filter.stance == stance,
-                        onClick = {
-                            onFilterChange(
-                                filter.copy(stance = if (filter.stance == stance) null else stance)
-                            )
-                        },
-                        label = { Text(stance.displayName) },
-                    )
-                }
-                groups.forEach { group ->
-                    FilterChip(
-                        selected = filter.groupId == group.id,
-                        onClick = {
-                            onFilterChange(
-                                filter.copy(groupId = if (filter.groupId == group.id) null else group.id)
-                            )
-                        },
-                        label = { Text("#${group.name}") },
-                    )
-                }
-                FilterChip(
-                    selected = filter.includeArchived,
-                    onClick = { onFilterChange(filter.copy(includeArchived = !filter.includeArchived)) },
-                    label = { Text("含已归档") },
-                    modifier = Modifier.testTag("merchant_filter_include_archived"),
-                )
-            }
-
-            if (merchants.isEmpty()) {
-                Column(
+                OutlinedTextField(
+                    value = filter.query,
+                    onValueChange = { onFilterChange(filter.copy(query = it)) },
+                    placeholder = { Text("搜索商家名称或别名") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = if (filter.query.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { onFilterChange(filter.copy(query = "")) },
+                                modifier = Modifier.testTag("merchant_search_clear"),
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "清空搜索")
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .weight(1f)
+                        .testTag("merchant_search_input"),
+                )
+
+                IconButton(
+                    onClick = { showFilterSheet = true },
+                    modifier = Modifier.testTag("merchant_filter_sheet_button"),
                 ) {
-                    Text(
-                        text = "暂无符合条件的商家",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "点击右下角「+」新建商家，或调整上方筛选条件。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onCreateMerchant) {
-                        Text("新建商家")
+                    BadgedBox(
+                        badge = {
+                            if (activeFilterCount > 0) {
+                                Badge(
+                                    modifier = Modifier.testTag("merchant_filter_active_badge"),
+                                ) {
+                                    Text("$activeFilterCount")
+                                }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FilterList,
+                            contentDescription = "筛选",
+                        )
                     }
                 }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
+
+                Box {
+                    IconButton(
+                        onClick = { showMoreMenu = true },
+                        modifier = Modifier.testTag("merchant_more_menu_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "更多操作",
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("导入美团 / 淘宝闪购收藏截图") },
+                            leadingIcon = {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onImportFavorites()
+                            },
+                            modifier = Modifier.testTag("merchant_import_favorites"),
+                        )
+                        DropdownMenuItem(
+                            text = { Text("群列表导入") },
+                            leadingIcon = {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onImportGroupList()
+                            },
+                            modifier = Modifier.testTag("merchant_import_group_list"),
+                        )
+                        DropdownMenuItem(
+                            text = { Text("管理自定义分组") },
+                            leadingIcon = {
+                                Icon(Icons.Default.FolderOpen, contentDescription = null)
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                showGroupDialog = true
+                            },
+                            modifier = Modifier.testTag("merchant_manage_groups"),
+                        )
+                    }
+                }
+            }
+
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("merchant_list"),
+            ) {
+                item(key = "merchant_filter_header") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("merchant_filter_header"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        // 供给形态 filter row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = filter.supplyMode == null,
+                                onClick = { onFilterChange(filter.copy(supplyMode = null)) },
+                                label = { Text("全部形态") },
+                            )
+                            SupplyMode.all.forEach { mode ->
+                                FilterChip(
+                                    selected = filter.supplyMode == mode,
+                                    onClick = {
+                                        onFilterChange(
+                                            filter.copy(
+                                                supplyMode = if (filter.supplyMode == mode) null else mode,
+                                            ),
+                                        )
+                                    },
+                                    label = { Text(mode.displayName) },
+                                )
+                            }
+                        }
+
+                        // 商家印象 + 自定义分组 + 归档 filter row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MerchantStance.entries.forEach { stance ->
+                                FilterChip(
+                                    selected = filter.stance == stance,
+                                    onClick = {
+                                        onFilterChange(
+                                            filter.copy(
+                                                stance = if (filter.stance == stance) null else stance,
+                                            ),
+                                        )
+                                    },
+                                    label = { Text(stance.displayName) },
+                                )
+                            }
+                            groups.forEach { group ->
+                                FilterChip(
+                                    selected = filter.groupId == group.id,
+                                    onClick = {
+                                        onFilterChange(
+                                            filter.copy(
+                                                groupId = if (filter.groupId == group.id) null else group.id,
+                                            ),
+                                        )
+                                    },
+                                    label = { Text("#${group.name}") },
+                                )
+                            }
+                            FilterChip(
+                                selected = filter.includeArchived,
+                                onClick = {
+                                    onFilterChange(filter.copy(includeArchived = !filter.includeArchived))
+                                },
+                                label = { Text("含已归档") },
+                                modifier = Modifier.testTag("merchant_filter_include_archived"),
+                            )
+                        }
+                    }
+                }
+
+                if (merchants.isEmpty()) {
+                    item(key = "merchant_empty_state") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 32.dp)
+                                .testTag("merchant_empty_state"),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = "暂无符合条件的商家",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "点击右下角「+」新建商家，或从截图批量导入。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Button(onClick = onCreateMerchant) {
+                                Text("新建商家")
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onImportFavorites,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("merchant_empty_import_favorites"),
+                            ) {
+                                Icon(
+                                    Icons.Default.PhotoLibrary,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("导入美团 / 淘宝闪购收藏截图")
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onImportGroupList,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("merchant_empty_import_group_list"),
+                            ) {
+                                Icon(
+                                    Icons.Default.PhotoLibrary,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("群列表导入")
+                            }
+                        }
+                    }
+                } else {
                     items(merchants, key = { it.merchant.id }) { profile ->
                         MerchantListCard(
                             profile = profile,
@@ -279,10 +415,20 @@ fun MerchantListScreen(
                             onRestore = { onRestoreMerchant(profile.merchant.id) },
                         )
                     }
-                    item { Spacer(Modifier.height(72.dp)) }
+                    item(key = "merchant_bottom_spacer") { Spacer(Modifier.height(72.dp)) }
                 }
             }
         }
+    }
+
+    if (showFilterSheet) {
+        MerchantFilterBottomSheet(
+            filter = filter,
+            groups = groups,
+            activeFilterCount = activeFilterCount,
+            onFilterChange = onFilterChange,
+            onDismiss = { showFilterSheet = false },
+        )
     }
 
     if (showGroupDialog) {
@@ -469,4 +615,171 @@ private fun ManageGroupsDialog(
             }
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun MerchantFilterBottomSheet(
+    filter: MerchantFilter,
+    groups: List<CustomGroup>,
+    activeFilterCount: Int,
+    onFilterChange: (MerchantFilter) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = Modifier.testTag("merchant_filter_bottom_sheet"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "筛选商家",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                TextButton(
+                    onClick = {
+                        onFilterChange(
+                            filter.copy(
+                                supplyMode = null,
+                                stance = null,
+                                groupId = null,
+                                includeArchived = false,
+                            ),
+                        )
+                    },
+                    enabled = activeFilterCount > 0,
+                    modifier = Modifier.testTag("merchant_filter_sheet_reset"),
+                ) {
+                    Text("重置")
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "供给形态",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = filter.supplyMode == null,
+                        onClick = { onFilterChange(filter.copy(supplyMode = null)) },
+                        label = { Text("全部形态") },
+                    )
+                    SupplyMode.all.forEach { mode ->
+                        FilterChip(
+                            selected = filter.supplyMode == mode,
+                            onClick = {
+                                onFilterChange(
+                                    filter.copy(
+                                        supplyMode = if (filter.supplyMode == mode) null else mode,
+                                    ),
+                                )
+                            },
+                            label = { Text(mode.displayName) },
+                            modifier = Modifier.testTag("merchant_sheet_supply_${mode.code}"),
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "商家印象",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MerchantStance.entries.forEach { stance ->
+                        FilterChip(
+                            selected = filter.stance == stance,
+                            onClick = {
+                                onFilterChange(
+                                    filter.copy(
+                                        stance = if (filter.stance == stance) null else stance,
+                                    ),
+                                )
+                            },
+                            label = { Text(stance.displayName) },
+                            modifier = Modifier.testTag("merchant_sheet_stance_${stance.name}"),
+                        )
+                    }
+                }
+            }
+
+            if (groups.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "自定义分组",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        groups.forEach { group ->
+                            FilterChip(
+                                selected = filter.groupId == group.id,
+                                onClick = {
+                                    onFilterChange(
+                                        filter.copy(
+                                            groupId = if (filter.groupId == group.id) null else group.id,
+                                        ),
+                                    )
+                                },
+                                label = { Text("#${group.name}") },
+                                modifier = Modifier.testTag("merchant_sheet_group_${group.id}"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "归档状态",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilterChip(
+                    selected = filter.includeArchived,
+                    onClick = {
+                        onFilterChange(filter.copy(includeArchived = !filter.includeArchived))
+                    },
+                    label = { Text("含已归档") },
+                    modifier = Modifier.testTag("merchant_sheet_include_archived"),
+                )
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("merchant_filter_sheet_done"),
+            ) {
+                Text("完成")
+            }
+        }
+    }
 }

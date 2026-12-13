@@ -3,7 +3,6 @@ package com.campuseats.ui.merchant
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,28 +41,23 @@ fun MerchantManagementTab(
         container.merchantRepository.filterMerchants(allMerchants, filter)
     }
 
-    // 非搜索类筛选变化时整体重建列表组合，等价于「回到列表顶部」：LazyColumn 会以
-    // 「当前首个可见项」为锚点保持滚动位置，否则刚被筛选进来的商家（例如「含已归档」
-    // 带回的归档项，按 updatedAt 排在首位）会被插到视口上方，用户看到的是
-    // 「点了 Chip 但列表没变」（#178）。搜索词变化不进 key，避免每敲一个字就重建、
-    // 打断输入框焦点与输入法。
-    key(filter.copy(query = "")) {
-        MerchantListScreen(
-            merchants = filteredMerchants,
-            groups = groups,
-            filter = filter,
-            onFilterChange = { filter = it },
-            onCreateMerchant = onCreateMerchant,
-            onOpenDetail = onOpenDetail,
-            onLaunchPreferred = onLaunchPreferred,
-            onEditMerchant = onEditMerchant,
-            onCreateGroup = onCreateGroup,
-            onDeleteGroup = onDeleteGroup,
-            onRestoreMerchant = onRestoreMerchant,
-            onImportFavorites = onImportFavorites,
-            onImportGroupList = onImportGroupList,
-            onBack = onBack,
-            showTopBar = onBack != null,
-        )
-    }
+    // 非搜索类筛选变化时由 MerchantListScreen 内部通过 LazyListState 回到顶部，
+    // 避免整棵子树重建把底部筛选面板（BottomSheet）中途关闭（同时保留 #178 回到顶部语义）。
+    MerchantListScreen(
+        merchants = filteredMerchants,
+        groups = groups,
+        filter = filter,
+        onFilterChange = { filter = it },
+        onCreateMerchant = onCreateMerchant,
+        onOpenDetail = onOpenDetail,
+        onLaunchPreferred = onLaunchPreferred,
+        onEditMerchant = onEditMerchant,
+        onCreateGroup = onCreateGroup,
+        onDeleteGroup = onDeleteGroup,
+        onRestoreMerchant = onRestoreMerchant,
+        onImportFavorites = onImportFavorites,
+        onImportGroupList = onImportGroupList,
+        onBack = onBack,
+        showTopBar = onBack != null,
+    )
 }
