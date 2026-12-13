@@ -1723,6 +1723,19 @@ fun CampusEatsApp(
                                         .onSuccess { showMessage("已锁定为规则") }
                                 }
                             },
+                            onEditAndPromoteSuspectedRule = { ruleId, editedText, pickupPointId ->
+                                scope.launch {
+                                    runCatching {
+                                        container.merchantOperatingProfileService.editAndPromoteRule(
+                                            merchantId = merchantId,
+                                            ruleId = ruleId,
+                                            editedText = editedText,
+                                            pickupPointId = pickupPointId,
+                                        )
+                                    }.onFailure { showMessage(it.message ?: "保存锁定规则失败") }
+                                        .onSuccess { showMessage("已修改并锁定为规则") }
+                                }
+                            },
                             onIgnoreSuspectedRule = { ruleId ->
                                 scope.launch {
                                     runCatching {

@@ -140,6 +140,8 @@ fun MerchantDetailScreen(
     suspectedRules: List<SuspectedRule> = emptyList(),
     /** 升格：把某条推测规律写入对应锁定字段 / 追加进发团规律说明并移出推测区。 */
     onPromoteSuspectedRule: (String) -> Unit = {},
+    /** #261：编辑后直接升格为锁定规则，并屏蔽原推测文案防复活。 */
+    onEditAndPromoteSuspectedRule: (ruleId: String, editedText: String, pickupPointId: String?) -> Unit = { _, _, _ -> },
     /** 划掉屏蔽：置为 IGNORED，后续提炼不得复活同一条。 */
     onIgnoreSuspectedRule: (String) -> Unit = {},
     /** #237：在商家详情页或编辑发团来源弹窗里直接保存/清空「发团规律说明」。 */
@@ -152,6 +154,7 @@ fun MerchantDetailScreen(
     var showRuleDialog by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<BookingWindowRule?>(null) }
     var showRuleNoteDialog by remember { mutableStateOf(false) }
+    var editingSuspectedRule by remember { mutableStateOf<SuspectedRule?>(null) }
     // 空来源区块默认收起；已有来源时默认展开。数量变化（新增 / 解绑）时按当前是否有内容重置默认态。
     var sourceExpanded by remember(watchSources.size) { mutableStateOf(watchSources.isNotEmpty()) }
 
@@ -340,6 +343,7 @@ fun MerchantDetailScreen(
                 lockedRules = buildLockedRules(profile, watchSources, pickupPoints),
                 suspectedRules = suspectedRules,
                 onPromote = onPromoteSuspectedRule,
+                onEdit = { editingSuspectedRule = it },
                 onIgnore = onIgnoreSuspectedRule,
                 onEditRuleNote = { showRuleNoteDialog = true },
             )
@@ -674,6 +678,18 @@ fun MerchantDetailScreen(
         )
     }
 
+    editingSuspectedRule?.let { rule ->
+        EditAndPromoteSuspectedRuleDialog(
+            rule = rule,
+            pickupPoints = pickupPoints,
+            onDismiss = { editingSuspectedRule = null },
+            onConfirm = { editedText, pickupPointId ->
+                onEditAndPromoteSuspectedRule(rule.id, editedText, pickupPointId)
+                editingSuspectedRule = null
+            },
+        )
+    }
+
     if (showRuleNoteDialog) {
         var ruleNoteDraft by remember(profile?.merchant?.ruleNote) {
             mutableStateOf(profile?.merchant?.ruleNote.orEmpty())
@@ -809,7 +825,7 @@ private enum class BookingTimeTarget { OPEN, CUTOFF }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun BookingRuleDialog(
+internal fun BookingRuleDialog(
     existing: BookingWindowRule?,
     onDismiss: () -> Unit,
     onSave: (BookingWindowRule) -> Unit,
@@ -1529,6 +1545,7 @@ private fun OperatingProfileSection(
     lockedRules: List<LockedRuleEntry>,
     suspectedRules: List<SuspectedRule>,
     onPromote: (String) -> Unit,
+    onEdit: (SuspectedRule) -> Unit,
     onIgnore: (String) -> Unit,
     onEditRuleNote: () -> Unit = {},
 ) {
@@ -1612,7 +1629,7 @@ private fun OperatingProfileSection(
                 )
             } else {
                 suspectedRules.forEach { rule ->
-                    SuspectedRuleRow(rule, onPromote, onIgnore)
+                    SuspectedRuleRow(rule, onPromote, onEdit, onIgnore)
                 }
             }
         }
@@ -1623,6 +1640,7 @@ private fun OperatingProfileSection(
 private fun SuspectedRuleRow(
     rule: SuspectedRule,
     onPromote: (String) -> Unit,
+    onEdit: (SuspectedRule) -> Unit,
     onIgnore: (String) -> Unit,
 ) {
     Card(
@@ -1646,6 +1664,12 @@ private fun SuspectedRuleRow(
                 )
                 Spacer(Modifier.weight(1f))
                 IconButton(
+                    onClick = { onEdit(rule) },
+                    modifier = Modifier.testTag("detail_suspected_edit_${rule.id}"),
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "编辑并锁定")
+                }
+                IconButton(
                     onClick = { onPromote(rule.id) },
                     modifier = Modifier.testTag("detail_suspected_promote_${rule.id}"),
                 ) {
@@ -1661,6 +1685,83 @@ private fun SuspectedRuleRow(
             Text(rule.text, style = MaterialTheme.typography.bodyMedium)
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditAndPromoteSuspectedRuleDialog(
+    rule: SuspectedRule,
+    pickupPoints: List<PickupPoint>,
+    onDismiss: () -> Unit,
+    onConfirm: (editedText: String, pickupPointId: String?) -> Unit,
+) {
+    var text by remember(rule.id) { mutableStateOf(rule.text) }
+    var selectedPointId by remember(rule.id) { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑并锁定规则") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "保存后将直接写入「锁定规则」（最高权威，AI 不会覆盖），原推测文案将自动屏蔽不再复现。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        text = it
+                        selectedPointId = null
+                    },
+                    label = { Text(rule.category.displayName) },
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("suspected_rule_edit_input"),
+                )
+                if (rule.category == SuspectedRuleCategory.PICKUP_POINT && pickupPoints.isNotEmpty()) {
+                    Text(
+                        text = "或直接绑定已有常用取餐点",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        pickupPoints.forEach { point ->
+                            FilterChip(
+                                selected = selectedPointId == point.id,
+                                onClick = {
+                                    selectedPointId = if (selectedPointId == point.id) null else point.id
+                                    if (selectedPointId != null) {
+                                        text = point.name
+                                    }
+                                },
+                                label = { Text(point.name) },
+                                modifier = Modifier.testTag("suspected_rule_pickup_chip_${point.id}"),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(text.trim(), selectedPointId) },
+                enabled = text.isNotBlank() || selectedPointId != null,
+                modifier = Modifier.testTag("suspected_rule_edit_confirm"),
+            ) {
+                Text("保存并锁定")
+            }
+        },
+    )
 }
 
 private fun buildLockedRules(

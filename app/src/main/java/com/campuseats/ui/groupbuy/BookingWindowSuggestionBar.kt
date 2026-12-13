@@ -30,6 +30,7 @@ fun BookingWindowSuggestionBar(
     suggestion: BookingWindowSuggestion,
     onApply: (BookingWindowSuggestion) -> Unit,
     onDismiss: () -> Unit,
+    onAdjust: ((BookingWindowSuggestion) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -53,7 +54,7 @@ fun BookingWindowSuggestionBar(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
@@ -61,6 +62,14 @@ fun BookingWindowSuggestionBar(
                     modifier = Modifier.testTag("booking_window_suggestion_dismiss"),
                 ) {
                     Text("忽略")
+                }
+                if (onAdjust != null) {
+                    TextButton(
+                        onClick = { onAdjust(suggestion) },
+                        modifier = Modifier.testTag("booking_window_suggestion_adjust"),
+                    ) {
+                        Text("调整后采纳")
+                    }
                 }
                 FilledTonalButton(
                     onClick = { onApply(suggestion) },

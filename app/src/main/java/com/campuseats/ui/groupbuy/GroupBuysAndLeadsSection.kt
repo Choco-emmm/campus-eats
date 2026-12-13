@@ -93,6 +93,7 @@ import com.campuseats.storage.TimeSource
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantPickerSheet
+import com.campuseats.ui.merchant.BookingRuleDialog
 import com.campuseats.ui.theme.tabularNumerals
 import java.time.Instant
 import java.time.LocalDate
@@ -226,11 +227,30 @@ fun GroupBuysAndLeadsSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        var adjustingSuggestion by remember(windowSuggestion?.dedupeKey) {
+            mutableStateOf<BookingWindowSuggestion?>(null)
+        }
         if (windowSuggestion != null) {
             BookingWindowSuggestionBar(
                 suggestion = windowSuggestion,
                 onApply = onApplyWindowSuggestion,
+                onAdjust = { adjustingSuggestion = it },
                 onDismiss = onDismissWindowSuggestion,
+            )
+        }
+        adjustingSuggestion?.let { activeSuggestion ->
+            BookingRuleDialog(
+                existing = activeSuggestion.proposedRule,
+                onDismiss = { adjustingSuggestion = null },
+                onSave = { editedRule ->
+                    onApplyWindowSuggestion(
+                        activeSuggestion.copy(
+                            slot = editedRule.slot,
+                            proposedRule = editedRule,
+                        ),
+                    )
+                    adjustingSuggestion = null
+                },
             )
         }
         ReminderSettingsCard(
