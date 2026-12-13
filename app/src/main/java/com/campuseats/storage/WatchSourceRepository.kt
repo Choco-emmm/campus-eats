@@ -205,6 +205,12 @@ class WatchSourceRepository(
         dao.upsert(existing.copy(enabled = enabled))
     }
 
+    /** #262：单来源按需切换解析方式（例如从纯本地识别升级为 AI 托管），不改动其余触发条件。 */
+    suspend fun setParseMode(id: String, parseMode: ParseMode) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
+        dao.upsert(existing.copy(parseMode = parseMode))
+    }
+
     /** 切换来源级「信号即开团」开关（兼容旧调用：语义已统一并入收到即触发）。 */
     suspend fun setSignalCreatesActivity(id: String, enabled: Boolean) = writeLock.withLock {
         val existing = dao.get(id) ?: return@withLock

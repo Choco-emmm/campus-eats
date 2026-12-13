@@ -85,6 +85,7 @@ import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SuspectedRule
 import com.campuseats.storage.SuspectedRuleCategory
 import com.campuseats.storage.WatchSource
+import com.campuseats.capture.IrregularSourceUpgradeHint
 import com.campuseats.capture.LockedRuleEntry
 import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantStance
@@ -146,6 +147,10 @@ fun MerchantDetailScreen(
     onIgnoreSuspectedRule: (String) -> Unit = {},
     /** #237：在商家详情页或编辑发团来源弹窗里直接保存/清空「发团规律说明」。 */
     onUpdateRuleNote: (String?) -> Unit = {},
+    /** #262：不规律本地来源按需升级 AI 托管提示（按来源 id 索引）。 */
+    irregularSourceHints: Map<String, IrregularSourceUpgradeHint> = emptyMap(),
+    onUpgradeSourceToAiHosted: (WatchSource) -> Unit = {},
+    onDismissUpgradeHint: (String) -> Unit = {},
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showArchiveConfirm by remember { mutableStateOf(false) }
@@ -567,6 +572,46 @@ fun MerchantDetailScreen(
                                 onCheckedChange = { onToggleWatchSource(source.id, it) },
                                 modifier = Modifier.testTag("detail_source_switch_$index"),
                             )
+                        }
+                        irregularSourceHints[source.id]?.let { hint ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp)
+                                    .padding(bottom = 12.dp)
+                                    .testTag("source_upgrade_hint_${source.id}"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = hint.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        TextButton(
+                                            onClick = { onDismissUpgradeHint(source.id) },
+                                            modifier = Modifier.testTag("upgrade_hint_dismiss_${source.id}"),
+                                        ) {
+                                            Text("忽略")
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { onUpgradeSourceToAiHosted(source) },
+                                            modifier = Modifier.testTag("upgrade_hint_enable_${source.id}"),
+                                        ) {
+                                            Text("开启 AI 托管")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

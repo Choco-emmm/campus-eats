@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.capture.BookingWindowSuggestion
+import com.campuseats.capture.IrregularSourceUpgradeHint
 import com.campuseats.capture.StopClosureLeadClassifier
 import com.campuseats.core.Money
 import com.campuseats.parser.L2AssistOutcome
@@ -90,6 +92,7 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.TimeSource
+import com.campuseats.storage.WatchSource
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantPickerSheet
@@ -169,6 +172,10 @@ fun GroupBuysAndLeadsSection(
     windowSuggestion: BookingWindowSuggestion? = null,
     onApplyWindowSuggestion: (BookingWindowSuggestion) -> Unit = {},
     onDismissWindowSuggestion: () -> Unit = {},
+    /** #262：不规律本地来源近 7 天多次待核实时的按需升级 AI 托管提示。 */
+    upgradeHintForActivity: (GroupBuyActivity) -> IrregularSourceUpgradeHint? = { null },
+    onUpgradeSourceToAiHosted: (WatchSource) -> Unit = {},
+    onDismissUpgradeHint: (String) -> Unit = {},
 ) {
     var convertingLead by remember { mutableStateOf<CaptureLead?>(null) }
     var bindingLead by remember { mutableStateOf<CaptureLead?>(null) }
@@ -404,6 +411,9 @@ fun GroupBuysAndLeadsSection(
                 rememberedPickupPointIdForActivity = rememberedPickupPointIdForActivity,
                 onAddPickupFavorite = onAddPickupFavorite,
                 pickupPointName = pickupPointName,
+                upgradeHintForActivity = upgradeHintForActivity,
+                onUpgradeSourceToAiHosted = onUpgradeSourceToAiHosted,
+                onDismissUpgradeHint = onDismissUpgradeHint,
             )
         }
 
@@ -1093,6 +1103,9 @@ private fun ActivityTimeline(
     rememberedPickupPointIdForActivity: (GroupBuyActivity) -> String?,
     onAddPickupFavorite: suspend (String) -> PickupPoint?,
     pickupPointName: (String?) -> String?,
+    upgradeHintForActivity: (GroupBuyActivity) -> IrregularSourceUpgradeHint? = { null },
+    onUpgradeSourceToAiHosted: (WatchSource) -> Unit = {},
+    onDismissUpgradeHint: (String) -> Unit = {},
 ) {
     val nameById = merchants.associate { it.merchant.id to it.merchant.name }
     val channelsByMerchant = merchants.associate { it.merchant.id to it.channels }
@@ -1148,6 +1161,9 @@ private fun ActivityTimeline(
                     rememberedPickupPointIdForActivity = rememberedPickupPointIdForActivity,
                     onAddPickupFavorite = onAddPickupFavorite,
                     pickupPointName = pickupPointName,
+                    upgradeHint = upgradeHintForActivity(activity),
+                    onUpgradeSourceToAiHosted = onUpgradeSourceToAiHosted,
+                    onDismissUpgradeHint = onDismissUpgradeHint,
                 )
                 flatIndex += 1
             }
@@ -1189,6 +1205,9 @@ private fun ActivityCard(
     rememberedPickupPointIdForActivity: (GroupBuyActivity) -> String?,
     onAddPickupFavorite: suspend (String) -> PickupPoint?,
     pickupPointName: (String?) -> String?,
+    upgradeHint: IrregularSourceUpgradeHint? = null,
+    onUpgradeSourceToAiHosted: (WatchSource) -> Unit = {},
+    onDismissUpgradeHint: (String) -> Unit = {},
 ) {
     var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
     var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
@@ -1305,6 +1324,45 @@ private fun ActivityCard(
                     text = activity.summary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            }
+
+            if (stage == ActivityStage.PENDING_VERIFICATION && upgradeHint != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("activity_upgrade_hint_${upgradeHint.source.id}"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = upgradeHint.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = { onDismissUpgradeHint(upgradeHint.source.id) },
+                                modifier = Modifier.testTag("upgrade_hint_dismiss_${upgradeHint.source.id}"),
+                            ) {
+                                Text("忽略")
+                            }
+                            FilledTonalButton(
+                                onClick = { onUpgradeSourceToAiHosted(upgradeHint.source) },
+                                modifier = Modifier.testTag("upgrade_hint_enable_${upgradeHint.source.id}"),
+                            ) {
+                                Text("开启 AI 托管")
+                            }
+                        }
+                    }
+                }
             }
 
             channelEntry?.let { entry ->
