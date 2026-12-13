@@ -123,10 +123,12 @@ class CampusEatsUiTest {
         composeRule.onNodeWithTag("meal_tab_add").assertIsDisplayed()
         composeRule.onNodeWithTag("ledger_back").performClick()
 
-        // 商家 Tab：直接承载搜索 / 收藏截图导入 / 新建商家，无账本切换栏
+        // 商家 Tab：顶部收拢为单行紧凑搜索栏 + 更多菜单（含收藏截图导入），无账本切换栏（#258）
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
         composeRule.onNodeWithTag("merchant_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_more_menu_button").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
         composeRule.onNodeWithTag("fab_create_merchant").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_section_LEDGER").assertDoesNotExist()
 
@@ -160,7 +162,8 @@ class CampusEatsUiTest {
         }
 
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        // 商家页同时承载收藏截图导入与微信群列表截图导入两个入口，互不遮蔽。
+        // #258：商家页将收藏截图导入与微信群列表截图导入收拢至顶栏「更多」菜单，互不遮蔽。
+        composeRule.onNodeWithTag("merchant_more_menu_button").performClick()
         composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_import_group_list").assertIsDisplayed()
     }

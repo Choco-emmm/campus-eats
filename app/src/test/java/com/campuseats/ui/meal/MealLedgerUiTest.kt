@@ -142,6 +142,7 @@ class MealLedgerUiTest {
         }
 
         composeRule.onNodeWithTag("merchant_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_more_menu_button").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_section_LEDGER").assertDoesNotExist()
         composeRule.onNodeWithTag("merchant_ledger").assertDoesNotExist()
