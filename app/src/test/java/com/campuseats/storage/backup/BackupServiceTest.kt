@@ -2063,8 +2063,9 @@ class BackupServiceTest {
         )
 
         val file = service.exportFull()
-        assertThat(file.watchSources.first { it.id == on.id }.signalCreatesActivity).isTrue()
-        assertThat(file.watchSources.first { it.id == off.id }.signalCreatesActivity).isFalse()
+        // #236：原信号即开团开关已统一并入「收到即触发」。
+        assertThat(file.watchSources.first { it.id == on.id }.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION.name)
+        assertThat(file.watchSources.first { it.id == off.id }.triggerMode).isEqualTo(TriggerMode.CONDITIONAL.name)
 
         val text = service.encode(file)
         val targetDb = newInMemoryDb()
@@ -2075,8 +2076,8 @@ class BackupServiceTest {
             DirectoryBackupFileStore(File(tempFolder.root, "snapshots-signal")),
         )
 
-        assertThat(targetDb.watchSourceDao().get(on.id)?.signalCreatesActivity).isTrue()
-        assertThat(targetDb.watchSourceDao().get(off.id)?.signalCreatesActivity).isFalse()
+        assertThat(targetDb.watchSourceDao().get(on.id)?.triggerMode).isEqualTo(TriggerMode.ANY_NOTIFICATION)
+        assertThat(targetDb.watchSourceDao().get(off.id)?.triggerMode).isEqualTo(TriggerMode.CONDITIONAL)
         targetDb.close()
     }
 
@@ -2115,7 +2116,9 @@ class BackupServiceTest {
         assertThat(boundDto.keywordList.block).containsExactly("广告")
         val emptyDto = file.watchSources.first { it.sourceName == "晚团群" }
         assertThat(emptyDto.supportedPickupPointIds).isEmpty()
-        assertThat(emptyDto.keywordList.totalCount()).isEqualTo(0)
+        assertThat(emptyDto.keywordList.open).containsExactlyElementsIn(StoredKeywordList.seed().open)
+        assertThat(emptyDto.keywordList.stop).isEmpty()
+        assertThat(emptyDto.keywordList.block).isEmpty()
 
         val text = service.encode(file)
         val targetDb = newInMemoryDb()
