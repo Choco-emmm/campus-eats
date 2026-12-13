@@ -239,7 +239,8 @@ class WatchCaptureServiceTest {
         )
 
         val activity = groupBuys.observeActivities().first().single { it.summary != "昨天的团" }
-        assertThat(activity.openAtEpochMillis).isEqualTo(todayMillis(11 * 60))
+        // #259：收到已开团通知且原文无未来开订时刻时，openAt 取通知到达当下（10:00），仅沿用历史截单与取餐时刻。
+        assertThat(activity.openAtEpochMillis).isEqualTo(todayMillis(10 * 60))
         assertThat(activity.cutoffAtEpochMillis).isEqualTo(todayMillis(11 * 60 + 30))
         assertThat(activity.pickupAtEpochMillis).isEqualTo(todayMillis(12 * 60))
         assertThat(activity.summary).contains("参考上次")
@@ -372,14 +373,14 @@ class WatchCaptureServiceTest {
         service.ingestNotification("校园小馆团购群", "m1", "校园小馆：@所有人 今天继续团", now)
         val morning = groupBuys.observeActivities().first()
             .single { it.pickupAtEpochMillis == todayMillis(12 * 60) }
-        assertThat(morning.openAtEpochMillis).isEqualTo(todayMillis(11 * 60))
+        assertThat(morning.openAtEpochMillis).isEqualTo(todayMillis(10 * 60))
         assertThat(morning.cutoffAtEpochMillis).isEqualTo(todayMillis(11 * 60 + 30))
 
         clock.setMillis(todayMillis(14 * 60 + 30))
         service.ingestNotification("校园小馆团购群", "m2", "校园小馆：@所有人 今晚继续团", now)
         val evening = groupBuys.observeActivities().first()
             .single { it.pickupAtEpochMillis == todayMillis(18 * 60) }
-        assertThat(evening.openAtEpochMillis).isEqualTo(todayMillis(17 * 60))
+        assertThat(evening.openAtEpochMillis).isEqualTo(todayMillis(14 * 60 + 30))
         assertThat(evening.cutoffAtEpochMillis).isEqualTo(todayMillis(17 * 60 + 30))
 
         assertThat(groupBuys.observeActivities().first()).hasSize(4)

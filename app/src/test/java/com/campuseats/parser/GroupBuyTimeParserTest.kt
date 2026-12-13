@@ -27,7 +27,8 @@ class GroupBuyTimeParserTest {
 
         assertThat(slots).hasSize(1)
         assertThat(slots.first().dateEpochDay).isEqualTo(LocalDate.of(2025, 12, 8).toEpochDay())
-        assertThat(slots.first().bucket).isEqualTo(TimeBucket.NOON)
+        // #259：「下午团」归晚餐/下午档（EVENING），避免错过晚餐预订窗口。
+        assertThat(slots.first().bucket).isEqualTo(TimeBucket.EVENING)
     }
 
     @Test
@@ -117,7 +118,7 @@ class GroupBuyTimeParserTest {
 
         assertThat(slots).hasSize(1)
         assertThat(slots.first().cutoffMinuteOfDay).isEqualTo(15 * 60 + 30)
-        assertThat(slots.first().bucket).isEqualTo(TimeBucket.NOON)
+        assertThat(slots.first().bucket).isEqualTo(TimeBucket.EVENING)
     }
 
     @Test

@@ -1173,16 +1173,34 @@ class GroupBuyCaptureService(
         val reuse = slot == null ||
             (slot.openMinuteOfDay == null && slot.cutoffMinuteOfDay == null && slot.pickupMinuteOfDay == null)
 
-        // 缺明确餐段时刻时优先采用窗口命中的餐段，其次以 13:00 为界推午 / 晚场；历史沿用按推断出的同餐段场次查找。
-        val inferredMealSlot = if (isCampusMeal) {
+        // 缺明确餐段时刻时优先采用窗口命中的餐段，其次以 13:00 为界推午 / 晚场；
+        // #259：商家仅配 1 条预订窗口时无论消息写「下午」还是无餐段都兜底命中；双窗口时「下午」归晚餐档命中。
+        val rawMealSlot = if (isCampusMeal) {
             windowMatch?.slot ?: slot?.bucket?.toMealSlot()
                 ?: MealSession.sessionOf(clock.nowEpochMillis(), zone).toMealSlot()
         } else null
+        val configuredRules = if (isCampusMeal) {
+            merchant.bookingWindowRules.filter { it.isConfigured }
+        } else emptyList()
+        val matchedBookingRule = when {
+            !isCampusMeal || !reuse || configuredRules.isEmpty() -> null
+            configuredRules.size == 1 -> configuredRules.single()
+            else -> configuredRules.firstOrNull { it.slot == rawMealSlot }
+        }
+        val inferredMealSlot = matchedBookingRule?.slot ?: rawMealSlot
         val history = if (isCampusMeal && reuse) {
             val session = inferredMealSlot?.let {
                 if (it == CampusMealSlot.LUNCH) MealSession.LUNCH else MealSession.EVENING
             } ?: MealSession.sessionOf(clock.nowEpochMillis(), zone)
-            groupBuyRepository.latestActivityForMerchantInSession(merchant.id, session)
+            groupBuyRepository.latestActivityForMerchantInSession(merchant.id, session)?.takeIf { h ->
+                val o = h.openAtEpochMillis
+                val c = h.cutoffAtEpochMillis
+                val p = h.pickupAtEpochMillis
+                // #259：倒挂历史模板（开订 > 截单 或 截单 > 取餐）一律拒绝沿用。
+                val openAfterCutoff = o != null && c != null && o > c
+                val cutoffAfterPickup = c != null && p != null && c > p
+                !openAfterCutoff && !cutoffAfterPickup
+            }
         } else null
 
         fun minuteOf(millis: Long?): Int? = millis?.let {
@@ -1194,28 +1212,41 @@ class GroupBuyCaptureService(
                 .atZone(zone).toInstant().toEpochMilli()
         }
 
-        val reusedOpen = minuteOf(history?.openAtEpochMillis)
         val reusedCutoff = minuteOf(history?.cutoffAtEpochMillis)
         val reusedPickup = minuteOf(history?.pickupAtEpochMillis)
 
-        val openAt = at(slot?.openMinuteOfDay ?: if (reuse) reusedOpen else null) ?: clock.nowEpochMillis()
-        val pickupMinute = slot?.pickupMinuteOfDay ?: if (reuse) reusedPickup else null
-        val pickupAt = if (isCampusMeal) at(pickupMinute) else null
-        val explicitCutoffMinute = slot?.cutoffMinuteOfDay ?: if (reuse) reusedCutoff else null
-        val estimatedCutoff = if (isCampusMeal && explicitCutoffMinute == null && pickupAt != null) {
-            pickupAt - ESTIMATED_CUTOFF_LEAD_MILLIS
+        // #259：收到明确开团通知且原文无未来开订时刻时，开订时刻取收到当下（立即进入可订中），
+        // 不再照抄上次开订时刻拖成未来的「待开订」。
+        val openAt = at(slot?.openMinuteOfDay) ?: clock.nowEpochMillis()
+        val ruleCutoffAt = matchedBookingRule?.cutoffMinuteOfDay?.let(::at)?.takeIf { it > openAt }
+        val explicitOrRuleCutoffAt = at(slot?.cutoffMinuteOfDay)
+            ?: ruleCutoffAt
+            ?: if (reuse) at(reusedCutoff)?.takeIf { it > openAt } else null
+        val candidatePickupAt = if (isCampusMeal) {
+            at(slot?.pickupMinuteOfDay)
+                ?: if (reuse) at(reusedPickup) else null
         } else null
-        val cutoffAt = at(explicitCutoffMinute) ?: estimatedCutoff
+        val pickupAt = candidatePickupAt?.takeIf { pick ->
+            explicitOrRuleCutoffAt == null || pick >= explicitOrRuleCutoffAt
+        }
+        val estimatedCutoff = if (isCampusMeal && explicitOrRuleCutoffAt == null && pickupAt != null) {
+            (pickupAt - ESTIMATED_CUTOFF_LEAD_MILLIS).takeIf { it > openAt }
+        } else null
+        val cutoffAt = explicitOrRuleCutoffAt ?: estimatedCutoff
 
+        val usedHistory = reuse && history != null && ruleCutoffAt == null && (
+            (slot?.cutoffMinuteOfDay == null && explicitOrRuleCutoffAt != null) ||
+                (slot?.pickupMinuteOfDay == null && pickupAt != null)
+            )
         val summary = buildString {
             append(rawText.lineSequence().firstOrNull().orEmpty())
-            if (reuse && history != null) append("（参考上次）")
+            if (usedHistory) append("（参考上次）")
         }
 
-        val cutoffEstimated = explicitCutoffMinute == null && cutoffAt != null
+        val cutoffEstimated = explicitOrRuleCutoffAt == null && cutoffAt != null
         val source = when {
             cutoffEstimated -> TimeSource.ESTIMATE
-            reuse -> TimeSource.HISTORY
+            usedHistory -> TimeSource.HISTORY
             else -> TimeSource.LOCAL_RULE
         }
         // 日期 / 餐段只采信正文证据：商家预订窗口是供给能力，不能补缺并据此新建场次（#214）；
