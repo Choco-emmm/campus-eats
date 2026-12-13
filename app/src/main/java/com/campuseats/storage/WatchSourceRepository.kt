@@ -49,10 +49,15 @@ data class WatchSource(
     val lastPickupPointId: String? = null,
     val createdAtEpochMillis: Long,
 ) {
+    /** 统一后的开团/触发词：优先来源开团词，兼容旧库仅有 triggerKeywords 的记录。 */
+    val unifiedTriggerKeywords: List<String>
+        get() = keywordList.open.ifEmpty { triggerKeywords }
+
     /** CONDITIONAL 且未勾选任何条件：该来源显式关闭，暂不解析（不解析、不建活动、不调 AI）。 */
     val hasEmptyCondition: Boolean
         get() = triggerMode == TriggerMode.CONDITIONAL &&
-            !triggerAtAll && triggerSenders.isEmpty() && triggerAttachments.isEmpty() && triggerKeywords.isEmpty()
+            !triggerAtAll && triggerSenders.isEmpty() && triggerAttachments.isEmpty() &&
+            unifiedTriggerKeywords.isEmpty()
 }
 
 class WatchSourceRepository(
@@ -88,7 +93,7 @@ class WatchSourceRepository(
         keywordList: StoredKeywordList = StoredKeywordList(),
         pickupPointIds: List<String> = emptyList(),
         signalCreatesActivity: Boolean = false,
-        triggerMode: TriggerMode = TriggerMode.ANY_NOTIFICATION,
+        triggerMode: TriggerMode = if (signalCreatesActivity) TriggerMode.ANY_NOTIFICATION else TriggerMode.CONDITIONAL,
         triggerAtAll: Boolean = false,
         triggerSenders: List<String> = emptyList(),
         triggerAttachments: List<TriggerAttachmentKind> = emptyList(),
@@ -100,6 +105,21 @@ class WatchSourceRepository(
             it.merchantId == merchantId && BoundSourceMatcher.normalizeName(it.sourceName) ==
                 BoundSourceMatcher.normalizeName(normalized)
         }
+        val normalizedKeywords = keywordList.normalized()
+        val cleanedTriggerKw = triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val unifiedOpen = when {
+            normalizedKeywords.open.isNotEmpty() -> normalizedKeywords.open
+            cleanedTriggerKw.isNotEmpty() -> cleanedTriggerKw
+            triggerMode == TriggerMode.CONDITIONAL && !triggerAtAll && triggerSenders.isEmpty() && triggerAttachments.isEmpty() ->
+                StoredKeywordList.seed().open
+            else -> emptyList()
+        }
+        val resolvedKeywordList = if (normalizedKeywords.open.isEmpty() && unifiedOpen.isNotEmpty()) {
+            normalizedKeywords.copy(open = unifiedOpen)
+        } else {
+            normalizedKeywords
+        }
+        val resolvedTriggerMode = if (signalCreatesActivity) TriggerMode.ANY_NOTIFICATION else triggerMode
         val entity = WatchSourceEntity(
             id = existing?.id ?: "ws-${clock.nowEpochMillis()}-${normalized.hashCode()}",
             merchantId = merchantId,
@@ -107,14 +127,14 @@ class WatchSourceRepository(
             sourceType = sourceType,
             enabled = existing?.enabled ?: true,
             ignoredKeywords = existing?.ignoredKeywords ?: emptyList(),
-            keywordList = existing?.keywordList ?: keywordList.normalized(),
-            signalCreatesActivity = existing?.signalCreatesActivity ?: signalCreatesActivity,
-            triggerMode = existing?.triggerMode ?: triggerMode,
+            keywordList = existing?.keywordList ?: resolvedKeywordList,
+            signalCreatesActivity = false,
+            triggerMode = existing?.triggerMode ?: resolvedTriggerMode,
             triggerAtAll = existing?.triggerAtAll ?: triggerAtAll,
             triggerSenders = existing?.triggerSenders ?: triggerSenders.map { it.trim() }.filter { it.isNotEmpty() },
             triggerAttachments = existing?.triggerAttachments
                 ?: triggerAttachments.map { it.name }.distinct(),
-            triggerKeywords = existing?.triggerKeywords ?: triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() },
+            triggerKeywords = existing?.triggerKeywords ?: unifiedOpen,
             parseMode = existing?.parseMode ?: parseMode,
             lastPickupPointId = existing?.lastPickupPointId,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: clock.nowEpochMillis(),
@@ -157,7 +177,7 @@ class WatchSourceRepository(
                     triggerAtAll = existing?.triggerAtAll ?: false,
                     triggerSenders = existing?.triggerSenders ?: emptyList(),
                     triggerAttachments = existing?.triggerAttachments ?: emptyList(),
-                    triggerKeywords = existing?.triggerKeywords ?: emptyList(),
+                    triggerKeywords = existing?.triggerKeywords ?: globalKeywords.normalized().open,
                     parseMode = existing?.parseMode ?: ParseMode.LOCAL_ONLY,
                     lastPickupPointId = existing?.lastPickupPointId,
                     createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
@@ -175,10 +195,12 @@ class WatchSourceRepository(
         pickupPointIds: List<String> = emptyList(),
     ) = writeLock.withLock {
         val existing = dao.get(id) ?: return@withLock
+        val normalized = keywordList.normalized()
         dao.upsert(
             existing.copy(
                 sourceName = sourceName.trim(),
-                keywordList = keywordList.normalized(),
+                keywordList = normalized,
+                triggerKeywords = normalized.open,
             ),
         )
         replaceSupportedPointIds(id, pickupPointIds)
@@ -189,13 +211,18 @@ class WatchSourceRepository(
         dao.upsert(existing.copy(enabled = enabled))
     }
 
-    /** 切换来源级「信号即开团」开关。 */
+    /** 切换来源级「信号即开团」开关（兼容旧调用：语义已统一并入收到即触发）。 */
     suspend fun setSignalCreatesActivity(id: String, enabled: Boolean) = writeLock.withLock {
         val existing = dao.get(id) ?: return@withLock
-        dao.upsert(existing.copy(signalCreatesActivity = enabled))
+        dao.upsert(
+            existing.copy(
+                signalCreatesActivity = false,
+                triggerMode = if (enabled) TriggerMode.ANY_NOTIFICATION else TriggerMode.CONDITIONAL,
+            ),
+        )
     }
 
-    /** 整体更新来源级触发闸门与解析方式配置。 */
+    /** 整体更新来源级触发闸门与解析方式配置；触发词与来源开团词保持单一词表同步。 */
     suspend fun updateTriggerConfig(
         id: String,
         triggerMode: TriggerMode,
@@ -206,6 +233,7 @@ class WatchSourceRepository(
         triggerKeywords: List<String>,
     ) = writeLock.withLock {
         val existing = dao.get(id) ?: return@withLock
+        val cleanedKeywords = triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         dao.upsert(
             existing.copy(
                 triggerMode = triggerMode,
@@ -213,7 +241,8 @@ class WatchSourceRepository(
                 triggerAtAll = triggerAtAll,
                 triggerSenders = triggerSenders.map { it.trim() }.filter { it.isNotEmpty() },
                 triggerAttachments = triggerAttachments.map { it.name }.distinct(),
-                triggerKeywords = triggerKeywords.map { it.trim() }.filter { it.isNotEmpty() },
+                triggerKeywords = cleanedKeywords,
+                keywordList = existing.keywordList.copy(open = cleanedKeywords).normalized(),
             ),
         )
     }
@@ -228,10 +257,16 @@ class WatchSourceRepository(
         dao.upsert(existing.copy(lastPickupPointId = pointId?.takeIf { it.isNotBlank() }))
     }
 
-    /** 整体替换该来源的群词表。 */
-    suspend fun updateKeywordList(id: String, keywordList: StoredKeywordList) {
-        val existing = dao.get(id) ?: return
-        dao.upsert(existing.copy(keywordList = keywordList.normalized()))
+    /** 整体替换该来源的群词表，并同步开团词至触发词保持单一词表。 */
+    suspend fun updateKeywordList(id: String, keywordList: StoredKeywordList) = writeLock.withLock {
+        val existing = dao.get(id) ?: return@withLock
+        val normalized = keywordList.normalized()
+        dao.upsert(
+            existing.copy(
+                keywordList = normalized,
+                triggerKeywords = normalized.open,
+            ),
+        )
     }
 
     /** 显式「恢复为当前全局词表」：把群词表整体覆盖为全局词表快照。 */

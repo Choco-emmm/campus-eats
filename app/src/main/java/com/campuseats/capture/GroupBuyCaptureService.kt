@@ -38,6 +38,7 @@ import com.campuseats.parser.OpenEvidence
 import com.campuseats.parser.OpenIntentClassifier
 import com.campuseats.parser.SourceTriggerPolicy
 import com.campuseats.parser.TriggerContext
+import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.resolveKeywords
 import com.campuseats.parser.TimeBucket
 import com.campuseats.parser.L1ParseResult
@@ -303,7 +304,7 @@ class GroupBuyCaptureService(
                 triggerAtAll = watch.triggerAtAll,
                 triggerSenders = watch.triggerSenders,
                 triggerAttachments = watch.triggerAttachments,
-                triggerKeywords = watch.triggerKeywords,
+                triggerKeywords = watch.unifiedTriggerKeywords,
                 context = triggerContext,
             )
             if (!passed) return GroupBuyCaptureOutcome.Ignored
@@ -319,7 +320,7 @@ class GroupBuyCaptureService(
             requireActionSignal = true,
             watchType = watch?.sourceType,
             watchMerchantId = watch?.merchantId,
-            watchSignalCreates = watch?.signalCreatesActivity == true,
+            watchSignalCreates = watch?.triggerMode == TriggerMode.ANY_NOTIFICATION || watch?.signalCreatesActivity == true,
             sourceKey = groupKey,
             watchKeywords = watch?.effectiveKeywordList(),
             isOwnMessage = isOwnMessage,

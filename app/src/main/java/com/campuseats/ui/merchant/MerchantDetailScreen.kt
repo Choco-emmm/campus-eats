@@ -36,16 +36,21 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -519,9 +524,15 @@ fun MerchantDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    source.keywordListSummary(),
+                                    source.keywordListSummary(globalKeywords),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    "${source.triggerMode.displayName} · ${source.parseMode.displayName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("detail_source_mode_summary_$index"),
                                 )
                                 Text(
                                     source.pickupPointSummary(pickupPoints),
@@ -538,25 +549,11 @@ fun MerchantDetailScreen(
                                     )
                                 }
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Checkbox(
-                                    checked = source.enabled,
-                                    onCheckedChange = { onToggleWatchSource(source.id, it) },
-                                    modifier = Modifier.testTag("detail_source_switch_$index"),
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "信号即开团",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Checkbox(
-                                        checked = source.signalCreatesActivity,
-                                        onCheckedChange = { onToggleSignalCreatesActivity(source.id, it) },
-                                        modifier = Modifier.testTag("detail_source_signal_$index"),
-                                    )
-                                }
-                            }
+                            Checkbox(
+                                checked = source.enabled,
+                                onCheckedChange = { onToggleWatchSource(source.id, it) },
+                                modifier = Modifier.testTag("detail_source_switch_$index"),
+                            )
                         }
                     }
                 }
@@ -982,6 +979,7 @@ private fun WatchSourceAddDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WatchSourceEditDialog(
     source: WatchSource,
@@ -1010,163 +1008,260 @@ private fun WatchSourceEditDialog(
     var draftAtAll by remember(source.id) { mutableStateOf(source.triggerAtAll) }
     var draftSenders by remember(source.id) { mutableStateOf(source.triggerSenders.joinToString("，")) }
     var draftAttachments by remember(source.id) { mutableStateOf(source.triggerAttachments.toSet()) }
-    var draftKeywords by remember(source.id) { mutableStateOf(source.triggerKeywords.joinToString("，")) }
-    AlertDialog(
+    var draftKeywords by remember(source.id) {
+        mutableStateOf(source.unifiedTriggerKeywords.joinToString("，"))
+    }
+    val parsedDraftKeywords = parseWatchKeywords(draftKeywords)
+    val followingGlobal = globalKeywords.open.isNotEmpty() && parsedDraftKeywords == globalKeywords.open
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑发团来源") },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("群名 / 好友名") },
-                    singleLine = true,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .heightIn(max = 620.dp)
+                .testTag("detail_source_edit_dialog"),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "编辑发团来源",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp),
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .fillMaxWidth()
-                        .testTag("detail_source_edit_name_input"),
-                )
-                OutlinedTextField(
-                    value = blockDraft,
-                    onValueChange = { blockDraft = it },
-                    label = { Text("屏蔽词（逗号 / 空格分隔）") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("detail_source_edit_block_input"),
-                )
-                SourcePickupPointPicker(
-                    points = points,
-                    selectedIds = selectedPointIds,
-                    onToggle = { id ->
-                        selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
-                    },
-                    onAddPickupPoint = onAddPickupPoint,
-                    tagPrefix = "detail_source_edit",
-                )
-                Text("触发方式", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TriggerMode.entries.forEach { option ->
-                        FilterChip(
-                            selected = draftMode == option,
-                            onClick = { draftMode = option },
-                            label = { Text(option.displayName) },
-                            modifier = Modifier.testTag("detail_source_edit_mode_${option.name}"),
-                        )
-                    }
-                }
-                Text("解析方式", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ParseMode.entries.forEach { option ->
-                        FilterChip(
-                            selected = draftParse == option,
-                            onClick = { draftParse = option },
-                            label = { Text(option.displayName) },
-                            modifier = Modifier.testTag("detail_source_edit_parse_${option.name}"),
-                        )
-                    }
-                }
-                if (draftMode == TriggerMode.CONDITIONAL) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = draftAtAll,
-                            onCheckedChange = { draftAtAll = it },
-                            modifier = Modifier.testTag("detail_source_edit_at_all"),
-                        )
-                        Text("@所有人 全员消息", style = MaterialTheme.typography.labelMedium)
-                    }
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp)
+                        .testTag("detail_source_edit_scroll_body"),
+                ) {
                     OutlinedTextField(
-                        value = draftSenders,
-                        onValueChange = { draftSenders = it },
-                        label = { Text("放行发送人昵称（逗号分隔）") },
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("群名 / 好友名") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("detail_source_edit_senders"),
+                            .testTag("detail_source_edit_name_input"),
                     )
-                    Text("附件载体", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TriggerAttachmentKind.entries.forEach { option ->
+                    SourcePickupPointPicker(
+                        points = points,
+                        selectedIds = selectedPointIds,
+                        onToggle = { id ->
+                            selectedPointIds = if (id in selectedPointIds) selectedPointIds - id else selectedPointIds + id
+                        },
+                        onAddPickupPoint = onAddPickupPoint,
+                        tagPrefix = "detail_source_edit",
+                    )
+
+                    Text(
+                        text = "第一步：什么时候触发",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (draftMode == TriggerMode.ANY_NOTIFICATION) {
+                            "该来源任意新消息都会触发识别并自动成场，适合专属接龙群或少闲聊群。"
+                        } else {
+                            "仅当消息命中下方任一条件（开团触发词 / @所有人 / 指定发送人 / 附件）时触发，适合闲聊较多的群。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TriggerMode.entries.forEach { option ->
                             FilterChip(
-                                selected = option in draftAttachments,
-                                onClick = {
-                                    draftAttachments = if (option in draftAttachments) {
-                                        draftAttachments - option
-                                    } else {
-                                        draftAttachments + option
-                                    }
-                                },
-                                label = { Text(option.displayName) },
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .testTag("detail_source_edit_attachment_${option.name}"),
+                                selected = draftMode == option,
+                                onClick = { draftMode = option },
+                                label = { Text(option.displayName, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("detail_source_edit_mode_${option.name}"),
                             )
                         }
                     }
+                    if (draftMode == TriggerMode.CONDITIONAL) {
+                        OutlinedTextField(
+                            value = draftKeywords,
+                            onValueChange = { draftKeywords = it },
+                            label = { Text("开团触发词（逗号分隔）") },
+                            supportingText = {
+                                Text(
+                                    when {
+                                        followingGlobal -> "当前跟随全局开团词（${parsedDraftKeywords.size} 词）"
+                                        parsedDraftKeywords.isEmpty() -> "未填触发词；若未勾选其他条件将暂不解析"
+                                        else -> "已自定义本群开团触发词（${parsedDraftKeywords.size} 词）"
+                                    },
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_source_edit_keywords"),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = draftAtAll,
+                                onCheckedChange = { draftAtAll = it },
+                                modifier = Modifier.testTag("detail_source_edit_at_all"),
+                            )
+                            Text("@所有人 全员消息", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedTextField(
+                            value = draftSenders,
+                            onValueChange = { draftSenders = it },
+                            label = { Text("放行发送人昵称（逗号分隔）") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_source_edit_senders"),
+                        )
+                        Text("附件载体", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TriggerAttachmentKind.entries.forEach { option ->
+                                FilterChip(
+                                    selected = option in draftAttachments,
+                                    onClick = {
+                                        draftAttachments = if (option in draftAttachments) {
+                                            draftAttachments - option
+                                        } else {
+                                            draftAttachments + option
+                                        }
+                                    },
+                                    label = { Text(option.displayName) },
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .testTag("detail_source_edit_attachment_${option.name}"),
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "第二步：交给谁解析",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (draftParse == ParseMode.LOCAL_ONLY) {
+                            "仅用本机规则识别时间与餐段，零外发、无 AI 费用。"
+                        } else {
+                            "触发后自动将消息交给已配置的 AI 模型解析复杂接龙，需先配置 AI Key。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ParseMode.entries.forEach { option ->
+                            FilterChip(
+                                selected = draftParse == option,
+                                onClick = { draftParse = option },
+                                label = { Text(option.displayName, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("detail_source_edit_parse_${option.name}"),
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
-                        value = draftKeywords,
-                        onValueChange = { draftKeywords = it },
-                        label = { Text("触发词（逗号分隔）") },
+                        value = blockDraft,
+                        onValueChange = { blockDraft = it },
+                        label = { Text("屏蔽词（逗号 / 空格分隔）") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("detail_source_edit_keywords"),
+                            .testTag("detail_source_edit_block_input"),
                     )
+                    Spacer(Modifier.height(4.dp))
+                }
+                HorizontalDivider()
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("detail_source_edit_footer"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.testTag("detail_source_edit_delete"),
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("解绑", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        TextButton(
+                            onClick = {
+                                draftKeywords = globalKeywords.open.joinToString("，")
+                                blockDraft = globalKeywords.block.joinToString("，")
+                                onSave(name.trim(), globalKeywords, selectedPointIds.toList())
+                                onSaveTrigger(
+                                    draftMode,
+                                    draftParse,
+                                    draftAtAll,
+                                    parseWatchKeywords(draftSenders),
+                                    draftAttachments.toList(),
+                                    globalKeywords.open,
+                                )
+                            },
+                            modifier = Modifier.testTag("detail_source_edit_restore_global"),
+                        ) {
+                            Text("恢复全局词表", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("detail_source_edit_cancel"),
+                        ) {
+                            Text("取消", maxLines = 1, softWrap = false)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                val unifiedOpen = parseWatchKeywords(draftKeywords)
+                                onSave(
+                                    name.trim(),
+                                    StoredKeywordList(
+                                        open = unifiedOpen,
+                                        stop = source.keywordList.stop,
+                                        block = parseWatchKeywords(blockDraft),
+                                    ),
+                                    selectedPointIds.toList(),
+                                )
+                                onSaveTrigger(
+                                    draftMode,
+                                    draftParse,
+                                    draftAtAll,
+                                    parseWatchKeywords(draftSenders),
+                                    draftAttachments.toList(),
+                                    unifiedOpen,
+                                )
+                            },
+                            modifier = Modifier.testTag("detail_source_edit_save"),
+                        ) {
+                            Text("保存", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    onClick = onDelete,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("detail_source_edit_delete"),
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("解绑")
-                }
-                TextButton(
-                    onClick = { onSave(name.trim(), globalKeywords, selectedPointIds.toList()) },
-                    modifier = Modifier.testTag("detail_source_edit_restore_global"),
-                ) {
-                    Text("恢复为当前全局词表")
-                }
-                TextButton(
-                    onClick = {
-                        onSave(
-                            name.trim(),
-                            StoredKeywordList(
-                                open = source.keywordList.open,
-                                stop = source.keywordList.stop,
-                                block = parseWatchKeywords(blockDraft),
-                            ),
-                            selectedPointIds.toList(),
-                        )
-                        onSaveTrigger(
-                            draftMode,
-                            draftParse,
-                            draftAtAll,
-                            parseWatchKeywords(draftSenders),
-                            draftAttachments.toList(),
-                            parseWatchKeywords(draftKeywords),
-                        )
-                    },
-                    modifier = Modifier.testTag("detail_source_edit_save"),
-                ) {
-                    Text("保存")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -1342,9 +1437,14 @@ private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
     return if (names.isEmpty()) "取餐点：未配置（点开来源可添加）" else "取餐点：${names.joinToString("、")}"
 }
 
-private fun WatchSource.keywordListSummary(): String {
-    val list = keywordList
-    if (list.totalCount() == 0) return "词表：继承全局"
-    return "群词表：开团 ${list.open.size} · 停接 ${list.stop.size} · 屏蔽 ${list.block.size}"
+private fun WatchSource.keywordListSummary(globalKeywords: StoredKeywordList): String {
+    val openWords = unifiedTriggerKeywords
+    if (openWords.isEmpty()) {
+        return "词表：未配置开团词 · 停接 ${keywordList.stop.size} · 屏蔽 ${keywordList.block.size}"
+    }
+    if (globalKeywords.open.isNotEmpty() && openWords == globalKeywords.open) {
+        return "词表：跟随全局开团词（${openWords.size} 词）"
+    }
+    return "群词表：开团 ${openWords.size} · 停接 ${keywordList.stop.size} · 屏蔽 ${keywordList.block.size}"
 }
 
