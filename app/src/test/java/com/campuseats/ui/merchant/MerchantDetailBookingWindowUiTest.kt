@@ -1,10 +1,14 @@
 package com.campuseats.ui.merchant
 
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.CampusMealSlot
@@ -26,7 +30,7 @@ class MerchantDetailBookingWindowUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun addLunchDailyRule_firesRuleCallback() {
+    fun presetChip_fillsTimesAndCrossDayOffsetInOneTap_andUpdatesPreview() {
         val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆", stance = MerchantStance.TO_EXPLORE)
         val saved = mutableListOf<List<BookingWindowRule>>()
 
@@ -45,21 +49,76 @@ class MerchantDetailBookingWindowUiTest {
         }
 
         composeRule.onNodeWithTag("detail_booking_rules_add").performScrollTo().performClick()
-        composeRule.onNodeWithTag("rule_dialog_slot_lunch").performClick()
-        composeRule.onNodeWithTag("rule_dialog_open_input").performTextInput("11:00")
-        composeRule.onNodeWithTag("rule_dialog_cutoff_input").performTextInput("12:30")
+        // No hand-typed HH:mm or 0/1 text inputs in the dialog.
+        composeRule.onNodeWithTag("rule_dialog_open_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("rule_dialog_cutoff_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("rule_dialog_offset_input").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("rule_dialog_preset_lunch_prev_evening").performClick()
+        composeRule.onNodeWithTag("rule_dialog_offset_prev_day").assertIsSelected()
+        composeRule.onNodeWithTag("rule_dialog_preview")
+            .assertTextContains("每天：前一天 20:00 开订 → 当天 11:00 截单")
+
         composeRule.onNodeWithTag("rule_dialog_save").performClick()
 
         assertThat(saved).hasSize(1)
         val rule = saved.single().single()
         assertThat(rule.slot).isEqualTo(CampusMealSlot.LUNCH)
         assertThat(rule.repeat).isEqualTo(BookingRepeat.DAILY)
-        assertThat(rule.openMinuteOfDay).isEqualTo(11 * 60)
-        assertThat(rule.cutoffMinuteOfDay).isEqualTo(12 * 60 + 30)
+        assertThat(rule.openMinuteOfDay).isEqualTo(20 * 60)
+        assertThat(rule.cutoffMinuteOfDay).isEqualTo(11 * 60)
+        assertThat(rule.openDayOffset).isEqualTo(1)
     }
 
     @Test
-    fun weeklyRule_picksWeekdaysAndPersists() {
+    fun timePicker_selecting2000OpenAnd1100Cutoff_autoSwitchesToPreviousDay() {
+        val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆", stance = MerchantStance.TO_EXPLORE)
+        val saved = mutableListOf<List<BookingWindowRule>>()
+
+        composeRule.setThemedContent {
+            MerchantDetailScreen(
+                profile = base,
+                onBack = {},
+                onEdit = {},
+                onUpdateStance = {},
+                onToggleArchive = {},
+                onSoftDelete = {},
+                onUpdateBookingWindowRules = { saved += it },
+                onLaunchChannel = {},
+                onLaunchNoteUrl = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("detail_booking_rules_add").performScrollTo().performClick()
+        // Default is 09:00 -> 11:00 same day.
+        composeRule.onNodeWithTag("rule_dialog_offset_same_day").assertIsSelected()
+
+        // Open time picker -> switch to keyboard TimeInput -> set 20:00 -> confirm.
+        composeRule.onNodeWithTag("rule_dialog_open_time").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_time_picker").assertIsDisplayed()
+        composeRule.onNodeWithTag("rule_dialog_time_picker_toggle_input").performClick()
+        composeRule.waitForIdle()
+        val timeInputs = composeRule.onAllNodes(hasSetTextAction(), useUnmergedTree = true)
+        timeInputs[0].performTextReplacement("20")
+        timeInputs[1].performTextReplacement("00")
+        composeRule.onNodeWithTag("rule_dialog_time_picker_confirm").performClick()
+
+        // Automatically switched to 前一天开订 (offset = 1) because 20:00 > 11:00.
+        composeRule.onNodeWithTag("rule_dialog_offset_prev_day").assertIsSelected()
+        composeRule.onNodeWithTag("rule_dialog_preview")
+            .assertTextContains("每天：前一天 20:00 开订 → 当天 11:00 截单")
+
+        composeRule.onNodeWithTag("rule_dialog_save").performClick()
+
+        assertThat(saved).hasSize(1)
+        val rule = saved.single().single()
+        assertThat(rule.openMinuteOfDay).isEqualTo(20 * 60)
+        assertThat(rule.cutoffMinuteOfDay).isEqualTo(11 * 60)
+        assertThat(rule.openDayOffset).isEqualTo(1)
+    }
+
+    @Test
+    fun weeklyRuleWithCustomOffset_updatesPreviewAndPersists() {
         val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆", stance = MerchantStance.TO_EXPLORE)
         val saved = mutableListOf<List<BookingWindowRule>>()
 
@@ -80,14 +139,22 @@ class MerchantDetailBookingWindowUiTest {
         composeRule.onNodeWithTag("detail_booking_rules_add").performScrollTo().performClick()
         composeRule.onNodeWithTag("rule_dialog_repeat_weekly").performClick()
         composeRule.onNodeWithTag("rule_dialog_weekday_1").performClick()
-        composeRule.onNodeWithTag("rule_dialog_open_input").performTextInput("18:00")
-        composeRule.onNodeWithTag("rule_dialog_cutoff_input").performTextInput("19:30")
+        composeRule.onNodeWithTag("rule_dialog_weekday_3").performClick()
+        composeRule.onNodeWithTag("rule_dialog_weekday_5").performClick()
+        composeRule.onNodeWithTag("rule_dialog_offset_custom").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_offset_inc").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("rule_dialog_preview")
+            .performScrollTo()
+            .assertTextContains("每周一、三、五：提前 3 天 09:00 开订 → 当天 11:00 截单")
+
         composeRule.onNodeWithTag("rule_dialog_save").performClick()
 
         assertThat(saved).hasSize(1)
         val rule = saved.single().single()
         assertThat(rule.repeat).isEqualTo(BookingRepeat.WEEKLY)
-        assertThat(rule.weekDays).containsExactly(1)
+        assertThat(rule.weekDays).containsExactly(1, 3, 5).inOrder()
+        assertThat(rule.openDayOffset).isEqualTo(3)
     }
 
     @Test

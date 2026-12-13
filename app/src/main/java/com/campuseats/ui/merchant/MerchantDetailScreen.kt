@@ -44,8 +44,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -751,6 +754,9 @@ private fun BookingRuleCard(
     }
 }
 
+private enum class BookingTimeTarget { OPEN, CUTOFF }
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun BookingRuleDialog(
     existing: BookingWindowRule?,
@@ -761,16 +767,64 @@ private fun BookingRuleDialog(
     var repeat by remember { mutableStateOf(existing?.repeat ?: BookingRepeat.DAILY) }
     var weekDays by remember { mutableStateOf(existing?.weekDays?.toSet() ?: emptySet()) }
     var monthDays by remember { mutableStateOf(existing?.monthDays?.toSet() ?: emptySet()) }
-    var openText by remember { mutableStateOf(MealBookingWindow.formatMinute(existing?.openMinuteOfDay)) }
-    var cutoffText by remember { mutableStateOf(MealBookingWindow.formatMinute(existing?.cutoffMinuteOfDay)) }
-    var offsetText by remember { mutableStateOf((existing?.openDayOffset ?: 0).toString()) }
+    var openMinute by remember { mutableStateOf(existing?.openMinuteOfDay ?: (9 * 60)) }
+    var cutoffMinute by remember { mutableStateOf(existing?.cutoffMinuteOfDay ?: (11 * 60)) }
+    var openDayOffset by remember {
+        mutableStateOf((existing?.openDayOffset ?: 0).coerceIn(0, MAX_CUSTOM_OPEN_DAY_OFFSET))
+    }
+    var customOffsetExpanded by remember {
+        mutableStateOf((existing?.openDayOffset ?: 0) >= MIN_CUSTOM_OPEN_DAY_OFFSET)
+    }
+    var timePickerTarget by remember { mutableStateOf<BookingTimeTarget?>(null) }
     var invalid by remember { mutableStateOf(false) }
+
+    val openDayMode = if (customOffsetExpanded) OpenDayMode.CUSTOM else openDayModeFor(openDayOffset)
+    val previewText = formatBookingRulePreview(
+        repeat = repeat,
+        weekDays = weekDays,
+        monthDays = monthDays,
+        openMinuteOfDay = openMinute,
+        cutoffMinuteOfDay = cutoffMinute,
+        openDayOffset = openDayOffset,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "添加预订规则" else "编辑预订规则") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = "常用快捷预设",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BOOKING_WINDOW_PRESETS.forEach { preset ->
+                        val matched = slot == preset.slot &&
+                            openMinute == preset.openMinuteOfDay &&
+                            cutoffMinute == preset.cutoffMinuteOfDay &&
+                            openDayOffset == preset.openDayOffset
+                        FilterChip(
+                            selected = matched,
+                            onClick = {
+                                slot = preset.slot
+                                openMinute = preset.openMinuteOfDay
+                                cutoffMinute = preset.cutoffMinuteOfDay
+                                openDayOffset = preset.openDayOffset
+                                customOffsetExpanded = preset.openDayOffset >= MIN_CUSTOM_OPEN_DAY_OFFSET
+                                invalid = false
+                            },
+                            label = { Text(preset.label) },
+                            modifier = Modifier.testTag("rule_dialog_preset_${preset.id}"),
+                        )
+                    }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CampusMealSlot.entries.forEach { s ->
                         FilterChip(
@@ -785,7 +839,7 @@ private fun BookingRuleDialog(
                     BookingRepeat.entries.forEach { r ->
                         FilterChip(
                             selected = repeat == r,
-                            onClick = { repeat = r },
+                            onClick = { repeat = r; invalid = false },
                             label = { Text(repeatShortLabel(r)) },
                             modifier = Modifier.testTag("rule_dialog_repeat_${r.name.lowercase()}"),
                         )
@@ -799,6 +853,7 @@ private fun BookingRuleDialog(
                                 selected = iso in weekDays,
                                 onClick = {
                                     weekDays = if (iso in weekDays) weekDays - iso else weekDays + iso
+                                    invalid = false
                                 },
                                 label = { Text(label) },
                                 modifier = Modifier.testTag("rule_dialog_weekday_$iso"),
@@ -813,6 +868,7 @@ private fun BookingRuleDialog(
                                 selected = day in monthDays,
                                 onClick = {
                                     monthDays = if (day in monthDays) monthDays - day else monthDays + day
+                                    invalid = false
                                 },
                                 label = { Text(day.toString()) },
                                 modifier = Modifier.testTag("rule_dialog_monthday_$day"),
@@ -820,36 +876,108 @@ private fun BookingRuleDialog(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = openText,
-                        onValueChange = { openText = it; invalid = false },
-                        label = { Text("开订 HH:mm") },
-                        singleLine = true,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedButton(
+                        onClick = { timePickerTarget = BookingTimeTarget.OPEN },
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("rule_dialog_open_input"),
+                            .testTag("rule_dialog_open_time"),
+                    ) {
+                        Text("开订 ${MealBookingWindow.formatMinute(openMinute)}")
+                    }
+                    OutlinedButton(
+                        onClick = { timePickerTarget = BookingTimeTarget.CUTOFF },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("rule_dialog_cutoff_time"),
+                    ) {
+                        Text("截单 ${MealBookingWindow.formatMinute(cutoffMinute)}")
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = openDayMode == OpenDayMode.SAME_DAY,
+                        onClick = {
+                            openDayOffset = 0
+                            customOffsetExpanded = false
+                        },
+                        label = { Text(OpenDayMode.SAME_DAY.label) },
+                        modifier = Modifier.testTag("rule_dialog_offset_same_day"),
                     )
-                    OutlinedTextField(
-                        value = cutoffText,
-                        onValueChange = { cutoffText = it; invalid = false },
-                        label = { Text("截单 HH:mm") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("rule_dialog_cutoff_input"),
+                    FilterChip(
+                        selected = openDayMode == OpenDayMode.PREVIOUS_DAY,
+                        onClick = {
+                            openDayOffset = 1
+                            customOffsetExpanded = false
+                        },
+                        label = { Text(OpenDayMode.PREVIOUS_DAY.label) },
+                        modifier = Modifier.testTag("rule_dialog_offset_prev_day"),
+                    )
+                    FilterChip(
+                        selected = openDayMode == OpenDayMode.CUSTOM,
+                        onClick = {
+                            customOffsetExpanded = true
+                            if (openDayOffset < MIN_CUSTOM_OPEN_DAY_OFFSET) {
+                                openDayOffset = MIN_CUSTOM_OPEN_DAY_OFFSET
+                            }
+                        },
+                        label = { Text(OpenDayMode.CUSTOM.label) },
+                        modifier = Modifier.testTag("rule_dialog_offset_custom"),
                     )
                 }
-                OutlinedTextField(
-                    value = offsetText,
-                    onValueChange = { offsetText = it },
-                    label = { Text("提前天数（0 当日，1 前一日傍晚）") },
-                    singleLine = true,
-                    modifier = Modifier.testTag("rule_dialog_offset_input"),
-                )
+                if (customOffsetExpanded) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.testTag("rule_dialog_offset_stepper"),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                openDayOffset = (openDayOffset - 1).coerceAtLeast(MIN_CUSTOM_OPEN_DAY_OFFSET)
+                            },
+                            enabled = openDayOffset > MIN_CUSTOM_OPEN_DAY_OFFSET,
+                            modifier = Modifier.testTag("rule_dialog_offset_dec"),
+                        ) {
+                            Text("-")
+                        }
+                        Text(
+                            text = "提前 $openDayOffset 天开订",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.testTag("rule_dialog_offset_value"),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                openDayOffset = (openDayOffset + 1).coerceAtMost(MAX_CUSTOM_OPEN_DAY_OFFSET)
+                            },
+                            enabled = openDayOffset < MAX_CUSTOM_OPEN_DAY_OFFSET,
+                            modifier = Modifier.testTag("rule_dialog_offset_inc"),
+                        ) {
+                            Text("+")
+                        }
+                    }
+                }
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = previewText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .testTag("rule_dialog_preview"),
+                    )
+                }
                 if (invalid) {
                     Text(
-                        "请填写合法 HH:mm；每周 / 每月需至少选一天",
+                        "每周 / 每月规则需至少选择一天",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -859,12 +987,9 @@ private fun BookingRuleDialog(
         confirmButton = {
             FilledTonalButton(
                 onClick = {
-                    val open = MealBookingWindow.parseMinute(openText)
-                    val cutoff = MealBookingWindow.parseMinute(cutoffText)
-                    val offset = offsetText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
                     val weekdayOk = repeat != BookingRepeat.WEEKLY || weekDays.isNotEmpty()
                     val monthdayOk = repeat != BookingRepeat.MONTHLY || monthDays.isNotEmpty()
-                    if (open != null && cutoff != null && weekdayOk && monthdayOk) {
+                    if (weekdayOk && monthdayOk) {
                         onSave(
                             BookingWindowRule(
                                 id = existing?.id ?: java.util.UUID.randomUUID().toString(),
@@ -872,9 +997,9 @@ private fun BookingRuleDialog(
                                 repeat = repeat,
                                 weekDays = weekDays.sorted(),
                                 monthDays = monthDays.sorted(),
-                                openMinuteOfDay = open,
-                                cutoffMinuteOfDay = cutoff,
-                                openDayOffset = offset,
+                                openMinuteOfDay = openMinute,
+                                cutoffMinuteOfDay = cutoffMinute,
+                                openDayOffset = openDayOffset,
                             ),
                         )
                     } else {
@@ -895,6 +1020,69 @@ private fun BookingRuleDialog(
             }
         },
     )
+
+    timePickerTarget?.let { target ->
+        val initialMinute = if (target == BookingTimeTarget.OPEN) openMinute else cutoffMinute
+        val pickerState = rememberTimePickerState(
+            initialHour = initialMinute / 60,
+            initialMinute = initialMinute % 60,
+            is24Hour = true,
+        )
+        var useKeyboardInput by remember(target) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { timePickerTarget = null },
+            modifier = Modifier.testTag("rule_dialog_time_picker"),
+            title = { Text(if (target == BookingTimeTarget.OPEN) "选择开订时间" else "选择截单时间") },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
+                    TextButton(
+                        onClick = { useKeyboardInput = !useKeyboardInput },
+                        modifier = Modifier.testTag("rule_dialog_time_picker_toggle_input"),
+                    ) {
+                        Text(if (useKeyboardInput) "切回表盘选择" else "切换数字输入")
+                    }
+                    if (useKeyboardInput) {
+                        TimeInput(state = pickerState)
+                    } else {
+                        TimePicker(state = pickerState)
+                    }
+                }
+            },
+            confirmButton = {
+                FilledTonalButton(
+                    onClick = {
+                        val chosen = pickerState.hour * 60 + pickerState.minute
+                        if (target == BookingTimeTarget.OPEN) {
+                            openMinute = chosen
+                        } else {
+                            cutoffMinute = chosen
+                        }
+                        val nextOffset = inferOpenDayOffset(openMinute, cutoffMinute, openDayOffset)
+                        openDayOffset = nextOffset
+                        if (nextOffset >= MIN_CUSTOM_OPEN_DAY_OFFSET) {
+                            customOffsetExpanded = true
+                        }
+                        timePickerTarget = null
+                    },
+                    modifier = Modifier.testTag("rule_dialog_time_picker_confirm"),
+                ) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { timePickerTarget = null },
+                    modifier = Modifier.testTag("rule_dialog_time_picker_cancel"),
+                ) {
+                    Text("取消")
+                }
+            },
+        )
+    }
 }
 
 @Composable
