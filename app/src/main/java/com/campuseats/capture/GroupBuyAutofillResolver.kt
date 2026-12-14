@@ -1,7 +1,9 @@
 package com.campuseats.capture
 
 import com.campuseats.storage.BookingWindowRule
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.MealSlotTimeGuard
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -29,6 +31,7 @@ object GroupBuyAutofillResolver {
         effectiveDefaultPointIds: List<String>,
         recentConfirmedSameSlot: List<GroupBuyActivity>,
         zoneId: ZoneId,
+        mealSlot: CampusMealSlot? = null,
     ): AutofillResult {
         val pickupAt = resolvePickupAt(
             explicitPickupAt = explicitPickupAt,
@@ -37,6 +40,7 @@ object GroupBuyAutofillResolver {
             matchedRule = matchedRule,
             recentConfirmedSameSlot = recentConfirmedSameSlot,
             zoneId = zoneId,
+            mealSlot = mealSlot,
         )
         val pointIds = resolveProvidedPointIds(
             explicitPointIds = explicitPointIds,
@@ -56,14 +60,23 @@ object GroupBuyAutofillResolver {
         matchedRule: BookingWindowRule?,
         recentConfirmedSameSlot: List<GroupBuyActivity>,
         zoneId: ZoneId,
+        mealSlot: CampusMealSlot?,
     ): Long? {
         fun valid(candidate: Long) = cutoffAtEpochMillis == null || candidate >= cutoffAtEpochMillis
-        if (explicitPickupAt != null) return explicitPickupAt.takeIf(::valid)
+        fun minuteOf(candidate: Long): Int = Instant.ofEpochMilli(candidate)
+            .atZone(zoneId).toLocalTime().let { it.hour * 60 + it.minute }
+        if (explicitPickupAt != null) {
+            return explicitPickupAt.takeIf {
+                valid(it) && !MealSlotTimeGuard.isRejectedPickup(mealSlot, minuteOf(it))
+            }
+        }
         if (mealDateEpochDay == null) return null
 
         val mealDate = LocalDate.ofEpochDay(mealDateEpochDay)
         matchedRule?.pickupMinuteOfDay?.let { minute ->
-            return anchorMinuteOnDate(mealDate, minute, zoneId).takeIf(::valid)
+            if (!MealSlotTimeGuard.isRejectedPickup(matchedRule.slot, minute)) {
+                return anchorMinuteOnDate(mealDate, minute, zoneId).takeIf(::valid)
+            }
         }
 
         return recentConfirmedSameSlot
@@ -71,6 +84,9 @@ object GroupBuyAutofillResolver {
             .filter { it.hasValidTimeline() }
             .mapNotNull { activity ->
                 val recentPickup = activity.pickupAtEpochMillis ?: return@mapNotNull null
+                if (MealSlotTimeGuard.isRejectedPickup(activity.mealSlot, minuteOf(recentPickup))) {
+                    return@mapNotNull null
+                }
                 val time = Instant.ofEpochMilli(recentPickup).atZone(zoneId).toLocalTime()
                 mealDate.atTime(time).atZone(zoneId).toInstant().toEpochMilli()
             }

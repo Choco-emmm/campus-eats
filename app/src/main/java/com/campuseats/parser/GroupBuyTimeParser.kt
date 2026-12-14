@@ -1,6 +1,8 @@
 package com.campuseats.parser
 
 import com.campuseats.core.Clock
+import com.campuseats.storage.MealSlotTimeGuard
+import com.campuseats.storage.toMealSlot
 import java.time.LocalDate
 import java.time.DayOfWeek
 
@@ -118,12 +120,27 @@ object GroupBuyTimeParser {
             } else {
                 null
             }
-            if (inherited != null) slot.copy(bucket = inherited) else slot
+            val resolved = if (inherited != null) slot.copy(bucket = inherited) else slot
+            sanitizeRejectedPickup(resolved, item.explicitDawn)
         }
         return slots.distinct()
     }
 
-    private data class ClauseSlot(val slot: ParsedSlot, val explicitBucket: TimeBucket?)
+    /** 硬拦截与餐段倒挂的取餐时刻；凌晨早段仅在原文未明示夜间语境时丢弃。保留其余字段，不据此估算截单。 */
+    private fun sanitizeRejectedPickup(slot: ParsedSlot, explicitDawn: Boolean): ParsedSlot {
+        val pickup = slot.pickupMinuteOfDay ?: return slot
+        val slotKind = slot.bucket.toMealSlot()
+        val inverted = MealSlotTimeGuard.isPickupInverted(slotKind, pickup)
+        val dawnGhost = !explicitDawn && MealSlotTimeGuard.isDawn(pickup)
+        if (!inverted && !dawnGhost) return slot
+        return slot.copy(pickupMinuteOfDay = null)
+    }
+
+    private data class ClauseSlot(
+        val slot: ParsedSlot,
+        val explicitBucket: TimeBucket?,
+        val explicitDawn: Boolean,
+    )
 
     private fun parseClause(
         clause: String,
@@ -135,6 +152,7 @@ object GroupBuyTimeParser {
         val date = dateResult?.date ?: anchor ?: today
         val explicitDate = dateResult?.explicit == true
         val explicitBucket = explicitBucketOf(clause)
+        val explicitDawn = containsAny(clause, *DAWN_MARKERS)
 
         val range = RANGE_TIME.find(clause)
         if (range != null) {
@@ -156,6 +174,7 @@ object GroupBuyTimeParser {
                             rawText = clause,
                         ),
                         explicitBucket = explicitBucket,
+                        explicitDawn = explicitDawn,
                     ),
                 )
             }
@@ -165,13 +184,13 @@ object GroupBuyTimeParser {
         if (matches.isEmpty()) {
             return listOfNotNull(
                 nullIfNoClue(clause, date, explicitDate)?.let {
-                    ClauseSlot(it, explicitBucket = explicitBucket)
+                    ClauseSlot(it, explicitBucket = explicitBucket, explicitDawn = explicitDawn)
                 },
             )
         }
         return matches.mapNotNull { match ->
             buildSingleSlot(match, clause, date, explicitDate, sendMinuteOfDay)?.let {
-                ClauseSlot(it, explicitBucket = explicitBucket)
+                ClauseSlot(it, explicitBucket = explicitBucket, explicitDawn = explicitDawn)
             }
         }
     }

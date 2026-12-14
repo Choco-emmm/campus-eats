@@ -366,6 +366,20 @@ class GroupBuyTimeParserTest {
     }
 
     @Test
+    fun crossSlotInvertedPickup_isDroppedWithoutEstimatingCutoff() {
+        // 午餐取餐晚于 15:00：倒挂时刻丢弃取餐字段，截单 / 开团字段保留。
+        val lunchLate = GroupBuyTimeParser.parse("午餐 16:20 取餐", clock)
+        assertThat(lunchLate).hasSize(1)
+        assertThat(lunchLate.single().pickupMinuteOfDay).isNull()
+
+        // 正常边界内的取餐时刻保留：午餐 12:20、晚餐 17:30。
+        val lunchOk = GroupBuyTimeParser.parse("午餐 12:20 取餐", clock).single()
+        assertThat(lunchOk.pickupMinuteOfDay).isEqualTo(12 * 60 + 20)
+        val dinnerOk = GroupBuyTimeParser.parse("晚餐 17:30 取餐", clock).single()
+        assertThat(dinnerOk.pickupMinuteOfDay).isEqualTo(17 * 60 + 30)
+    }
+
+    @Test
     fun dawnGuard_afternoonContextShiftsEarlyHourToPm() {
         val zone = ZoneId.of("Asia/Shanghai")
         val morningClock = FakeClock(

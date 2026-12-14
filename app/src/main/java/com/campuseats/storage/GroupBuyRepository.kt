@@ -165,16 +165,21 @@ class GroupBuyRepository(
 
         val now = clock.nowEpochMillis()
         val zone = clock.zoneId()
-        val mealDate = draft.mealDateEpochDay
-            ?: existing?.mealDateEpochDay
-            ?: draft.takeIf { it.mealDateResolved }?.let {
-                MealIdentity.mealDateEpochDay(
-                    draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
-                )
-            }
-        // 线上团购无午 / 晚餐段概念（GLOSSARY.md「开团活动」）：任何草稿 / 既有活动 / 时刻推演
-        // 都不得为其写入餐段；仅校园团餐允许保留或按锚点时刻推演餐段。
-        val mealSlot = if (activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+        val isCampusMeal = activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
+        // 线上团购无午 / 晚餐段与用餐日概念（GLOSSARY.md「开团活动」）：任何草稿、既有脏记录
+        // 或时刻推演都不得为其回填用餐日 / 餐段；仅校园团餐允许保留或按锚点时刻推演。
+        val mealDate = if (isCampusMeal) {
+            draft.mealDateEpochDay
+                ?: existing?.mealDateEpochDay
+                ?: draft.takeIf { it.mealDateResolved }?.let {
+                    MealIdentity.mealDateEpochDay(
+                        draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+                    )
+                }
+        } else {
+            null
+        }
+        val mealSlot = if (isCampusMeal) {
             draft.mealSlot
                 ?: existing?.mealSlot
                 ?: draft.takeIf { it.mealSlotResolved }?.let {
