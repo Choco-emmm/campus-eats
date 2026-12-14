@@ -1,6 +1,8 @@
 package com.campuseats.storage
 
 import com.campuseats.core.DAY_MILLIS
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * 活动阶段：由活动字段与当前时间实时派生，不落库、不新增持久化状态。
@@ -37,12 +39,31 @@ object ActivityStageRules {
      *
      * 其余时间信息不足以判定可订的情形一律归为待核实，缺失时间字段不会形成永远可订的僵尸活动。
      */
-    fun derive(activity: GroupBuyActivity, nowMillis: Long): ActivityStage {
+    fun derive(
+        activity: GroupBuyActivity,
+        nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): ActivityStage {
         if (activity.isClosed) return ActivityStage.ENDED
         activity.pickupAtEpochMillis?.let { if (it <= nowMillis) return ActivityStage.ENDED }
         activity.cutoffAtEpochMillis?.let { if (it <= nowMillis) return ActivityStage.CUTOFF }
         if (activity.bookingState == BookingState.CLOSED && activity.cutoffAtEpochMillis == null) {
             return ActivityStage.CUTOFF
+        }
+        // #259：校园团餐缺失截单与取餐时刻时，过用餐日次日 00:00（或无用餐日满 24h）自动沉入已结束；
+        // 线上团购等待周期长，不受此限。
+        if (activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL &&
+            activity.cutoffAtEpochMillis == null &&
+            activity.pickupAtEpochMillis == null
+        ) {
+            val expired = activity.mealDateEpochDay?.let { mealDay ->
+                val nextDayStart = LocalDate.ofEpochDay(mealDay + 1)
+                    .atStartOfDay(zone)
+                    .toInstant()
+                    .toEpochMilli()
+                nowMillis >= nextDayStart
+            } ?: (nowMillis - activity.createdAtEpochMillis >= DAY_MILLIS)
+            if (expired) return ActivityStage.ENDED
         }
         activity.openAtEpochMillis?.let { if (it > nowMillis) return ActivityStage.UPCOMING }
 
@@ -90,8 +111,12 @@ object ActivityStageRules {
      * 是否在该行展示「已收到货」：仅当派生阶段为已截单，且收货时刻为空；
      * 可订中 / 待开订 / 已结束 / 待核实及其余情形均不展示。
      */
-    fun shouldShowReceiptConfirm(activity: GroupBuyActivity, nowMillis: Long): Boolean =
-        derive(activity, nowMillis) == ActivityStage.CUTOFF && activity.pickupAtEpochMillis == null
+    fun shouldShowReceiptConfirm(
+        activity: GroupBuyActivity,
+        nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Boolean =
+        derive(activity, nowMillis, zone) == ActivityStage.CUTOFF && activity.pickupAtEpochMillis == null
 
     /**
      * 是否进入历史分区：已结束的活动直接归历史；校园团餐满足归档规则的沉入历史；
@@ -102,8 +127,9 @@ object ActivityStageRules {
         orders: List<GroupBuyOrder>,
         importedOrderIds: Set<String>,
         nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
     ): Boolean {
-        val stage = derive(activity, nowMillis)
+        val stage = derive(activity, nowMillis, zone)
         return stage == ActivityStage.ENDED ||
             isAutoArchived(activity, orders, importedOrderIds, nowMillis)
     }

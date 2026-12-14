@@ -46,6 +46,7 @@ import com.campuseats.capture.FavoritesImportAnalysis
 import com.campuseats.capture.ParsedBillOrder
 import com.campuseats.capture.CaptureKind
 import com.campuseats.capture.ContextHint
+import com.campuseats.capture.IrregularSourceUpgradeEvaluator
 import com.campuseats.ui.capture.SmartCaptureSheet
 import com.campuseats.ui.capture.CaptureRedirectBanner
 import com.campuseats.ui.capture.KindPickerRow
@@ -57,6 +58,7 @@ import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.TokenUsage
 import com.campuseats.parser.L2Draft
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
@@ -347,6 +349,32 @@ fun CampusEatsApp(
         val watchSources by remember {
             container.watchSourceRepository.observeAll()
         }.collectAsState(initial = emptyList())
+        var dismissedUpgradeSourceIds by remember { mutableStateOf(emptySet<String>()) }
+        val aiCredentialsConfigured = preferences.l2BaseUrl.isNotBlank() &&
+            preferences.l2ModelName.isNotBlank() &&
+            container.l2SecretStore.read() != null
+        val irregularSourceHints = remember(
+            watchSources,
+            groupBuyActivities,
+            aiCredentialsConfigured,
+            dismissedUpgradeSourceIds,
+        ) {
+            IrregularSourceUpgradeEvaluator.evaluate(
+                watchSources = watchSources,
+                activities = groupBuyActivities,
+                nowMillis = container.clock.nowEpochMillis(),
+                aiConfigured = aiCredentialsConfigured,
+                dismissedSourceIds = dismissedUpgradeSourceIds,
+            )
+        }
+        val upgradeSourceToAiHosted: (com.campuseats.storage.WatchSource) -> Unit = { source ->
+            scope.launch {
+                runCatching {
+                    container.watchSourceRepository.setParseMode(source.id, ParseMode.AI_HOSTED)
+                }.onFailure { showMessage(it.message ?: "切换 AI 托管失败") }
+                    .onSuccess { showMessage("已为「${source.sourceName}」开启 AI 托管") }
+            }
+        }
         val pickupPoints by remember {
             container.pickupPointRepository.observeAll()
         }.collectAsState(initial = emptyList())
@@ -1213,6 +1241,13 @@ fun CampusEatsApp(
                     rememberedPickupPointIdForActivity = { act -> pickupMemory(act)?.lastPickupPointId },
                     onAddPickupFavorite = { name -> addPickupFavorite(name) },
                     pickupPointName = { id -> pickupPoints.find { it.id == id }?.name },
+                    upgradeHintForActivity = { activity ->
+                        IrregularSourceUpgradeEvaluator.hintForMerchant(irregularSourceHints, activity.merchantId)
+                    },
+                    onUpgradeSourceToAiHosted = upgradeSourceToAiHosted,
+                    onDismissUpgradeHint = { sourceId ->
+                        dismissedUpgradeSourceIds = dismissedUpgradeSourceIds + sourceId
+                    },
                 )
             },
             pantryBody = { bodyModifier, contentPadding ->
@@ -1723,6 +1758,19 @@ fun CampusEatsApp(
                                         .onSuccess { showMessage("已锁定为规则") }
                                 }
                             },
+                            onEditAndPromoteSuspectedRule = { ruleId, editedText, pickupPointId ->
+                                scope.launch {
+                                    runCatching {
+                                        container.merchantOperatingProfileService.editAndPromoteRule(
+                                            merchantId = merchantId,
+                                            ruleId = ruleId,
+                                            editedText = editedText,
+                                            pickupPointId = pickupPointId,
+                                        )
+                                    }.onFailure { showMessage(it.message ?: "保存锁定规则失败") }
+                                        .onSuccess { showMessage("已修改并锁定为规则") }
+                                }
+                            },
                             onIgnoreSuspectedRule = { ruleId ->
                                 scope.launch {
                                     runCatching {
@@ -1748,6 +1796,11 @@ fun CampusEatsApp(
                                         container.watchSourceRepository.setEnabled(id, enabled)
                                     }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
                                 }
+                            },
+                            irregularSourceHints = irregularSourceHints,
+                            onUpgradeSourceToAiHosted = upgradeSourceToAiHosted,
+                            onDismissUpgradeHint = { sourceId ->
+                                dismissedUpgradeSourceIds = dismissedUpgradeSourceIds + sourceId
                             },
                             onToggleSignalCreatesActivity = { id, enabled ->
                                 scope.launch {

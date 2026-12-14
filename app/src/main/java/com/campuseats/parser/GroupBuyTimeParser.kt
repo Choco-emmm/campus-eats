@@ -214,8 +214,9 @@ object GroupBuyTimeParser {
     private fun resolveBucket(line: String, minuteOfDay: Int?): TimeBucket {
         when {
             containsAny(line, "早上", "早晨", "早餐", "早") -> return TimeBucket.MORNING
+            // 「下午」含「午」字，必须先于「午」判断，避免「下午团 / 下午配送」被误归入午餐档（#259）。
+            containsAny(line, "下午") -> return TimeBucket.EVENING
             containsAny(line, "中午", "午餐", "午饭", "午") -> return TimeBucket.NOON
-            containsAny(line, "下午") -> return TimeBucket.NOON
             containsAny(line, "晚上", "晚", "傍晚") -> return TimeBucket.EVENING
         }
         return TimeBucket.ofMinuteOfDay(minuteOfDay)

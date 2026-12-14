@@ -115,6 +115,43 @@ class MerchantOperatingProfileService(
     }
 
     /**
+     * #261：编辑并升格锁定——把用户修改后的文案（或选中的常用取餐点）直接写入锁定规则区，
+     * 同时将原 AI 推测条目置为 `IGNORED`，确保原误判文案后续提炼不会复活。
+     */
+    suspend fun editAndPromoteRule(
+        merchantId: String,
+        ruleId: String,
+        editedText: String,
+        pickupPointId: String? = null,
+    ) {
+        val rule = suspectedRules.get(merchantId, ruleId) ?: return
+        if (rule.status != SuspectedRuleStatus.ACTIVE) return
+
+        val profile = merchants.getMerchant(merchantId) ?: return
+        val sources = watchSources.listForMerchant(merchantId)
+        val cleaned = editedText.trim()
+        val resolvedPointId = pickupPointId?.takeIf { it.isNotBlank() }
+            ?: if (rule.category == SuspectedRuleCategory.PICKUP_POINT && cleaned.isNotEmpty()) {
+                matchPickupPoint(rule.copy(text = cleaned), pickupPoints.listAll())?.id
+            } else {
+                null
+            }
+
+        if (resolvedPointId != null && sources.isNotEmpty()) {
+            attachPointToMerchantSources(sources, resolvedPointId)
+            updateMerchantRuleNote(profile, profile.merchant.ruleNote)
+        } else {
+            val textToLock = cleaned.ifEmpty { rule.text }
+            updateMerchantRuleNote(
+                profile,
+                appendRuleNote(profile.merchant.ruleNote, textToLock),
+            )
+        }
+        // 原推测条目保留为 IGNORED，防止后续增量提炼复活旧的误判表述。
+        suspectedRules.ignore(merchantId, ruleId)
+    }
+
+    /**
      * #246 编排层写入接缝：确定性合并增量提炼候选（屏蔽防复活 / 去重 / 水位线刷新），
      * 本服务不直接构造推测规律行。
      */

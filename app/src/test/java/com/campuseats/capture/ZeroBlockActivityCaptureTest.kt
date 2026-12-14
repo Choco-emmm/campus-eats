@@ -219,8 +219,9 @@ class ZeroBlockActivityCaptureTest {
         val activity = groupBuys.observeActivities().first()
             .single { it.summary != "昨天的午团" }
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        // #259：收到已开团通知且原文无未来开订时刻时，openAt 取通知到达当下（10:00），仅沿用历史截单与取餐时刻。
         assertThat(activity.openAtEpochMillis)
-            .isEqualTo(today.atTime(11, 0).atZone(zone).toInstant().toEpochMilli())
+            .isEqualTo(today.atTime(10, 0).atZone(zone).toInstant().toEpochMilli())
         assertThat(activity.cutoffAtEpochMillis)
             .isEqualTo(today.atTime(11, 30).atZone(zone).toInstant().toEpochMilli())
         assertThat(activity.pickupAtEpochMillis)
