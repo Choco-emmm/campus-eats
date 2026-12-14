@@ -80,6 +80,7 @@ class GroupBuyRepositoryTest {
             ),
         )
         assertThat(onlineActivity.mealSlot).isNull()
+        assertThat(onlineActivity.mealDateEpochDay).isNull()
 
         // 线上定位不依赖用餐日 / 餐段：传入错配餐段仍能命中未结束活动。
         val matched = repository.locateOpenActivities(
@@ -89,6 +90,58 @@ class GroupBuyRepositoryTest {
             bookingKey = null,
         )
         assertThat(matched.map { it.id }).containsExactly(onlineActivity.id)
+    }
+
+    @Test
+    fun onlineActivity_upsertClearsLegacyMealDateAndSlotOnUnchangedSave() = runTest {
+        val online = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
+        val dirtyDay = clock.today().toEpochDay() + 10L
+        // 既有脏记录：旧版本误贴了用餐日与餐段，直接走 DAO 播种绕过新建路径。
+        database.groupBuyActivityDao().insertActivity(
+            com.campuseats.storage.db.GroupBuyActivityEntity(
+                id = "legacy-online-dirty",
+                merchantId = online.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                channelEntryId = null,
+                openAtEpochMillis = now - 3_600_000L,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                cutoffIsEstimated = false,
+                pickupAtEpochMillis = null,
+                summary = "旧记录",
+                isClosed = false,
+                disposition = GroupBuyDisposition.PENDING,
+                manuallyEdited = true,
+                openLeadMinutesOverride = null,
+                cutoffLeadMinutesOverride = null,
+                calendarEventId = null,
+                timeSource = TimeSource.MANUAL,
+                mealDateEpochDay = dirtyDay,
+                mealSlot = CampusMealSlot.DINNER,
+                bookingKey = null,
+                bookingState = BookingState.ACCEPTING,
+                followed = false,
+                reminderAtEpochMillis = null,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+        )
+
+        // 编辑器未改动直接保存：草稿不带用餐日 / 餐段，仓储必须清掉既有脏值，不能沿用。
+        val saved = repository.upsert(
+            GroupBuyActivityDraft(
+                id = "legacy-online-dirty",
+                merchantId = online.merchant.id,
+                openAtEpochMillis = now - 3_600_000L,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                summary = "旧记录",
+            ),
+        )
+        assertThat(saved.mealDateEpochDay).isNull()
+        assertThat(saved.mealSlot).isNull()
+
+        val reloaded = repository.getActivity(saved.id)
+        assertThat(reloaded?.mealDateEpochDay).isNull()
+        assertThat(reloaded?.mealSlot).isNull()
     }
 
     @Test

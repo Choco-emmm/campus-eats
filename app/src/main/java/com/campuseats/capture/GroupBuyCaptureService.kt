@@ -67,6 +67,7 @@ import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.toLeadSlot
 import com.campuseats.storage.toMealSlot
 import com.campuseats.storage.MealSession
+import com.campuseats.storage.MealSlotTimeGuard
 import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
@@ -1249,6 +1250,7 @@ class GroupBuyCaptureService(
             effectiveDefaultPointIds = effectiveDefaultPointIds,
             recentConfirmedSameSlot = if (isCampusMeal) recentSameSlot else emptyList(),
             zoneId = zone,
+            mealSlot = mealSlot,
         )
         val rawSummary = action.summary?.takeIf { it.isNotBlank() }
             ?: rawText.lineSequence().firstOrNull().orEmpty()
@@ -1630,11 +1632,19 @@ class GroupBuyCaptureService(
         }
         val matchedBookingRule = matchedRule?.takeIf { reuse }
         val inferredMealSlot = matchedRule?.slot ?: rawMealSlot
-        // 历史模板回填：原文未明示凌晨 / 半夜时，拒绝沿用落在 00:00–06:00 的倒挂早段时刻。
+        // 历史模板回填：原文未明示凌晨 / 半夜时，拒绝沿用落在 00:00–06:00 的倒挂早段时刻；
+        // 取餐时刻与餐段倒挂（午餐过晚 / 晚餐过早）的历史模板同样拒绝沿用。
         val explicitDawnContext = rawText.contains("凌晨") || rawText.contains("半夜")
         fun isDawnAnomalous(millis: Long?): Boolean = millis != null &&
             java.time.Instant.ofEpochMilli(millis).atZone(zone)
                 .let { it.hour * 60 + it.minute } < 6 * 60
+        fun historyPickupAnomalous(h: GroupBuyActivity): Boolean {
+            val pickup = h.pickupAtEpochMillis ?: return false
+            val minute = java.time.Instant.ofEpochMilli(pickup).atZone(zone)
+                .let { it.hour * 60 + it.minute }
+            if (MealSlotTimeGuard.isPickupInverted(inferredMealSlot, minute)) return true
+            return !explicitDawnContext && MealSlotTimeGuard.isDawn(minute)
+        }
         val history = if (isCampusMeal && reuse) {
             val session = inferredMealSlot?.let {
                 if (it == CampusMealSlot.LUNCH) MealSession.LUNCH else MealSession.EVENING
@@ -1647,7 +1657,7 @@ class GroupBuyCaptureService(
                 val openAfterCutoff = o != null && c != null && o > c
                 val cutoffAfterPickup = c != null && p != null && c > p
                 val dawnGhost = !explicitDawnContext && listOf(o, c, p).any(::isDawnAnomalous)
-                !openAfterCutoff && !cutoffAfterPickup && !dawnGhost
+                !openAfterCutoff && !cutoffAfterPickup && !dawnGhost && !historyPickupAnomalous(h)
             }
         } else null
         val recentConfirmedSameSlot = if (isCampusMeal && inferredMealSlot != null) {
@@ -1706,6 +1716,7 @@ class GroupBuyCaptureService(
             effectiveDefaultPointIds = effectiveDefaultPointIds,
             recentConfirmedSameSlot = if (isCampusMeal) recentConfirmedSameSlot else emptyList(),
             zoneId = zone,
+            mealSlot = inferredMealSlot,
         )
         val pickupAt = if (isCampusMeal) autofill.pickupAtEpochMillis else explicitPickupAt
         val estimatedCutoff = if (isCampusMeal && explicitOrRuleCutoffAt == null && pickupAt != null) {
