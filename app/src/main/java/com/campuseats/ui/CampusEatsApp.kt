@@ -99,6 +99,7 @@ import com.campuseats.ui.eat.rememberDailyRecommendationHost
 import com.campuseats.ui.groupbuy.ActivityPickupMemory
 import com.campuseats.ui.groupbuy.activityChanged
 import com.campuseats.ui.groupbuy.activityDiffSummary
+import com.campuseats.ui.groupbuy.GroupBuyActivityDetailHost
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
@@ -172,6 +173,7 @@ import com.campuseats.ui.share.ShareOrderPickScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -186,6 +188,7 @@ object AppRoutes {
     const val MEAL_NEW_UNBOUND = "meal/new/unbound"
     const val MEAL_EDIT = "meal/{recordId}/edit?merchantId={merchantId}"
     const val GROUP_ACTIVITY_NEW = "groupbuy/new"
+    const val GROUP_ACTIVITY_DETAIL = "groupbuy/{activityId}"
     const val GROUP_ACTIVITY_EDIT = "groupbuy/{activityId}/edit"
     const val SHARE_IMPORT = "share/import"
     const val SHARE_ORDER = "share/order"
@@ -216,6 +219,7 @@ object AppRoutes {
     fun editMealRecord(recordId: String, merchantId: String?): String =
         if (merchantId.isNullOrBlank()) "meal/$recordId/edit" else "meal/$recordId/edit?merchantId=$merchantId"
     fun newGroupActivity(): String = "groupbuy/new"
+    fun groupActivityDetail(activityId: String): String = "groupbuy/$activityId"
     fun editGroupActivity(activityId: String): String = "groupbuy/$activityId/edit"
     fun priceCheckEdit(planId: String): String = "pricecheck/$planId/edit"
     fun mealCapture(uri: String): String = "capture/meal?uri=${Uri.encode(uri)}"
@@ -247,8 +251,9 @@ fun CampusEatsApp(
         LaunchedEffect(openGroupActivityId) {
             val target = openGroupActivityId
             if (target != null && target != consumedAlertActivityId) {
+                navController.currentBackStackEntryFlow.first()
                 consumedAlertActivityId = target
-                navController.navigate(AppRoutes.editGroupActivity(target))
+                navController.navigate(AppRoutes.groupActivityDetail(target))
             }
         }
 
@@ -1079,7 +1084,7 @@ fun CampusEatsApp(
                         }
                     },
                     onOpenActivity = { activity ->
-                        navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                        navController.navigate(AppRoutes.groupActivityDetail(activity.id))
                     },
                     onCreateActivity = { navController.navigate(AppRoutes.newGroupActivity()) },
                     onSetDisposition = { activity, disposition ->
@@ -1491,7 +1496,7 @@ fun CampusEatsApp(
                             pendingPickupEntries = pendingPickupEntries,
                             homeMerchantNames = merchantNames,
                             onOpenGroupActivity = { activity ->
-                                navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                                navController.navigate(AppRoutes.groupActivityDetail(activity.id))
                             },
                             onCompleteCampusActivity = { activityId ->
                                 scope.launch {
@@ -1845,7 +1850,7 @@ fun CampusEatsApp(
                                     ordersByActivity = ordersByActivity,
                                     nowEpochMillis = container.clock.nowEpochMillis(),
                                     onOpenActivity = { activity ->
-                                        navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                                        navController.navigate(AppRoutes.groupActivityDetail(activity.id))
                                     },
                                 )
                             },
@@ -1969,7 +1974,7 @@ fun CampusEatsApp(
                                 onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
                                 onCreateMealMerchant = createMealMerchant,
                                 onQuickCreateMealMerchant = quickCreateMealMerchant,
-                                onBack = { navController.popBackStack() },
+                                onBack = { mealPrefill = null; navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
                                         runCatching { container.mealRecordRepository.upsert(draft) }
@@ -2009,7 +2014,7 @@ fun CampusEatsApp(
                             onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
                             onCreateMealMerchant = createMealMerchant,
                             onQuickCreateMealMerchant = quickCreateMealMerchant,
-                            onBack = { navController.popBackStack() },
+                            onBack = { mealPrefill = null; navController.popBackStack() },
                             onSave = { draft ->
                                 scope.launch {
                                     runCatching { container.mealRecordRepository.upsert(draft) }
@@ -2969,6 +2974,25 @@ fun CampusEatsApp(
                                         .onFailure { showMessage(it.message ?: "保存失败") }
                                 }
                             },
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.GROUP_ACTIVITY_DETAIL,
+                        arguments = listOf(navArgument("activityId") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        GroupBuyActivityDetailHost(
+                            activityId = backStackEntry.arguments?.getString("activityId").orEmpty(),
+                            container = container, merchants = activeMerchants, merchantNames = merchantNames,
+                            ordersByActivity = ordersByActivity, pickupPoints = pickupPoints,
+                            importedOrderIds = pantryTracked.importedOrderIds, preferences = preferences,
+                            visionDecision = visionDecision, guide = guide, pickupMemory = ::pickupMemory,
+                            onBack = { navController.popBackStack() },
+                            onEdit = { id -> navController.navigate(AppRoutes.editGroupActivity(id)) },
+                            onLogMeal = { draft -> mealPrefill = draft; draft.merchantId?.let { navController.navigate(AppRoutes.newMealRecord(it)) } },
+                            onSavePantryDraft = pantryTracked::savePantryDraft,
+                            onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onQuickCreateMerchant = quickCreateMerchant, onShowMessage = ::showMessage,
                         )
                     }
 
