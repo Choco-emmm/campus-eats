@@ -275,6 +275,15 @@ class GroupBuyTimeParserTest {
     }
 
     @Test
+    fun afternoonGroupWithTrailingCutoff_keepsMorningTime() {
+        for (text in listOf("下午团上午 10:30 截单", "下午团 10:30 截团")) {
+            val slot = GroupBuyTimeParser.parse(text, clock).single()
+            assertThat(slot.cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
+            assertThat(slot.bucket).isEqualTo(TimeBucket.EVENING)
+        }
+    }
+
+    @Test
     fun afternoonMealMultiClauseCutoff_inheritsEveningBucketWithoutLunchSplit() {
         val slots = GroupBuyTimeParser.parse("明天下午餐，截团时间 10:30 分", clock)
 
