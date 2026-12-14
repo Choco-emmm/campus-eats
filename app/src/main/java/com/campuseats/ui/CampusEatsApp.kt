@@ -64,6 +64,7 @@ import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyActivityEntry
 import com.campuseats.storage.groupBuyActivityEntry
 import com.campuseats.storage.resolveChannelEntry
@@ -106,11 +107,11 @@ import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
 import com.campuseats.ui.groupbuy.activityPickupMemory
-import com.campuseats.ui.groupbuy.offeredPickupPointsFor
 import com.campuseats.ui.groupbuy.supportedPickupPointsFor
 import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
+import com.campuseats.ui.home.rememberActivityStageTime
 import com.campuseats.ui.meal.MealLedgerScreen
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MealSuggestions
@@ -380,10 +381,10 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyList())
 
         fun supportedPickupPoints(merchantId: String?): List<PickupPoint> =
-            supportedPickupPointsFor(watchSources, pickupPoints, merchantId)
-
-        fun offeredPickupPoints(activity: GroupBuyActivity): List<PickupPoint> =
-            offeredPickupPointsFor(activity, supportedPickupPoints(activity.merchantId))
+            supportedPickupPointsFor(
+                watchSources, pickupPoints, merchantId,
+                merchant = activeMerchants.firstOrNull { it.merchant.id == merchantId }?.merchant,
+            )
 
         // 定位活动归属的发团来源：多来源商家按关联入口名 / 活动摘要匹配，定位不到就当作没有记忆。
         fun pickupMemory(activity: GroupBuyActivity): ActivityPickupMemory? {
@@ -400,9 +401,9 @@ fun CampusEatsApp(
 
         fun rememberedPickupPointId(merchantId: String?): String? =
             watchSources.filter { it.merchantId == merchantId }.singleOrNull()?.lastPickupPointId
-
-        fun sourceIdForMerchant(merchantId: String?): String? =
-            watchSources.filter { it.merchantId == merchantId }.singleOrNull()?.id
+                ?: groupBuyActivities.asSequence()
+                    .filter { it.merchantId == merchantId && it.actualPickupPointId != null }
+                    .maxByOrNull { it.updatedAtEpochMillis }?.actualPickupPointId
 
         suspend fun addPickupFavorite(name: String): PickupPoint? =
             runCatching {
@@ -519,11 +520,11 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyMap())
 
         // 首页「现在可订」：按当前可订状态汇总校园团餐，支持当天晚餐与次日午餐同时出现。
-        val homeBookableActivities = remember(groupBuyActivities, todayEpochDay) {
-            val now = container.clock.nowEpochMillis()
+        val stageTime = rememberActivityStageTime(groupBuyActivities, container.clock)
+        val homeBookableActivities = remember(groupBuyActivities, stageTime) {
             val zoneId = container.clock.zoneId()
             groupBuyActivities.filter { activity ->
-                HomeGroupSummary.isHomeBookable(activity, now, zoneId)
+                HomeGroupSummary.isHomeBookable(activity, stageTime, zoneId)
             }
         }
 
@@ -991,7 +992,7 @@ fun CampusEatsApp(
                     onQuickCreateMerchant = quickCreateMerchant,
                     recentMerchantIds = recentMerchantIds,
                     zoneId = container.clock.zoneId(),
-                    nowEpochMillis = container.clock.nowEpochMillis(),
+                    nowEpochMillis = stageTime,
                     initialSegment = initialSegment,
                     onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource, rememberAlias ->
                         scope.launch {
@@ -1185,12 +1186,6 @@ fun CampusEatsApp(
                                 container.groupBuyOrderFulfillmentService.save(draft, merchantName)
                             }
                                 .onSuccess {
-                                    activity?.let { pickupMemory(it) }?.sourceId?.let { sid ->
-                                        container.watchSourceRepository.setLastPickupPointId(
-                                            sid,
-                                            draft.pickupPointId,
-                                        )
-                                    }
                                     showMessage("已保存跟团订单")
                                 }
                                 .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
@@ -1230,10 +1225,23 @@ fun CampusEatsApp(
                                 .onFailure { showMessage(it.message ?: "入库失败") }
                         }
                     },
-                    pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
+                    pickupPointsForMerchant = { pickupPoints },
                     rememberedPickupPointIdForMerchant = { mid -> rememberedPickupPointId(mid) },
                     rememberedPickupPointIdForActivity = { act -> pickupMemory(act)?.lastPickupPointId },
-                    onAddPickupFavorite = { name -> addPickupFavorite(name) },
+                    onJoinCampus = { activity, merchantId, point, note ->
+                        scope.launch {
+                            runCatching {
+                                if (activity == null) {
+                                    container.groupBuyRepository.quickJoinCampusActivity(merchantId, point, note)
+                                } else {
+                                    container.groupBuyRepository.joinCampusActivity(
+                                        activity.id, point, note, pickupMemory(activity)?.sourceId,
+                                    )
+                                }
+                            }.onSuccess { showMessage("已跟团") }
+                                .onFailure { showMessage(it.message ?: "跟团失败") }
+                        }
+                    },
                     pickupPointName = { id -> pickupPoints.find { it.id == id }?.name },
                     upgradeHintForActivity = { activity ->
                         IrregularSourceUpgradeEvaluator.hintForMerchant(irregularSourceHints, activity.merchantId)
@@ -2292,7 +2300,7 @@ fun CampusEatsApp(
                         var pickedActivity by remember { mutableStateOf<com.campuseats.storage.GroupBuyActivity?>(null) }
                         ShareOrderPickScreen(
                             activities = groupBuyActivities
-                                .filter { !it.isClosed }
+                                .filter { !it.isClosed && it.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY }
                                 .sortedByDescending { it.createdAtEpochMillis },
                             merchantNames = merchantNames,
                             onBack = { navController.popBackStack() },
@@ -2318,9 +2326,6 @@ fun CampusEatsApp(
                                     pickedActivity = null
                                     captureHost.clearPrefillOrder()
                                 },
-                                pickupSupportedPoints = offeredPickupPoints(activity),
-                                rememberedPickupPointId = pickupMemory(activity)?.lastPickupPointId,
-                                onAddPickupFavorite = { name -> addPickupFavorite(name) },
                                 onSave = { draft ->
                                     scope.launch {
                                         val merchantName = merchantNames[activity.merchantId] ?: "商家"
@@ -2328,12 +2333,6 @@ fun CampusEatsApp(
                                             container.groupBuyOrderFulfillmentService.save(draft, merchantName)
                                         }
                                             .onSuccess {
-                                                pickupMemory(activity)?.sourceId?.let { sid ->
-                                                    container.watchSourceRepository.setLastPickupPointId(
-                                                        sid,
-                                                        draft.pickupPointId,
-                                                    )
-                                                }
                                                 pickedActivity = null
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
@@ -2961,12 +2960,6 @@ fun CampusEatsApp(
                                     }
                                     runCatching { container.groupBuyRepository.upsert(draft) }
                                         .onSuccess { saved ->
-                                            sourceIdForMerchant(draft.merchantId)?.let { sid ->
-                                                container.watchSourceRepository.setLastPickupPointId(
-                                                    sid,
-                                                    draft.pickupPointId,
-                                                )
-                                            }
                                             container.groupBuyReminderScheduler.onActivitySaved(saved.id)
                                             withContext(Dispatchers.Main.immediate) {
                                                 navController.popBackStack()
@@ -3032,12 +3025,6 @@ fun CampusEatsApp(
                                                             finalSummary = draft.summary,
                                                         )
                                                     }
-                                                }
-                                                sourceIdForMerchant(draft.merchantId)?.let { sid ->
-                                                    container.watchSourceRepository.setLastPickupPointId(
-                                                        sid,
-                                                        draft.pickupPointId,
-                                                    )
                                                 }
                                                 container.groupBuyReminderScheduler.onActivitySaved(saved.id)
                                                 withContext(Dispatchers.Main.immediate) {

@@ -172,7 +172,7 @@ object GroupBuyTimeParser {
         var cutoffMinute: Int? = null
         var pickupMinute: Int? = null
         when {
-            containsAny(clause, "截单", "截止", "停接", "截团") -> cutoffMinute = minute
+            containsAny(clause, *CUTOFF_KEYWORDS) -> cutoffMinute = minute
             containsAny(clause, "取餐", "自取", "自提", "拿餐", "取货") -> pickupMinute = minute
             containsAny(clause, "开团", "开啦", "下单", "报名", "参团", "开售") -> openMinute = minute
             else -> pickupMinute = minute
@@ -267,13 +267,13 @@ object GroupBuyTimeParser {
         var hour = parseNumeric(hourText) ?: return null
         if (hour !in 0..23) return null
         // 12 小时制时段词：先屏蔽「下午餐 / 下午茶」等餐段名词，再检查 下午 / 晚上 / 傍晚 / 今晚；
-        // 若截团词先于 1..11 点且紧邻处无明确 PM 标记，保持上午时刻（如「下午餐截团时间 10:30」→ 10:30）。
+        // 截团词可在时刻前后。仅当时刻紧邻明确 PM 标记时移位（如「下午3点截单」）。
         val maskedPeriodText = MEAL_SLOT_NOUNS.replace(periodText, " ")
         val prefix = periodText.substring(0, matchStartIndex.coerceIn(0, periodText.length))
         val maskedPrefix = MEAL_SLOT_NOUNS.replace(prefix, " ")
-        val hasCutoffBefore = containsAny(maskedPrefix, *CUTOFF_KEYWORDS)
+        val hasCutoff = containsAny(periodText, *CUTOFF_KEYWORDS)
         val hasAdjacentPm = ADJACENT_PM_MARKER.containsMatchIn(maskedPrefix)
-        val allowPmShift = !(hasCutoffBefore && !hasAdjacentPm)
+        val allowPmShift = !hasCutoff || hasAdjacentPm
         val isEvening = containsAny(maskedPeriodText, "晚上", "今晚", "晚", "傍晚", "下午")
         val isNoon = containsAny(maskedPeriodText, "中午", "午餐", "午饭")
         if (hour in 1..11 && isEvening && allowPmShift) hour += 12

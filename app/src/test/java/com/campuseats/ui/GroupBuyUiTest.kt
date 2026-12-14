@@ -665,12 +665,17 @@ class GroupBuyUiTest {
     @Test
     fun editorSwitchingToOnlineModeHidesPickupAndSavesExplicitMode() {
         val merchant = profile("m-a", "甜品商家A")
+        val original = activity("a-1", "m-a", now + 3_600_000L).copy(
+            providedPickupPointIds = listOf("point"),
+            actualPickupPointId = "point",
+            pickupNote = "9号",
+        )
         var saved: GroupBuyActivityDraft? = null
 
         composeRule.setContent {
             GroupBuyActivityEditorScreen(
                 merchants = listOf(merchant),
-                existing = null,
+                existing = original,
                 zoneId = zone,
                 nowEpochMillis = now,
                 onBack = {},
@@ -685,7 +690,10 @@ class GroupBuyUiTest {
         composeRule.onNodeWithTag("save_activity_button").performClick()
         val draft = requireNotNull(saved)
         assertThat(draft.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
-        assertThat(draft.pickupAtEpochMillis).isNull()
+        assertThat(draft.pickupAtEpochMillis).isEqualTo(original.pickupAtEpochMillis)
+        assertThat(draft.actualPickupPointId).isEqualTo("point")
+        assertThat(draft.pickupNote).isEqualTo("9号")
+        composeRule.onNodeWithTag("activity_pickup_point_section").assertDoesNotExist()
     }
 
     @Test
@@ -778,6 +786,7 @@ class GroupBuyUiTest {
             "a-1",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             disposition = GroupBuyDisposition.JOINED,
         )
         val existingOrder = GroupBuyOrder(
@@ -820,6 +829,7 @@ class GroupBuyUiTest {
         composeRule.onNodeWithTag("add_order_${joined.id}").performScrollTo().performClick()
         composeRule.onNodeWithTag("order_item_name_0").performTextInput("贝果")
         composeRule.onNodeWithTag("order_item_price_0").performTextInput("9")
+        composeRule.onNodeWithTag("order_pickup_point_section").assertDoesNotExist()
         composeRule.onNodeWithTag("order_courier_SF_EXPRESS_COLD").performScrollTo().performClick()
         composeRule.onNodeWithTag("order_save").performClick()
 
@@ -837,6 +847,7 @@ class GroupBuyUiTest {
             "a-1",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             disposition = GroupBuyDisposition.JOINED,
         )
         val order = GroupBuyOrder(
@@ -907,6 +918,7 @@ class GroupBuyUiTest {
             "a-1",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             disposition = GroupBuyDisposition.JOINED,
         )
         val order = GroupBuyOrder(
@@ -953,6 +965,7 @@ class GroupBuyUiTest {
             "a-1",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             disposition = GroupBuyDisposition.JOINED,
         )
         val order = GroupBuyOrder(
@@ -1002,6 +1015,7 @@ class GroupBuyUiTest {
             "a-1",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             disposition = GroupBuyDisposition.JOINED,
         )
         val order = GroupBuyOrder(
@@ -1056,6 +1070,7 @@ class GroupBuyUiTest {
             "a-1",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             disposition = GroupBuyDisposition.JOINED,
         )
         val order = GroupBuyOrder(
@@ -1102,7 +1117,8 @@ class GroupBuyUiTest {
     @Test
     fun quickRecordEntry_picksExistingActivity_opensEditorBoundToActivity() {
         val merchant = profile("m-a", "甜品商家A")
-        val pending = activity("a-1", merchant.merchant.id, cutoffAt = now + 3_600_000L)
+        val pending = activity("a-1", merchant.merchant.id, cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY)
         var savedDraft: GroupBuyOrderDraft? = null
 
         composeRule.setContent {
@@ -1140,7 +1156,7 @@ class GroupBuyUiTest {
 
     @Test
     fun quickRecordEntry_picksMerchantWithoutActivity_savesWithMerchantId() {
-        val merchant = profile("m-a", "甜品商家A")
+        val merchant = profile("m-a", "甜品商家A", SupplyMode.ONLINE_BAKERY)
         var savedQuick: Pair<GroupBuyOrderDraft, String>? = null
 
         composeRule.setContent {
@@ -1183,6 +1199,7 @@ class GroupBuyUiTest {
             "a-1",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             disposition = GroupBuyDisposition.PENDING,
             bookingState = BookingState.ACCEPTING,
         )
@@ -1190,6 +1207,7 @@ class GroupBuyUiTest {
             "a-2",
             merchant.merchant.id,
             cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             disposition = GroupBuyDisposition.SKIPPED,
             bookingState = BookingState.ACCEPTING,
         )
@@ -1321,6 +1339,9 @@ class GroupBuyUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("add_order_${joined.id}").assertDoesNotExist()
+        composeRule.onNodeWithTag("edit_order_${joined.id}_0").assertDoesNotExist()
+        composeRule.onNodeWithText("未填发货日期").assertDoesNotExist()
         // 自动补建活动 summary 为空不应阻断「去打卡」入口；确认后把品名与参考价带入用餐记录。
         composeRule.onNodeWithTag("checkin_order_${joined.id}_0").performScrollTo().performClick()
         composeRule.onNodeWithTag("checkin_item_0").performClick()

@@ -6,6 +6,7 @@ import com.campuseats.core.Money
 import com.campuseats.reminder.CalendarEventSync
 import com.campuseats.reminder.CalendarPort
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
@@ -42,6 +43,9 @@ class GroupBuyOrderFulfillmentService(
     ): GroupBuyOrder {
         val saved = database.withTransaction {
             val activityId = resolveActivityId(draft, merchantId)
+            require(activities.getActivity(activityId)?.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY) {
+                "仅线上团购可记录跟团订单"
+            }
             // 既有活动记跟团后自动流转为「已跟团」，不再继续打扰。
             activities.setDisposition(activityId, GroupBuyDisposition.JOINED)
             orders.upsert(draft.copy(activityId = activityId))

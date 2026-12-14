@@ -268,7 +268,7 @@ fun GroupBuyActivityEditorScreen(
                                 openAtEpochMillis = openAt,
                                 cutoffAtEpochMillis = cutoff,
                                 cutoffIsEstimated = cutoff != null && cutoffMinute == null,
-                                pickupAtEpochMillis = if (isCampusMeal) pickup else null,
+                                pickupAtEpochMillis = if (isCampusMeal) pickup else existing?.pickupAtEpochMillis,
                                 summary = summary,
                                 isClosed = closed,
                                 disposition = disposition,
@@ -277,6 +277,8 @@ fun GroupBuyActivityEditorScreen(
                                 tags = ActivityTags.normalize(tags),
                                 pickupPointId = providedPointIds.firstOrNull(),
                                 pickupPointRaw = pickupPointRaw,
+                                actualPickupPointId = existing?.actualPickupPointId,
+                                pickupNote = existing?.pickupNote,
                                 providedPickupPointIds = providedPointIds,
                                 timeSource = timeSource,
                                 mealDateEpochDay = if (isCampusMeal) mealDate.toEpochDay() else null,
@@ -358,21 +360,23 @@ fun GroupBuyActivityEditorScreen(
                 tagPrefix = "activity_merchant_picker",
             )
 
-            ActivityPickupPointMultiSelector(
-                supportedPoints = pickupCandidates,
-                selectedIds = providedPointIds,
-                recognizedText = pickupPointRaw,
-                onToggle = { id ->
-                    providedPointIds = if (id in providedPointIds) {
-                        providedPointIds - id
-                    } else {
-                        providedPointIds + id
-                    }
-                },
-                onAddFavorite = onAddPickupFavorite,
-                onConfigurePickupPoints = { onConfigurePickupPoints(merchantId) },
-                tagPrefix = "activity_pickup_point",
-            )
+            if (isCampusMeal) {
+                ActivityPickupPointMultiSelector(
+                    supportedPoints = pickupCandidates,
+                    selectedIds = providedPointIds,
+                    recognizedText = pickupPointRaw,
+                    onToggle = { id ->
+                        providedPointIds = if (id in providedPointIds) {
+                            providedPointIds - id
+                        } else {
+                            providedPointIds + id
+                        }
+                    },
+                    onAddFavorite = onAddPickupFavorite,
+                    onConfigurePickupPoints = { onConfigurePickupPoints(merchantId) },
+                    tagPrefix = "activity_pickup_point",
+                )
+            }
 
             Text("开团类型", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
