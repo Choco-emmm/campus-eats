@@ -48,6 +48,7 @@ import com.campuseats.storage.ActivityStage
 import com.campuseats.storage.ActivityStageRules
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.BoundSourceMatch
+import com.campuseats.storage.BoundSourceMatcher
 import com.campuseats.storage.effectiveKeywordList
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.CaptureLeadSource
@@ -180,6 +181,8 @@ class GroupBuyCaptureService(
     private val learningSamplePort: MerchantLearningSamplePort? = null,
     /** 常用取餐点仓库；用于正文显式取餐点匹配与上下文点位名称解析（ADR-0019）。 */
     private val pickupPoints: PickupPointRepository? = null,
+    /** 已屏蔽的未绑定群名集合；命中群的通知静默丢弃，已绑定发团来源不受影响。 */
+    private val mutedUnboundGroupsProvider: suspend () -> Set<String> = { emptySet() },
 ) : NotificationCaptureSink {
 
     /** 同来源 30 秒内的重复横幅合并，避免群消息连发刷屏。 */
@@ -322,7 +325,13 @@ class GroupBuyCaptureService(
         }
         val bound = watchSources?.resolveBound(groupKey) ?: BoundSourceMatch.Unbound
         val watch = (bound as? BoundSourceMatch.Bound)?.source
-        // #210 隐私边界：未绑定来源的通知，只有本条正文命中开团 / 接龙 / 截单（停接 / 倒计时）
+        // 已屏蔽的未绑定群：在未绑定来源入口闸门之前直接静默丢弃，不落线索、不写捕获日志；
+        // 已绑定为发团来源的群即使同名也不命中此名单。
+        if (watch == null && isMutedUnboundGroup(groupKey)) {
+            aggregator.evict(groupKey)
+            return GroupBuyCaptureOutcome.Ignored
+        }
+        // 隐私边界：未绑定来源的通知，只有本条正文命中开团 / 接龙 / 截单（停接 / 倒计时）
         // 特征，或带 @所有人 这类明确召集信号，才进入捕获链路；纯闲聊不进滑动聚合窗口、不落线索、
         // 不写捕获日志。判定复用既有 L1 动作解析与生效词表，不另造一套词表，也不复用来源级条件配置
         //（未绑定来源没有来源行）；未绑定来源这条路径不触达任何 AI 客户端。
@@ -389,6 +398,13 @@ class GroupBuyCaptureService(
             stopClosureContextText = text,
             watchId = watch?.id,
         )
+    }
+
+    /** 群名归一化后与静默名单比较；空白 / 大小写差异不能绕开屏蔽。 */
+    private suspend fun isMutedUnboundGroup(groupKey: String): Boolean {
+        val target = BoundSourceMatcher.normalizeName(groupKey)
+        if (target.isEmpty()) return false
+        return mutedUnboundGroupsProvider().any { BoundSourceMatcher.normalizeName(it) == target }
     }
 
     private suspend fun process(
