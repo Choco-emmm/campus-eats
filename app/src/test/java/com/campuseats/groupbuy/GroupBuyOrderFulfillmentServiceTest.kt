@@ -206,15 +206,18 @@ class GroupBuyOrderFulfillmentServiceTest {
     }
 
     @Test
-    fun merchantOnlySave_campusMerchantBuildsCampusModeActivity() = runTest {
-        val saved = service.save(
-            draft(activityId = "", calendarSyncEnabled = false),
-            merchantName = "校园小馆",
-            merchantId = campusMerchantId,
-        )
-
-        val activity = requireNotNull(activities.getActivity(saved.activityId))
-        assertThat(activity.activityMode).isEqualTo(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
+    fun merchantOnlySave_rejectsCampusWithoutPersistingAnOrderOrActivity() = runTest {
+        val before = activities.getAllActivities().map { it.id }
+        val result = runCatching {
+            service.save(
+                draft(activityId = "", calendarSyncEnabled = false),
+                merchantName = "校园小馆",
+                merchantId = campusMerchantId,
+            )
+        }
+        assertThat(result.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(orders.getAllOrders()).isEmpty()
+        assertThat(activities.getAllActivities().map { it.id }).containsExactlyElementsIn(before)
     }
 
     @Test

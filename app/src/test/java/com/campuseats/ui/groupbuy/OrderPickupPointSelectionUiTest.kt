@@ -49,7 +49,7 @@ import org.robolectric.annotation.Config
 import java.time.ZoneId
 
 /**
- * 同场多取餐点的界面契约：卡片列出全部可选地点，跟团订单只从活动可选点里挑实际点，
+ * 同场多取餐点的界面契约：卡片列出全部可选地点，校园团餐只从活动可选点里挑实选点，
  * 默认预选该来源上次用的点，切到别的群不串味。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -93,6 +93,7 @@ class OrderPickupPointSelectionUiTest {
     private fun profile(vararg channelLabels: String) = TestFixtures.merchantProfile(
         id = "m-1",
         name = "校园小馆",
+        supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
         channelLabel = channelLabels.firstOrNull() ?: "群接龙",
         channels = channelLabels.mapIndexed { index, label ->
             ChannelEntry(
@@ -156,7 +157,8 @@ class OrderPickupPointSelectionUiTest {
     }
 
     @Test
-    fun orderDialogOffersOnlyActivityPointsAndSavesChosenPoint() {        openDatabase()
+    fun campusJoinOffersOnlyActivityPointsAndSavesWithoutOrder() {
+        openDatabase()
         val candidatePoints = runBlocking {
             pointRepository.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
             pointRepository.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
@@ -198,21 +200,26 @@ class OrderPickupPointSelectionUiTest {
             activities = listOf(cardActivity),
             merchant = profile("三饭团餐群"),
             candidates = { candidatePoints },
+            onJoin = { activity, _, point, note ->
+                runBlocking { activities.joinCampusActivity(requireNotNull(activity).id, point, note) }
+            },
         )
 
         composeRule.onNodeWithTag("record_order_${cardActivity.id}").performScrollTo().performClick()
         // 来源支持三个点，但本场只开放两个：界外点不出现在候选里，避免保存时才被仓储拒绝。
-        composeRule.onNodeWithTag("order_pickup_point_chip_pp-3").assertDoesNotExist()
-        composeRule.onNodeWithTag("order_pickup_point_chip_pp-2").performScrollTo().performClick()
-        composeRule.onNodeWithTag("order_item_name_0").performTextInput("贝果")
-        composeRule.onNodeWithTag("order_item_price_0").performTextInput("9")
-        composeRule.onNodeWithTag("order_save").performClick()
+        composeRule.onNodeWithTag("campus_join_point_pp-3").assertDoesNotExist()
+        composeRule.onNodeWithTag("campus_join_point_pp-2").performScrollTo().performClick()
+        composeRule.onNodeWithTag("order_item_name_0").assertDoesNotExist()
+        composeRule.onNodeWithTag("order_courier_SF_EXPRESS_COLD").assertDoesNotExist()
+        composeRule.onNodeWithTag("campus_join_note").performTextInput("贝果 9号")
+        composeRule.onNodeWithTag("campus_join_save").performClick()
 
-        val draft = requireNotNull(savedDrafts.lastOrNull())
-        assertThat(draft.pickupPointId).isEqualTo("pp-2")
-        // 落库成功证明候选与活动可选集合一致，不会再撞上「所选取餐点不属于该活动提供的取餐点」。
-        val saved = runBlocking { orders.upsert(draft) }
-        assertThat(saved.pickupPointId).isEqualTo("pp-2")
+        assertThat(savedDrafts).isEmpty()
+        val joined = runBlocking { requireNotNull(activities.getActivity(cardActivity.id)) }
+        assertThat(joined.disposition).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(joined.actualPickupPointId).isEqualTo("pp-2")
+        assertThat(joined.pickupNote).isEqualTo("贝果 9号")
+        assertThat(runBlocking { orders.getAllOrders() }).isEmpty()
     }
 
     @Test
@@ -290,24 +297,48 @@ class OrderPickupPointSelectionUiTest {
         )
 
         composeRule.onNodeWithTag("record_order_a-lunch").performScrollTo().performClick()
-        composeRule.onNodeWithTag("order_pickup_point_chip_pp-1").assertIsSelected()
-        composeRule.onNodeWithTag("order_pickup_point_chip_pp-2").performScrollTo().performClick()
-        composeRule.onNodeWithTag("order_item_name_0").performTextInput("贝果")
-        composeRule.onNodeWithTag("order_item_price_0").performTextInput("9")
-        composeRule.onNodeWithTag("order_save").performClick()
-        assertThat(savedDrafts.lastOrNull()?.pickupPointId).isEqualTo("pp-2")
+        composeRule.onNodeWithTag("campus_join_point_pp-1").assertIsSelected()
+        composeRule.onNodeWithTag("campus_join_point_pp-2").performScrollTo().performClick()
+        composeRule.onNodeWithTag("campus_join_save").performClick()
+        assertThat(selectedPoint).isEqualTo("pp-2")
 
         // 另一场活动仍预选自己来源上次用的点，没有被前一场的手动切换带走。
         composeRule.onNodeWithTag("record_order_a-dinner").performScrollTo().performClick()
-        composeRule.onNodeWithTag("order_pickup_point_chip_pp-2").assertIsSelected()
-        composeRule.onNodeWithTag("order_pickup_point_chip_pp-1").assertIsNotSelected()
+        composeRule.onNodeWithTag("campus_join_point_pp-2").assertIsSelected()
+        composeRule.onNodeWithTag("campus_join_point_pp-1").assertIsNotSelected()
     }
+
+    @Test
+    fun quickCampusMerchantCanJoinWithNoRequiredFields() {
+        var joinedMerchant: String? = null
+        mountSection(
+            activities = emptyList(),
+            merchant = profile("三饭团餐群"),
+            candidates = { emptyList() },
+            onJoin = { activity, merchantId, point, note ->
+                assertThat(activity).isNull()
+                assertThat(point).isNull()
+                assertThat(note).isNull()
+                joinedMerchant = merchantId
+            },
+        )
+        composeRule.onNodeWithTag("quick_record_order").performScrollTo().performClick()
+        composeRule.onNodeWithTag("quick_order_pick_merchant").performClick()
+        composeRule.onNodeWithTag("quick_order_merchant_row_m-1").performClick()
+        composeRule.onNodeWithTag("order_courier_SF_EXPRESS_COLD").assertDoesNotExist()
+        composeRule.onNodeWithTag("campus_join_save").performClick()
+        assertThat(joinedMerchant).isEqualTo("m-1")
+        assertThat(savedDrafts).isEmpty()
+    }
+
+    private var selectedPoint: String? = null
 
     private fun mountSection(
         activities: List<GroupBuyActivity>,
         merchant: MerchantProfile,
         candidates: () -> List<PickupPoint>,
         nameOf: (String?) -> String? = { null },
+        onJoin: ((GroupBuyActivity?, String, String?, String?) -> Unit)? = null,
         memoryOf: (GroupBuyActivity) -> String? = { null },
     ) {
         savedDrafts = mutableListOf()
@@ -325,6 +356,7 @@ class OrderPickupPointSelectionUiTest {
                     onCreateActivity = {},
                     onSetDisposition = { _, _ -> },
                     onDeleteActivity = {},
+                    onJoinCampus = onJoin ?: { _, _, point, _ -> selectedPoint = point },
                     onSaveOrder = { savedDrafts.add(it) },
                     pickupPointsForMerchant = { candidates() },
                     rememberedPickupPointIdForActivity = memoryOf,
