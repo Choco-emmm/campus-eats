@@ -106,6 +106,9 @@ import java.time.format.DateTimeFormatter
 
 private val DAY_HEADER_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
 
+/** 同一未绑定群近 7 天丢弃线索达到该次数时，在线索卡片展示一键屏蔽降噪提示。 */
+private const val MUTE_HINT_DISCARD_THRESHOLD = 2
+
 /**
  * 「开团与线索」主内容：待核实捕获线索收件箱 + 正式开团活动时间线。
  */
@@ -144,6 +147,12 @@ fun GroupBuysAndLeadsSection(
     onOpenByokSettings: () -> Unit = {},
     leadSourceNames: Map<String, String> = emptyMap(),
     onIgnoreSource: (String) -> Unit = {},
+    /** 各未绑定群近 7 天被丢弃线索次数；达到阈值时在线索卡片展示一键屏蔽降噪提示。 */
+    discardCountsBySource: Map<String, Int> = emptyMap(),
+    /** 一键屏蔽某未绑定群：加入静默名单并清理该群待处理线索。 */
+    onMuteGroup: (String) -> Unit = {},
+    /** 跳转识别词表页按需删词。 */
+    onOpenKeywordLexicon: () -> Unit = {},
     ordersByActivity: Map<String, List<GroupBuyOrder>> = emptyMap(),
     defaultDestinationProvince: String? = null,
     orderPhotoPort: com.campuseats.capture.MealPhotoPort? = null,
@@ -291,6 +300,7 @@ fun GroupBuysAndLeadsSection(
             leads.forEachIndexed { index, lead ->
                 val outcome = leadL2Outcomes[lead.id]
                 val sourceName = leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }
+                val discardCount = sourceName?.let { discardCountsBySource[it] } ?: 0
                 val stopCandidates = if (StopClosureLeadClassifier.isStopClosureLead(lead)) {
                     StopClosureLeadClassifier.candidates(lead, activities, zoneId)
                 } else {
@@ -309,6 +319,7 @@ fun GroupBuysAndLeadsSection(
                     l2Error = leadL2Errors[lead.id],
                     l2NeedsConfig = lead.id in leadL2NeedsConfig,
                     stopCandidates = stopCandidates,
+                    deNoiseHint = discardCount >= MUTE_HINT_DISCARD_THRESHOLD,
                     onAssist = { onAssistLead(lead) },
                     onOpenSettings = onOpenByokSettings,
                     onConvert = { convertingLead = lead },
@@ -321,6 +332,8 @@ fun GroupBuysAndLeadsSection(
                     onStopClosurePick = { stopClosureLead = lead },
                     onDiscard = { onDiscardLead(lead) },
                     onIgnoreSource = sourceName?.let { source -> { onIgnoreSource(source) } },
+                    onMuteGroup = { sourceName?.let(onMuteGroup) },
+                    onOpenKeywordLexicon = onOpenKeywordLexicon,
                 )
             }
         }
@@ -765,6 +778,9 @@ private fun LeadCard(
     onStopClosurePick: () -> Unit,
     onDiscard: () -> Unit,
     onIgnoreSource: (() -> Unit)?,
+    deNoiseHint: Boolean = false,
+    onMuteGroup: () -> Unit = {},
+    onOpenKeywordLexicon: () -> Unit = {},
 ) {
     val stopClosure = StopClosureLeadClassifier.isStopClosureLead(lead)
     val stopKeyword = StopClosureLeadClassifier.hitStopKeyword(lead)
@@ -922,6 +938,14 @@ private fun LeadCard(
                 }
             }
 
+            if (deNoiseHint) {
+                MuteSuggestionBar(
+                    index = index,
+                    onMute = onMuteGroup,
+                    onOpenLexicon = onOpenKeywordLexicon,
+                )
+            }
+
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(
                     onClick = onAssist,
@@ -992,10 +1016,57 @@ private fun LeadCard(
                     }
                 }
                 TextButton(
+                    onClick = onMuteGroup,
+                    modifier = Modifier.testTag("lead_mute_group_$index"),
+                ) {
+                    Text("屏蔽此群（不再捕获）")
+                }
+                TextButton(
                     onClick = onDiscard,
                     modifier = Modifier.testTag("lead_discard_$index"),
                 ) {
                     Text("丢弃")
+                }
+            }
+        }
+    }
+}
+
+/** 连续丢弃降噪提示：给出一键屏蔽与跳转识别词表两条出口。 */
+@Composable
+private fun MuteSuggestionBar(
+    index: Int,
+    onMute: () -> Unit,
+    onOpenLexicon: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lead_denoise_hint_$index"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "该群近 7 天已产生多条被丢弃线索，可一键屏蔽，或先调整识别词表。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onMute,
+                    modifier = Modifier.testTag("lead_mute_hint_$index"),
+                ) {
+                    Text("屏蔽此群")
+                }
+                TextButton(
+                    onClick = onOpenLexicon,
+                    modifier = Modifier.testTag("lead_lexicon_hint_$index"),
+                ) {
+                    Text("调整词表")
                 }
             }
         }

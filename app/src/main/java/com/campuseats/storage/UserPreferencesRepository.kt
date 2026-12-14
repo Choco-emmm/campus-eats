@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.campuseats.core.Clock
+import com.campuseats.core.DAY_MILLIS
 import com.campuseats.core.SystemClock
 import com.campuseats.core.UsageThresholdType
 import com.campuseats.core.VisionMode
@@ -114,6 +115,8 @@ data class UserPreferences(
     val lastBalanceRefreshEpochMillis: Long? = null,
     /** 推荐候选池规则（ADR-0017 §5）：来源开关与校园团餐取餐窗口；旧偏好缺键时回落出厂默认。 */
     val poolPolicy: RecommendationPoolPolicy = RecommendationPoolPolicy.DEFAULT,
+    /** 已一键屏蔽的未绑定群名；命中群的通知在捕获入口静默丢弃，恢复监听后重新可被发现。 */
+    val mutedUnboundGroups: List<String> = emptyList(),
 )
 
 class UserPreferencesRepository(
@@ -178,6 +181,7 @@ class UserPreferencesRepository(
             usageThresholdValue = prefs[KEY_USAGE_THRESHOLD_VALUE] ?: "",
             usageThresholdReminderMarker = prefs[KEY_USAGE_THRESHOLD_REMINDER_MARKER],
             lastBalanceRefreshEpochMillis = prefs[KEY_LAST_BALANCE_REFRESH_EPOCH_MILLIS],
+            mutedUnboundGroups = prefs[KEY_MUTED_UNBOUND_GROUPS].orEmpty().toList(),
             poolPolicy = RecommendationPoolPolicy(
                 includeDelivery = prefs[KEY_POOL_INCLUDE_DELIVERY] ?: true,
                 includeActiveCampusGroupMeal = prefs[KEY_POOL_INCLUDE_ACTIVE_CAMPUS] ?: true,
@@ -342,6 +346,63 @@ class UserPreferencesRepository(
             prefs[KEY_IGNORED_SOURCES] = prefs[KEY_IGNORED_SOURCES].orEmpty() - cleaned
         }
     }
+
+    /** 观察已屏蔽的未绑定群名（去重后的展示名列表）。 */
+    fun observeMutedUnboundGroups(): Flow<List<String>> =
+        observePreferences().map { it.mutedUnboundGroups }
+
+    /** 一键屏蔽某未绑定群；同名（忽略首尾空白、大小写与内部空白）已存在时不重复写入。 */
+    suspend fun addMutedUnboundGroup(name: String) {
+        val cleaned = name.trim()
+        if (cleaned.isEmpty()) return
+        dataStore.edit { prefs ->
+            val existing = prefs[KEY_MUTED_UNBOUND_GROUPS].orEmpty()
+            if (existing.none { BoundSourceMatcher.normalizeName(it) == BoundSourceMatcher.normalizeName(cleaned) }) {
+                prefs[KEY_MUTED_UNBOUND_GROUPS] = existing + cleaned
+            }
+        }
+    }
+
+    /** 恢复监听某未绑定群；移出后该群新消息重新可被发现。 */
+    suspend fun removeMutedUnboundGroup(name: String) {
+        val cleaned = name.trim()
+        if (cleaned.isEmpty()) return
+        dataStore.edit { prefs ->
+            prefs[KEY_MUTED_UNBOUND_GROUPS] = prefs[KEY_MUTED_UNBOUND_GROUPS].orEmpty() - cleaned
+        }
+    }
+
+    /** 是否已屏蔽该群；归一化后比较，空白 / 大小写差异不能绕开屏蔽。 */
+    suspend fun isMutedUnboundGroup(name: String): Boolean {
+        val target = BoundSourceMatcher.normalizeName(name)
+        if (target.isEmpty()) return false
+        return observePreferences().first().mutedUnboundGroups.any {
+            BoundSourceMatcher.normalizeName(it) == target
+        }
+    }
+
+    /** 记录一次未绑定群线索被人工丢弃；只保留近 7 天窗口内的事件，窗口外旧事件不落盘。 */
+    suspend fun recordUnboundGroupDiscard(name: String) {
+        val key = BoundSourceMatcher.normalizeName(name)
+        if (key.isEmpty()) return
+        dataStore.edit { prefs ->
+            val now = clock.nowEpochMillis()
+            val events = decodeDiscardEvents(prefs[KEY_UNBOUND_DISCARD_EVENTS_JSON])
+            events[key] = (events[key].orEmpty() + now)
+                .filter { it >= now - UNBOUND_DISCARD_WINDOW_MILLIS }
+                .sortedDescending()
+            prefs[KEY_UNBOUND_DISCARD_EVENTS_JSON] = backupJson.encodeToString(events)
+        }
+    }
+
+    /** 近 7 天内各未绑定群被丢弃线索次数；窗口外事件不计入，计数为 0 的群不出现在结果里。 */
+    fun observeUnboundGroupDiscardCounts(): Flow<Map<String, Int>> =
+        dataStore.data.map { prefs ->
+            val now = clock.nowEpochMillis()
+            decodeDiscardEvents(prefs[KEY_UNBOUND_DISCARD_EVENTS_JSON])
+                .mapValues { (_, times) -> times.count { it >= now - UNBOUND_DISCARD_WINDOW_MILLIS } }
+                .filterValues { it > 0 }
+        }
 
     /** 观察全局词表。 */
     fun observeGlobalKeywords(): Flow<StoredKeywordList> =
@@ -732,6 +793,11 @@ class UserPreferencesRepository(
     private fun normalizedSet(names: List<String>): Set<String> =
         names.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toSet()
 
+    private fun decodeDiscardEvents(raw: String?): MutableMap<String, List<Long>> =
+        runCatching {
+            raw?.let { backupJson.decodeFromString<Map<String, List<Long>>>(it) }
+        }.getOrNull().orEmpty().toMutableMap()
+
     private fun resolveGlobalKeywords(prefs: Preferences): StoredKeywordList {
         prefs[KEY_GLOBAL_KEYWORDS_JSON]?.let { raw ->
             return runCatching { backupJson.decodeFromString<StoredKeywordList>(raw) }
@@ -800,6 +866,8 @@ class UserPreferencesRepository(
         private val KEY_LAST_BALANCE_REFRESH_EPOCH_MILLIS = longPreferencesKey("last_balance_refresh_epoch_millis")
         private val KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS = longPreferencesKey("last_notify_rebind_epoch_millis")
         private val KEY_SUPPRESSED_AUTO_SESSIONS = stringSetPreferencesKey("suppressed_auto_capture_sessions")
+        private val KEY_MUTED_UNBOUND_GROUPS = stringSetPreferencesKey("muted_unbound_group_names")
+        private val KEY_UNBOUND_DISCARD_EVENTS_JSON = stringPreferencesKey("unbound_group_discard_events_json")
         private val KEY_NOTIFY_HEALTH_RECORDS_JSON = stringPreferencesKey("notify_health_records_json")
         private val KEY_ADVICE_AUTO_GENERATE_ENABLED = booleanPreferencesKey("advice_auto_generate_enabled")
         private val KEY_ADVICE_DAILY_HOUR = intPreferencesKey("advice_daily_hour")
@@ -817,6 +885,9 @@ class UserPreferencesRepository(
         private val KEY_POOL_PICKUP_WINDOW = stringPreferencesKey("pool_pickup_window")
         private val KEY_POOL_TOMORROW_LUNCH = booleanPreferencesKey("pool_tomorrow_lunch")
         private val KEY_POOL_TOMORROW_DINNER = booleanPreferencesKey("pool_tomorrow_dinner")
+
+        /** 未绑定群丢弃事件保留窗口：近 7 天，超出窗口的事件不参与降噪引导计数。 */
+        const val UNBOUND_DISCARD_WINDOW_MILLIS: Long = 7 * DAY_MILLIS
 
         const val DEFAULT_EXPIRY_SUMMARY_HOUR = 10
         const val DEFAULT_EXPIRY_SUMMARY_MINUTE = 0

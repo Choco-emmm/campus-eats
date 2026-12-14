@@ -305,6 +305,9 @@ fun CampusEatsApp(
         val pendingLeads by remember {
             container.captureLeadRepository.observePendingLeads()
         }.collectAsState(initial = emptyList())
+        val unboundDiscardCounts by remember {
+            container.preferencesRepository.observeUnboundGroupDiscardCounts()
+        }.collectAsState(initial = emptyMap())
         val auditLogs by remember {
             container.captureAuditLogRepository.observeLogs()
         }.collectAsState(initial = emptyList())
@@ -990,6 +993,9 @@ fun CampusEatsApp(
                     onDiscardLead = { lead ->
                         scope.launch {
                             container.captureLeadRepository.discard(lead.id)
+                            leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }?.let { source ->
+                                container.preferencesRepository.recordUnboundGroupDiscard(source)
+                            }
                             showMessage("已丢弃该线索")
                         }
                     },
@@ -1084,6 +1090,19 @@ fun CampusEatsApp(
                             showMessage("已忽略「$source」，后续不再捕获")
                         }
                     },
+                    discardCountsBySource = unboundDiscardCounts,
+                    onMuteGroup = { source ->
+                        scope.launch {
+                            container.preferencesRepository.addMutedUnboundGroup(source)
+                            pendingLeads.filter {
+                                leadSourceNames[it.id]?.let { name ->
+                                    com.campuseats.storage.BoundSourceMatcher.normalizeName(name)
+                                } == com.campuseats.storage.BoundSourceMatcher.normalizeName(source)
+                            }.forEach { container.captureLeadRepository.discard(it.id) }
+                            showMessage("已屏蔽「$source」，后续不再捕获")
+                        }
+                    },
+                    onOpenKeywordLexicon = { navController.navigate(AppRoutes.SETTINGS_KEYWORDS) },
                     ordersByActivity = ordersByActivity,
                     defaultDestinationProvince = preferences.defaultProvince,
                     orderPhotoPort = container.mealPhotoPort,
@@ -2660,6 +2679,10 @@ fun CampusEatsApp(
                             onRefreshBatteryStatus = refreshBatteryState,
                             onRemoveIgnoredSource = { source ->
                                 scope.launch { container.preferencesRepository.removeIgnoredSource(source) }
+                            },
+                            mutedUnboundGroups = preferences.mutedUnboundGroups,
+                            onUnmuteUnboundGroup = { group ->
+                                scope.launch { container.preferencesRepository.removeMutedUnboundGroup(group) }
                             },
                             onOpenKeywordLexicon = {
                                 navController.navigate(AppRoutes.SETTINGS_KEYWORDS)
