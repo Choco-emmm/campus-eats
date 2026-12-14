@@ -863,7 +863,7 @@ class GroupBuyRepository(
         val now = clock.nowEpochMillis()
         val updated = existing.copy(
             disposition = GroupBuyDisposition.JOINED,
-            isClosed = false,
+            isClosed = if (existing.disposition == GroupBuyDisposition.JOINED) existing.isClosed else false,
             manuallyEdited = true,
             actualPickupPointId = cleanPointId,
             pickupNote = cleanNote,

@@ -39,12 +39,14 @@ import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
+import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TimeSource
+import com.campuseats.ui.groupbuy.GroupBuyActivityDetailScreen
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
@@ -780,8 +782,61 @@ class GroupBuyUiTest {
     }
 
     @Test
-    fun joinedActivityShowsOrderSummaryAndSavesNewOrder() {
+    fun joinedActivityShowsCompactCardAndSavesNewOrderInDetail() {
         val merchant = profile("m-a", "甜品商家A")
+        val joined = activity(
+            "a-1",
+            merchant.merchant.id,
+            cutoffAt = now + 3_600_000L,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+            disposition = GroupBuyDisposition.JOINED,
+        )
+        val existingOrder = GroupBuyOrder(
+            id = "o-1",
+            activityId = joined.id,
+            items = listOf(GroupBuyOrderItem("生吐司", 2, 1800)),
+            totalPaidCents = null,
+            totalManuallyOverridden = false,
+            shipDateEpochDay = null,
+            courier = null,
+            origin = null,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        var openedId: String? = null
+
+        composeRule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupBuysAndLeadsSection(
+                    activities = listOf(joined),
+                    leads = emptyList(),
+                    merchants = listOf(merchant),
+                    zoneId = zone,
+                    nowEpochMillis = now,
+                    onConvertLead = { _, _, _, _, _, _ -> },
+                    onDiscardLead = {},
+                    onOpenActivity = { openedId = it.id },
+                    onCreateActivity = {},
+                    onSetDisposition = { _, _ -> },
+                    onDeleteActivity = {},
+                    ordersByActivity = mapOf(joined.id to listOf(existingOrder)),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("joined_compact_summary_${joined.id}", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("已跟团 · 1 笔 ¥36.00").assertIsDisplayed()
+        composeRule.onNodeWithText("跟团订单（1）").assertDoesNotExist()
+        composeRule.onNodeWithTag("add_order_${joined.id}").assertDoesNotExist()
+        composeRule.onNodeWithTag("card_main_joined_${joined.id}").performScrollTo().performClick()
+        assertThat(openedId).isEqualTo(joined.id)
+    }
+
+    @Test
+    fun detailSavesNewOrderForOnlineActivity() {
+        val merchant = profile("m-a", "甜品商家A", SupplyMode.ONLINE_BAKERY)
         val joined = activity(
             "a-1",
             merchant.merchant.id,
@@ -804,32 +859,30 @@ class GroupBuyUiTest {
         var savedDraft: GroupBuyOrderDraft? = null
 
         composeRule.setContent {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                GroupBuysAndLeadsSection(
-                    activities = listOf(joined),
-                    leads = emptyList(),
-                    merchants = listOf(merchant),
-                    zoneId = zone,
-                    nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _, _ -> },
-                    onDiscardLead = {},
-                    onOpenActivity = {},
-                    onCreateActivity = {},
-                    onSetDisposition = { _, _ -> },
-                    onDeleteActivity = {},
-                    ordersByActivity = mapOf(joined.id to listOf(existingOrder)),
-                    onSaveOrder = { savedDraft = it },
-                )
-            }
+            GroupBuyActivityDetailScreen(
+                activity = joined,
+                merchants = listOf(merchant),
+                merchantName = merchant.merchant.name,
+                channels = merchant.channels,
+                orders = listOf(existingOrder),
+                pickupPoints = emptyList(),
+                rememberedPickupPointId = null,
+                importedOrderIds = emptySet(),
+                zoneId = zone,
+                nowEpochMillis = now,
+                todayEpochDay = today.toEpochDay().toInt(),
+                onBack = {},
+                onEdit = {},
+                onSaveOrder = { savedDraft = it },
+            )
         }
 
         composeRule.onNodeWithText("跟团订单（1）").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("生吐司×2 · 实付 ¥36.00").assertIsDisplayed()
+        composeRule.onNodeWithText("生吐司 ×2").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("add_order_${joined.id}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_add_order").performScrollTo().performClick()
         composeRule.onNodeWithTag("order_item_name_0").performTextInput("贝果")
         composeRule.onNodeWithTag("order_item_price_0").performTextInput("9")
-        composeRule.onNodeWithTag("order_pickup_point_section").assertDoesNotExist()
         composeRule.onNodeWithTag("order_courier_SF_EXPRESS_COLD").performScrollTo().performClick()
         composeRule.onNodeWithTag("order_save").performClick()
 
@@ -842,7 +895,7 @@ class GroupBuyUiTest {
 
     @Test
     fun orderImportDialog_prefillsItemsAndConfirmsDraftsWithSourceOrderId() {
-        val merchant = profile("m-a", "甜品商家A")
+        val merchant = profile("m-a", "甜品商家A", SupplyMode.ONLINE_BAKERY)
         val joined = activity(
             "a-1",
             merchant.merchant.id,
@@ -868,26 +921,25 @@ class GroupBuyUiTest {
         var confirmed: Pair<GroupBuyOrder, List<PantryItemDraft>>? = null
 
         composeRule.setContent {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                GroupBuysAndLeadsSection(
-                    activities = listOf(joined),
-                    leads = emptyList(),
-                    merchants = listOf(merchant),
-                    zoneId = zone,
-                    nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _, _ -> },
-                    onDiscardLead = {},
-                    onOpenActivity = {},
-                    onCreateActivity = {},
-                    onSetDisposition = { _, _ -> },
-                    onDeleteActivity = {},
-                    ordersByActivity = mapOf(joined.id to listOf(order)),
-                    onImportOrder = { _, targetOrder, drafts -> confirmed = targetOrder to drafts },
-                )
-            }
+            GroupBuyActivityDetailScreen(
+                activity = joined,
+                merchants = listOf(merchant),
+                merchantName = merchant.merchant.name,
+                channels = merchant.channels,
+                orders = listOf(order),
+                pickupPoints = emptyList(),
+                rememberedPickupPointId = null,
+                importedOrderIds = emptySet(),
+                zoneId = zone,
+                nowEpochMillis = now,
+                todayEpochDay = today.toEpochDay().toInt(),
+                onBack = {},
+                onEdit = {},
+                onImportOrder = { targetOrder, drafts -> confirmed = targetOrder to drafts },
+            )
         }
 
-        composeRule.onNodeWithTag("import_order_${joined.id}_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_import_order_0").performScrollTo().performClick()
 
         composeRule.onNodeWithTag("import_item_name_0").assert(hasText("原味贝果"))
         composeRule.onNodeWithTag("import_item_qty_0").assert(hasText("2"))
@@ -913,7 +965,7 @@ class GroupBuyUiTest {
 
     @Test
     fun importedOrderShowsBadgeAndBackfillEntryLabel() {
-        val merchant = profile("m-a", "甜品商家A")
+        val merchant = profile("m-a", "甜品商家A", SupplyMode.ONLINE_BAKERY)
         val joined = activity(
             "a-1",
             merchant.merchant.id,
@@ -935,32 +987,30 @@ class GroupBuyUiTest {
         )
 
         composeRule.setContent {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                GroupBuysAndLeadsSection(
-                    activities = listOf(joined),
-                    leads = emptyList(),
-                    merchants = listOf(merchant),
-                    zoneId = zone,
-                    nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _, _ -> },
-                    onDiscardLead = {},
-                    onOpenActivity = {},
-                    onCreateActivity = {},
-                    onSetDisposition = { _, _ -> },
-                    onDeleteActivity = {},
-                    ordersByActivity = mapOf(joined.id to listOf(order)),
-                    importedOrderIds = setOf("o-1"),
-                )
-            }
+            GroupBuyActivityDetailScreen(
+                activity = joined,
+                merchants = listOf(merchant),
+                merchantName = merchant.merchant.name,
+                channels = merchant.channels,
+                orders = listOf(order),
+                pickupPoints = emptyList(),
+                rememberedPickupPointId = null,
+                importedOrderIds = setOf("o-1"),
+                zoneId = zone,
+                nowEpochMillis = now,
+                todayEpochDay = today.toEpochDay().toInt(),
+                onBack = {},
+                onEdit = {},
+            )
         }
 
         composeRule.onNodeWithText("已入库").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("import_order_${joined.id}_0").assert(hasText("补录入库"))
+        composeRule.onNodeWithTag("detail_import_order_0").assert(hasText("补录入库"))
     }
 
     @Test
     fun editedOrderCanBeDeletedFromDialog() {
-        val merchant = profile("m-a", "甜品商家A")
+        val merchant = profile("m-a", "甜品商家A", SupplyMode.ONLINE_BAKERY)
         val joined = activity(
             "a-1",
             merchant.merchant.id,
@@ -983,26 +1033,25 @@ class GroupBuyUiTest {
         var deleted: GroupBuyOrder? = null
 
         composeRule.setContent {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                GroupBuysAndLeadsSection(
-                    activities = listOf(joined),
-                    leads = emptyList(),
-                    merchants = listOf(merchant),
-                    zoneId = zone,
-                    nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _, _ -> },
-                    onDiscardLead = {},
-                    onOpenActivity = {},
-                    onCreateActivity = {},
-                    onSetDisposition = { _, _ -> },
-                    onDeleteActivity = {},
-                    ordersByActivity = mapOf(joined.id to listOf(order)),
-                    onDeleteOrder = { deleted = it },
-                )
-            }
+            GroupBuyActivityDetailScreen(
+                activity = joined,
+                merchants = listOf(merchant),
+                merchantName = merchant.merchant.name,
+                channels = merchant.channels,
+                orders = listOf(order),
+                pickupPoints = emptyList(),
+                rememberedPickupPointId = null,
+                importedOrderIds = emptySet(),
+                zoneId = zone,
+                nowEpochMillis = now,
+                todayEpochDay = today.toEpochDay().toInt(),
+                onBack = {},
+                onEdit = {},
+                onDeleteOrder = { deleted = it },
+            )
         }
 
-        composeRule.onNodeWithTag("edit_order_${joined.id}_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_edit_order_0").performScrollTo().performClick()
         composeRule.onNodeWithTag("order_delete").performClick()
 
         assertThat(deleted?.id).isEqualTo("o-1")
@@ -1010,7 +1059,7 @@ class GroupBuyUiTest {
 
     @Test
     fun checkInSplitsSingleItemPriceByPortion() {
-        val merchant = profile("m-a", "甜品商家A")
+        val merchant = profile("m-a", "甜品商家A", SupplyMode.ONLINE_BAKERY)
         val joined = activity(
             "a-1",
             merchant.merchant.id,
@@ -1030,42 +1079,41 @@ class GroupBuyUiTest {
             createdAtEpochMillis = now,
             updatedAtEpochMillis = now,
         )
-        var checkedIn: Triple<String, Long, String>? = null
+        var checkedInDraft: MealRecordDraft? = null
 
         composeRule.setContent {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                GroupBuysAndLeadsSection(
-                    activities = listOf(joined),
-                    leads = emptyList(),
-                    merchants = listOf(merchant),
-                    zoneId = zone,
-                    nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _, _ -> },
-                    onDiscardLead = {},
-                    onOpenActivity = {},
-                    onCreateActivity = {},
-                    onSetDisposition = { _, _ -> },
-                    onDeleteActivity = {},
-                    ordersByActivity = mapOf(joined.id to listOf(order)),
-                    onCheckInOrder = { _, _, name, price -> checkedIn = Triple(name, price, joined.id) },
-                )
-            }
+            GroupBuyActivityDetailScreen(
+                activity = joined,
+                merchants = listOf(merchant),
+                merchantName = merchant.merchant.name,
+                channels = merchant.channels,
+                orders = listOf(order),
+                pickupPoints = emptyList(),
+                rememberedPickupPointId = null,
+                importedOrderIds = emptySet(),
+                zoneId = zone,
+                nowEpochMillis = now,
+                todayEpochDay = today.toEpochDay().toInt(),
+                onBack = {},
+                onEdit = {},
+                onLogMeal = { checkedInDraft = it },
+            )
         }
 
-        composeRule.onNodeWithTag("checkin_order_${joined.id}_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_checkin_order_0").performScrollTo().performClick()
         composeRule.onNodeWithTag("checkin_item_0").performClick()
         composeRule.onNodeWithTag("checkin_portion_2").performClick()
         composeRule.onNodeWithTag("checkin_price").performScrollTo()
         composeRule.onNodeWithText("单次参考价：¥9.00", substring = true).assertExists()
         composeRule.onNodeWithTag("checkin_confirm").performClick()
 
-        assertThat(checkedIn?.first).isEqualTo("生吐司")
-        assertThat(checkedIn?.second).isEqualTo(900L)
+        assertThat(checkedInDraft?.itemNames).containsExactly("生吐司")
+        assertThat(checkedInDraft?.paidPriceCents).isEqualTo(900L)
     }
 
     @Test
     fun checkInManualNameCoversOrdersWithoutItems() {
-        val merchant = profile("m-a", "甜品商家A")
+        val merchant = profile("m-a", "甜品商家A", SupplyMode.ONLINE_BAKERY)
         val joined = activity(
             "a-1",
             merchant.merchant.id,
@@ -1085,33 +1133,32 @@ class GroupBuyUiTest {
             createdAtEpochMillis = now,
             updatedAtEpochMillis = now,
         )
-        var checkedIn: Pair<String, Long>? = null
+        var checkedInDraft: MealRecordDraft? = null
 
         composeRule.setContent {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                GroupBuysAndLeadsSection(
-                    activities = listOf(joined),
-                    leads = emptyList(),
-                    merchants = listOf(merchant),
-                    zoneId = zone,
-                    nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _, _ -> },
-                    onDiscardLead = {},
-                    onOpenActivity = {},
-                    onCreateActivity = {},
-                    onSetDisposition = { _, _ -> },
-                    onDeleteActivity = {},
-                    ordersByActivity = mapOf(joined.id to listOf(order)),
-                    onCheckInOrder = { _, _, name, price -> checkedIn = name to price },
-                )
-            }
+            GroupBuyActivityDetailScreen(
+                activity = joined,
+                merchants = listOf(merchant),
+                merchantName = merchant.merchant.name,
+                channels = merchant.channels,
+                orders = listOf(order),
+                pickupPoints = emptyList(),
+                rememberedPickupPointId = null,
+                importedOrderIds = emptySet(),
+                zoneId = zone,
+                nowEpochMillis = now,
+                todayEpochDay = today.toEpochDay().toInt(),
+                onBack = {},
+                onEdit = {},
+                onLogMeal = { checkedInDraft = it },
+            )
         }
 
-        composeRule.onNodeWithTag("checkin_order_${joined.id}_0").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_checkin_order_0").performScrollTo().performClick()
         composeRule.onNodeWithTag("checkin_manual_name").performTextInput("半份提拉米苏")
         composeRule.onNodeWithTag("checkin_confirm").performClick()
 
-        assertThat(checkedIn?.first).isEqualTo("半份提拉米苏")
+        assertThat(checkedInDraft?.itemNames).containsExactly("半份提拉米苏")
     }
 
     @Test
@@ -1317,39 +1364,38 @@ class GroupBuyUiTest {
             createdAtEpochMillis = now,
             updatedAtEpochMillis = now,
         )
-        var checkedIn: Triple<String, Long, String>? = null
+        var checkedInDraft: MealRecordDraft? = null
 
         composeRule.setContent {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                GroupBuysAndLeadsSection(
-                    activities = listOf(joined),
-                    leads = emptyList(),
-                    merchants = listOf(merchant),
-                    zoneId = zone,
-                    nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _, _ -> },
-                    onDiscardLead = {},
-                    onOpenActivity = {},
-                    onCreateActivity = {},
-                    onSetDisposition = { _, _ -> },
-                    onDeleteActivity = {},
-                    ordersByActivity = mapOf(joined.id to listOf(order)),
-                    onCheckInOrder = { _, _, name, price -> checkedIn = Triple(name, price, joined.id) },
-                )
-            }
+            GroupBuyActivityDetailScreen(
+                activity = joined,
+                merchants = listOf(merchant),
+                merchantName = merchant.merchant.name,
+                channels = merchant.channels,
+                orders = listOf(order),
+                pickupPoints = emptyList(),
+                rememberedPickupPointId = null,
+                importedOrderIds = emptySet(),
+                zoneId = zone,
+                nowEpochMillis = now,
+                todayEpochDay = today.toEpochDay().toInt(),
+                onBack = {},
+                onEdit = {},
+                onLogMeal = { checkedInDraft = it },
+            )
         }
 
-        composeRule.onNodeWithTag("add_order_${joined.id}").assertDoesNotExist()
-        composeRule.onNodeWithTag("edit_order_${joined.id}_0").assertDoesNotExist()
+        composeRule.onNodeWithTag("detail_add_order").assertDoesNotExist()
+        composeRule.onNodeWithTag("detail_edit_order_0").assertDoesNotExist()
         composeRule.onNodeWithText("未填发货日期").assertDoesNotExist()
-        // 自动补建活动 summary 为空不应阻断「去打卡」入口；确认后把品名与参考价带入用餐记录。
-        composeRule.onNodeWithTag("checkin_order_${joined.id}_0").performScrollTo().performClick()
+        // 校园团餐历史订单保留「去打卡」兼容入口；确认后把品名与参考价带入用餐记录。
+        composeRule.onNodeWithTag("detail_checkin_order_0").performScrollTo().performClick()
         composeRule.onNodeWithTag("checkin_item_0").performClick()
         composeRule.onNodeWithTag("checkin_portion_2").performClick()
         composeRule.onNodeWithTag("checkin_confirm").performClick()
 
-        assertThat(checkedIn?.first).isEqualTo("生吐司")
-        assertThat(checkedIn?.second).isEqualTo(900L)
+        assertThat(checkedInDraft?.itemNames).containsExactly("生吐司")
+        assertThat(checkedInDraft?.paidPriceCents).isEqualTo(900L)
     }
 
     @Test
