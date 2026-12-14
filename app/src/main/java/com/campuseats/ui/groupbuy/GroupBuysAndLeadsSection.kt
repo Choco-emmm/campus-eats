@@ -313,6 +313,8 @@ fun GroupBuysAndLeadsSection(
                     merchantName = merchants.firstOrNull { it.merchant.id == lead.merchantId }?.merchant?.name
                         ?: lead.candidateMerchantName,
                     zoneId = zoneId,
+                    supportsMealSlot = merchants.firstOrNull { it.merchant.id == lead.merchantId }
+                        ?.merchant?.supplyMode?.supportsMealSlot ?: true,
                     l2Outcome = outcome,
                     l2Error = leadL2Errors[lead.id],
                     l2NeedsConfig = lead.id in leadL2NeedsConfig,
@@ -762,6 +764,8 @@ private fun LeadCard(
     sourceName: String?,
     merchantName: String?,
     zoneId: ZoneId,
+    /** 归属商家是否按午 / 晚餐段归场；线上团购线索不展示餐段标签。 */
+    supportsMealSlot: Boolean = true,
     l2Outcome: L2AssistOutcome?,
     l2Error: String?,
     l2NeedsConfig: Boolean,
@@ -784,7 +788,9 @@ private fun LeadCard(
     val stopBasis = buildList {
         stopKeyword?.let { add("停接词「$it」") }
         merchantName?.takeIf { it.isNotBlank() }?.let { add("归属商家：$it") }
-        lead.slots.firstOrNull()?.let { slot -> add(slotLabel(slot, zoneId)) }
+        lead.slots.firstOrNull()?.let { slot ->
+            if (supportsMealSlot) add(slotLabel(slot, zoneId))
+        }
     }.joinToString("；")
 
     Card(
@@ -914,7 +920,7 @@ private fun LeadCard(
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     lead.slots.forEach { slot ->
-                        SlotCandidatePill(slot = slot, zoneId = zoneId)
+                        SlotCandidatePill(slot = slot, zoneId = zoneId, showSlot = supportsMealSlot)
                     }
                 }
             }
@@ -1110,10 +1116,10 @@ private fun L2LeadDraftCard(index: Int, outcome: L2AssistOutcome, zoneId: ZoneId
 
 /** 候选场次 Chip：归一化日期 / 餐段 / 时刻为主标签，原文片段附在下方便于回溯来源。 */
 @Composable
-private fun SlotCandidatePill(slot: LeadSlot, zoneId: ZoneId) {
+private fun SlotCandidatePill(slot: LeadSlot, zoneId: ZoneId, showSlot: Boolean = true) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         StatusPill(
-            text = slotLabel(slot, zoneId),
+            text = slotLabel(slot, zoneId, showSlot),
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         )
@@ -1127,14 +1133,14 @@ private fun SlotCandidatePill(slot: LeadSlot, zoneId: ZoneId) {
     }
 }
 
-private fun slotLabel(slot: LeadSlot, zoneId: ZoneId): String {
+private fun slotLabel(slot: LeadSlot, zoneId: ZoneId, showSlot: Boolean = true): String {
     val date = LocalDate.ofEpochDay(slot.dateEpochDay)
     val open = slot.openMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     val cutoff = slot.cutoffMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     val pickup = slot.pickupMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     return buildString {
         append(date.format(DateTimeFormatter.ofPattern("M/d")))
-        slot.mealSlot?.let { append(" ${it.displayName}") }
+        if (showSlot) slot.mealSlot?.let { append(" ${it.displayName}") }
         open?.let { append(" 开团 $it") }
         cutoff?.let { append(" 截单 $it") }
         pickup?.let { append(" 取餐 $it") }

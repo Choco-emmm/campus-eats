@@ -50,6 +50,15 @@ object GroupBuyTimeParser {
     private val CUTOFF_KEYWORDS = arrayOf("截团", "截单", "截止", "停接")
     private val ADJACENT_PM_MARKER = Regex("""(?:下午|晚上|今晚|傍晚|晚间|晚)\s*$""")
 
+    /** 凌晨 / 半夜等明确夜间早段语境；出现时保留 00:00–06:00 时刻，不再防呆丢弃。 */
+    private val DAWN_MARKERS = arrayOf("凌晨", "半夜", "凌晨半", "清晨", "拂晓")
+
+    /** 明确上午语境：1..5 点不按午后消息发送时段顺延到下午。 */
+    private val MORNING_MARKERS = arrayOf("上午", "早上", "早晨", "早餐", "早")
+
+    /** 未明示凌晨语境时需要防呆的异常早段（00:00–05:59）。 */
+    private const val DAWN_END_MINUTE = 6 * 60
+
     private val CN_DIGITS = mapOf(
         '零' to 0,
         '一' to 1,
@@ -78,6 +87,8 @@ object GroupBuyTimeParser {
     /** 解析整段文本，按行再按分句拆出全部候选场次；无任何时间线索时返回空列表。 */
     fun parse(text: String, clock: Clock): List<ParsedSlot> {
         val today = clock.today()
+        val sendZdt = clock.nowInstant().atZone(clock.zoneId())
+        val sendMinuteOfDay = sendZdt.hour * 60 + sendZdt.minute
         val clauses = text.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -88,7 +99,7 @@ object GroupBuyTimeParser {
         // 整条通知里出现的第一个明确日期作为缺日期分句的归属锚点；
         // 分句自身带明确日期时优先用自身，锚点只补缺，不静默落到通知当天。
         val anchor = clauses.firstNotNullOfOrNull { resolveDate(it, today)?.date }
-        val rawParsed = clauses.flatMap { clause -> parseClause(clause, today, anchor) }
+        val rawParsed = clauses.flatMap { clause -> parseClause(clause, today, anchor, sendMinuteOfDay) }
         val explicitBucketsByDay = rawParsed
             .mapNotNull { item -> item.explicitBucket?.let { item.slot.dateEpochDay to it } }
             .groupBy({ it.first }, { it.second })
@@ -115,6 +126,7 @@ object GroupBuyTimeParser {
         clause: String,
         today: LocalDate,
         anchor: LocalDate?,
+        sendMinuteOfDay: Int,
     ): List<ClauseSlot> {
         val dateResult = resolveDate(clause, today)
         val date = dateResult?.date ?: anchor ?: today
@@ -123,9 +135,9 @@ object GroupBuyTimeParser {
 
         val range = RANGE_TIME.find(clause)
         if (range != null) {
-            val first = minuteOf(range.groupValues[1], range.groupValues[2], clause, range.range.first)
+            val first = minuteOf(range.groupValues[1], range.groupValues[2], clause, range.range.first, sendMinuteOfDay)
             val secondStart = range.groups[3]?.range?.first ?: range.range.first
-            val second = minuteOf(range.groupValues[3], range.groupValues[4], clause, secondStart)
+            val second = minuteOf(range.groupValues[3], range.groupValues[4], clause, secondStart, sendMinuteOfDay)
             if (first != null && second != null) {
                 // `11:30—11:45` 这类区间：前段记为开团时刻，后段记为取餐时刻。
                 val bucket = resolveBucket(clause, first)
@@ -155,7 +167,7 @@ object GroupBuyTimeParser {
             )
         }
         return matches.mapNotNull { match ->
-            buildSingleSlot(match, clause, date, explicitDate)?.let {
+            buildSingleSlot(match, clause, date, explicitDate, sendMinuteOfDay)?.let {
                 ClauseSlot(it, explicitBucket = explicitBucket)
             }
         }
@@ -166,8 +178,9 @@ object GroupBuyTimeParser {
         clause: String,
         date: LocalDate,
         explicitDate: Boolean,
+        sendMinuteOfDay: Int,
     ): ParsedSlot? {
-        val minute = minuteOf(match.groupValues[1], match.groupValues[2], clause, match.range.first) ?: return null
+        val minute = minuteOf(match.groupValues[1], match.groupValues[2], clause, match.range.first, sendMinuteOfDay) ?: return null
         var openMinute: Int? = null
         var cutoffMinute: Int? = null
         var pickupMinute: Int? = null
@@ -267,6 +280,7 @@ object GroupBuyTimeParser {
         minuteText: String?,
         periodText: String,
         matchStartIndex: Int = periodText.length,
+        sendMinuteOfDay: Int? = null,
     ): Int? {
         var hour = parseNumeric(hourText) ?: return null
         if (hour !in 0..23) return null
@@ -280,6 +294,8 @@ object GroupBuyTimeParser {
         val allowPmShift = !hasCutoff || hasAdjacentPm
         val isEvening = containsAny(maskedPeriodText, "晚上", "今晚", "晚", "傍晚", "下午")
         val isNoon = containsAny(maskedPeriodText, "中午", "午餐", "午饭")
+        val isMorning = containsAny(maskedPeriodText, *MORNING_MARKERS)
+        val explicitDawn = containsAny(maskedPeriodText, *DAWN_MARKERS)
         if (hour in 1..11 && isEvening && allowPmShift) hour += 12
         if (hour in 1..6 && isNoon) hour += 12
         val minute = when {
@@ -288,6 +304,17 @@ object GroupBuyTimeParser {
             else -> parseNumeric(minuteText) ?: return null
         }
         if (minute !in 0..59) return null
+        // 凌晨防呆：原文未明示「凌晨 / 半夜」时，1..5 点的口语时刻不得落出 00:00–06:00 倒挂时刻；
+        // 有午后 / 中午语境或消息在午后送达时顺延到下午，仍无上下文则丢弃该异常时刻。
+        if (!explicitDawn && hour in 1..5 && hour * 60 + minute < DAWN_END_MINUTE) {
+            val sentPm = sendMinuteOfDay != null && sendMinuteOfDay >= 13 * 60
+            val periodAllowsPm = isEvening || isNoon
+            if (!isMorning && (periodAllowsPm || sentPm)) {
+                hour += 12
+            } else {
+                return null
+            }
+        }
         return hour * 60 + minute
     }
 

@@ -299,6 +299,39 @@ class GroupBuyAutofillAndHosted268Test {
         assertThat(afterCreate.summary).isEqualTo("人工修正")
     }
 
+    @Test
+    fun hostedOnlineGroupBuy_createDraftWithoutMealSlot() = runTest {
+        val id = merchants.createMerchant(
+            MerchantDraft(
+                name = "线上吐司",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                channels = emptyList(),
+            ),
+        ).merchant.id
+        watchSources.save(
+            merchantId = id,
+            sourceName = "吐司福利群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+            parseMode = ParseMode.AI_HOSTED,
+        )
+        val transport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"CREATE\",\"supplyMode\":\"ONLINE_BAKERY\",\"openAt\":\"2026-12-14 10:00\",\"cutoffAt\":\"2026-12-14 20:00\",\"summary\":\"晚间团\"}]}"}}]}""",
+            ),
+        )
+        service(transport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "吐司福利群",
+                current = listOf(HostedBatchMessage("m1", "中午12点开团，今晚截单", clock.nowEpochMillis(), null, false)),
+                history = emptyList(),
+            ),
+        )
+        val saved = groupBuys.observeActivities().first().single()
+        assertThat(saved.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+        assertThat(saved.mealSlot).isNull()
+    }
+
     private fun sampleActivity(
         id: String,
         pickupAt: Long?,

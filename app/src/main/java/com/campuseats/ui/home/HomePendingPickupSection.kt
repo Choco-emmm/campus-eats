@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.campuseats.core.Money
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.HomeGroupSummary
 import com.campuseats.storage.PendingPickupEntry
@@ -117,7 +118,9 @@ private fun CampusPendingPickupRow(
     val dayLabel = HomeGroupSummary.displayMealDate(activity, zoneId)?.let {
         HomeGroupSummary.mealDayLabel(it.toEpochDay(), todayEpochDay)
     }
-    val slotLabel = activity.mealSlot?.displayName
+    val slotLabel = activity.mealSlot
+        ?.takeIf { activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL }
+        ?.displayName
     val pickupLabel = entry.actualPickupPoint?.name
         ?: pickupPointName(activity.actualPickupPointId)
     val pickupTimeLabel = activity.pickupAtEpochMillis?.let {
@@ -228,7 +231,9 @@ private fun LegacyPendingPickupRow(
     val dayLabel = activity?.mealDateEpochDay?.let {
         HomeGroupSummary.mealDayLabel(it, todayEpochDay)
     }
-    val slotLabel = activity?.mealSlot?.displayName
+    val slotLabel = activity
+        ?.takeIf { it.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL }
+        ?.mealSlot?.displayName
     val itemSummary = order.items.joinToString("、") { "${it.name}×${it.quantity}" }
     val pickupLabel = entry.pickupPoint?.name
         ?: pickupPointName(order.pickupPointId)

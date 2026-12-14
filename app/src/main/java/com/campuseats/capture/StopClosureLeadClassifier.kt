@@ -5,6 +5,7 @@ import com.campuseats.parser.GroupBuyKeywords
 import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MealIdentity
 import java.time.ZoneId
@@ -65,6 +66,8 @@ object StopClosureLeadClassifier {
 
     private fun scopeMatches(activity: GroupBuyActivity, slot: LeadSlot?, zoneId: ZoneId): Boolean {
         if (slot == null) return true
+        // 线上团购不按用餐日 / 餐段归场，只比对商家与接龙标识。
+        if (activity.activityMode != GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return true
         val activityDate = activity.mealDateEpochDay
             ?: MealIdentity.mealDateEpochDay(
                 activity.openAtEpochMillis, activity.cutoffAtEpochMillis, activity.pickupAtEpochMillis, zoneId,
