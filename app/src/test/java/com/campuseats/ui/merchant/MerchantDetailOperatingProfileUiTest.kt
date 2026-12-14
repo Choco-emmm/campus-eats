@@ -124,6 +124,39 @@ class MerchantDetailOperatingProfileUiTest {
     }
 
     @Test
+    fun clearAllSuspectedRules_opensConfirmDialogAndInvokesClearCallback() {
+        val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆")
+        val suspected = listOf(
+            suspectedRule("r-1", SuspectedRuleCategory.OPEN_CUTOFF_PACE, "傍晚 6 点截单"),
+            suspectedRule("r-2", SuspectedRuleCategory.WEEKDAY, "周三不出摊"),
+        )
+        val cleared = mutableListOf<String>()
+
+        composeRule.setThemedContent {
+            MerchantDetailScreen(
+                profile = base,
+                onBack = {},
+                onEdit = {},
+                onUpdateStance = {},
+                onToggleArchive = {},
+                onSoftDelete = {},
+                onUpdateBookingWindowRules = {},
+                onLaunchChannel = {},
+                onLaunchNoteUrl = {},
+                suspectedRules = suspected,
+                onPromoteSuspectedRule = {},
+                onIgnoreSuspectedRule = {},
+                onClearActiveSuspectedRules = { cleared += "all" },
+            )
+        }
+
+        composeRule.onNodeWithTag("detail_suspected_clear_all").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_suspected_clear_confirm").performClick()
+
+        assertThat(cleared).containsExactly("all")
+    }
+
+    @Test
     fun emptySuspectedZone_showsConciseEmptyState() {
         val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆")
         val profile = base.copy(

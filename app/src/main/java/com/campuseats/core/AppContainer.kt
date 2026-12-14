@@ -278,6 +278,7 @@ open class AppContainer(
             secretStore = l2SecretStore,
             l2Client = l2Client,
             clock = clock,
+            watchSources = watchSourceRepository,
         )
     }
 

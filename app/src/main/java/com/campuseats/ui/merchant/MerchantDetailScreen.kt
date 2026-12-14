@@ -149,6 +149,8 @@ fun MerchantDetailScreen(
     onEditAndPromoteSuspectedRule: (ruleId: String, editedText: String, pickupPointId: String?) -> Unit = { _, _, _ -> },
     /** 划掉屏蔽：置为 IGNORED，后续提炼不得复活同一条。 */
     onIgnoreSuspectedRule: (String) -> Unit = {},
+    /** 一键清空该店全部生效中推测规律；`IGNORED` 永久屏蔽项保留，不写入新屏蔽。 */
+    onClearActiveSuspectedRules: suspend () -> Unit = {},
     /** #237：在商家详情页或编辑发团来源弹窗里直接保存/清空「发团规律说明」。 */
     onUpdateRuleNote: (String?) -> Unit = {},
     /** #262：不规律本地来源按需升级 AI 托管提示（按来源 id 索引）。 */
@@ -359,6 +361,7 @@ fun MerchantDetailScreen(
                 onPromote = onPromoteSuspectedRule,
                 onEdit = { editingSuspectedRule = it },
                 onIgnore = onIgnoreSuspectedRule,
+                onClearActive = onClearActiveSuspectedRules,
                 onEditRuleNote = { showRuleNoteDialog = true },
             )
 
@@ -1733,9 +1736,11 @@ private fun OperatingProfileSection(
     onPromote: (String) -> Unit,
     onEdit: (SuspectedRule) -> Unit,
     onIgnore: (String) -> Unit,
+    onClearActive: suspend () -> Unit,
     onEditRuleNote: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    var showClearActiveConfirm by remember(merchantId) { mutableStateOf(false) }
     var addedPoints by remember(merchantId) { mutableStateOf<List<PickupPoint>>(emptyList()) }
     var showNewPointInput by remember(merchantId) { mutableStateOf(false) }
     var draftPointName by remember(merchantId) { mutableStateOf("") }
@@ -1917,6 +1922,14 @@ private fun OperatingProfileSection(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (suspectedRules.isNotEmpty()) {
+                    TextButton(
+                        onClick = { showClearActiveConfirm = true },
+                        modifier = Modifier.testTag("detail_suspected_clear_all"),
+                    ) {
+                        Text("清空全部")
+                    }
+                }
             }
             if (suspectedRules.isEmpty()) {
                 Text(
@@ -1930,6 +1943,35 @@ private fun OperatingProfileSection(
                 }
             }
         }
+    }
+
+    if (showClearActiveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearActiveConfirm = false },
+            title = { Text("清空全部推测规律？") },
+            text = {
+                Text("仅删除该店当前生效中的推测规律；已划掉屏蔽的规律会永久保留，不会被重新写出。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearActiveConfirm = false
+                        scope.launch { onClearActive() }
+                    },
+                    modifier = Modifier.testTag("detail_suspected_clear_confirm"),
+                ) {
+                    Text("确认清空")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearActiveConfirm = false },
+                    modifier = Modifier.testTag("detail_suspected_clear_cancel"),
+                ) {
+                    Text("取消")
+                }
+            },
+        )
     }
 }
 

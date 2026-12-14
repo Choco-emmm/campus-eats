@@ -6,6 +6,9 @@ import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.ParseMode
+import com.campuseats.parser.Redactor
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ActivitySnapshot
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.LearningSampleEvent
@@ -27,6 +30,8 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
@@ -102,6 +107,7 @@ class MerchantLearningServiceTest {
             secretStore = secretStore,
             l2Client = l2Client,
             clock = clock,
+            watchSources = watchSources,
         )
     }
 
@@ -118,6 +124,12 @@ class MerchantLearningServiceTest {
 
     private suspend fun seedMerchant(ruleNote: String? = null): String {
         val merchant = merchants.createQuickMerchant("家常小馆", SupplyMode.DELIVERY)
+        watchSources.save(
+            merchantId = merchant.merchant.id,
+            sourceType = WatchSourceType.GROUP_CHAT,
+            sourceName = "托管团群",
+            parseMode = ParseMode.AI_HOSTED,
+        )
         if (ruleNote != null) {
             val existing = requireNotNull(merchants.getMerchant(merchant.merchant.id))
             merchants.updateMerchant(
@@ -329,5 +341,157 @@ class MerchantLearningServiceTest {
         assertThat(outcome).isInstanceOf(MerchantLearningService.DistillOutcome.Failed::class.java)
         assertThat(suspected.listActive(merchantId).map { it.text }).contains("周三不出摊")
         assertThat(samples.unconsumedCount(merchantId)).isEqualTo(1)
+    }
+
+    private suspend fun saveHostedSource(merchantId: String, enabled: Boolean = true) {
+        val source = watchSources.save(
+            merchantId = merchantId,
+            sourceType = WatchSourceType.GROUP_CHAT,
+            sourceName = "托管团群",
+            parseMode = ParseMode.AI_HOSTED,
+        )
+        watchSources.setEnabled(source.id, enabled)
+    }
+
+    private suspend fun disableHostedSources(merchantId: String) {
+        watchSources.listForMerchant(merchantId)
+            .filter { it.parseMode == ParseMode.AI_HOSTED }
+            .forEach { watchSources.setEnabled(it.id, false) }
+    }
+
+    @Test
+    fun localOnlySource_doesNotTriggerModelRequest() = runTest {
+        val merchantId = seedMerchant()
+        disableHostedSources(merchantId)
+        watchSources.save(
+            merchantId = merchantId,
+            sourceType = WatchSourceType.GROUP_CHAT,
+            sourceName = "本地规则群",
+            parseMode = ParseMode.LOCAL_ONLY,
+        )
+        configure()
+
+        val outcome = service.recordEditCorrection(merchantId, snapshot(), "最终摘要", "差值")
+
+        assertThat(outcome).isEqualTo(MerchantLearningService.DistillOutcome.SkippedNoHostedSource)
+        assertThat(l2Client.callCount).isEqualTo(0)
+        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(1)
+    }
+
+    @Test
+    fun disabledHostedSource_doesNotTriggerModelRequest() = runTest {
+        val merchantId = seedMerchant()
+        disableHostedSources(merchantId)
+        configure()
+
+        val outcome = service.recordEditCorrection(merchantId, snapshot(), "最终摘要", "差值")
+
+        assertThat(outcome).isEqualTo(MerchantLearningService.DistillOutcome.SkippedNoHostedSource)
+        assertThat(l2Client.callCount).isEqualTo(0)
+        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(1)
+    }
+
+    @Test
+    fun enabledHostedSource_triggersDistill() = runTest {
+        val merchantId = seedMerchant()
+        saveHostedSource(merchantId)
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"WEEKDAY","text":"周三不出摊"}]}""",
+        )
+
+        val outcome = service.recordEditCorrection(merchantId, snapshot(), "最终摘要", "差值")
+
+        assertThat(outcome).isEqualTo(MerchantLearningService.DistillOutcome.Success)
+        assertThat(l2Client.callCount).isEqualTo(1)
+        assertThat(suspected.listActive(merchantId).map { it.text }).contains("周三不出摊")
+    }
+
+    @Test
+    fun samplePayload_formatsTimesReadablyAndKeepsRealSecretsRedacted() = runTest {
+        val merchantId = seedMerchant()
+        saveHostedSource(merchantId)
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"WEEKDAY","text":"周三不出摊"}]}""",
+        )
+        val snap = snapshot(
+            summary = "联系 13812345678；订单号 2024120812345678901",
+            pickupRaw = "三饭",
+        )
+
+        service.recordEditCorrection(merchantId, snap, "最终摘要", "截单时间：未填 → 12-18 19:00")
+
+        val outbound = l2Client.calls.single().text
+        // 时刻以本地可读短日期呈现，快照里的原始毫秒串不再外发。
+        assertThat(outbound).contains("12-18 19:00")
+        assertThat(outbound).doesNotContain(now.toString())
+        assertThat(outbound).doesNotContain((now - 60_000).toString())
+        // 真实手机号 / 长订单号仍由脱敏器兜底抹除。
+        val redacted = Redactor.redact(outbound).redactedText
+        assertThat(redacted).contains(Redactor.PHONE_MASK)
+        assertThat(redacted).contains(Redactor.ORDER_MASK)
+        assertThat(redacted).doesNotContain("13812345678")
+        assertThat(redacted).doesNotContain("2024120812345678901")
+    }
+
+    @Test
+    fun editCorrection_sampleCarriesBeforeAfterFieldComparison() = runTest {
+        val merchantId = seedMerchant()
+        saveHostedSource(merchantId)
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"OPEN_CUTOFF_PACE","text":"傍晚 6 点开团"}]}""",
+        )
+
+        service.recordEditCorrection(
+            merchantId,
+            snapshot(),
+            "最终摘要",
+            "截单时间：未填 → 12-18 19:00；取餐点：三饭 → 南门",
+        )
+
+        val outbound = l2Client.calls.single().text
+        assertThat(outbound).contains("截单时间：未填 → 12-18 19:00")
+        assertThat(outbound).contains("取餐点：三饭 → 南门")
+    }
+
+    @Test
+    fun learningPrompt_asksForObjectiveFactsAndCarriesCategoryLabels() = runTest {
+        val merchantId = seedMerchant()
+        saveHostedSource(merchantId)
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"WEEKDAY","text":"周三不出摊"}]}""",
+        )
+
+        service.recordVerifyCompleted(merchantId, snapshot(), "补全天数")
+
+        val prompt = l2Client.calls.single().systemPrompt.orEmpty()
+        assertThat(prompt).contains("客观")
+        assertThat(prompt).contains("事实")
+        assertThat(prompt).contains("OPEN_CUTOFF_PACE")
+        assertThat(prompt).contains("PICKUP_POINT")
+        assertThat(prompt).contains("WEEKDAY")
+        assertThat(prompt).contains("COMMAND_NOISE")
+    }
+
+    @Test
+    fun concurrentHighWeightBurst_sendsOnlyOneModelRequest() = runTest {
+        val merchantId = seedMerchant()
+        saveHostedSource(merchantId)
+        configure()
+        l2Client.response = Result.success(
+            """{"rules":[{"category":"WEEKDAY","text":"周三不出摊"}]}""",
+        )
+
+        val outcomes = listOf(
+            async { service.recordEditCorrection(merchantId, snapshot(), "摘要一", "差值一") },
+            async { service.recordEditCorrection(merchantId, snapshot(), "摘要二", "差值二") },
+        ).awaitAll()
+
+        assertThat(outcomes.any { it == MerchantLearningService.DistillOutcome.Success }).isTrue()
+        assertThat(l2Client.callCount).isEqualTo(1)
+        assertThat(samples.listUnconsumed(merchantId)).isEmpty()
     }
 }

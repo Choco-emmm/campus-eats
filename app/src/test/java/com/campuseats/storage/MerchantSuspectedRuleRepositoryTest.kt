@@ -123,4 +123,72 @@ class MerchantSuspectedRuleRepositoryTest {
         assertThat(repository.listActive(merchantId)).isEmpty()
         assertThat(repository.listAll(merchantId)).isEmpty()
     }
+
+    @Test
+    fun clearActive_deletesOnlyActiveRulesAndKeepsIgnoredSuppressed() = runTest {
+        val merchantId = seedMerchant()
+        val seeded = repository.mergeCandidates(
+            merchantId,
+            listOf(
+                SuspectedRuleCandidate(SuspectedRuleCategory.OPEN_CUTOFF_PACE, "傍晚 6 点开团"),
+                SuspectedRuleCandidate(SuspectedRuleCategory.WEEKDAY, "周三不出摊"),
+            ),
+        )
+        repository.ignore(merchantId, seeded.first().id)
+
+        repository.clearActive(merchantId)
+
+        assertThat(repository.listActive(merchantId)).isEmpty()
+        val ignored = requireNotNull(repository.get(merchantId, seeded.first().id))
+        assertThat(ignored.status).isEqualTo(SuspectedRuleStatus.IGNORED)
+        assertThat(repository.isIgnored(merchantId, "傍晚 6 点开团")).isTrue()
+    }
+
+    @Test
+    fun mergeCandidates_capsActiveAtFiveAndTrimsOldest() = runTest {
+        val merchantId = seedMerchant()
+        val firstBatch = repository.mergeCandidates(
+            merchantId,
+            listOf(
+                SuspectedRuleCandidate(SuspectedRuleCategory.OPEN_CUTOFF_PACE, "规律一"),
+                SuspectedRuleCandidate(SuspectedRuleCategory.OPEN_CUTOFF_PACE, "规律二"),
+                SuspectedRuleCandidate(SuspectedRuleCategory.OPEN_CUTOFF_PACE, "规律三"),
+            ),
+        )
+        assertThat(firstBatch).hasSize(3)
+
+        val secondBatch = repository.mergeCandidates(
+            merchantId,
+            listOf(
+                SuspectedRuleCandidate(SuspectedRuleCategory.OPEN_CUTOFF_PACE, "规律四"),
+                SuspectedRuleCandidate(SuspectedRuleCategory.OPEN_CUTOFF_PACE, "规律五"),
+                SuspectedRuleCandidate(SuspectedRuleCategory.OPEN_CUTOFF_PACE, "规律六"),
+            ),
+        )
+
+        assertThat(secondBatch).hasSize(5)
+        assertThat(secondBatch.map { it.text }).containsExactly(
+            "规律二", "规律三", "规律四", "规律五", "规律六",
+        )
+        assertThat(repository.listActive(merchantId).map { it.text }).doesNotContain("规律一")
+    }
+
+    @Test
+    fun mergeCandidates_dedupesExistingActiveRuleWithoutDuplicating() = runTest {
+        val merchantId = seedMerchant()
+        repository.mergeCandidates(
+            merchantId,
+            listOf(SuspectedRuleCandidate(SuspectedRuleCategory.PICKUP_POINT, "三饭天台")),
+        )
+
+        val merged = repository.mergeCandidates(
+            merchantId,
+            listOf(
+                SuspectedRuleCandidate(SuspectedRuleCategory.PICKUP_POINT, " 三饭天台 "),
+                SuspectedRuleCandidate(SuspectedRuleCategory.WEEKDAY, "周五休摊"),
+            ),
+        )
+
+        assertThat(merged.map { it.text }).containsExactly("三饭天台", "周五休摊")
+    }
 }
