@@ -30,6 +30,7 @@ import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.ui.groupbuy.GroupBuyActivityDetailScreen
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.google.common.truth.Truth.assertThat
@@ -242,9 +243,9 @@ class GroupBuyActivityPolishUiTest {
 
     @Test
     fun smallScreenOrderDialog_scrollReachesSaveButton() {
-        val merchant = profile("m-a", "甜品商家A")
+        val merchant = profile("m-online", "线上甜品店", SupplyMode.ONLINE_BAKERY)
         val joined = GroupBuyActivity(
-            activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+            activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             id = "a-1",
             merchantId = merchant.merchant.id,
             channelEntryId = null,
@@ -262,28 +263,27 @@ class GroupBuyActivityPolishUiTest {
         var savedDraft: GroupBuyOrderDraft? = null
 
         composeRule.setContent {
-            Column(Modifier.height(320.dp).verticalScroll(rememberScrollState())) {
-                GroupBuysAndLeadsSection(
-                    activities = listOf(joined),
-                    leads = emptyList(),
+            Column(Modifier.height(320.dp)) {
+                GroupBuyActivityDetailScreen(
+                    activity = joined,
                     merchants = listOf(merchant),
+                    merchantName = merchant.merchant.name,
+                    channels = merchant.channels,
+                    orders = listOf(order("o-1", joined.id, null)),
+                    pickupPoints = emptyList(),
+                    rememberedPickupPointId = null,
+                    importedOrderIds = emptySet(),
                     zoneId = zone,
                     nowEpochMillis = now,
-                    onConvertLead = { _, _, _, _, _, _ -> },
-                    onDiscardLead = {},
-                    onOpenActivity = {},
-                    onCreateActivity = {},
-                    onSetDisposition = { _, _ -> },
-                    onDeleteActivity = {},
-                    ordersByActivity = mapOf(
-                        joined.id to listOf(order("o-1", joined.id, null)),
-                    ),
+                    todayEpochDay = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay().toInt(),
+                    onBack = {},
+                    onEdit = {},
                     onSaveOrder = { savedDraft = it },
                 )
             }
         }
 
-        composeRule.onNodeWithTag("add_order_${joined.id}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("detail_add_order").performScrollTo().performClick()
         composeRule.onNodeWithTag("order_save").assertIsDisplayed()
         assertThat(savedDraft).isNull()
     }

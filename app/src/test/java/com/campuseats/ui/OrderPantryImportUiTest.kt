@@ -101,6 +101,7 @@ class OrderPantryImportUiTest {
                 GroupBuyActivityDraft(
                     merchantId = merchantId,
                     summary = "冷冻贝果团",
+                    activityMode = com.campuseats.storage.GroupBuyActivityMode.ONLINE_GROUP_BUY,
                     disposition = GroupBuyDisposition.JOINED,
                     // 跟团即结束：与 setDisposition(JOINED) 落库口径一致，归入历史分区。
                     isClosed = true,
@@ -142,6 +143,10 @@ class OrderPantryImportUiTest {
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("segment_HISTORY").performScrollTo().performClick()
+        composeRule.onNodeWithText("已跟团 · 1 笔 ¥24.00").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("order_summary_${activityId}_0").assertDoesNotExist()
+        composeRule.onNodeWithTag("card_main_joined_$activityId").performScrollTo().performClick()
+        composeRule.onNodeWithText("开团活动详情").assertIsDisplayed()
         composeRule.onNodeWithText("已入库").assertIsDisplayed()
 
         val imported = allPantryItems().single { it.sourceOrderId == orderId }

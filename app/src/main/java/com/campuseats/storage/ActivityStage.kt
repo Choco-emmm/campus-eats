@@ -161,19 +161,20 @@ object ActivityListAssembler {
         ordersByActivity: Map<String, List<GroupBuyOrder>>,
         importedOrderIds: Set<String>,
         nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
     ): ActivityListBucket {
         val history = mutableListOf<GroupBuyActivity>()
         val active = mutableListOf<GroupBuyActivity>()
         activities.forEach { activity ->
             val orders = ordersByActivity[activity.id].orEmpty()
-            if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis)) {
+            if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis, zone)) {
                 history += activity
             } else {
                 active += activity
             }
         }
         val bookable = active
-            .filter { ActivityStageRules.derive(it, nowMillis) == ActivityStage.BOOKABLE }
+            .filter { ActivityStageRules.derive(it, nowMillis, zone) == ActivityStage.BOOKABLE }
             .sortedWith(
                 compareBy(
                     { it.cutoffAtEpochMillis ?: Long.MAX_VALUE },
@@ -183,7 +184,7 @@ object ActivityListAssembler {
             )
         // 待核实与可订中互斥；「全部」保留全部未归档活动（含待核实）。
         val pending = active
-            .filter { ActivityStageRules.derive(it, nowMillis) == ActivityStage.PENDING_VERIFICATION }
+            .filter { ActivityStageRules.derive(it, nowMillis, zone) == ActivityStage.PENDING_VERIFICATION }
         return ActivityListBucket(bookable = bookable, pending = pending, all = active, history = history)
     }
 }
