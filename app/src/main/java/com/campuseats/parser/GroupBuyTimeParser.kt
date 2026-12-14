@@ -246,13 +246,17 @@ object GroupBuyTimeParser {
         return null
     }
 
-    private fun explicitBucketOf(line: String): TimeBucket? = when {
-        containsAny(line, "早上", "早晨", "早餐", "早") -> TimeBucket.MORNING
-        // 「下午」含「午」字，必须先于「午」判断，避免「下午团 / 下午配送」被误归入午餐档（#259）。
-        containsAny(line, "下午") -> TimeBucket.EVENING
-        containsAny(line, "中午", "午餐", "午饭", "午") -> TimeBucket.NOON
-        containsAny(line, "晚上", "晚", "傍晚") -> TimeBucket.EVENING
-        else -> null
+    private fun explicitBucketOf(line: String): TimeBucket? {
+        // 「上午」含「午」字但不代表午餐餐段，先屏蔽避免截单前缀误判成 NOON 而阻断跨句继承。
+        val sanitized = line.replace("上午", " ")
+        return when {
+            containsAny(sanitized, "早上", "早晨", "早餐", "早") -> TimeBucket.MORNING
+            // 「下午」含「午」字，必须先于「午」判断，避免「下午团 / 下午配送」被误归入午餐档。
+            containsAny(sanitized, "下午") -> TimeBucket.EVENING
+            containsAny(sanitized, "中午", "午餐", "午饭", "午") -> TimeBucket.NOON
+            containsAny(sanitized, "晚上", "晚", "傍晚") -> TimeBucket.EVENING
+            else -> null
+        }
     }
 
     private fun resolveBucket(line: String, minuteOfDay: Int?): TimeBucket =

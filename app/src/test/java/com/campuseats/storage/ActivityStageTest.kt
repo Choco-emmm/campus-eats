@@ -3,6 +3,9 @@ package com.campuseats.storage
 import com.campuseats.core.DAY_MILLIS
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * 阶段派生 / 归档规则纯函数表驱动测试：覆盖 spec #202 优先级表每一行，
@@ -22,6 +25,7 @@ class ActivityStageTest {
         isClosed: Boolean = false,
         disposition: GroupBuyDisposition = GroupBuyDisposition.PENDING,
         bookingState: BookingState = BookingState.UNKNOWN,
+        mealDateEpochDay: Long? = null,
         summary: String = "双拼 13.8 元",
     ) = GroupBuyActivity(
         id = id,
@@ -36,6 +40,7 @@ class ActivityStageTest {
         isClosed = isClosed,
         disposition = disposition,
         manuallyEdited = true,
+        mealDateEpochDay = mealDateEpochDay,
         bookingState = bookingState,
         createdAtEpochMillis = now,
         updatedAtEpochMillis = now,
@@ -238,5 +243,79 @@ class ActivityStageTest {
         )
         assertThat(bucket.bookable.map { it.id }).containsExactly("a-tomorrow")
         assertThat(bucket.history).isEmpty()
+    }
+
+    @Test
+    fun derive_cutoffOnlyWithAutofilledPickup_bookableWhenAccepting_pendingWhenUnknown() {
+        val futureCutoff = now + 3_600_000L
+        val futurePickup = now + 2 * 3_600_000L
+
+        val acceptingWithPickup = activity(
+            openAt = null,
+            cutoffAt = futureCutoff,
+            pickupAt = futurePickup,
+            bookingState = BookingState.ACCEPTING,
+        )
+        assertThat(ActivityStageRules.derive(acceptingWithPickup, now)).isEqualTo(ActivityStage.BOOKABLE)
+
+        val unknownWithPickup = activity(
+            openAt = null,
+            cutoffAt = futureCutoff,
+            pickupAt = futurePickup,
+            bookingState = BookingState.UNKNOWN,
+        )
+        assertThat(ActivityStageRules.derive(unknownWithPickup, now))
+            .isEqualTo(ActivityStage.PENDING_VERIFICATION)
+
+        val acceptingPastPickup = activity(
+            openAt = null,
+            cutoffAt = futureCutoff,
+            pickupAt = now - 60_000L,
+            bookingState = BookingState.ACCEPTING,
+        )
+        assertThat(ActivityStageRules.derive(acceptingPastPickup, now)).isEqualTo(ActivityStage.ENDED)
+
+        val acceptingPastCutoff = activity(
+            openAt = null,
+            cutoffAt = now - 60_000L,
+            pickupAt = futurePickup,
+            bookingState = BookingState.ACCEPTING,
+        )
+        assertThat(ActivityStageRules.derive(acceptingPastCutoff, now)).isEqualTo(ActivityStage.CUTOFF)
+    }
+
+    @Test
+    fun merchantSummary_isVisible_forwardsZoneToStageAndHistory() {
+        val mealDay = LocalDate.of(2026, 12, 14)
+        val utcInstant = Instant.parse("2026-12-14T16:30:00Z").toEpochMilli()
+        val campusNoTimes = activity(
+            openAt = null,
+            cutoffAt = null,
+            pickupAt = null,
+            mealDateEpochDay = mealDay.toEpochDay(),
+            bookingState = BookingState.UNKNOWN,
+        )
+
+        // 2026-12-14 16:30 UTC == 2026-12-15 00:30 Asia/Shanghai（已过用餐日次日零点 → 归历史不可见）
+        assertThat(
+            MerchantActiveActivitySummary.isVisible(
+                activity = campusNoTimes,
+                orders = emptyList(),
+                importedOrderIds = emptySet(),
+                nowMillis = utcInstant,
+                zone = ZoneId.of("Asia/Shanghai"),
+            ),
+        ).isFalse()
+
+        // 同一时刻在 UTC 仍属 2026-12-14（未过期 → 待核实仍可见）
+        assertThat(
+            MerchantActiveActivitySummary.isVisible(
+                activity = campusNoTimes,
+                orders = emptyList(),
+                importedOrderIds = emptySet(),
+                nowMillis = utcInstant,
+                zone = ZoneId.of("UTC"),
+            ),
+        ).isTrue()
     }
 }

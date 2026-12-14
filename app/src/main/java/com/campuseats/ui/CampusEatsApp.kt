@@ -21,6 +21,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
@@ -1646,6 +1647,13 @@ fun CampusEatsApp(
                                     showMessage(if (ruleNote.isNullOrBlank()) "已清空发团规律说明" else "已保存发团规律说明")
                                 }
                             },
+                            onUpdateDefaultPickupPoints = { pointIds ->
+                                scope.launch {
+                                    runCatching {
+                                        container.merchantRepository.replaceDefaultPickupPointIds(merchantId, pointIds)
+                                    }.onFailure { showMessage(it.message ?: "更新默认取餐点失败") }
+                                }
+                            },
                             onSoftDelete = {
                                 scope.launch {
                                     container.merchantRepository.softDeleteMerchant(merchantId)
@@ -1851,6 +1859,9 @@ fun CampusEatsApp(
                         route = AppRoutes.MEAL_NEW,
                         arguments = listOf(navArgument("merchantId") { type = NavType.StringType }),
                     ) { backStackEntry ->
+                        DisposableEffect(Unit) {
+                            onDispose { mealPrefill = null }
+                        }
                         val merchantId = backStackEntry.arguments?.getString("merchantId").orEmpty()
                         val profile by remember(merchantId) {
                             container.merchantRepository.observeMerchant(merchantId)
@@ -1905,6 +1916,9 @@ fun CampusEatsApp(
                     composable(
                         route = AppRoutes.MEAL_NEW_UNBOUND,
                     ) {
+                        DisposableEffect(Unit) {
+                            onDispose { mealPrefill = null }
+                        }
                         MealRecordEditorScreen(
                             merchant = null,
                             existing = null,

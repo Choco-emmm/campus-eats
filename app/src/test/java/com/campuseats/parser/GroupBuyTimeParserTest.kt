@@ -301,4 +301,28 @@ class GroupBuyTimeParserTest {
         assertThat(GroupBuyTimeParser.parseNumeric("二十一")).isEqualTo(21)
         assertThat(GroupBuyTimeParser.parseNumeric("半")).isNull()
     }
+
+    @Test
+    fun parsesMidnightNoonAndLateNightBoundaries() {
+        val late = GroupBuyTimeParser.parse("23:00 截单", clock).single()
+        assertThat(late.cutoffMinuteOfDay).isEqualTo(23 * 60)
+        assertThat(late.bucket).isEqualTo(TimeBucket.EVENING)
+
+        val noon = GroupBuyTimeParser.parse("12:00 取餐", clock).single()
+        assertThat(noon.pickupMinuteOfDay).isEqualTo(12 * 60)
+        assertThat(noon.bucket).isEqualTo(TimeBucket.NOON)
+
+        val afterMidnight = GroupBuyTimeParser.parse("00:30 截单", clock).single()
+        assertThat(afterMidnight.cutoffMinuteOfDay).isEqualTo(30)
+        assertThat(afterMidnight.bucket).isEqualTo(TimeBucket.MORNING)
+    }
+
+    @Test
+    fun afternoonMealWithMorningPrefixCutoff_doesNotMisclassifyShangwuAsNoon() {
+        val slots = GroupBuyTimeParser.parse("明天下午餐，上午 10:30 截单", clock)
+
+        assertThat(slots.map { it.bucket }.distinct()).containsExactly(TimeBucket.EVENING)
+        val cutoff = slots.first { it.cutoffMinuteOfDay != null }
+        assertThat(cutoff.cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
+    }
 }

@@ -404,10 +404,6 @@ fun GroupBuysAndLeadsSection(
                 onOpenAiSettings = onOpenAiSettings,
                 onSaveOrder = onSaveOrder,
                 onDeleteOrder = onDeleteOrder,
-                onCheckInOrder = onCheckInOrder,
-                todayEpochDay = todayEpochDay,
-                importedOrderIds = importedOrderIds,
-                onImportOrder = onImportOrder,
                 onJoinCampus = { quickEditor = QuickOrderTarget.Existing(it) },
                 pickupPointName = pickupPointName,
                 upgradeHintForActivity = upgradeHintForActivity,
@@ -1115,10 +1111,6 @@ private fun ActivityTimeline(
     onOpenAiSettings: () -> Unit,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
-    onCheckInOrder: (GroupBuyActivity, GroupBuyOrder, String, Long) -> Unit,
-    todayEpochDay: Int,
-    importedOrderIds: Set<String>,
-    onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit,
     onJoinCampus: (GroupBuyActivity) -> Unit,
     pickupPointName: (String?) -> String?,
     upgradeHintForActivity: (GroupBuyActivity) -> IrregularSourceUpgradeHint? = { null },
@@ -1171,10 +1163,6 @@ private fun ActivityTimeline(
                     onOpenAiSettings = onOpenAiSettings,
                     onSaveOrder = onSaveOrder,
                     onDeleteOrder = onDeleteOrder,
-                    onCheckInOrder = { order, name, price -> onCheckInOrder(activity, order, name, price) },
-                    todayEpochDay = todayEpochDay,
-                    importedOrderIds = importedOrderIds,
-                    onImportOrder = { targetOrder, drafts -> onImportOrder(activity, targetOrder, drafts) },
                     onJoinCampus = onJoinCampus,
                     pickupPointName = pickupPointName,
                     upgradeHint = upgradeHintForActivity(activity),
@@ -1213,10 +1201,6 @@ private fun ActivityCard(
     onOpenAiSettings: () -> Unit,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
-    onCheckInOrder: (GroupBuyOrder, String, Long) -> Unit,
-    todayEpochDay: Int,
-    importedOrderIds: Set<String>,
-    onImportOrder: (GroupBuyOrder, List<PantryItemDraft>) -> Unit,
     onJoinCampus: (GroupBuyActivity) -> Unit,
     pickupPointName: (String?) -> String?,
     upgradeHint: IrregularSourceUpgradeHint? = null,
@@ -1225,7 +1209,6 @@ private fun ActivityCard(
 ) {
     var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
     val campus = activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
-    var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
     var reminderDialogOpen by remember(activity.id) { mutableStateOf(false) }
     var overflowOpen by remember(activity.id) { mutableStateOf(false) }
     val cardState = activity.cardState(nowEpochMillis)
@@ -1466,7 +1449,6 @@ private fun ActivityCard(
                     Button(
                         onClick = {
                             if (campus) onJoinCampus(activity) else {
-                                editingOrder = null
                                 orderDialogOpen = true
                             }
                         },
@@ -1557,7 +1539,7 @@ private fun ActivityCard(
     if (orderDialogOpen && !campus) {
         GroupBuyOrderEditorDialog(
             activityId = activity.id,
-            existing = editingOrder,
+            existing = null,
             zoneId = zoneId,
             nowEpochMillis = nowEpochMillis,
             defaultDestinationProvince = defaultDestinationProvince,
@@ -1566,18 +1548,13 @@ private fun ActivityCard(
             aiConfigured = orderAiConfigured,
             visionDecision = visionDecision,
             onOpenAiSettings = onOpenAiSettings,
-            onDismiss = {
-                orderDialogOpen = false
-                editingOrder = null
-            },
+            onDismiss = { orderDialogOpen = false },
             onSave = { draft ->
                 orderDialogOpen = false
-                editingOrder = null
                 onSaveOrder(draft)
             },
             onDelete = { order ->
                 orderDialogOpen = false
-                editingOrder = null
                 onDeleteOrder(order)
             },
         )

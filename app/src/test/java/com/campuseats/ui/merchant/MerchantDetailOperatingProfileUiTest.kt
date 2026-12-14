@@ -1,5 +1,6 @@
 package com.campuseats.ui.merchant
 
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -10,22 +11,40 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.core.AppContainer
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.PickupPoint
+import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.SuspectedRule
 import com.campuseats.storage.SuspectedRuleCategory
 import com.campuseats.storage.SuspectedRuleStatus
+import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.WatchSource
+import com.campuseats.testutil.FakeClock
+import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.TestFixtures
+import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
+import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -34,8 +53,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class MerchantDetailOperatingProfileUiTest {
 
+    private val composeRule = createComposeRule()
+    private val resourceRule = UiResourceLifecycleRule()
+    private val tempFolder = TemporaryFolder()
+
     @get:Rule
-    val composeRule = createComposeRule()
+    val ruleChain = uiTestRuleChain(resourceRule, composeRule, tempFolder)
 
     private fun suspectedRule(
         id: String,
@@ -244,5 +267,86 @@ class MerchantDetailOperatingProfileUiTest {
 
         composeRule.onNodeWithText("取餐点（继承商家默认）：三饭").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("取餐点（本群单独指定）：南门").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun campusEatsApp_zeroSourceMerchantDetail_persistsDefaultPickupPointsInRoom() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = TestFixtures.newInMemoryDb(context)
+        val clock = FakeClock(TestFixtures.DEFAULT_NOW_EPOCH_MILLIS)
+        val prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val dataStore = TestFixtures.newTestDataStore(tempFolder.newFolder("default_pp_prefs"), prefsScope)
+        val container = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = UserPreferencesRepository(dataStore),
+            externalLaunchPort = FakeExternalLaunchPort(),
+        )
+        resourceRule.database = database
+        resourceRule.prefsScope = prefsScope
+
+        val (merchantId, pp1, pp2) = runBlocking {
+            val merchant = container.merchantRepository.createMerchant(
+                MerchantDraft(
+                    name = "零来源团餐",
+                    supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                    channels = emptyList(),
+                ),
+            ).merchant
+            val p1 = container.pickupPointRepository.addFavoritePoint("三饭")
+            val p2 = container.pickupPointRepository.addFavoritePoint("南门")
+            Triple(merchant.id, p1, p2)
+        }
+
+        composeRule.setContent {
+            CampusEatsApp(container = container)
+        }
+
+        composeRule.waitForTag("tab_MERCHANTS")
+        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
+        composeRule.waitForTag("merchant_card_$merchantId")
+        composeRule.onNodeWithTag("merchant_card_$merchantId").performScrollTo().performClick()
+
+        composeRule.waitForTag("merchant_default_pickup_points")
+        composeRule.onNodeWithTag("merchant_default_point_chip_${pp1.id}").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking {
+                container.merchantRepository.observeMerchant(merchantId).first()
+                    ?.merchant?.defaultPickupPointIds == listOf(pp1.id)
+            }
+        }
+
+        composeRule.onNodeWithTag("merchant_default_point_new_trigger").performScrollTo().performClick()
+        composeRule.onNodeWithTag("merchant_default_point_new_input").performScrollTo().performTextInput("东门")
+        composeRule.onNodeWithTag("merchant_default_point_new_confirm").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking {
+                val points = container.pickupPointRepository.listAll()
+                val created = points.firstOrNull { it.name == "东门" }
+                val savedIds = container.merchantRepository.observeMerchant(merchantId).first()
+                    ?.merchant?.defaultPickupPointIds.orEmpty()
+                created != null && savedIds == listOf(pp1.id, created.id)
+            }
+        }
+
+        val createdEastGate = runBlocking {
+            container.pickupPointRepository.listAll().first { it.name == "东门" }
+        }
+        val persistedAfterEdit = runBlocking {
+            container.merchantRepository.observeMerchant(merchantId).first()?.merchant?.defaultPickupPointIds
+        }
+        assertThat(persistedAfterEdit).containsExactly(pp1.id, createdEastGate.id).inOrder()
+
+        // 退出再重新进入商家详情页，验证从 Room 重新加载后依然保持勾选状态。
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.waitForTag("merchant_card_$merchantId")
+        composeRule.onNodeWithTag("merchant_card_$merchantId").performScrollTo().performClick()
+        composeRule.waitForTag("merchant_default_pickup_points")
+
+        composeRule.onNodeWithTag("merchant_default_point_chip_${pp1.id}").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("merchant_default_point_chip_${createdEastGate.id}").performScrollTo().assertIsSelected()
+        assertThat(pp2.id).isNotIn(persistedAfterEdit)
     }
 }

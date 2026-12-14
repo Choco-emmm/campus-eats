@@ -794,7 +794,7 @@ class GroupBuyCaptureService(
         if (!supportsMealSlot) return null
         val keywords = resolveKeywords(globalKeywordsProvider(), watch.effectiveKeywordList())
         val parsed = parser.parse(mergedCurrent, clock, keywords, watch.sourceType)
-        val explicitSlot = parsed.slots.firstOrNull()?.bucket?.toMealSlot()
+        val explicitSlot = parsed.slots.firstNotNullOfOrNull { it.bucket.toMealSlot() }
         if (explicitSlot != null) return explicitSlot
         val configuredRules = rules.filter { it.isConfigured }
         if (configuredRules.isEmpty()) return null
@@ -1044,7 +1044,7 @@ class GroupBuyCaptureService(
         // 用餐日与餐段优先以取餐/截单时刻为锚点，避免前晚开订（openAt 在前一天）误落到前一天晚餐。
         val anchor = action.pickupAtEpochMillis ?: action.cutoffAtEpochMillis ?: action.openAtEpochMillis
         val explicitTextSlot = if (supplyMode.supportsMealSlot) {
-            parser.parse(rawText, clock).slots.firstOrNull()?.bucket?.toMealSlot()
+            parser.parse(rawText, clock).slots.firstNotNullOfOrNull { it.bucket.toMealSlot() }
         } else {
             null
         }
@@ -1078,11 +1078,21 @@ class GroupBuyCaptureService(
         } else {
             emptyList()
         }
+        val rawActionPointId = action.pickupPointId?.trim()?.takeIf { it.isNotEmpty() }
+        val validatedPickupPointId = rawActionPointId?.takeIf { id -> allPoints.any { it.id == id } }
         val explicitPointIds = when {
-            action.pickupPointId != null -> listOf(action.pickupPointId)
+            validatedPickupPointId != null -> listOf(validatedPickupPointId)
             allPoints.isNotEmpty() -> {
-                val targetText = action.pickupPointRaw?.takeIf { it.isNotBlank() } ?: rawText
-                PickupPointMatcher().match(targetText, allPoints).map { it.point.id }.distinct()
+                val pointMatcher = PickupPointMatcher()
+                listOfNotNull(
+                    rawActionPointId,
+                    action.pickupPointRaw?.takeIf { it.isNotBlank() },
+                    rawText.takeIf { it.isNotBlank() },
+                )
+                    .asSequence()
+                    .map { candidate -> pointMatcher.match(candidate, allPoints).map { it.point.id }.distinct() }
+                    .firstOrNull { it.isNotEmpty() }
+                    .orEmpty()
             }
             else -> emptyList()
         }
@@ -1110,7 +1120,7 @@ class GroupBuyCaptureService(
             cutoffIsEstimated = false,
             pickupAtEpochMillis = if (isCampusMeal) autofill.pickupAtEpochMillis else action.pickupAtEpochMillis,
             summary = summary,
-            pickupPointId = action.pickupPointId ?: autofill.providedPickupPointIds.firstOrNull(),
+            pickupPointId = validatedPickupPointId ?: autofill.providedPickupPointIds.firstOrNull(),
             pickupPointRaw = action.pickupPointRaw,
             providedPickupPointIds = autofill.providedPickupPointIds,
             timeSource = TimeSource.AI,

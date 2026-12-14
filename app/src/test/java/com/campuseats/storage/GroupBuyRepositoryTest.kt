@@ -983,4 +983,89 @@ class GroupBuyRepositoryTest {
             ),
         ).isEqualTo("pp-2")
     }
+
+    @Test
+    fun joinCampusActivity_onAlreadyJoinedAndClosedActivity_preservesIsClosed() = runTest {
+        val merchant = createMerchant("已结束修改取餐点")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        val activity = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+            ),
+        )
+        repository.joinCampusActivity(activity.id, "pp-1", "少辣")
+        val closed = repository.completeCampusActivity(activity.id)
+        assertThat(closed.disposition).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(closed.isClosed).isTrue()
+
+        val edited = repository.joinCampusActivity(activity.id, "pp-2", "不加香菜")
+        assertThat(edited.isClosed).isTrue()
+        assertThat(edited.disposition).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(edited.actualPickupPointId).isEqualTo("pp-2")
+        assertThat(edited.pickupNote).isEqualTo("不加香菜")
+        assertThat(HomeGroupSummary.isPendingCampusPickup(edited)).isFalse()
+    }
+
+    @Test
+    fun activityModeSwitch_campusToOnlineAndBack_preservesActualPickupNoteAndOrders() = runTest {
+        val merchant = createMerchant("切换形态商家")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        val orders = GroupBuyOrderRepository(database, clock)
+
+        val campus = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+                pickupPointId = "pp-1",
+                actualPickupPointId = "pp-2",
+                pickupNote = "免葱",
+                summary = "原校园团餐",
+            ),
+        )
+        orders.upsert(
+            GroupBuyOrderDraft(
+                activityId = campus.id,
+                items = listOf(GroupBuyOrderItem("双拼饭", 1, 1500)),
+            ),
+        )
+
+        val switchedOnline = repository.upsert(
+            GroupBuyActivityDraft(
+                id = campus.id,
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                providedPickupPointIds = campus.providedPickupPointIds,
+                pickupPointId = campus.pickupPointId,
+                actualPickupPointId = campus.actualPickupPointId,
+                pickupNote = campus.pickupNote,
+                summary = "切到线上",
+            ),
+        )
+        assertThat(switchedOnline.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+        assertThat(switchedOnline.actualPickupPointId).isEqualTo("pp-2")
+        assertThat(switchedOnline.pickupNote).isEqualTo("免葱")
+        assertThat(orders.observeOrdersForActivity(campus.id).first()).hasSize(1)
+
+        val switchedBackCampus = repository.upsert(
+            GroupBuyActivityDraft(
+                id = campus.id,
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+                providedPickupPointIds = switchedOnline.providedPickupPointIds,
+                pickupPointId = switchedOnline.pickupPointId,
+                actualPickupPointId = switchedOnline.actualPickupPointId,
+                pickupNote = switchedOnline.pickupNote,
+                summary = "切回校园",
+            ),
+        )
+        assertThat(switchedBackCampus.activityMode).isEqualTo(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
+        assertThat(switchedBackCampus.actualPickupPointId).isEqualTo("pp-2")
+        assertThat(switchedBackCampus.pickupNote).isEqualTo("免葱")
+        assertThat(switchedBackCampus.providedPickupPointIds).containsExactly("pp-1", "pp-2")
+        assertThat(orders.observeOrdersForActivity(campus.id).first()).hasSize(1)
+    }
 }

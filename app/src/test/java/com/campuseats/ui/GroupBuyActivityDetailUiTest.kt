@@ -624,4 +624,40 @@ class GroupBuyActivityDetailUiTest {
         composeRule.onAllNodesWithText("未填发货日期", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("跟团订单（", substring = true).assertCountEquals(0)
     }
+
+    @Test
+    fun missingActivityId_showsFallbackWithoutEditAction() {
+        composeRule.setContent {
+            CampusEatsApp(container = container, openGroupActivityId = "non-existent-id")
+        }
+        composeRule.waitForTag("activity_detail_missing")
+        composeRule.onNodeWithText("该开团活动已删除或不存在").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_detail_edit").assertDoesNotExist()
+        composeRule.onNodeWithTag("activity_detail_missing_back").performClick()
+        composeRule.waitForTag("tab_TODAY")
+    }
+
+    @Test
+    fun pendingVerificationEditComplete_navigatesToEditorAndPreservesDraft() {
+        val merchantId = createCampusMerchant("待核实编辑商家")
+        val pending = runBlocking {
+            container.groupBuyRepository.upsert(
+                GroupBuyActivityDraft(
+                    merchantId = merchantId,
+                    summary = "待编辑补全的活动",
+                    autoCaptured = true,
+                    pendingVerification = true,
+                ),
+            )
+        }
+
+        composeRule.setContent {
+            CampusEatsApp(container = container, openGroupActivityId = pending.id)
+        }
+        composeRule.waitForTag("activity_detail_pending_bar")
+        composeRule.onNodeWithTag("activity_detail_edit_complete").performClick()
+        composeRule.onNodeWithText("编辑开团活动").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_summary").performScrollTo()
+        composeRule.onNodeWithText("待编辑补全的活动").assertIsDisplayed()
+    }
 }

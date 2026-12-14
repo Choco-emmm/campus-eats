@@ -34,7 +34,7 @@ object ActivityStageRules {
      * 4. 预订状态为 CLOSED 且截单时刻为空 → 已截单
      * 5. 开订时刻存在且未到 → 待开订
      * 6. 开订时刻已到 且（截单时刻为空或未过）→ 可订中
-     * 7. 仅有截单时刻且未过 → 可订中
+     * 7. 仅有截单时刻且未过（取餐时刻为空或预订状态为 ACCEPTING）→ 可订中
      * 8. 三个时间都为空 且预订状态为 UNKNOWN → 待核实
      *
      * 其余时间信息不足以判定可订的情形一律归为待核实，缺失时间字段不会形成永远可订的僵尸活动。
@@ -72,7 +72,7 @@ object ActivityStageRules {
         if (openReached && cutoffPending) return ActivityStage.BOOKABLE
 
         val onlyCutoff = activity.openAtEpochMillis == null &&
-            activity.pickupAtEpochMillis == null &&
+            (activity.pickupAtEpochMillis == null || activity.bookingState == BookingState.ACCEPTING) &&
             activity.cutoffAtEpochMillis != null &&
             activity.cutoffAtEpochMillis > nowMillis
         if (onlyCutoff) return ActivityStage.BOOKABLE
@@ -203,8 +203,9 @@ object MerchantActiveActivitySummary {
         orders: List<GroupBuyOrder>,
         importedOrderIds: Set<String>,
         nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
     ): Boolean {
-        if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis)) return false
-        return ActivityStageRules.derive(activity, nowMillis) in visibleStages
+        if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis, zone)) return false
+        return ActivityStageRules.derive(activity, nowMillis, zone) in visibleStages
     }
 }

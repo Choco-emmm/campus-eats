@@ -11,6 +11,8 @@ import com.campuseats.parser.OpenAiCompatibleL2Client
 import com.campuseats.parser.ParseMode
 import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.ActivityStage
+import com.campuseats.storage.ActivityStageRules
 import com.campuseats.storage.AiEgressAuditRepository
 import com.campuseats.storage.AiTokenUsageRepository
 import com.campuseats.storage.BookingRepeat
@@ -397,5 +399,224 @@ class GroupBuyAutofillAndHosted268Test {
             zoneId = zone,
         )
         assertThat(discarded.pickupAtEpochMillis).isNull()
+    }
+
+    @Test
+    fun pureResolver_exactCutoffBoundary_equalAllowedAndOneMillisBeforeRejected() {
+        val cutoff = epochMillis(dec14, 12, 0)
+
+        val equalAllowed = GroupBuyAutofillResolver.resolve(
+            explicitPickupAt = cutoff,
+            explicitPointIds = emptyList(),
+            cutoffAtEpochMillis = cutoff,
+            mealDateEpochDay = dec14.toEpochDay(),
+            matchedRule = null,
+            effectiveDefaultPointIds = emptyList(),
+            recentConfirmedSameSlot = emptyList(),
+            zoneId = zone,
+        )
+        assertThat(equalAllowed.pickupAtEpochMillis).isEqualTo(cutoff)
+
+        val oneMillisBeforeRejected = GroupBuyAutofillResolver.resolve(
+            explicitPickupAt = cutoff - 1L,
+            explicitPointIds = emptyList(),
+            cutoffAtEpochMillis = cutoff,
+            mealDateEpochDay = dec14.toEpochDay(),
+            matchedRule = null,
+            effectiveDefaultPointIds = emptyList(),
+            recentConfirmedSameSlot = emptyList(),
+            zoneId = zone,
+        )
+        assertThat(oneMillisBeforeRejected.pickupAtEpochMillis).isNull()
+    }
+
+    @Test
+    fun hostedBatch_mixedEndedCancelledPendingActivities_filtersOpenAndRecentAndIsolatesNotes() = runTest {
+        val id = configureLunch(ParseMode.AI_HOSTED)
+        val yesterday = dec14.minusDays(1)
+        // 1) ENDED via past pickup (isClosed = false) -> excluded from openActivities, included in recentConfirmed.
+        val endedByPickup = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = id,
+                mealDateEpochDay = yesterday.toEpochDay(),
+                mealSlot = CampusMealSlot.LUNCH,
+                openAtEpochMillis = epochMillis(yesterday, 9, 0),
+                cutoffAtEpochMillis = epochMillis(yesterday, 11, 0),
+                pickupAtEpochMillis = epochMillis(yesterday, 12, 15),
+                summary = "昨日已取餐午场",
+                providedPickupPointIds = listOf("gate"),
+            ),
+        )
+        // 2) CANCELLED/SKIPPED -> excluded from both openActivities and recentConfirmed.
+        val skipped = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = id,
+                mealDateEpochDay = dec14.minusDays(2).toEpochDay(),
+                mealSlot = CampusMealSlot.LUNCH,
+                openAtEpochMillis = epochMillis(dec14.minusDays(2), 9, 0),
+                cutoffAtEpochMillis = epochMillis(dec14.minusDays(2), 11, 0),
+                pickupAtEpochMillis = epochMillis(dec14.minusDays(2), 12, 25),
+                disposition = GroupBuyDisposition.SKIPPED,
+                summary = "前日已跳过午场",
+            ),
+        )
+        // 3) PENDING_VERIFICATION -> kept in openActivities, excluded from recentConfirmed.
+        val pendingVerify = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = id,
+                mealDateEpochDay = dec14.toEpochDay(),
+                mealSlot = CampusMealSlot.LUNCH,
+                summary = "待核实午场",
+                autoCaptured = true,
+                pendingVerification = true,
+            ),
+        )
+        val transport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"SKIP\"}]}"}}]}""",
+            ),
+        )
+        service(transport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "幸福小院群",
+                current = listOf(HostedBatchMessage("m1", "午餐开团接龙啦", clock.nowEpochMillis(), null, false)),
+                history = emptyList(),
+            ),
+        )
+        val outbound = transport.requests.single().userText
+        val openSection = outbound.substringAfter("进行中活动：").substringBefore("同店近期已确认活动")
+        assertThat(openSection).contains(pendingVerify.id)
+        assertThat(openSection).doesNotContain(endedByPickup.id)
+        assertThat(openSection).doesNotContain(skipped.id)
+
+        val recentSection = outbound.substringAfter("同店近期已确认活动（仅供参考）：")
+        assertThat(recentSection).contains("12:15")
+        assertThat(recentSection).doesNotContain("12:25")
+        assertThat(recentSection).doesNotContain("待核实午场")
+        assertThat(outbound).doesNotContain("私人口味偏好不外发")
+    }
+
+    @Test
+    fun localLateCutoff_doesNotInvertOpenAfterCutoff_andCrossSlotDoesNotUseLunchWindow() = runTest {
+        configureLunch(ParseMode.LOCAL_ONLY)
+        val capture = service()
+
+        // Late cutoff: now is 11:30, message says 11:00 cutoff -> openAt must not be > cutoffAt.
+        clock.setMillis(epochMillis(dec14, 11, 30))
+        val lateOut = capture.ingestNotification(
+            groupKey = "幸福小院群",
+            messageId = "m-late",
+            text = "今天午餐 11:00 截单，12:10 取餐",
+            epochMillis = clock.nowEpochMillis(),
+        )
+        assertThat(lateOut).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val lateAct = (lateOut as GroupBuyCaptureOutcome.AutoPromoted).activities.single()
+        assertThat(lateAct.cutoffAtEpochMillis).isEqualTo(epochMillis(dec14, 11, 0))
+        if (lateAct.openAtEpochMillis != null) {
+            assertThat(lateAct.openAtEpochMillis!!).isAtMost(lateAct.cutoffAtEpochMillis!!)
+        }
+
+        // Cross-slot message ("明天晚餐开团接龙啦") with only LUNCH rule configured -> DINNER without LUNCH times.
+        // Advance clock forward past the 90s MessageAggregator window (do not move clock backwards on same groupKey).
+        clock.advanceByMillis(2 * 60_000L)
+        val dinnerOut = capture.ingestNotification(
+            groupKey = "幸福小院群",
+            messageId = "m-dinner",
+            text = "明天晚餐开团接龙啦",
+            epochMillis = clock.nowEpochMillis(),
+        )
+        assertThat(dinnerOut).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val dinnerAct = (dinnerOut as GroupBuyCaptureOutcome.AutoPromoted).activities.single()
+        assertThat(dinnerAct.mealSlot).isEqualTo(CampusMealSlot.DINNER)
+        assertThat(dinnerAct.pickupAtEpochMillis).isNull()
+    }
+
+    @Test
+    fun hostedBatch_datelessOpenClauseFollowedByDinnerClause_infersDinnerHistoryNotLunchRule() = runTest {
+        val id = configureLunch(ParseMode.AI_HOSTED)
+        val yesterday = dec14.minusDays(1)
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = id,
+                mealDateEpochDay = yesterday.toEpochDay(),
+                mealSlot = CampusMealSlot.LUNCH,
+                openAtEpochMillis = epochMillis(yesterday, 9, 0),
+                cutoffAtEpochMillis = epochMillis(yesterday, 11, 0),
+                pickupAtEpochMillis = epochMillis(yesterday, 12, 10),
+                summary = "昨日午场",
+            ),
+        )
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = id,
+                mealDateEpochDay = yesterday.toEpochDay(),
+                mealSlot = CampusMealSlot.DINNER,
+                openAtEpochMillis = epochMillis(yesterday, 14, 0),
+                cutoffAtEpochMillis = epochMillis(yesterday, 16, 30),
+                pickupAtEpochMillis = epochMillis(yesterday, 17, 45),
+                summary = "昨日晚场",
+            ),
+        )
+        val transport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"SKIP\"}]}"}}]}""",
+            ),
+        )
+        service(transport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "幸福小院群",
+                current = listOf(HostedBatchMessage("m1", "明天开团啦，晚餐 17:30 取餐", clock.nowEpochMillis(), null, false)),
+                history = emptyList(),
+            ),
+        )
+        val outbound = transport.requests.single().userText
+        val recentSection = outbound.substringAfter("同店近期已确认活动（仅供参考）：")
+        assertThat(recentSection).contains("17:45")
+        assertThat(recentSection).doesNotContain("12:10")
+    }
+
+    @Test
+    fun hostedBatch_unvalidatedPickupPointId_resolvesByNameOrFallsBackWithoutFkError_andCutoffOnlyIsBookable() = runTest {
+        configureLunch(ParseMode.AI_HOSTED)
+
+        // 1) 模型将取餐点名称（而非 id）填入 pickupPointId，且仅提供 cutoffAt（无 openAt/pickupAt）
+        val nameAsIdTransport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"CREATE\",\"supplyMode\":\"CAMPUS_GROUP_MEAL\",\"cutoffAt\":\"2026-12-14 11:00\",\"pickupPointId\":\"广工南门\",\"summary\":\"今日午场南门团\"}]}"}}]}""",
+            ),
+        )
+        val nameOutcome = service(nameAsIdTransport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "幸福小院群",
+                current = listOf(HostedBatchMessage("m1", "今天午餐 11:00 截单", clock.nowEpochMillis(), null, false)),
+                history = emptyList(),
+            ),
+        )
+        assertThat(nameOutcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val firstSaved = groupBuys.observeActivities().first().single { it.summary == "今日午场南门团" }
+        assertThat(firstSaved.pickupPointId).isEqualTo("gate")
+        assertThat(firstSaved.providedPickupPointIds).containsExactly("gate")
+        assertThat(firstSaved.pickupAtEpochMillis).isEqualTo(epochMillis(dec14, 12, 5))
+        assertThat(firstSaved.bookingState).isEqualTo(BookingState.ACCEPTING)
+        assertThat(ActivityStageRules.derive(firstSaved, clock.nowEpochMillis(), zone))
+            .isEqualTo(ActivityStage.BOOKABLE)
+
+        // 2) 模型幻觉生成不存在的 pickupPointId（且原文无匹配取餐点）→ 不触发外键崩溃，回退商家默认取餐点
+        val hallucinatedIdTransport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"CREATE\",\"supplyMode\":\"CAMPUS_GROUP_MEAL\",\"cutoffAt\":\"2026-12-15 11:00\",\"pickupPointId\":\"hallucinated-nonexistent-point\",\"pickupPointRaw\":\"未知地点\",\"summary\":\"明日午场默认点\"}]}"}}]}""",
+            ),
+        )
+        val fallbackOutcome = service(hallucinatedIdTransport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "幸福小院群",
+                current = listOf(HostedBatchMessage("m2", "明天午餐 11:00 截单", clock.nowEpochMillis(), null, false)),
+                history = emptyList(),
+            ),
+        )
+        assertThat(fallbackOutcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val secondSaved = groupBuys.observeActivities().first().single { it.summary == "明日午场默认点" }
+        assertThat(secondSaved.pickupPointId).isEqualTo("gate")
+        assertThat(secondSaved.providedPickupPointIds).containsExactly("gate", "hall").inOrder()
     }
 }

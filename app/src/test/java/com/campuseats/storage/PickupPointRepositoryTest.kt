@@ -295,4 +295,46 @@ class PickupPointRepositoryTest {
         assertThat(updatedActivity.providedPickupPointIds).containsExactly("pp-2")
         assertThat(updatedActivity.pickupNote).isEqualTo("微辣")
     }
+
+    @Test
+    fun delete_clearsAllFiveReferencesAtomicallyWithoutForeignKeyFailures() = runTest {
+        val merchant = merchantRepository.createMerchant(
+            MerchantDraft(
+                id = "m-all-refs",
+                name = "全引用商家",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                channels = emptyList(),
+            ),
+        )
+        repository.upsert(PickupPointDraft(id = "pp-del", name = "待删点"))
+        merchantRepository.replaceDefaultPickupPointIds(merchant.merchant.id, listOf("pp-del"))
+        val source = watchSourceRepository.save(
+            merchantId = merchant.merchant.id,
+            sourceName = "全引用群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("pp-del"),
+        )
+        watchSourceRepository.setLastPickupPointId(source.id, "pp-del")
+        val activity = groupBuyRepository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "全引用活动",
+                pickupPointId = "pp-del",
+                providedPickupPointIds = listOf("pp-del"),
+                actualPickupPointId = "pp-del",
+            ),
+        )
+
+        repository.delete("pp-del")
+
+        assertThat(repository.listAll()).isEmpty()
+        assertThat(merchantRepository.getMerchant(merchant.merchant.id)!!.merchant.defaultPickupPointIds).isEmpty()
+        assertThat(database.sourcePickupPointDao().listPointIdsForSource(source.id)).isEmpty()
+        assertThat(watchSourceRepository.getLastPickupPointId(source.id)).isNull()
+        val reloaded = groupBuyRepository.getActivity(activity.id)!!
+        assertThat(reloaded.pickupPointId).isNull()
+        assertThat(reloaded.actualPickupPointId).isNull()
+        assertThat(reloaded.providedPickupPointIds).isEmpty()
+        assertThat(reloaded.offeredPickupPointIds).isEmpty()
+    }
 }
