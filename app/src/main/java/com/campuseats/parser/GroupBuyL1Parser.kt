@@ -2,8 +2,8 @@ package com.campuseats.parser
 
 import com.campuseats.core.Clock
 
-/** 解析出的动作类型：开团 / 截单倒计时 / 停接截单 / 中性待核实。 */
-enum class CaptureAction { OPEN, COUNTDOWN_CUTOFF, STOP_CLOSED, NEUTRAL }
+/** 解析出的动作类型：开团 / 截单倒计时 / 未来截单预告 / 停接截单 / 中性待核实。 */
+enum class CaptureAction { OPEN, COUNTDOWN_CUTOFF, FUTURE_CUTOFF, STOP_CLOSED, NEUTRAL }
 
 /**
  * L1 离线解析结果（纯 Kotlin，零 Android 依赖）。
@@ -23,6 +23,7 @@ data class L1ParseResult(
     val isNoise: Boolean,
     val matchedHit: KeywordHit? = null,
     val countdownCutoffMinutes: Int? = null,
+    val futureCutoff: FutureCutoffDetector.FutureCutoff? = null,
 )
 
 /**
@@ -56,14 +57,23 @@ class GroupBuyL1Parser {
         val watchSignal = watchType != null && WatchSignals.matches(watchType, cleaned, clock, keywords)
         // 倒计时先于停接词判定：「还有 10 分钟截单」仍在接单，不算明确停接。
         val countdown = CountdownCutoffDetector.minutes(cleaned)
+        val futureCutoff = FutureCutoffDetector.detect(cleaned, clock)
         val stopHit = keywords.hitStop(cleaned)
         val openHit = keywords.hitOpen(cleaned)
+        // 保持既有停接优先于开团的口径；携带严格晚于当前时刻未来截单预告的纯状态停接，
+        // 在编排层资格判定后改走截单更新链路，不参与关单。
         val action = when {
             countdown != null -> CaptureAction.COUNTDOWN_CUTOFF
             stopHit != null -> CaptureAction.STOP_CLOSED
             openHit != null -> CaptureAction.OPEN
             watchSignal -> CaptureAction.OPEN
             else -> CaptureAction.NEUTRAL
+        }
+        // 命中词跟随胜出动作：开团胜出时不把截单词记成停接类别；未来截单预告不落停接线索。
+        val matchedHit = when (action) {
+            CaptureAction.OPEN -> openHit
+            CaptureAction.STOP_CLOSED -> stopHit
+            else -> null
         }
 
         return L1ParseResult(
@@ -73,8 +83,9 @@ class GroupBuyL1Parser {
             specificTime = slots.any { it.hasSpecificTime },
             candidateMerchantName = extractMerchantName(cleaned, keywords),
             isNoise = false,
-            matchedHit = stopHit ?: openHit,
+            matchedHit = matchedHit,
             countdownCutoffMinutes = countdown,
+            futureCutoff = futureCutoff,
         )
     }
 

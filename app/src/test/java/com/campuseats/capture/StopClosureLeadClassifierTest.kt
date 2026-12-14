@@ -49,6 +49,20 @@ class StopClosureLeadClassifierTest {
     }
 
     @Test
+    fun futureCutoffAnnouncement_isNotStopClosureLead() {
+        // 未来截单预告仍在接单：即使落库类别为 STOP，也不渲染成停接线索。
+        val cutoff = lead(
+            rawText = "波波团餐：明天上午 10:00 截团",
+            hitKeyword = "截团",
+            hitOrigin = "GLOBAL",
+            hitCategory = "STOP",
+        )
+
+        assertThat(StopClosureLeadClassifier.isStopClosureLead(cutoff)).isFalse()
+        assertThat(StopClosureLeadClassifier.hitStopKeyword(cutoff)).isNull()
+    }
+
+    @Test
     fun legacyLeadWithoutCategory_fallsBackToBuiltInScan() {
         // 旧数据 / 手工线索没有命中类别字段：回退内置词表正文扫描，行为与升级前一致。
         val legacy = lead(rawText = "波波团餐：现在停接")

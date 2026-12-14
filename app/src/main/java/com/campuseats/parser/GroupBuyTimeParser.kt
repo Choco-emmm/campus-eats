@@ -47,7 +47,10 @@ object GroupBuyTimeParser {
 
     /** 餐段复合名词含「下午 / 午」字样，判断 12 小时制时段移位时需先屏蔽，避免把上午截团误移到夜间。 */
     private val MEAL_SLOT_NOUNS = Regex("""下午餐|下午茶""")
-    private val CUTOFF_KEYWORDS = arrayOf("截团", "截单", "截止", "停接")
+    private val CUTOFF_KEYWORDS = arrayOf(
+        "截团", "截单", "截止", "停接",
+        "停止接龙", "停止接单", "停止报名", "截止报名",
+    )
     private val ADJACENT_PM_MARKER = Regex("""(?:下午|晚上|今晚|傍晚|晚间|晚)\s*$""")
 
     /** 凌晨 / 半夜等明确夜间早段语境；出现时保留 00:00–06:00 时刻，不再防呆丢弃。 */
