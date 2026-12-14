@@ -57,16 +57,14 @@ object GroupBuyAutofillResolver {
         recentConfirmedSameSlot: List<GroupBuyActivity>,
         zoneId: ZoneId,
     ): Long? {
-        if (explicitPickupAt != null) return explicitPickupAt
+        fun valid(candidate: Long) = cutoffAtEpochMillis == null || candidate >= cutoffAtEpochMillis
+        if (explicitPickupAt != null) return explicitPickupAt.takeIf(::valid)
         if (mealDateEpochDay == null) return null
 
         val mealDate = LocalDate.ofEpochDay(mealDateEpochDay)
-        val ruleCandidate = matchedRule?.pickupMinuteOfDay?.let { minute ->
-            anchorMinuteOnDate(mealDate, minute, zoneId)
-        }?.takeIf { candidate ->
-            cutoffAtEpochMillis == null || candidate >= cutoffAtEpochMillis
+        matchedRule?.pickupMinuteOfDay?.let { minute ->
+            return anchorMinuteOnDate(mealDate, minute, zoneId).takeIf(::valid)
         }
-        if (ruleCandidate != null) return ruleCandidate
 
         return recentConfirmedSameSlot
             .asSequence()
@@ -76,9 +74,7 @@ object GroupBuyAutofillResolver {
                 val time = Instant.ofEpochMilli(recentPickup).atZone(zoneId).toLocalTime()
                 mealDate.atTime(time).atZone(zoneId).toInstant().toEpochMilli()
             }
-            .firstOrNull { candidate ->
-                cutoffAtEpochMillis == null || candidate >= cutoffAtEpochMillis
-            }
+            .firstOrNull()?.takeIf(::valid)
     }
 
     private fun resolveProvidedPointIds(

@@ -5,7 +5,6 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.notify.HostedBatchMessage
 import com.campuseats.notify.HostedBatchRequest
-import com.campuseats.parser.AiModule
 import com.campuseats.parser.AuditedL2Transport
 import com.campuseats.parser.ByokConfig
 import com.campuseats.parser.OpenAiCompatibleL2Client
@@ -33,7 +32,6 @@ import com.campuseats.storage.TimeSource
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
-import com.campuseats.testutil.FakeL2ParserClient
 import com.campuseats.testutil.FakeL2Transport
 import com.campuseats.testutil.FakeOcrEngine
 import com.google.common.truth.Truth.assertThat
@@ -86,6 +84,137 @@ class GroupBuyAutofillAndHosted268Test {
     @After
     fun tearDown() {
         db.close()
+    }
+
+    private suspend fun configureLunch(mode: ParseMode): String {
+        val id = merchants.createMerchant(
+            MerchantDraft(
+                name = "幸福小院",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                notes = "私人口味偏好不外发",
+                channels = emptyList(),
+            ),
+        ).merchant.id
+        pickupPoints.upsert(PickupPointDraft(id = "gate", name = "广工南门"))
+        pickupPoints.upsert(PickupPointDraft(id = "hall", name = "广工三饭"))
+        merchants.replaceDefaultPickupPointIds(id, listOf("gate", "hall"))
+        merchants.updateBookingWindowRules(
+            id,
+            listOf(
+                BookingWindowRule(
+                    id = "lunch",
+                    slot = CampusMealSlot.LUNCH,
+                    repeat = BookingRepeat.DAILY,
+                    openMinuteOfDay = 9 * 60,
+                    cutoffMinuteOfDay = 11 * 60,
+                    pickupMinuteOfDay = 12 * 60 + 5,
+                ),
+            ),
+        )
+        val source = watchSources.save(
+            merchantId = id,
+            sourceName = "幸福小院群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+            parseMode = mode,
+        )
+        watchSources.setLastPickupPointId(source.id, "hall")
+        return id
+    }
+
+    private fun service(transport: FakeL2Transport = FakeL2Transport()) = GroupBuyCaptureService(
+        ocrEngine = FakeOcrEngine(),
+        merchants = merchants,
+        leadRepository = leads,
+        groupBuyRepository = groupBuys,
+        clock = clock,
+        watchSources = watchSources,
+        pickupPoints = pickupPoints,
+        l2Client = OpenAiCompatibleL2Client(
+            configProvider = { ByokConfig("https://api.example.com", "demo-model", "sk-test-key") },
+            transport = AuditedL2Transport(transport, aiAudit, usageRepo, clock, redactBeforeSend = { true }),
+        ),
+    )
+
+    @Test
+    fun hostedShortMessage_usesMatchedWindowAndSendsOnlyRecentLunchesInOneRequest() = runTest {
+        val id = configureLunch(ParseMode.AI_HOSTED)
+        for (daysAgo in 1L..5L) {
+            val day = dec14.minusDays(daysAgo)
+            groupBuys.upsert(
+                GroupBuyActivityDraft(
+                    merchantId = id,
+                    mealDateEpochDay = day.toEpochDay(),
+                    mealSlot = if (daysAgo == 2L) CampusMealSlot.DINNER else CampusMealSlot.LUNCH,
+                    openAtEpochMillis = epochMillis(day, 8, 40),
+                    cutoffAtEpochMillis = epochMillis(day, 10, 50),
+                    pickupAtEpochMillis = epochMillis(day, 12, 20),
+                    providedPickupPointIds = listOf("gate"),
+                    summary = "往期接龙",
+                ),
+            )
+        }
+        val transport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"CREATE\",\"summary\":\"午餐接龙\"}]}"}}]}""",
+            ),
+        )
+        service(transport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "幸福小院群",
+                current = listOf(HostedBatchMessage("m1", "午餐开团接龙啦", clock.nowEpochMillis(), null, false)),
+                history = emptyList(),
+            ),
+        )
+        val text = transport.requests.single().userText
+        assertThat(text).contains("2026-12-13")
+        assertThat(text).contains("2026-12-11")
+        assertThat(text).contains("2026-12-10")
+        assertThat(text).doesNotContain("2026-12-12")
+        assertThat(text).doesNotContain("2026-12-09")
+        assertThat(text).contains("开订 08:40 截单 10:50 取餐 12:20 取餐点：广工南门")
+        assertThat(text).contains("上次常选取餐点：广工三饭")
+        assertThat(text).contains("取餐 12:05")
+        assertThat(text).doesNotContain("私人口味偏好不外发")
+        val saved = groupBuys.observeActivities().first().single { it.summary == "午餐接龙" }
+        assertThat(saved.providedPickupPointIds).containsExactly("gate", "hall")
+        assertThat(saved.pickupAtEpochMillis).isEqualTo(epochMillis(dec14, 12, 5))
+    }
+
+    @Test
+    fun localShortMessage_fillsLockedDefaultsAndPreservesManualCorrection() = runTest {
+        val id = configureLunch(ParseMode.LOCAL_ONLY)
+        val capture = service()
+        suspend fun notify(messageId: String, text: String) = capture.ingestNotification(
+            groupKey = "幸福小院群",
+            messageId = messageId,
+            text = text,
+            epochMillis = clock.nowEpochMillis(),
+        )
+
+        notify("m1", "午餐开团接龙啦")
+        val first = groupBuys.observeActivities().first().single()
+        assertThat(first.pickupAtEpochMillis).isEqualTo(epochMillis(dec14, 12, 5))
+        assertThat(first.providedPickupPointIds).containsExactly("gate", "hall")
+
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                id = first.id,
+                merchantId = id,
+                openAtEpochMillis = first.openAtEpochMillis,
+                cutoffAtEpochMillis = first.cutoffAtEpochMillis,
+                pickupAtEpochMillis = epochMillis(dec14, 12, 35),
+                pickupPointId = "hall",
+                providedPickupPointIds = listOf("hall"),
+                summary = "人工修正",
+            ),
+        )
+        notify("m2", "午餐开团接龙，今天加菜")
+        val saved = groupBuys.observeActivities().first().single()
+        assertThat(saved.id).isEqualTo(first.id)
+        assertThat(saved.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(saved.pickupAtEpochMillis).isEqualTo(epochMillis(dec14, 12, 35))
+        assertThat(saved.providedPickupPointIds).containsExactly("hall")
     }
 
     private fun sampleActivity(
@@ -175,7 +304,8 @@ class GroupBuyAutofillAndHosted268Test {
         assertThat(fromHistory.providedPickupPointIds).containsExactly("p-hist")
 
         // Anti-inversion guard: fallback candidate < cutoffAt is discarded.
-        val lateCutoff = epochMillis(dec14, 12, 45)
+        // A later historical 12:30 pickup must not mask an invalid 12:00 rule.
+        val lateCutoff = epochMillis(dec14, 12, 15)
         val discarded = GroupBuyAutofillResolver.resolve(
             explicitPickupAt = null,
             explicitPointIds = emptyList(),
