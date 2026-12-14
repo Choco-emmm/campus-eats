@@ -1147,9 +1147,13 @@ class GroupBuyCaptureService(
 
     /**
      * 倒计时 / 停接消息的场次定位：正文明确日期 / 餐段优先；缺失时用商家预订窗口推断；
-     * 仍不足则保留待确认线索，不静默猜测。
+     * 仍不足则保留待确认线索，不静默猜测。线上团购无餐段与用餐日归场，只按商家 + 接龙标识定位。
      */
     private fun resolveScope(result: L1ParseResult, merchant: com.campuseats.storage.Merchant, text: String): ResolvedScope {
+        val bookingKey = BookingIdentityKey.fromText(text)
+        if (!merchant.supplyMode.supportsMealSlot) {
+            return ResolvedScope(dateEpochDay = null, mealSlot = null, bookingKey = bookingKey)
+        }
         val slot = result.slots.firstOrNull()
         val inferred = BookingWindowResolver.resolve(
             clock.nowEpochMillis(),
@@ -1161,7 +1165,7 @@ class GroupBuyCaptureService(
             else -> slot?.dateEpochDay ?: inferred?.mealDateEpochDay
         }
         val mealSlot = slot?.bucket?.toMealSlot() ?: inferred?.slot
-        return ResolvedScope(date, mealSlot, BookingIdentityKey.fromText(text))
+        return ResolvedScope(date, mealSlot, bookingKey)
     }
 
     /** 停接场次定位结论：唯一定位到一场可关闭活动，或给出不可唯一定位的原因。 */
@@ -1228,7 +1232,10 @@ class GroupBuyCaptureService(
         if (targets.size > 1) {
             return StopClosureDecision.NotLocated(StopClosureLocatability.MULTIPLE_MATCHING_ACTIVITIES)
         }
+        // 线上团购不按用餐日 / 餐段归场，日期或餐段单侧缺失不构成身份残缺。
+        val campusMeal = match.profile.merchant.supplyMode.supportsMealSlot
         val identityReason = when {
+            !campusMeal -> null
             result.explicitDate && !evidence.mealBucket -> StopClosureLocatability.DATE_ONLY_NO_MEAL_SLOT
             !result.explicitDate && evidence.mealBucket -> StopClosureLocatability.MEAL_SLOT_ONLY_NO_DATE
             !result.explicitDate && !evidence.mealBucket -> StopClosureLocatability.NO_SLOT_IDENTITY
@@ -1403,6 +1410,11 @@ class GroupBuyCaptureService(
         }
         val matchedBookingRule = matchedRule?.takeIf { reuse }
         val inferredMealSlot = matchedRule?.slot ?: rawMealSlot
+        // 历史模板回填：原文未明示凌晨 / 半夜时，拒绝沿用落在 00:00–06:00 的倒挂早段时刻。
+        val explicitDawnContext = rawText.contains("凌晨") || rawText.contains("半夜")
+        fun isDawnAnomalous(millis: Long?): Boolean = millis != null &&
+            java.time.Instant.ofEpochMilli(millis).atZone(zone)
+                .let { it.hour * 60 + it.minute } < 6 * 60
         val history = if (isCampusMeal && reuse) {
             val session = inferredMealSlot?.let {
                 if (it == CampusMealSlot.LUNCH) MealSession.LUNCH else MealSession.EVENING
@@ -1414,7 +1426,8 @@ class GroupBuyCaptureService(
                 // 倒挂历史模板（开订 > 截单 或 截单 > 取餐）一律拒绝沿用。
                 val openAfterCutoff = o != null && c != null && o > c
                 val cutoffAfterPickup = c != null && p != null && c > p
-                !openAfterCutoff && !cutoffAfterPickup
+                val dawnGhost = !explicitDawnContext && listOf(o, c, p).any(::isDawnAnomalous)
+                !openAfterCutoff && !cutoffAfterPickup && !dawnGhost
             }
         } else null
         val recentConfirmedSameSlot = if (isCampusMeal && inferredMealSlot != null) {

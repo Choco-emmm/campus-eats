@@ -172,13 +172,19 @@ class GroupBuyRepository(
                     draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
                 )
             }
-        val mealSlot = draft.mealSlot
-            ?: existing?.mealSlot
-            ?: draft.takeIf { it.mealSlotResolved }?.let {
-                MealIdentity.mealSlot(
-                    draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
-                )
-            }
+        // 线上团购无午 / 晚餐段概念（GLOSSARY.md「开团活动」）：任何草稿 / 既有活动 / 时刻推演
+        // 都不得为其写入餐段；仅校园团餐允许保留或按锚点时刻推演餐段。
+        val mealSlot = if (activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+            draft.mealSlot
+                ?: existing?.mealSlot
+                ?: draft.takeIf { it.mealSlotResolved }?.let {
+                    MealIdentity.mealSlot(
+                        draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+                    )
+                }
+        } else {
+            null
+        }
         // 预告（开订时刻在未来）在确认接单前保持 UNKNOWN，不默认成正在接单；
         // 待核实活动（低置信度 / 缺关键时间）同样保留 UNKNOWN，交人工补全。
         val isFuturePreview = draft.openAtEpochMillis != null &&
@@ -527,6 +533,9 @@ class GroupBuyRepository(
     ): Boolean {
         val activityKey = activity.bookingKey?.takeIf { it.isNotBlank() }
         if (bookingKey != null && activityKey != null && bookingKey != activityKey) return false
+
+        // 线上团购只按商家 + 未结束状态（+ 接龙标识）定位，用餐日与餐段都不参与归场。
+        if (activity.activityMode != GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return true
 
         if (mealDateEpochDay != null) {
             val activityDate = activity.mealDateEpochDay ?: activityDateEpochDay(activity, zone)

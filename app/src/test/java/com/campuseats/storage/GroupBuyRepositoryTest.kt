@@ -69,6 +69,48 @@ class GroupBuyRepositoryTest {
     }
 
     @Test
+    fun onlineActivity_neverPersistsSlot_andLocatesWithoutDateOrSlot() = runTest {
+        val online = createMerchant("线上吐司", SupplyMode.ONLINE_BAKERY)
+        val onlineActivity = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = online.merchant.id,
+                openAtEpochMillis = now - 3_600_000L,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                pickupAtEpochMillis = now + 3_900_000L,
+            ),
+        )
+        assertThat(onlineActivity.mealSlot).isNull()
+
+        // 线上定位不依赖用餐日 / 餐段：传入错配餐段仍能命中未结束活动。
+        val matched = repository.locateOpenActivities(
+            online.merchant.id,
+            mealDateEpochDay = null,
+            mealSlot = CampusMealSlot.DINNER,
+            bookingKey = null,
+        )
+        assertThat(matched.map { it.id }).containsExactly(onlineActivity.id)
+    }
+
+    @Test
+    fun campusActivity_stillScopedByDateAndSlot() = runTest {
+        val campus = createMerchant("校园小馆", SupplyMode.CAMPUS_GROUP_MEAL)
+        val lunch = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = campus.merchant.id,
+                openAtEpochMillis = now - 3_600_000L,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                pickupAtEpochMillis = now + 3_900_000L,
+                mealSlot = CampusMealSlot.LUNCH,
+            ),
+        )
+
+        assertThat(repository.locateOpenActivities(campus.merchant.id, null, CampusMealSlot.LUNCH, null)
+            .map { it.id }).containsExactly(lunch.id)
+        assertThat(repository.locateOpenActivities(campus.merchant.id, null, CampusMealSlot.DINNER, null))
+            .isEmpty()
+    }
+
+    @Test
     fun repositoryStaysPermissive_newActivityForUnsupportedSupplyModeIsPersisted() = runTest {
         // 仓库是持久化边界：形态策略在入口层（`groupBuyActivityEntry()`）。
         // 日程建议、程序化补建与既有夹具都直接走仓储，仓储不得因形态拒绝写入。

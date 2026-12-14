@@ -32,6 +32,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.campuseats.core.Clock
 import com.campuseats.core.DAY_MILLIS
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.HomeGroupSummary
 import kotlinx.coroutines.delay
@@ -154,7 +155,9 @@ private fun BookableMealRow(
     val dayLabel = HomeGroupSummary.displayMealDate(activity, zoneId)?.let {
         HomeGroupSummary.mealDayLabel(it.toEpochDay(), todayEpochDay)
     }
-    val slotLabel = activity.mealSlot?.displayName
+    val slotLabel = activity.mealSlot
+        ?.takeIf { activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL }
+        ?.displayName
     val cutoffLabel = activity.cutoffAtEpochMillis
         ?.let { "截单 ${GroupBuyTimes.instantText(it, zoneId)}" }
         ?: GroupBuyTimes.cutoffMissingLabel(activity.bookingState)
