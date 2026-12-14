@@ -116,7 +116,7 @@ class AiRuleEditAndWindowAdjust261Test {
     }
 
     @Test
-    fun editAndPromoteRule_pickupPointChoice_attachesToSourcesAndSuppressesOriginal() = runTest {
+    fun editAndPromoteRule_pickupPointChoice_inheritsMerchantDefaultAndSuppressesOriginal() = runTest {
         val profile = merchants.createMerchant(
             MerchantDraft(
                 name = "小圆烘焙",
@@ -144,7 +144,8 @@ class AiRuleEditAndWindowAdjust261Test {
         )
 
         val sources = watchSources.listForMerchant(merchantId)
-        assertThat(sources.single().pickupPointIds).contains(point.id)
+        assertThat(sources.single().pickupPointIds).isEmpty()
+        assertThat(watchSources.listSupportedPointIds(sources.single().id)).containsExactly(point.id)
         assertThat(suspectedRules.listActive(merchantId)).isEmpty()
         assertThat(suspectedRules.isIgnored(merchantId, "西区外卖柜")).isTrue()
     }
