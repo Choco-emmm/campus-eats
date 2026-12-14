@@ -2,6 +2,8 @@ package com.campuseats.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,15 +41,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.ExportSummary
 import com.campuseats.storage.backup.FullImportMode
 import com.campuseats.storage.backup.ImportSummary
 
 /**
- * 双模式 JSON 导入导出入口（ADR-0002）。
- * 文件选择与读写由上层 `CampusEatsApp` 经薄端口封装，本页只负责动作分发与提示。
+ * 双模式备份与清单导入导出入口（ADR-0002 / ADR-0019）。
+ * 文件选择与读写由上层 `DataBackupHost` 经薄端口封装，本页只负责动作分发与提示。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DataBackupScreen(
     onBack: () -> Unit,
@@ -55,6 +58,7 @@ fun DataBackupScreen(
     onImportTemplate: () -> Unit,
     onExportFull: () -> Unit,
     onImportFull: (FullImportMode) -> Unit,
+    onExportFullJson: () -> Unit = {},
     exportSummary: ExportSummary? = null,
     snapshots: List<String> = emptyList(),
     lastImportSummary: ImportSummary? = null,
@@ -107,13 +111,16 @@ fun DataBackupScreen(
             BackupCard(
                 icon = Icons.Default.Backup,
                 title = "个人全量备份",
-                description = "导出全部结构化业务记录（商家、渠道、分组、用餐记录、查价计划、开团活动、囤货条目、三温区空间配置与自动生成偏好），连同本地识别词表定制一并备份；本机回看配图不落盘。",
+                description = "导出全部结构化业务记录（商家、渠道、分组、用餐记录、查价计划、开团活动、囤货条目、三温区空间配置、自动生成偏好与 AI 推测规律），连同本地识别词表定制一并打包为 .zip（含回看配图）；也可仅导出纯文本 JSON。",
                 exportLabel = "导出全量备份",
                 importLabel = null,
                 onExport = onExportFull,
                 onImport = null,
                 exportTag = "export_full_button",
                 importTag = null,
+                secondaryExportLabel = "仅导纯文本 JSON",
+                onSecondaryExport = onExportFullJson,
+                secondaryExportTag = "export_full_json_button",
             )
 
             Card(
@@ -202,6 +209,14 @@ fun DataBackupScreen(
 
 @Composable
 private fun ExportSummaryCard(summary: ExportSummary) {
+    val baseLine = "商家 ${summary.merchants} · 渠道 ${summary.channels} · 分组 ${summary.groups} · " +
+        "用餐记录 ${summary.meals} · 计划 ${summary.plans} · 活动 ${summary.activities} · " +
+        "订单 ${summary.orders} · 取餐点 ${summary.pickupPoints} · 来源 ${summary.watchSources}"
+    val summaryText = if (summary.mode == BackupMode.FULL) {
+        "$baseLine · 含 ${summary.images} 张回看图"
+    } else {
+        baseLine
+    }
     Card(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -217,9 +232,7 @@ private fun ExportSummaryCard(summary: ExportSummary) {
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                "商家 ${summary.merchants} · 渠道 ${summary.channels} · 分组 ${summary.groups} · " +
-                    "用餐记录 ${summary.meals} · 计划 ${summary.plans} · 活动 ${summary.activities} · " +
-                    "订单 ${summary.orders} · 取餐点 ${summary.pickupPoints} · 来源 ${summary.watchSources}",
+                summaryText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -308,6 +321,7 @@ private fun SnapshotCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BackupCard(
     icon: ImageVector,
@@ -319,6 +333,9 @@ private fun BackupCard(
     onImport: (() -> Unit)?,
     exportTag: String,
     importTag: String?,
+    secondaryExportLabel: String? = null,
+    onSecondaryExport: (() -> Unit)? = null,
+    secondaryExportTag: String? = null,
 ) {
     Card(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
@@ -348,9 +365,20 @@ private fun BackupCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(onClick = onExport, modifier = Modifier.testTag(exportTag)) {
                     Text(exportLabel)
+                }
+                if (secondaryExportLabel != null && onSecondaryExport != null && secondaryExportTag != null) {
+                    OutlinedButton(
+                        onClick = onSecondaryExport,
+                        modifier = Modifier.testTag(secondaryExportTag),
+                    ) {
+                        Text(secondaryExportLabel)
+                    }
                 }
                 if (importLabel != null && onImport != null && importTag != null) {
                     OutlinedButton(onClick = onImport, modifier = Modifier.testTag(importTag)) {

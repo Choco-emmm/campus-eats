@@ -76,10 +76,6 @@ import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MerchantProfile
-import com.campuseats.storage.backup.BackupMode
-import com.campuseats.storage.backup.ExportSummary
-import com.campuseats.storage.backup.FullImportMode
-import com.campuseats.storage.backup.ImportSummary
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.StanceSuggestion
@@ -151,7 +147,7 @@ import com.campuseats.core.VisionEntryDisabledReason
 import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.core.VisionSupport
 import com.campuseats.ui.settings.ModelSettingsScreen
-import com.campuseats.ui.settings.DataBackupScreen
+import com.campuseats.ui.settings.DataBackupHost
 import com.campuseats.ui.settings.KeepAliveHintBar
 import com.campuseats.ui.settings.KeywordLexiconScreen
 import com.campuseats.ui.settings.PickupPointsScreen
@@ -693,93 +689,6 @@ fun CampusEatsApp(
                 }.onFailure {
                     leadL2Errors = leadL2Errors + (lead.id to (it.message ?: "AI 辅助解析失败"))
                 }
-            }
-        }
-
-        // 双模式 JSON 导入导出：文档选择走 SAF 启动器，读写经薄端口，核心逻辑在 BackupService。
-        var pendingExport by remember { mutableStateOf<BackupMode?>(null) }
-        var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
-        var exportSummary by remember { mutableStateOf<ExportSummary?>(null) }
-        var lastImportSummary by remember { mutableStateOf<ImportSummary?>(null) }
-        var snapshots by remember { mutableStateOf<List<String>>(emptyList()) }
-
-        val createDocumentLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument("application/json")
-        ) { uri ->
-            val kind = pendingExport
-            pendingExport = null
-            if (uri == null || kind == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                runCatching {
-                    val file = when (kind) {
-                        BackupMode.TEMPLATE -> container.backupService.exportTemplate()
-                        BackupMode.FULL -> container.backupService.exportFull()
-                    }
-                    val text = container.backupService.encode(file)
-                    val store = container.backupDocumentStore ?: error("文档存储未初始化")
-                    store.writeText(uri.toString(), text)
-                    ExportSummary.from(file)
-                }.onSuccess { summary ->
-                    exportSummary = summary
-                    showMessage(exportResultMessage(kind, summary))
-                }.onFailure { showMessage(it.message ?: "导出失败") }
-            }
-        }
-
-        val openDocumentLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.OpenDocument()
-        ) { uri ->
-            val pending = pendingImport
-            pendingImport = null
-            if (uri == null || pending == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                runCatching {
-                    val store = container.backupDocumentStore ?: error("文档存储未初始化")
-                    val text = store.readText(uri.toString())
-                    val file = container.backupService.decode(text)
-                    when (pending) {
-                        PendingImport.Template -> container.backupService.importTemplate(file)
-                        is PendingImport.Full -> container.backupService.importFull(
-                            file, pending.mode, container.backupFileStore,
-                        )
-                    }
-                }.onSuccess { summary ->
-                    lastImportSummary = summary
-                    snapshots = container.backupService.listSnapshots(container.backupFileStore)
-                    showMessage(importResultMessage(pending, summary))
-                }.onFailure { showMessage(it.message ?: "导入失败") }
-            }
-        }
-
-        fun exportTemplate() {
-            pendingExport = BackupMode.TEMPLATE
-            createDocumentLauncher.launch("campus-eats-template.json")
-        }
-
-        fun exportFull() {
-            pendingExport = BackupMode.FULL
-            createDocumentLauncher.launch("campus-eats-backup.json")
-        }
-
-        fun importTemplate() {
-            pendingImport = PendingImport.Template
-            openDocumentLauncher.launch(arrayOf("application/json", "text/plain"))
-        }
-
-        fun importFull(mode: FullImportMode) {
-            pendingImport = PendingImport.Full(mode)
-            openDocumentLauncher.launch(arrayOf("application/json", "text/plain"))
-        }
-
-        fun rollbackToSnapshot(name: String) {
-            scope.launch {
-                runCatching {
-                    container.backupService.restoreSnapshot(name, container.backupFileStore)
-                }.onSuccess { summary ->
-                    lastImportSummary = summary
-                    snapshots = container.backupService.listSnapshots(container.backupFileStore)
-                    showMessage("已回滚到快照：$name；退路快照：${summary.snapshotName ?: "未知"}")
-                }.onFailure { showMessage(it.message ?: "回滚失败") }
             }
         }
 
@@ -2406,19 +2315,10 @@ fun CampusEatsApp(
                     }
 
                     composable(AppRoutes.BACKUP) {
-                        LaunchedEffect(Unit) {
-                            snapshots = container.backupService.listSnapshots(container.backupFileStore)
-                        }
-                        DataBackupScreen(
+                        DataBackupHost(
+                            container = container,
                             onBack = { navController.popBackStack() },
-                            onExportTemplate = { exportTemplate() },
-                            onImportTemplate = { importTemplate() },
-                            onExportFull = { exportFull() },
-                            onImportFull = { mode -> importFull(mode) },
-                            exportSummary = exportSummary,
-                            snapshots = snapshots,
-                            lastImportSummary = lastImportSummary,
-                            onRollback = { name -> rollbackToSnapshot(name) },
+                            onMessage = { showMessage(it) },
                         )
                     }
 
@@ -3086,30 +2986,6 @@ fun CampusEatsApp(
 
             }
         }
-    }
-}
-
-private sealed interface PendingImport {
-    data object Template : PendingImport
-    data class Full(val mode: FullImportMode) : PendingImport
-}
-
-private fun exportResultMessage(kind: BackupMode, summary: ExportSummary): String {
-    val base = if (kind == BackupMode.TEMPLATE) "同校清单模板已导出" else "个人全量备份已导出"
-    return "$base：商家 ${summary.merchants}、渠道 ${summary.channels}、分组 ${summary.groups}、" +
-        "记录 ${summary.meals}、计划 ${summary.plans}、活动 ${summary.activities}、订单 ${summary.orders}、" +
-        "取餐点 ${summary.pickupPoints}、来源 ${summary.watchSources}"
-}
-
-private fun importResultMessage(pending: PendingImport, summary: ImportSummary): String = when (pending) {
-    PendingImport.Template -> "清单已合并：新增商家 ${summary.merchantsAdded}、入口 ${summary.channelsAdded}、" +
-        "分组 ${summary.groupsAdded}；跳过 ${summary.skipped} 条"
-    is PendingImport.Full -> if (pending.mode == FullImportMode.RESTORE) {
-        "已清空恢复，回滚快照：${summary.snapshotName ?: "未知"}"
-    } else {
-        "已增量合并：商家 +${summary.merchantsAdded}，记录 +${summary.mealsAdded}，" +
-            "计划 +${summary.plansAdded}，活动 +${summary.activitiesAdded}；" +
-            "跳过 ${summary.skipped} 条，冲突 ${summary.conflicts} 条"
     }
 }
 
