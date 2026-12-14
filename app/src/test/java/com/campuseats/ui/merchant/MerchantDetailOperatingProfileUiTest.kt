@@ -1,14 +1,26 @@
 package com.campuseats.ui.merchant
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SuspectedRule
 import com.campuseats.storage.SuspectedRuleCategory
 import com.campuseats.storage.SuspectedRuleStatus
+import com.campuseats.storage.WatchSource
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.setThemedContent
 import com.google.common.truth.Truth.assertThat
@@ -116,5 +128,121 @@ class MerchantDetailOperatingProfileUiTest {
         composeRule.onNodeWithText("暂无 AI 推测规律；提炼结果出现后会先放在这里，确认无误再锁定。")
             .performScrollTo()
             .assertIsDisplayed()
+    }
+
+    private fun point(id: String, name: String) = PickupPoint(
+        id = id,
+        name = name,
+        aliases = emptyList(),
+        sortOrder = 0,
+        createdAtEpochMillis = 1L,
+        updatedAtEpochMillis = 1L,
+    )
+
+    @Test
+    fun zeroSourceMerchant_showsDefaultPickupPointsInLockedRules_selectsAndAddsInline() {
+        val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆")
+        val initialProfile = base.copy(
+            merchant = base.merchant.copy(defaultPickupPointIds = listOf("pp-1")),
+        )
+        val savedDefaults = mutableListOf<List<String>>()
+        val addedNames = mutableListOf<String>()
+
+        composeRule.setThemedContent {
+            var currentProfile by remember { mutableStateOf(initialProfile) }
+            var currentPoints by remember { mutableStateOf(listOf(point("pp-1", "三饭"), point("pp-2", "南门"))) }
+
+            MerchantDetailScreen(
+                profile = currentProfile,
+                onBack = {},
+                onEdit = {},
+                onUpdateStance = {},
+                onToggleArchive = {},
+                onSoftDelete = {},
+                onUpdateBookingWindowRules = {},
+                onLaunchChannel = {},
+                onLaunchNoteUrl = {},
+                watchSources = emptyList(),
+                pickupPoints = currentPoints,
+                onUpdateDefaultPickupPoints = { ids ->
+                    savedDefaults += ids
+                    currentProfile = currentProfile.copy(
+                        merchant = currentProfile.merchant.copy(defaultPickupPointIds = ids),
+                    )
+                },
+                onAddPickupPoint = { name ->
+                    addedNames += name
+                    val created = point("pp-new", name)
+                    currentPoints = currentPoints + created
+                    created
+                },
+            )
+        }
+
+        composeRule.onNodeWithTag("merchant_default_pickup_points").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("常用取餐点").performScrollTo().assertIsDisplayed()
+        composeRule.onNode(
+            hasTestTag("detail_locked_rules_section") and
+                hasAnyDescendant(hasText("三饭", substring = true)),
+        ).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("merchant_default_point_chip_pp-1").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("merchant_default_point_chip_pp-2").performScrollTo().performClick()
+        assertThat(savedDefaults.last()).containsExactly("pp-1", "pp-2").inOrder()
+
+        composeRule.onNodeWithTag("merchant_default_point_new_trigger").performScrollTo().performClick()
+        composeRule.onNodeWithTag("merchant_default_point_new_input").performScrollTo().performTextInput("东门")
+        composeRule.onNodeWithTag("merchant_default_point_new_confirm").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertThat(addedNames).containsExactly("东门")
+        composeRule.onNodeWithTag("merchant_default_point_chip_pp-new").performScrollTo().assertIsSelected()
+        assertThat(savedDefaults.last()).containsExactly("pp-1", "pp-2", "pp-new").inOrder()
+    }
+
+    @Test
+    fun watchSourceSummary_showsInheritedVsOverriddenState() {
+        val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆")
+        val profile = base.copy(
+            merchant = base.merchant.copy(defaultPickupPointIds = listOf("pp-1")),
+        )
+        val sources = listOf(
+            WatchSource(
+                id = "ws-inherit",
+                merchantId = "m-1",
+                sourceName = "默认继承群",
+                sourceType = WatchSourceType.GROUP_CHAT,
+                enabled = true,
+                pickupPointIds = emptyList(),
+                createdAtEpochMillis = 1L,
+            ),
+            WatchSource(
+                id = "ws-override",
+                merchantId = "m-1",
+                sourceName = "单独指定群",
+                sourceType = WatchSourceType.GROUP_CHAT,
+                enabled = true,
+                pickupPointIds = listOf("pp-2"),
+                createdAtEpochMillis = 2L,
+            ),
+        )
+
+        composeRule.setThemedContent {
+            MerchantDetailScreen(
+                profile = profile,
+                onBack = {},
+                onEdit = {},
+                onUpdateStance = {},
+                onToggleArchive = {},
+                onSoftDelete = {},
+                onLaunchChannel = {},
+                onLaunchNoteUrl = {},
+                watchSources = sources,
+                pickupPoints = listOf(point("pp-1", "三饭"), point("pp-2", "南门")),
+            )
+        }
+
+        composeRule.onNodeWithText("取餐点（继承商家默认）：三饭").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("取餐点（本群单独指定）：南门").performScrollTo().assertIsDisplayed()
     }
 }

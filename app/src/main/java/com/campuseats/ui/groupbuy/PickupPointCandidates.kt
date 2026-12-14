@@ -1,28 +1,62 @@
 package com.campuseats.ui.groupbuy
 
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.Merchant
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.WatchSource
 
 /**
- * 按归属商家解析活动可选取餐点：取该商家所有发团来源支持点的并集，
- * 再按常用点清单顺序展开。未选商家或该商家未配置支持点时返回空集合，
- * 由调用方展示空态配置引导。
+ * 按归属商家解析活动可选取餐点：
+ * - 若商家已绑定发团来源，逐个取「本群覆盖点，未单独指定时继承商家默认常用取餐点」并求并集；
+ * - 若商家暂无任何发团来源，退回商家默认常用取餐点；
+ * - 最终按常用点清单顺序展开。未选商家或均未配置时返回空集合，由调用方展示空态配置引导。
  */
 fun supportedPickupPointsFor(
     watchSources: List<WatchSource>,
     pickupPoints: List<PickupPoint>,
     merchantId: String?,
+    merchantDefaultPointIds: List<String> = emptyList(),
 ): List<PickupPoint> {
     if (merchantId.isNullOrBlank()) return emptyList()
-    val supportedIds = watchSources
-        .filter { it.merchantId == merchantId }
-        .flatMap { it.pickupPointIds }
-        .distinct()
+    val merchantSources = watchSources.filter { it.merchantId == merchantId }
+    val supportedIds = if (merchantSources.isEmpty()) {
+        merchantDefaultPointIds.distinct()
+    } else {
+        merchantSources
+            .flatMap { source -> source.pickupPointIds.ifEmpty { merchantDefaultPointIds } }
+            .distinct()
+    }
     if (supportedIds.isEmpty()) return emptyList()
     val idSet = supportedIds.toSet()
     return pickupPoints.filter { it.id in idSet }
 }
+
+/** 便捷重载：直接读取归属 [Merchant.defaultPickupPointIds] 作为未绑来源 / 未单独指定时的默认回退。 */
+fun supportedPickupPointsFor(
+    watchSources: List<WatchSource>,
+    pickupPoints: List<PickupPoint>,
+    merchantId: String?,
+    merchant: Merchant?,
+): List<PickupPoint> = supportedPickupPointsFor(
+    watchSources = watchSources,
+    pickupPoints = pickupPoints,
+    merchantId = merchantId,
+    merchantDefaultPointIds = merchant?.takeIf { it.id == merchantId }?.defaultPickupPointIds.orEmpty(),
+)
+
+/** 便捷重载：从商家列表中按 [merchantId] 查找默认常用取餐点作为回退。 */
+@JvmName("supportedPickupPointsForMerchants")
+fun supportedPickupPointsFor(
+    watchSources: List<WatchSource>,
+    pickupPoints: List<PickupPoint>,
+    merchantId: String?,
+    merchants: List<Merchant>,
+): List<PickupPoint> = supportedPickupPointsFor(
+    watchSources = watchSources,
+    pickupPoints = pickupPoints,
+    merchantId = merchantId,
+    merchant = merchants.firstOrNull { it.id == merchantId },
+)
 
 /**
  * 跟团订单实际可选的取餐点：来源支持点里只保留本场活动开放的集合。

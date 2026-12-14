@@ -650,15 +650,312 @@ class GroupBuyRepositoryTest {
         assertThat(closed.isClosed).isTrue()
         assertThat(closed.bookingState).isEqualTo(BookingState.CLOSED)
         assertThat(closed.isAccepting).isFalse()
-        assertThat(HomeGroupSummary.isHomeBookable(closed, today, now)).isFalse()
+        assertThat(HomeGroupSummary.isHomeBookable(closed, now)).isFalse()
 
         // 另一场活动的可订状态与首页准入不受影响：两场各自维护停接。
         assertThat(intact.isClosed).isFalse()
         assertThat(intact.isAccepting).isTrue()
-        assertThat(HomeGroupSummary.isHomeBookable(intact, today, now)).isTrue()
+        assertThat(HomeGroupSummary.isHomeBookable(intact, now)).isTrue()
 
         repository.setClosed(lunch.id, false)
         assertThat(repository.getActivity(lunch.id)!!.isAccepting).isTrue()
         assertThat(repository.getActivity(dinner.id)!!.isAccepting).isTrue()
+    }
+
+    @Test
+    fun upsert_validatesActualPickupPointAgainstProvidedPoints() = runTest {
+        val merchant = createMerchant("校验商家")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-3", name = "东门"))
+
+        // 落在 providedPickupPointIds 范围内可保存。
+        val valid = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+                actualPickupPointId = "pp-2",
+                pickupNote = " 少葱 ",
+            ),
+        )
+        assertThat(valid.actualPickupPointId).isEqualTo("pp-2")
+        assertThat(valid.pickupNote).isEqualTo("少葱")
+
+        // 越界保存必须抛 IllegalArgumentException。
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.upsert(
+                    GroupBuyActivityDraft(
+                        merchantId = merchant.merchant.id,
+                        providedPickupPointIds = listOf("pp-1", "pp-2"),
+                        actualPickupPointId = "pp-3",
+                    ),
+                )
+            }
+        }
+
+        // 提供点集合为空时允许任意实选取餐点。
+        val unrestricted = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                providedPickupPointIds = emptyList(),
+                actualPickupPointId = "pp-3",
+            ),
+        )
+        assertThat(unrestricted.actualPickupPointId).isEqualTo("pp-3")
+    }
+
+    @Test
+    fun joinCampusActivity_setsJoinedKeepsOpenUpdatesMemoryAndValidatesRange() = runTest {
+        val merchant = createMerchant("轻跟团商家")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-out", name = "北门"))
+        val watchSources = WatchSourceRepository(database, clock)
+        val source = watchSources.save(
+            merchantId = merchant.merchant.id,
+            sourceName = "群A",
+            sourceType = com.campuseats.parser.WatchSourceType.GROUP_CHAT,
+        )
+        val activity = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+            ),
+        )
+
+        // 越界点位拒绝加入。
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repository.joinCampusActivity(activity.id, "pp-out", null)
+            }
+        }
+
+        val joined = repository.joinCampusActivity(
+            activityId = activity.id,
+            actualPickupPointId = "pp-2",
+            pickupNote = " 12点取 ",
+        )
+        assertThat(joined.disposition).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(joined.isClosed).isFalse()
+        assertThat(joined.acceptsReminders).isFalse()
+        assertThat(joined.actualPickupPointId).isEqualTo("pp-2")
+        assertThat(joined.pickupNote).isEqualTo("12点取")
+        assertThat(watchSources.getLastPickupPointId(source.id)).isEqualTo("pp-2")
+        // 零订单创建。
+        assertThat(GroupBuyOrderRepository(database, clock).observeOrdersForActivity(activity.id).first()).isEmpty()
+    }
+
+    @Test
+    fun completeCampusActivity_setsIsClosedTrue() = runTest {
+        val merchant = createMerchant("已取餐商家")
+        val activity = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 60_000L,
+                cutoffAtEpochMillis = now + 60 * 60_000L,
+            ),
+        )
+        val joined = repository.joinCampusActivity(activity.id, null, null)
+        assertThat(joined.isClosed).isFalse()
+
+        val completed = repository.completeCampusActivity(activity.id)
+        assertThat(completed.isClosed).isTrue()
+        assertThat(completed.disposition).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(ActivityStageRules.derive(completed, now)).isEqualTo(ActivityStage.ENDED)
+    }
+
+    @Test
+    fun confirmWithoutEditing_exitsPendingVerificationCleanly() = runTest {
+        val merchant = createMerchant("核实商家")
+        val noTimes = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = null,
+                cutoffAtEpochMillis = null,
+                pickupAtEpochMillis = null,
+                pendingVerification = true,
+                autoCaptured = true,
+            ),
+        )
+        assertThat(ActivityStageRules.derive(noTimes, now)).isEqualTo(ActivityStage.PENDING_VERIFICATION)
+
+        val confirmedNoTimes = repository.confirmWithoutEditing(noTimes.id)
+        assertThat(confirmedNoTimes.bookingState).isEqualTo(BookingState.ACCEPTING)
+        assertThat(confirmedNoTimes.manuallyEdited).isTrue()
+        assertThat(ActivityStageRules.derive(confirmedNoTimes, now)).isEqualTo(ActivityStage.BOOKABLE)
+
+        // 仅有未来取餐时刻（缺开订与截单）也应退出待核实。
+        val pickupOnly = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = null,
+                cutoffAtEpochMillis = null,
+                pickupAtEpochMillis = now + 3 * 3_600_000L,
+                pendingVerification = true,
+                autoCaptured = true,
+            ),
+        )
+        assertThat(ActivityStageRules.derive(pickupOnly, now)).isEqualTo(ActivityStage.PENDING_VERIFICATION)
+        val confirmedPickupOnly = repository.confirmWithoutEditing(pickupOnly.id)
+        assertThat(ActivityStageRules.derive(confirmedPickupOnly, now)).isEqualTo(ActivityStage.BOOKABLE)
+
+        // 缺开订但有截单与未来取餐也应退出待核实。
+        val cutoffAndPickup = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = null,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                pickupAtEpochMillis = now + 3 * 3_600_000L,
+                pendingVerification = true,
+                autoCaptured = true,
+            ),
+        )
+        assertThat(ActivityStageRules.derive(cutoffAndPickup, now)).isEqualTo(ActivityStage.PENDING_VERIFICATION)
+        val confirmedCutoffAndPickup = repository.confirmWithoutEditing(cutoffAndPickup.id)
+        assertThat(ActivityStageRules.derive(confirmedCutoffAndPickup, now)).isEqualTo(ActivityStage.BOOKABLE)
+    }
+
+    @Test
+    fun listRecentConfirmedByMerchantAndSlot_filtersPendingAndSkippedAndOrdersDescending() = runTest {
+        val merchant = createMerchant("历史回溯商家")
+        val today = clock.today().toEpochDay()
+        // 待核实活动应被排除（未过期且无时刻 → PENDING_VERIFICATION）。
+        repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                mealDateEpochDay = today + 10L,
+                mealSlot = CampusMealSlot.LUNCH,
+                pendingVerification = true,
+                autoCaptured = true,
+            ),
+        )
+        // 已跳过活动应被排除。
+        repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 3_600_000L,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                mealDateEpochDay = today + 9L,
+                mealSlot = CampusMealSlot.LUNCH,
+                disposition = GroupBuyDisposition.SKIPPED,
+            ),
+        )
+        // 晚餐活动不应混入午餐查询。
+        val dinner = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 3_600_000L,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                mealDateEpochDay = today + 8L,
+                mealSlot = CampusMealSlot.DINNER,
+            ),
+        )
+        val lunchOld = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 3_600_000L,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                mealDateEpochDay = today + 5L,
+                mealSlot = CampusMealSlot.LUNCH,
+            ),
+        )
+        clock.advanceByMillis(1_000L)
+        val lunchMid = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 3_600_000L,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                mealDateEpochDay = today + 6L,
+                mealSlot = CampusMealSlot.LUNCH,
+            ),
+        )
+        clock.advanceByMillis(1_000L)
+        val lunchNew = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                openAtEpochMillis = now - 3_600_000L,
+                cutoffAtEpochMillis = now + 3_600_000L,
+                mealDateEpochDay = today + 7L,
+                mealSlot = CampusMealSlot.LUNCH,
+            ),
+        )
+
+        val recentLunch = repository.listRecentConfirmedByMerchantAndSlot(
+            merchant.merchant.id,
+            CampusMealSlot.LUNCH,
+            limit = 2,
+        )
+        assertThat(recentLunch.map { it.id }).containsExactly(lunchNew.id, lunchMid.id).inOrder()
+        assertThat(recentLunch.map { it.id }).doesNotContain(lunchOld.id)
+
+        val recentAll = repository.listRecentConfirmedByMerchant(merchant.merchant.id, limit = 3)
+        assertThat(recentAll.map { it.id }).containsExactly(dinner.id, lunchNew.id, lunchMid.id).inOrder()
+    }
+
+    @Test
+    fun resolveLastPickedPointId_prefersWatchSourceThenFallsBackToRecentCampusActivity() = runTest {
+        val merchantWithSource = createMerchant("有来源商家")
+        val merchantWithoutSource = createMerchant("无来源商家")
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        pickupPoints.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+
+        val watchSources = WatchSourceRepository(database, clock)
+        val source = watchSources.save(
+            merchantId = merchantWithSource.merchant.id,
+            sourceName = "测试群",
+            sourceType = com.campuseats.parser.WatchSourceType.GROUP_CHAT,
+        )
+        watchSources.setLastPickupPointId(source.id, "pp-1")
+
+        // 1. 来源记忆命中且在候选集内时直接返回。
+        assertThat(
+            repository.resolveLastPickedPointId(
+                merchantId = merchantWithSource.merchant.id,
+                watchSourceId = source.id,
+                candidateIds = setOf("pp-1", "pp-2"),
+            ),
+        ).isEqualTo("pp-1")
+
+        // 2. 来源记忆不在候选集内时回退到最近校园团餐活动的 actualPickupPointId。
+        repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchantWithSource.merchant.id,
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+                actualPickupPointId = "pp-2",
+            ),
+        )
+        assertThat(
+            repository.resolveLastPickedPointId(
+                merchantId = merchantWithSource.merchant.id,
+                watchSourceId = source.id,
+                candidateIds = setOf("pp-2"),
+            ),
+        ).isEqualTo("pp-2")
+
+        // 3. 无 WatchSource 商家：回退到最近校园团餐活动的 actualPickupPointId（或旧 pickupPointId）。
+        repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchantWithoutSource.merchant.id,
+                pickupPointId = "pp-1",
+            ),
+        )
+        clock.advanceByMillis(1_000L)
+        repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchantWithoutSource.merchant.id,
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+                actualPickupPointId = "pp-2",
+            ),
+        )
+        assertThat(
+            repository.resolveLastPickedPointId(
+                merchantId = merchantWithoutSource.merchant.id,
+                watchSourceId = null,
+                candidateIds = setOf("pp-1", "pp-2"),
+            ),
+        ).isEqualTo("pp-2")
     }
 }

@@ -108,9 +108,9 @@ import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
 import com.campuseats.ui.groupbuy.activityPickupMemory
 import com.campuseats.ui.groupbuy.offeredPickupPointsFor
 import com.campuseats.ui.groupbuy.supportedPickupPointsFor
+import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
-import com.campuseats.ui.home.PendingPickupEntry
 import com.campuseats.ui.meal.MealLedgerScreen
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MealSuggestions
@@ -521,8 +521,9 @@ fun CampusEatsApp(
         // 首页「现在可订」：按当前可订状态汇总校园团餐，支持当天晚餐与次日午餐同时出现。
         val homeBookableActivities = remember(groupBuyActivities, todayEpochDay) {
             val now = container.clock.nowEpochMillis()
+            val zoneId = container.clock.zoneId()
             groupBuyActivities.filter { activity ->
-                HomeGroupSummary.isHomeBookable(activity, todayEpochDay.toLong(), now)
+                HomeGroupSummary.isHomeBookable(activity, now, zoneId)
             }
         }
 
@@ -532,21 +533,14 @@ fun CampusEatsApp(
             groupBuyActivities.filter { HomeGroupSummary.isHomePendingVerification(it, now) }
         }
 
-        // 首页「待取餐」：已跟团且未取餐的订单；活动停接 / 关闭与可订状态分别判断。
-        val pendingPickupEntries = remember(groupBuyActivities, groupBuyOrders) {
-            val byActivity = groupBuyActivities.associateBy { it.id }
-            groupBuyOrders.mapNotNull { order ->
-                val activity = byActivity[order.activityId]
-                if (HomeGroupSummary.isPendingPickup(order, activity) && activity != null) {
-                    PendingPickupEntry(
-                        activity = activity,
-                        order = order,
-                        merchantName = merchantNames[activity.merchantId] ?: "商家已删除",
-                    )
-                } else {
-                    null
-                }
-            }
+        // 首页「待取餐」：校园团餐已跟团未结束直接展示，历史 / 线上团购订单按活动去重兼容回显。
+        val pendingPickupEntries = remember(groupBuyActivities, groupBuyOrders, merchantNames, pickupPoints) {
+            HomeGroupSummary.pendingPickupEntries(
+                activities = groupBuyActivities,
+                orders = groupBuyOrders,
+                merchantNames = merchantNames,
+                pickupPoints = pickupPoints,
+            )
         }
 
         // 统一「面板内极简新建商家」：创建成功返回新 id，供选择器自动选中回填。
@@ -1490,6 +1484,16 @@ fun CampusEatsApp(
                             homeMerchantNames = merchantNames,
                             onOpenGroupActivity = { activity ->
                                 navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                            },
+                            onCompleteCampusActivity = { activityId ->
+                                scope.launch {
+                                    runCatching { container.groupBuyRepository.completeCampusActivity(activityId) }
+                                        .onSuccess {
+                                            container.groupBuyReminderScheduler.onActivityDismissed(activityId)
+                                            showMessage("已取餐，本场结束")
+                                        }
+                                        .onFailure { showMessage(it.message ?: "结束失败") }
+                                }
                             },
                             pickupPointName = { id -> pickupPoints.find { it.id == id }?.name },
                         )

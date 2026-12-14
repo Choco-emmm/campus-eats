@@ -15,15 +15,22 @@ import com.campuseats.parser.MerchantMatch
 import com.campuseats.parser.MerchantMatcher
 import com.campuseats.parser.ParseInput
 import com.campuseats.parser.ParsedSlot
+import com.campuseats.parser.PickupPointMatcher
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyRepository
+import com.campuseats.storage.MealIdentity
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantRepository
+import com.campuseats.storage.PickupPointRepository
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TimeSource
+import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.storage.toMealSlot
 import kotlinx.coroutines.flow.first
+import java.time.Instant
 
 /**
  * 主动识图 / 主动文本导入编排结果。
@@ -74,6 +81,8 @@ class GroupBuyActiveImportService(
     private val localParser: GroupBuyL1Parser = GroupBuyL1Parser(),
     /** 商家运行画像（锁定规则 + ACTIVE 推测规律）双区上下文；未注入时不附加画像段。 */
     private val operatingProfile: MerchantOperatingProfileService? = null,
+    private val watchSources: WatchSourceRepository? = null,
+    private val pickupPoints: PickupPointRepository? = null,
 ) {
 
     /** 主动识图：图片经三档决策后结构化解析。 */
@@ -129,7 +138,7 @@ class GroupBuyActiveImportService(
         } else {
             requireNotNull(merchants.observeMerchant(existingMerchantId).first()) { "商家不存在" }
         }
-        val activity = upsertActive(buildActivityDraft(profile, draft))
+        val activity = upsertActive(buildActivityDraft(profile, draft, rawText = null))
         activitySavedPort.onActivitySaved(activity.id)
         return activity
     }
@@ -167,7 +176,7 @@ class GroupBuyActiveImportService(
         val aiDraft = aiResult.getOrNull()?.let { GroupBuyActiveAiParser.parse(it, clock) }
         if (aiDraft != null) {
             val match = matcher.match(aiDraft.merchantName, null, all)
-            return Result.success(routeByMatch(aiDraft, match, ParseOrigin.ai(), all))
+            return Result.success(routeByMatch(aiDraft, match, ParseOrigin.ai(), all, rawText = text))
         }
         if (!fallback) {
             // 仅 AI 档：AI 解析失败不静默回退本地规则，把原始失败如实上抛。
@@ -194,8 +203,21 @@ class GroupBuyActiveImportService(
         )
         val all = merchants.observeMerchants().first()
         val match = matcher.match(draft.merchantName, null, all)
+        val enrichedDraft = if (match != null && match.autoPromotable) {
+            val resolvedPickup = resolveAutofill(
+                profile = match.profile,
+                openAt = draft.openAtEpochMillis,
+                cutoffAt = draft.cutoffAtEpochMillis,
+                explicitPickupAt = draft.pickupAtEpochMillis,
+                rawText = text,
+                summary = draft.summary,
+            ).pickupAtEpochMillis
+            draft.copy(pickupAtEpochMillis = resolvedPickup)
+        } else {
+            draft
+        }
         val origin = ParseOrigin.local(reason = degradedReason ?: localReason(env))
-        return GroupBuyActiveOutcome.LocalRule(draft, match, origin)
+        return GroupBuyActiveOutcome.LocalRule(enrichedDraft, match, origin)
     }
 
     private suspend fun routeByMatch(
@@ -203,9 +225,10 @@ class GroupBuyActiveImportService(
         match: MerchantMatch?,
         origin: ParseOrigin,
         all: List<MerchantProfile>,
+        rawText: String? = null,
     ): GroupBuyActiveOutcome {
         return if (match != null && match.autoPromotable) {
-            val activity = upsertActive(buildActivityDraft(match.profile, draft))
+            val activity = upsertActive(buildActivityDraft(match.profile, draft, rawText = rawText))
             activitySavedPort.onActivitySaved(activity.id)
             GroupBuyActiveOutcome.ActivityLanded(activity, origin)
         } else {
@@ -220,26 +243,129 @@ class GroupBuyActiveImportService(
         return groupBuys.upsert(draft.copy(autoCaptured = true))
     }
 
-    private fun buildActivityDraft(
+    private suspend fun buildActivityDraft(
         profile: MerchantProfile,
         draft: GroupBuyActiveDraft,
+        rawText: String?,
     ): GroupBuyActivityDraft {
         val mode = GroupBuyActivityMode.fromSupplyMode(profile.merchant.supplyMode)
+        val zone = clock.zoneId()
         val summary = listOfNotNull(
             draft.summary?.takeIf { it.isNotBlank() },
             draft.itemNames.takeIf { it.isNotEmpty() }?.joinToString("、"),
         ).joinToString("：")
+        val autofill = resolveAutofill(
+            profile = profile,
+            openAt = draft.openAtEpochMillis,
+            cutoffAt = draft.cutoffAtEpochMillis,
+            explicitPickupAt = draft.pickupAtEpochMillis,
+            rawText = rawText,
+            summary = draft.summary,
+        )
+        val anchor = autofill.pickupAtEpochMillis ?: draft.cutoffAtEpochMillis ?: draft.openAtEpochMillis
+        val mealDate = anchor?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay() }
+        val mealSlot = if (mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+            inferSlot(profile, draft.openAtEpochMillis, draft.cutoffAtEpochMillis, autofill.pickupAtEpochMillis, rawText, draft.summary)
+        } else {
+            null
+        }
         return GroupBuyActivityDraft(
             merchantId = profile.merchant.id,
             activityMode = mode,
             channelEntryId = profile.preferredChannel?.id,
             openAtEpochMillis = draft.openAtEpochMillis,
             cutoffAtEpochMillis = draft.cutoffAtEpochMillis,
-            pickupAtEpochMillis = draft.pickupAtEpochMillis,
+            pickupAtEpochMillis = autofill.pickupAtEpochMillis,
             summary = summary,
+            pickupPointId = autofill.providedPickupPointIds.firstOrNull(),
+            providedPickupPointIds = autofill.providedPickupPointIds,
+            mealDateEpochDay = mealDate,
+            mealSlot = mealSlot,
+            mealDateResolved = mealDate != null,
+            mealSlotResolved = mealSlot != null,
             timeSource = TimeSource.AI,
             autoCaptured = true,
         )
+    }
+
+    private suspend fun resolveAutofill(
+        profile: MerchantProfile,
+        openAt: Long?,
+        cutoffAt: Long?,
+        explicitPickupAt: Long?,
+        rawText: String?,
+        summary: String?,
+    ): AutofillResult {
+        val zone = clock.zoneId()
+        val mode = GroupBuyActivityMode.fromSupplyMode(profile.merchant.supplyMode)
+        val isCampusMeal = mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
+        val anchor = explicitPickupAt ?: cutoffAt ?: openAt
+        val mealDate = anchor?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay() }
+        val inferredSlot = if (isCampusMeal) {
+            inferSlot(profile, openAt, cutoffAt, explicitPickupAt, rawText, summary)
+        } else {
+            null
+        }
+        val configuredRules = if (isCampusMeal) {
+            profile.merchant.bookingWindowRules.filter { it.isConfigured }
+        } else {
+            emptyList()
+        }
+        val matchedRule = inferredSlot?.let { slot -> configuredRules.firstOrNull { it.slot == slot } }
+        val recentSameSlot = if (isCampusMeal && inferredSlot != null) {
+            groupBuys.listRecentConfirmedByMerchantAndSlot(profile.merchant.id, inferredSlot, 3)
+        } else {
+            emptyList()
+        }
+        val allPoints = pickupPoints?.listAll().orEmpty()
+        val explicitPointIds = if (allPoints.isNotEmpty()) {
+            val searchText = listOfNotNull(rawText, summary)
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+            PickupPointMatcher().match(searchText, allPoints).map { it.point.id }.distinct()
+        } else {
+            emptyList()
+        }
+        val sources = watchSources?.listForMerchant(profile.merchant.id).orEmpty()
+        val effectiveDefaultPointIds = if (sources.isEmpty()) {
+            profile.merchant.defaultPickupPointIds.distinct()
+        } else {
+            sources.flatMap { source ->
+                source.pickupPointIds.ifEmpty { profile.merchant.defaultPickupPointIds }
+            }.distinct()
+        }
+        return GroupBuyAutofillResolver.resolve(
+            explicitPickupAt = explicitPickupAt,
+            explicitPointIds = explicitPointIds,
+            cutoffAtEpochMillis = cutoffAt,
+            mealDateEpochDay = if (isCampusMeal) mealDate else null,
+            matchedRule = matchedRule,
+            effectiveDefaultPointIds = effectiveDefaultPointIds,
+            recentConfirmedSameSlot = if (isCampusMeal) recentSameSlot else emptyList(),
+            zoneId = zone,
+        )
+    }
+
+    private fun inferSlot(
+        profile: MerchantProfile,
+        openAt: Long?,
+        cutoffAt: Long?,
+        pickupAt: Long?,
+        rawText: String?,
+        summary: String?,
+    ): CampusMealSlot? {
+        val zone = clock.zoneId()
+        val textSlot = listOfNotNull(rawText, summary)
+            .firstNotNullOfOrNull { text ->
+                localParser.parse(text, clock).slots.firstOrNull()?.bucket?.toMealSlot()
+            }
+        val anchorSlot = if (pickupAt != null || cutoffAt != null) {
+            MealIdentity.mealSlot(openAt, cutoffAt, pickupAt, zone)
+        } else {
+            textSlot ?: MealIdentity.mealSlot(openAt, cutoffAt, pickupAt, zone)
+        }
+        val configuredRules = profile.merchant.bookingWindowRules.filter { it.isConfigured }
+        return anchorSlot ?: configuredRules.singleOrNull()?.slot
     }
 
     private suspend fun currentEnv(): VisionEnvironment = resolveVision?.invoke()

@@ -23,6 +23,7 @@ import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.eat.EatDecisionSection
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
@@ -141,7 +142,7 @@ class HomeHierarchyUiTest {
             createdAtEpochMillis = now,
             updatedAtEpochMillis = now,
         )
-        return PendingPickupEntry(activity, order, merchantName)
+        return PendingPickupEntry.LegacyOrderEntry(order, activity, merchantName)
     }
 
     private fun mountHome(

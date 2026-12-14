@@ -258,4 +258,41 @@ class PickupPointRepositoryTest {
             kotlinx.coroutines.runBlocking { repository.upsert(draft("   ")) }
         }
     }
+
+    @Test
+    fun delete_clearsMerchantDefaultPointsAndActivityActualPickupPointId() = runTest {
+        val merchant = merchantRepository.createMerchant(
+            MerchantDraft(
+                id = "m-default",
+                name = "午团商家",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                channels = emptyList(),
+            ),
+        )
+        repository.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        repository.upsert(PickupPointDraft(id = "pp-2", name = "南门"))
+        merchantRepository.replaceDefaultPickupPointIds(merchant.merchant.id, listOf("pp-1", "pp-2"))
+
+        val activity = groupBuyRepository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                summary = "周五团",
+                providedPickupPointIds = listOf("pp-1", "pp-2"),
+            ),
+        )
+        groupBuyRepository.joinCampusActivity(
+            activityId = activity.id,
+            actualPickupPointId = "pp-1",
+            pickupNote = "微辣",
+        )
+
+        repository.delete("pp-1")
+
+        val updatedMerchant = merchantRepository.getMerchant(merchant.merchant.id)!!
+        assertThat(updatedMerchant.merchant.defaultPickupPointIds).containsExactly("pp-2")
+        val updatedActivity = groupBuyRepository.getActivity(activity.id)!!
+        assertThat(updatedActivity.actualPickupPointId).isNull()
+        assertThat(updatedActivity.providedPickupPointIds).containsExactly("pp-2")
+        assertThat(updatedActivity.pickupNote).isEqualTo("微辣")
+    }
 }

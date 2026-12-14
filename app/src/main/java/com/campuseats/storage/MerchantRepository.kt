@@ -7,7 +7,9 @@ import com.campuseats.storage.db.ChannelEntryEntity
 import com.campuseats.storage.db.CustomGroupEntity
 import com.campuseats.storage.db.MerchantEntity
 import com.campuseats.storage.db.MerchantGroupCrossRef
+import com.campuseats.storage.db.MerchantPickupPointEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
@@ -21,6 +23,10 @@ class MerchantRepository(
 ) {
     private val merchantDao = database.merchantDao()
     private val groupDao = database.customGroupDao()
+    private val merchantPickupPointDao = database.merchantPickupPointDao()
+
+    private fun MerchantProfile.withDefaultPickupPointIds(pointIds: List<String>): MerchantProfile =
+        copy(merchant = merchant.copy(defaultPickupPointIds = pointIds))
 
     /**
      * 存在即更新、否则插入：商家是渠道入口 / 发团来源 / 开团活动 / 跟团订单等子表的
@@ -35,16 +41,29 @@ class MerchantRepository(
     }
 
     fun observeMerchant(merchantId: String): Flow<MerchantProfile?> {
-        return merchantDao.observeMerchantById(merchantId).map { it?.toDomain() }
+        return combine(
+            merchantDao.observeMerchantById(merchantId),
+            merchantPickupPointDao.observeAll(),
+        ) { profile, allDefaults ->
+            profile?.let {
+                val defaultIds = allDefaults
+                    .filter { row -> row.merchantId == merchantId }
+                    .map { row -> row.pickupPointId }
+                it.toDomain().withDefaultPickupPointIds(defaultIds)
+            }
+        }
     }
 
     /** 快照直读：需要当前一份商家资料时用，不订阅后续变更；返回 null 表示未收录。 */
     suspend fun getMerchant(merchantId: String): MerchantProfile? =
-        merchantDao.getMerchantWithRelations(merchantId)?.toDomain()
+        merchantDao.getMerchantWithRelations(merchantId)?.let { profile ->
+            val defaultIds = merchantPickupPointDao.listPointIdsForMerchant(merchantId)
+            profile.toDomain().withDefaultPickupPointIds(defaultIds)
+        }
 
     fun observeMerchants(filter: MerchantFilter = MerchantFilter()): Flow<List<MerchantProfile>> {
-        return merchantDao.observeAllActiveMerchants().map { rows ->
-            rows.map { it.toDomain() }.filter { profile -> matchesFilter(profile, filter) }
+        return observeAllMerchants().map { profiles ->
+            profiles.filter { profile -> matchesFilter(profile, filter) }
         }
     }
 
@@ -55,7 +74,16 @@ class MerchantRepository(
      * [filterMerchants] 同步套用当前筛选。
      */
     fun observeAllMerchants(): Flow<List<MerchantProfile>> {
-        return merchantDao.observeAllActiveMerchants().map { rows -> rows.map { it.toDomain() } }
+        return combine(
+            merchantDao.observeAllActiveMerchants(),
+            merchantPickupPointDao.observeAll(),
+        ) { rows, allDefaults ->
+            val defaultsByMerchant = allDefaults.groupBy { it.merchantId }
+            rows.map { row ->
+                val defaultIds = defaultsByMerchant[row.merchant.id].orEmpty().map { it.pickupPointId }
+                row.toDomain().withDefaultPickupPointIds(defaultIds)
+            }
+        }
     }
 
     /**
@@ -180,7 +208,7 @@ class MerchantRepository(
             }
         }
 
-        return requireNotNull(merchantDao.getMerchantWithRelations(merchantId)?.toDomain())
+        return requireNotNull(getMerchant(merchantId))
     }
 
     /** 独立更新商家「发团规律说明」（锁定规则，专发给 AI 托管与 AI 识图）；传空白清空。 */
@@ -193,7 +221,30 @@ class MerchantRepository(
                 updatedAtEpochMillis = clock.nowEpochMillis(),
             ),
         )
-        return merchantDao.getMerchantWithRelations(merchantId)?.toDomain()
+        return getMerchant(merchantId)
+    }
+
+    /**
+     * 整体替换商家默认常用取餐点（去重并保留顺序）；
+     * 删除旧关联与写入新关联在同一事务内完成，不影响商家其他锁定规则或子表。
+     */
+    suspend fun replaceDefaultPickupPointIds(merchantId: String, pointIds: List<String>) {
+        require(merchantDao.merchantExists(merchantId)) { "商家不存在" }
+        val cleaned = pointIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        database.withTransaction {
+            merchantPickupPointDao.deleteForMerchant(merchantId)
+            if (cleaned.isNotEmpty()) {
+                merchantPickupPointDao.insertAll(
+                    cleaned.mapIndexed { index, pointId ->
+                        MerchantPickupPointEntity(
+                            merchantId = merchantId,
+                            pickupPointId = pointId,
+                            sortOrder = index,
+                        )
+                    },
+                )
+            }
+        }
     }
 
     suspend fun updateStance(merchantId: String, stance: MerchantStance) {
@@ -348,7 +399,7 @@ class MerchantRepository(
             }
         }
 
-        return requireNotNull(merchantDao.getMerchantWithRelations(merchantId)?.toDomain())
+        return requireNotNull(getMerchant(merchantId))
     }
 
     /**
@@ -385,7 +436,7 @@ class MerchantRepository(
         database.withTransaction {
             upsertMerchantEntity(entity)
         }
-        return requireNotNull(merchantDao.getMerchantWithRelations(merchantId)?.toDomain())
+        return requireNotNull(getMerchant(merchantId))
     }
 
     private fun normalizeAliases(aliases: List<String>): List<String> {

@@ -183,4 +183,98 @@ class MerchantOperatingProfileServiceTest {
         val aiIndex = text.indexOf("【AI 推测规律")
         assertThat(text.substring(aiIndex)).contains("· 无")
     }
+
+    @Test
+    fun promoteRule_pickupPointWithZeroWatchSources_writesMerchantDefaultPoints() = runTest {
+        val merchantId = seedMerchant()
+        val point = points.addFavoritePoint("三饭天台", listOf("三饭"))
+        val seeded = suspected.mergeCandidates(
+            merchantId,
+            listOf(SuspectedRuleCandidate(SuspectedRuleCategory.PICKUP_POINT, "三饭")),
+        )
+
+        service.promoteRule(merchantId, seeded.single().id)
+
+        val updated = requireNotNull(merchants.getMerchant(merchantId))
+        assertThat(updated.merchant.defaultPickupPointIds).containsExactly(point.id)
+        assertThat(updated.merchant.ruleNote).isNull()
+        assertThat(suspected.listActive(merchantId)).isEmpty()
+        assertThat(service.profile(merchantId).lockedRules)
+            .contains(LockedRuleEntry("常用取餐点", "三饭天台"))
+    }
+
+    @Test
+    fun promoteRule_pickupPointWithMixedTokens_locksMatchedDefaultsAndAppendsUnmatchedToRuleNote() = runTest {
+        val merchantId = seedMerchant()
+        val point = points.addFavoritePoint("三饭")
+        val seeded = suspected.mergeCandidates(
+            merchantId,
+            listOf(SuspectedRuleCandidate(SuspectedRuleCategory.PICKUP_POINT, "三饭、西门小亭")),
+        )
+
+        service.promoteRule(merchantId, seeded.single().id)
+
+        val updated = requireNotNull(merchants.getMerchant(merchantId))
+        assertThat(updated.merchant.defaultPickupPointIds).containsExactly(point.id)
+        assertThat(updated.merchant.ruleNote).isEqualTo("西门小亭")
+        assertThat(suspected.listActive(merchantId)).isEmpty()
+    }
+
+    @Test
+    fun editAndPromoteRule_pickupPointWithZeroWatchSources_writesDefaultsAndAppendsUnmatchedTokens() = runTest {
+        val merchantId = seedMerchant()
+        val point = points.addFavoritePoint("南门")
+        val rule1 = suspected.mergeCandidates(
+            merchantId,
+            listOf(SuspectedRuleCandidate(SuspectedRuleCategory.PICKUP_POINT, "西区外卖柜")),
+        ).single()
+
+        service.editAndPromoteRule(
+            merchantId = merchantId,
+            ruleId = rule1.id,
+            editedText = point.name,
+            pickupPointId = point.id,
+        )
+
+        val afterFirst = requireNotNull(merchants.getMerchant(merchantId))
+        assertThat(afterFirst.merchant.defaultPickupPointIds).containsExactly(point.id)
+        assertThat(afterFirst.merchant.ruleNote).isNull()
+        assertThat(suspected.isIgnored(merchantId, "西区外卖柜")).isTrue()
+
+        val rule2 = suspected.mergeCandidates(
+            merchantId,
+            listOf(SuspectedRuleCandidate(SuspectedRuleCategory.PICKUP_POINT, "旧北门点")),
+        ).single()
+        service.editAndPromoteRule(
+            merchantId = merchantId,
+            ruleId = rule2.id,
+            editedText = "南门、校外小摊",
+            pickupPointId = null,
+        )
+
+        val afterSecond = requireNotNull(merchants.getMerchant(merchantId))
+        assertThat(afterSecond.merchant.defaultPickupPointIds).containsExactly(point.id)
+        assertThat(afterSecond.merchant.ruleNote).isEqualTo("校外小摊")
+        assertThat(suspected.isIgnored(merchantId, "旧北门点")).isTrue()
+    }
+
+    @Test
+    fun buildContextText_includesPickupMinuteOfDayAndMerchantDefaultPointsWithZeroSources() = runTest {
+        val rule = BookingWindowRule(
+            id = "r-pickup",
+            slot = CampusMealSlot.LUNCH,
+            repeat = BookingRepeat.DAILY,
+            openMinuteOfDay = null,
+            cutoffMinuteOfDay = null,
+            pickupMinuteOfDay = 12 * 60 + 15,
+        )
+        val merchantId = seedMerchant(rules = listOf(rule))
+        val point = points.addFavoritePoint("三饭天台")
+        merchants.replaceDefaultPickupPointIds(merchantId, listOf(point.id))
+
+        val text = service.buildContextText(merchantId)
+
+        assertThat(text).contains("预订窗口：午餐（每天）：取餐 12:15")
+        assertThat(text).contains("常用取餐点：三饭天台")
+    }
 }

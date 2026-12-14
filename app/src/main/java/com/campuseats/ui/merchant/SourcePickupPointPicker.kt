@@ -41,6 +41,8 @@ fun SourcePickupPointPicker(
     onToggle: (String) -> Unit,
     onAddPickupPoint: suspend (String) -> PickupPoint?,
     tagPrefix: String,
+    merchantDefaultPointIds: List<String> = emptyList(),
+    onRestoreMerchantDefault: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var addedPoints by remember { mutableStateOf<List<PickupPoint>>(emptyList()) }
@@ -48,13 +50,50 @@ fun SourcePickupPointPicker(
     val allPoints = remember(points, addedPoints) {
         (points + addedPoints).distinctBy { it.id }
     }
+    val distinctDefaults = remember(merchantDefaultPointIds) { merchantDefaultPointIds.distinct() }
+    val inheritedNames = remember(distinctDefaults, allPoints) {
+        distinctDefaults.mapNotNull { id -> allPoints.firstOrNull { it.id == id }?.name }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            "支持的取餐点（可多选，不选表示未指定）",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (selectedIds.isEmpty()) {
+            Text(
+                "未单独指定时继承商家默认（${distinctDefaults.size} 个）",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("${tagPrefix}_inherit_badge"),
+            )
+            if (inheritedNames.isNotEmpty()) {
+                Text(
+                    "当前继承：${inheritedNames.joinToString("、")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "当前为本群单独指定（${selectedIds.size} 个）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${tagPrefix}_override_badge"),
+                )
+                if (onRestoreMerchantDefault != null) {
+                    TextButton(
+                        onClick = onRestoreMerchantDefault,
+                        modifier = Modifier.testTag("${tagPrefix}_restore_default"),
+                    ) {
+                        Text("恢复继承商家默认")
+                    }
+                }
+            }
+        }
         if (allPoints.isEmpty()) {
             Text(
                 "尚无可选取餐点，可在下方新增常用点。",

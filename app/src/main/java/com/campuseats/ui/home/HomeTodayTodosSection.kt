@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.PantryItem
+import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.ui.pantry.PantryHomeCard
 import java.time.ZoneId
 
@@ -27,6 +28,7 @@ fun HomeTodayTodosSection(
     pickupPointName: (String?) -> String?,
     onOpenPending: (GroupBuyActivity) -> Unit,
     onOpenPantry: () -> Unit,
+    onCompleteCampusActivity: (String) -> Unit = {},
 ) {
     if (pending.isEmpty() && pantryUrgent.isEmpty()) return
 
@@ -43,6 +45,7 @@ fun HomeTodayTodosSection(
                 zoneId = zoneId,
                 pickupPointName = pickupPointName,
                 onOpenActivity = onOpenPending,
+                onCompleteCampusActivity = onCompleteCampusActivity,
             )
         }
         if (pantryUrgent.isNotEmpty()) {

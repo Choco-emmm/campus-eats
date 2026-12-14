@@ -1,5 +1,6 @@
 package com.campuseats.capture
 
+import com.campuseats.parser.PickupPointNormalizer
 import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.ChannelEntryDraft
@@ -88,8 +89,8 @@ class MerchantOperatingProfileService(
 
     /**
      * 升格为锁定规则：
-     * - 惯用取餐点：命中已有常用取餐点名称 / 别名时，挂到该商家全部来源的常用取餐点；
-     *   未命中则把文本追加进发团规律说明；
+     * - 惯用取餐点：按分隔符拆词后，命中已有常用取餐点名称 / 别名时写入商家默认常用取餐点
+     *   （即使 0 个发团来源也可持久化；若有既有来源则同步挂载），未命中词条追加进发团规律说明；
      * - 其余类别（开截团节奏 / 出摊星期 / 口令与噪音特征）：追加进发团规律说明。
      *
      * 升格后该推测规律移出推测区；锁定字段后续只读，不被 AI 改写。
@@ -100,11 +101,21 @@ class MerchantOperatingProfileService(
 
         val profile = merchants.getMerchant(merchantId) ?: return
         val sources = watchSources.listForMerchant(merchantId)
-        val matchedPoint = matchPickupPoint(rule, pickupPoints.listAll())
-        if (matchedPoint != null) {
-            // 命中既有取餐点：写入常用取餐点锁定字段，不再重复追加进发团规律说明。
-            attachPointToMerchantSources(sources, matchedPoint.id)
-            updateMerchantRuleNote(profile, profile.merchant.ruleNote)
+        if (rule.category == SuspectedRuleCategory.PICKUP_POINT) {
+            val outcome = resolvePickupPointMatches(rule.text, pickupPoints.listAll())
+            if (outcome.matchedPointIds.isNotEmpty()) {
+                val mergedDefaults = (profile.merchant.defaultPickupPointIds + outcome.matchedPointIds).distinct()
+                merchants.replaceDefaultPickupPointIds(merchantId, mergedDefaults)
+                if (sources.isNotEmpty()) {
+                    attachPointsToMerchantSources(sources, outcome.matchedPointIds)
+                }
+            }
+            if (outcome.unmatchedTokens.isNotEmpty()) {
+                updateMerchantRuleNote(
+                    profile,
+                    appendRuleNote(profile.merchant.ruleNote, outcome.unmatchedTokens.joinToString("、")),
+                )
+            }
         } else {
             updateMerchantRuleNote(
                 profile,
@@ -115,7 +126,7 @@ class MerchantOperatingProfileService(
     }
 
     /**
-     * #261：编辑并升格锁定——把用户修改后的文案（或选中的常用取餐点）直接写入锁定规则区，
+     * 编辑并升格锁定——把用户修改后的文案（或选中的常用取餐点）直接写入锁定规则区，
      * 同时将原 AI 推测条目置为 `IGNORED`，确保原误判文案后续提炼不会复活。
      */
     suspend fun editAndPromoteRule(
@@ -130,22 +141,40 @@ class MerchantOperatingProfileService(
         val profile = merchants.getMerchant(merchantId) ?: return
         val sources = watchSources.listForMerchant(merchantId)
         val cleaned = editedText.trim()
-        val resolvedPointId = pickupPointId?.takeIf { it.isNotBlank() }
-            ?: if (rule.category == SuspectedRuleCategory.PICKUP_POINT && cleaned.isNotEmpty()) {
-                matchPickupPoint(rule.copy(text = cleaned), pickupPoints.listAll())?.id
-            } else {
-                null
-            }
+        val explicitPointId = pickupPointId?.takeIf { it.isNotBlank() }
 
-        if (resolvedPointId != null && sources.isNotEmpty()) {
-            attachPointToMerchantSources(sources, resolvedPointId)
-            updateMerchantRuleNote(profile, profile.merchant.ruleNote)
-        } else {
-            val textToLock = cleaned.ifEmpty { rule.text }
-            updateMerchantRuleNote(
-                profile,
-                appendRuleNote(profile.merchant.ruleNote, textToLock),
-            )
+        when {
+            explicitPointId != null -> {
+                val mergedDefaults = (profile.merchant.defaultPickupPointIds + explicitPointId).distinct()
+                merchants.replaceDefaultPickupPointIds(merchantId, mergedDefaults)
+                if (sources.isNotEmpty()) {
+                    attachPointsToMerchantSources(sources, listOf(explicitPointId))
+                }
+            }
+            rule.category == SuspectedRuleCategory.PICKUP_POINT -> {
+                val targetText = cleaned.ifEmpty { rule.text }
+                val outcome = resolvePickupPointMatches(targetText, pickupPoints.listAll())
+                if (outcome.matchedPointIds.isNotEmpty()) {
+                    val mergedDefaults = (profile.merchant.defaultPickupPointIds + outcome.matchedPointIds).distinct()
+                    merchants.replaceDefaultPickupPointIds(merchantId, mergedDefaults)
+                    if (sources.isNotEmpty()) {
+                        attachPointsToMerchantSources(sources, outcome.matchedPointIds)
+                    }
+                }
+                if (outcome.unmatchedTokens.isNotEmpty()) {
+                    updateMerchantRuleNote(
+                        profile,
+                        appendRuleNote(profile.merchant.ruleNote, outcome.unmatchedTokens.joinToString("、")),
+                    )
+                }
+            }
+            else -> {
+                val textToLock = cleaned.ifEmpty { rule.text }
+                updateMerchantRuleNote(
+                    profile,
+                    appendRuleNote(profile.merchant.ruleNote, textToLock),
+                )
+            }
         }
         // 原推测条目保留为 IGNORED，防止后续增量提炼复活旧的误判表述。
         suspectedRules.ignore(merchantId, ruleId)
@@ -204,7 +233,7 @@ class MerchantOperatingProfileService(
         formatBookingWindowRules(profile.merchant).let { text ->
             if (text.isNotEmpty()) locked += LockedRuleEntry("预订窗口", text)
         }
-        formatPickupPoints(resolvePoints(sources)).let { text ->
+        formatPickupPoints(resolvePoints(profile.merchant, sources)).let { text ->
             if (text.isNotEmpty()) locked += LockedRuleEntry("常用取餐点", text)
         }
         return MerchantOperatingProfile(
@@ -214,9 +243,15 @@ class MerchantOperatingProfileService(
         )
     }
 
-    private suspend fun resolvePoints(sources: List<WatchSource>): List<PickupPoint> =
-        sources.flatMap { watchSources.listSupportedPoints(it.id) }
+    private suspend fun resolvePoints(merchant: Merchant, sources: List<WatchSource>): List<PickupPoint> {
+        if (sources.isEmpty()) {
+            if (merchant.defaultPickupPointIds.isEmpty()) return emptyList()
+            val byId = pickupPoints.listAll().associateBy { it.id }
+            return merchant.defaultPickupPointIds.mapNotNull { byId[it] }
+        }
+        return sources.flatMap { watchSources.listSupportedPoints(it.id) }
             .distinctBy { it.id }
+    }
 
     private fun emptyProfile(merchantId: String): MerchantOperatingProfile = MerchantOperatingProfile(
         merchant = Merchant(
@@ -244,6 +279,7 @@ class MerchantOperatingProfileService(
             val slotName = rule.slot.displayName
             val open = MealBookingWindowFormat.minute(rule.openMinuteOfDay)
             val cutoff = MealBookingWindowFormat.minute(rule.cutoffMinuteOfDay)
+            val pickup = MealBookingWindowFormat.minute(rule.pickupMinuteOfDay)
             val repeat = repeatLabel(rule)
             buildString {
                 append(slotName)
@@ -254,7 +290,11 @@ class MerchantOperatingProfileService(
                     if (open != null) append("、")
                     append(cutoff).append(" 截单")
                 }
-                if (rule.openDayOffset > 0) append("（提前 ${rule.openDayOffset} 天开订）")
+                if (pickup != null) {
+                    if (open != null || cutoff != null) append("、")
+                    append("取餐 ").append(pickup)
+                }
+                if (open != null && rule.openDayOffset > 0) append("（提前 ${rule.openDayOffset} 天开订）")
             }
         }
     }
@@ -279,22 +319,50 @@ class MerchantOperatingProfileService(
     private fun formatPickupPoints(points: List<PickupPoint>): String =
         points.joinToString("、") { it.name }
 
-    /** 推测取餐点文本命中已有取餐点（名称 / 别名归一化包含匹配）。 */
-    private fun matchPickupPoint(rule: SuspectedRule, allPoints: List<PickupPoint>): PickupPoint? {
-        if (rule.category != SuspectedRuleCategory.PICKUP_POINT) return null
-        val needle = normalize(rule.text)
+    private data class PickupMatchOutcome(
+        val matchedPointIds: List<String>,
+        val unmatchedTokens: List<String>,
+    )
+
+    /** 拆分取餐点推测文本并分别比对已有常用取餐点；未命中的词条原样保留供追加到发团规律说明。 */
+    private fun resolvePickupPointMatches(rawText: String, allPoints: List<PickupPoint>): PickupMatchOutcome {
+        val tokens = rawText.split(PICKUP_TOKEN_SPLIT_REGEX)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return PickupMatchOutcome(emptyList(), emptyList())
+        val matchedIds = mutableListOf<String>()
+        val unmatched = mutableListOf<String>()
+        for (token in tokens) {
+            val matched = matchPickupPointToken(token, allPoints)
+            if (matched != null) {
+                matchedIds += matched.id
+            } else {
+                unmatched += token
+            }
+        }
+        return PickupMatchOutcome(matchedIds.distinct(), unmatched.distinct())
+    }
+
+    /** 单个取餐点词条命中已有取餐点（名称 / 别名归一化包含匹配，含后缀归一兜底）。 */
+    private fun matchPickupPointToken(token: String, allPoints: List<PickupPoint>): PickupPoint? {
+        val needle = normalize(token)
         if (needle.isEmpty()) return null
+        val normNeedle = PickupPointNormalizer.normalize(token)
         return allPoints.firstOrNull { point ->
-            normalize(point.name) == needle ||
-                point.aliases.any { normalize(it) == needle } ||
-                normalize(point.name).contains(needle) ||
-                point.aliases.any { normalize(it).contains(needle) }
+            val candidates = listOf(point.name) + point.aliases
+            candidates.any { candidate ->
+                val rawNorm = normalize(candidate)
+                rawNorm == needle || rawNorm.contains(needle)
+            } || (normNeedle.isNotEmpty() && candidates.any { candidate ->
+                val normCand = PickupPointNormalizer.normalize(candidate)
+                normCand.isNotEmpty() && (normCand == normNeedle || normCand.contains(normNeedle))
+            })
         }
     }
 
-    private suspend fun attachPointToMerchantSources(sources: List<WatchSource>, pointId: String) {
+    private suspend fun attachPointsToMerchantSources(sources: List<WatchSource>, pointIds: List<String>) {
         sources.forEach { source ->
-            val nextIds = (source.pickupPointIds + pointId).distinct()
+            val nextIds = (source.pickupPointIds + pointIds).distinct()
             watchSources.replaceSupportedPointIds(source.id, nextIds)
         }
     }
@@ -338,6 +406,8 @@ class MerchantOperatingProfileService(
     private fun normalize(text: String): String =
         text.trim().lowercase().replace(Regex("\\s+"), "")
 }
+
+private val PICKUP_TOKEN_SPLIT_REGEX = Regex("[、,，/；;|\\n]+")
 
 private object MealBookingWindowFormat {
     fun minute(minute: Int?): String? =

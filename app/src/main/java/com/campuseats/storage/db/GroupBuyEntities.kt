@@ -78,6 +78,8 @@ data class GroupBuyActivityEntity(
     val reminderAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    val actualPickupPointId: String? = null,
+    val pickupNote: String? = null,
 ) {
     fun toDomain(): GroupBuyActivity = GroupBuyActivity(
         id = id,
@@ -107,6 +109,8 @@ data class GroupBuyActivityEntity(
         reminderAtEpochMillis = reminderAtEpochMillis,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
+        actualPickupPointId = actualPickupPointId,
+        pickupNote = pickupNote,
     )
 }
 
@@ -359,6 +363,10 @@ interface GroupBuyActivityDao {
     /** 取餐点被删除后，把引用它的活动记忆置空；不依赖数据库级联在所有驱动上生效。 */
     @Query("UPDATE group_buy_activities SET pickupPointId = NULL WHERE pickupPointId = :pointId")
     suspend fun clearPickupPointId(pointId: String)
+
+    /** 取餐点被删除后，把已跟团活动上的实选取餐点引用置空。 */
+    @Query("UPDATE group_buy_activities SET actualPickupPointId = NULL WHERE actualPickupPointId = :pointId")
+    suspend fun clearActualPickupPointId(pointId: String)
 }
 
 @Dao

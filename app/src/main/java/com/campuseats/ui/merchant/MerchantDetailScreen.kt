@@ -58,7 +58,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -111,6 +113,8 @@ fun MerchantDetailScreen(
     todayEpochDay: Int = 0,
     /** 常用预订窗口规则集合整体回写：增 / 改 / 删后由父层持久化。 */
     onUpdateBookingWindowRules: (List<BookingWindowRule>) -> Unit = {},
+    /** 商家锁定规则层默认常用取餐点集合整体回写（未绑定发团来源也可直接配置）。 */
+    onUpdateDefaultPickupPoints: (List<String>) -> Unit = {},
     onLaunchChannel: (ChannelEntry) -> Unit,
     onLaunchNoteUrl: (String) -> Unit,
     watchSources: List<WatchSource> = emptyList(),
@@ -345,8 +349,13 @@ fun MerchantDetailScreen(
 
             // 商家运行画像双区：上方锁定规则（只读、最高权威），下方 AI 推测规律。
             OperatingProfileSection(
+                merchantId = profile.merchant.id,
                 lockedRules = buildLockedRules(profile, watchSources, pickupPoints),
                 suspectedRules = suspectedRules,
+                pickupPoints = pickupPoints,
+                merchantDefaultPointIds = profile.merchant.defaultPickupPointIds,
+                onUpdateDefaultPickupPoints = onUpdateDefaultPickupPoints,
+                onAddPickupPoint = onAddPickupPoint,
                 onPromote = onPromoteSuspectedRule,
                 onEdit = { editingSuspectedRule = it },
                 onIgnore = onIgnoreSuspectedRule,
@@ -553,7 +562,10 @@ fun MerchantDetailScreen(
                                     modifier = Modifier.testTag("detail_source_mode_summary_$index"),
                                 )
                                 Text(
-                                    source.pickupPointSummary(pickupPoints),
+                                    source.pickupPointSummary(
+                                        points = pickupPoints,
+                                        merchantDefaultPointIds = profile.merchant.defaultPickupPointIds,
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -689,6 +701,7 @@ fun MerchantDetailScreen(
         WatchSourceAddDialog(
             prefills = plainGroupChannels.map { it.rawTarget },
             points = pickupPoints,
+            merchantDefaultPointIds = profile?.merchant?.defaultPickupPointIds.orEmpty(),
             globalKeywords = globalKeywords,
             onDismiss = { showAddSource = false },
             onAddPickupPoint = onAddPickupPoint,
@@ -703,6 +716,7 @@ fun MerchantDetailScreen(
         WatchSourceEditDialog(
             source = source,
             points = pickupPoints,
+            merchantDefaultPointIds = profile?.merchant?.defaultPickupPointIds.orEmpty(),
             globalKeywords = globalKeywords,
             initialRuleNote = profile?.merchant?.ruleNote.orEmpty(),
             onDismiss = { editingSource = null },
@@ -849,10 +863,18 @@ private fun BookingRuleCard(
                     Icon(Icons.Default.Delete, contentDescription = "删除规则")
                 }
             }
+            val openText = rule.openMinuteOfDay?.let { "${MealBookingWindow.formatMinute(it)} 开订" }
+            val cutoffText = rule.cutoffMinuteOfDay?.let { "${MealBookingWindow.formatMinute(it)} 截单" }
+            val pickupText = rule.pickupMinuteOfDay?.let { "取餐 ${MealBookingWindow.formatMinute(it)}" }
+            val windowPart = when {
+                openText != null && cutoffText != null -> "$openText → $cutoffText${offsetLabel(rule.openDayOffset)}"
+                openText != null -> "$openText${offsetLabel(rule.openDayOffset)}"
+                cutoffText != null -> cutoffText
+                else -> null
+            }
+            val summaryLine = listOfNotNull(windowPart, pickupText).joinToString(" · ")
             Text(
-                text = "${MealBookingWindow.formatMinute(rule.openMinuteOfDay)} 开订 → " +
-                    "${MealBookingWindow.formatMinute(rule.cutoffMinuteOfDay)} 截单" +
-                    offsetLabel(rule.openDayOffset),
+                text = summaryLine.ifEmpty { "未配置时刻" },
                 style = MaterialTheme.typography.bodyMedium,
             )
             repeatDetailLabel(rule)?.let {
@@ -866,7 +888,7 @@ private fun BookingRuleCard(
     }
 }
 
-private enum class BookingTimeTarget { OPEN, CUTOFF }
+private enum class BookingTimeTarget { OPEN, CUTOFF, PICKUP }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -879,8 +901,13 @@ internal fun BookingRuleDialog(
     var repeat by remember { mutableStateOf(existing?.repeat ?: BookingRepeat.DAILY) }
     var weekDays by remember { mutableStateOf(existing?.weekDays?.toSet() ?: emptySet()) }
     var monthDays by remember { mutableStateOf(existing?.monthDays?.toSet() ?: emptySet()) }
-    var openMinute by remember { mutableStateOf(existing?.openMinuteOfDay ?: (9 * 60)) }
-    var cutoffMinute by remember { mutableStateOf(existing?.cutoffMinuteOfDay ?: (11 * 60)) }
+    var openMinute by remember {
+        mutableStateOf<Int?>(if (existing == null) 9 * 60 else existing.openMinuteOfDay)
+    }
+    var cutoffMinute by remember {
+        mutableStateOf<Int?>(if (existing == null) 11 * 60 else existing.cutoffMinuteOfDay)
+    }
+    var pickupMinute by remember { mutableStateOf<Int?>(existing?.pickupMinuteOfDay) }
     var openDayOffset by remember {
         mutableStateOf((existing?.openDayOffset ?: 0).coerceIn(0, MAX_CUSTOM_OPEN_DAY_OFFSET))
     }
@@ -888,7 +915,7 @@ internal fun BookingRuleDialog(
         mutableStateOf((existing?.openDayOffset ?: 0) >= MIN_CUSTOM_OPEN_DAY_OFFSET)
     }
     var timePickerTarget by remember { mutableStateOf<BookingTimeTarget?>(null) }
-    var invalid by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     val openDayMode = if (customOffsetExpanded) OpenDayMode.CUSTOM else openDayModeFor(openDayOffset)
     val previewText = formatBookingRulePreview(
@@ -898,6 +925,7 @@ internal fun BookingRuleDialog(
         openMinuteOfDay = openMinute,
         cutoffMinuteOfDay = cutoffMinute,
         openDayOffset = openDayOffset,
+        pickupMinuteOfDay = pickupMinute,
     )
 
     AlertDialog(
@@ -930,7 +958,7 @@ internal fun BookingRuleDialog(
                                 cutoffMinute = preset.cutoffMinuteOfDay
                                 openDayOffset = preset.openDayOffset
                                 customOffsetExpanded = preset.openDayOffset >= MIN_CUSTOM_OPEN_DAY_OFFSET
-                                invalid = false
+                                validationError = null
                             },
                             label = { Text(preset.label) },
                             modifier = Modifier.testTag("rule_dialog_preset_${preset.id}"),
@@ -951,7 +979,7 @@ internal fun BookingRuleDialog(
                     BookingRepeat.entries.forEach { r ->
                         FilterChip(
                             selected = repeat == r,
-                            onClick = { repeat = r; invalid = false },
+                            onClick = { repeat = r; validationError = null },
                             label = { Text(repeatShortLabel(r)) },
                             modifier = Modifier.testTag("rule_dialog_repeat_${r.name.lowercase()}"),
                         )
@@ -965,7 +993,7 @@ internal fun BookingRuleDialog(
                                 selected = iso in weekDays,
                                 onClick = {
                                     weekDays = if (iso in weekDays) weekDays - iso else weekDays + iso
-                                    invalid = false
+                                    validationError = null
                                 },
                                 label = { Text(label) },
                                 modifier = Modifier.testTag("rule_dialog_weekday_$iso"),
@@ -980,7 +1008,7 @@ internal fun BookingRuleDialog(
                                 selected = day in monthDays,
                                 onClick = {
                                     monthDays = if (day in monthDays) monthDays - day else monthDays + day
-                                    invalid = false
+                                    validationError = null
                                 },
                                 label = { Text(day.toString()) },
                                 modifier = Modifier.testTag("rule_dialog_monthday_$day"),
@@ -988,25 +1016,90 @@ internal fun BookingRuleDialog(
                         }
                     }
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    OutlinedButton(
-                        onClick = { timePickerTarget = BookingTimeTarget.OPEN },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("rule_dialog_open_time"),
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("开订 ${MealBookingWindow.formatMinute(openMinute)}")
+                        OutlinedButton(
+                            onClick = { timePickerTarget = BookingTimeTarget.OPEN },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("rule_dialog_open_time"),
+                        ) {
+                            Text(
+                                openMinute?.let { "开订 ${MealBookingWindow.formatMinute(it)}" }
+                                    ?: "开订 未设",
+                            )
+                        }
+                        if (openMinute != null) {
+                            TextButton(
+                                onClick = {
+                                    openMinute = null
+                                    validationError = null
+                                },
+                                modifier = Modifier.testTag("rule_dialog_open_clear"),
+                            ) {
+                                Text("×")
+                            }
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { timePickerTarget = BookingTimeTarget.CUTOFF },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("rule_dialog_cutoff_time"),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("截单 ${MealBookingWindow.formatMinute(cutoffMinute)}")
+                        OutlinedButton(
+                            onClick = { timePickerTarget = BookingTimeTarget.CUTOFF },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("rule_dialog_cutoff_time"),
+                        ) {
+                            Text(
+                                cutoffMinute?.let { "截单 ${MealBookingWindow.formatMinute(it)}" }
+                                    ?: "截单 未设",
+                            )
+                        }
+                        if (cutoffMinute != null) {
+                            TextButton(
+                                onClick = {
+                                    cutoffMinute = null
+                                    validationError = null
+                                },
+                                modifier = Modifier.testTag("rule_dialog_cutoff_clear"),
+                            ) {
+                                Text("×")
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedButton(
+                            onClick = { timePickerTarget = BookingTimeTarget.PICKUP },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("booking_rule_pickup_time"),
+                        ) {
+                            Text(
+                                pickupMinute?.let { "取餐 ${MealBookingWindow.formatMinute(it)}" }
+                                    ?: "常规取餐 未设（选填）",
+                            )
+                        }
+                        if (pickupMinute != null) {
+                            TextButton(
+                                onClick = {
+                                    pickupMinute = null
+                                    validationError = null
+                                },
+                                modifier = Modifier.testTag("booking_rule_pickup_clear"),
+                            ) {
+                                Text("×")
+                            }
+                        }
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1087,11 +1180,20 @@ internal fun BookingRuleDialog(
                             .testTag("rule_dialog_preview"),
                     )
                 }
-                if (invalid) {
+                val livePickupError = BookingWindowRule(
+                    id = existing?.id ?: "",
+                    slot = slot,
+                    openMinuteOfDay = openMinute,
+                    cutoffMinuteOfDay = cutoffMinute,
+                    pickupMinuteOfDay = pickupMinute,
+                ).validatePickupAfterCutoff()
+                val displayedError = validationError ?: livePickupError
+                if (displayedError != null) {
                     Text(
-                        "每周 / 每月规则需至少选择一天",
+                        displayedError,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("rule_dialog_error"),
                     )
                 }
             }
@@ -1101,21 +1203,31 @@ internal fun BookingRuleDialog(
                 onClick = {
                     val weekdayOk = repeat != BookingRepeat.WEEKLY || weekDays.isNotEmpty()
                     val monthdayOk = repeat != BookingRepeat.MONTHLY || monthDays.isNotEmpty()
-                    if (weekdayOk && monthdayOk) {
-                        onSave(
-                            BookingWindowRule(
-                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
-                                slot = slot,
-                                repeat = repeat,
-                                weekDays = weekDays.sorted(),
-                                monthDays = monthDays.sorted(),
-                                openMinuteOfDay = openMinute,
-                                cutoffMinuteOfDay = cutoffMinute,
-                                openDayOffset = openDayOffset,
-                            ),
-                        )
-                    } else {
-                        invalid = true
+                    val candidate = BookingWindowRule(
+                        id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                        slot = slot,
+                        repeat = repeat,
+                        weekDays = weekDays.sorted(),
+                        monthDays = monthDays.sorted(),
+                        openMinuteOfDay = openMinute,
+                        cutoffMinuteOfDay = cutoffMinute,
+                        openDayOffset = openDayOffset,
+                        pickupMinuteOfDay = pickupMinute,
+                    )
+                    val pickupError = candidate.validatePickupAfterCutoff()
+                    when {
+                        !weekdayOk || !monthdayOk -> {
+                            validationError = "每周 / 每月规则需至少选择一天"
+                        }
+                        !candidate.isConfigured -> {
+                            validationError = "请至少设置开订、截单或常规取餐时刻之一"
+                        }
+                        pickupError != null -> {
+                            validationError = pickupError
+                        }
+                        else -> {
+                            onSave(candidate)
+                        }
                     }
                 },
                 modifier = Modifier.testTag("rule_dialog_save"),
@@ -1134,7 +1246,11 @@ internal fun BookingRuleDialog(
     )
 
     timePickerTarget?.let { target ->
-        val initialMinute = if (target == BookingTimeTarget.OPEN) openMinute else cutoffMinute
+        val initialMinute = when (target) {
+            BookingTimeTarget.OPEN -> openMinute ?: (9 * 60)
+            BookingTimeTarget.CUTOFF -> cutoffMinute ?: (11 * 60)
+            BookingTimeTarget.PICKUP -> pickupMinute ?: if (slot == CampusMealSlot.LUNCH) 12 * 60 else 18 * 60
+        }
         val pickerState = rememberTimePickerState(
             initialHour = initialMinute / 60,
             initialMinute = initialMinute % 60,
@@ -1144,7 +1260,15 @@ internal fun BookingRuleDialog(
         AlertDialog(
             onDismissRequest = { timePickerTarget = null },
             modifier = Modifier.testTag("rule_dialog_time_picker"),
-            title = { Text(if (target == BookingTimeTarget.OPEN) "选择开订时间" else "选择截单时间") },
+            title = {
+                Text(
+                    when (target) {
+                        BookingTimeTarget.OPEN -> "选择开订时间"
+                        BookingTimeTarget.CUTOFF -> "选择截单时间"
+                        BookingTimeTarget.PICKUP -> "选择常规取餐时间"
+                    },
+                )
+            },
             text = {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1168,15 +1292,20 @@ internal fun BookingRuleDialog(
                 FilledTonalButton(
                     onClick = {
                         val chosen = pickerState.hour * 60 + pickerState.minute
-                        if (target == BookingTimeTarget.OPEN) {
-                            openMinute = chosen
-                        } else {
-                            cutoffMinute = chosen
+                        when (target) {
+                            BookingTimeTarget.OPEN -> openMinute = chosen
+                            BookingTimeTarget.CUTOFF -> cutoffMinute = chosen
+                            BookingTimeTarget.PICKUP -> pickupMinute = chosen
                         }
-                        val nextOffset = inferOpenDayOffset(openMinute, cutoffMinute, openDayOffset)
-                        openDayOffset = nextOffset
-                        if (nextOffset >= MIN_CUSTOM_OPEN_DAY_OFFSET) {
-                            customOffsetExpanded = true
+                        validationError = null
+                        val openVal = openMinute
+                        val cutoffVal = cutoffMinute
+                        if (target != BookingTimeTarget.PICKUP && openVal != null && cutoffVal != null) {
+                            val nextOffset = inferOpenDayOffset(openVal, cutoffVal, openDayOffset)
+                            openDayOffset = nextOffset
+                            if (nextOffset >= MIN_CUSTOM_OPEN_DAY_OFFSET) {
+                                customOffsetExpanded = true
+                            }
                         }
                         timePickerTarget = null
                     },
@@ -1201,6 +1330,7 @@ internal fun BookingRuleDialog(
 private fun WatchSourceAddDialog(
     prefills: List<String>,
     points: List<PickupPoint>,
+    merchantDefaultPointIds: List<String>,
     globalKeywords: StoredKeywordList,
     onDismiss: () -> Unit,
     onAddPickupPoint: suspend (String) -> PickupPoint?,
@@ -1260,6 +1390,8 @@ private fun WatchSourceAddDialog(
                     },
                     onAddPickupPoint = onAddPickupPoint,
                     tagPrefix = "detail_source_add",
+                    merchantDefaultPointIds = merchantDefaultPointIds,
+                    onRestoreMerchantDefault = { selectedPointIds = emptySet() },
                 )
             }
         },
@@ -1287,6 +1419,7 @@ private fun WatchSourceAddDialog(
 private fun WatchSourceEditDialog(
     source: WatchSource,
     points: List<PickupPoint>,
+    merchantDefaultPointIds: List<String>,
     globalKeywords: StoredKeywordList,
     initialRuleNote: String = "",
     onDismiss: () -> Unit,
@@ -1365,6 +1498,8 @@ private fun WatchSourceEditDialog(
                         },
                         onAddPickupPoint = onAddPickupPoint,
                         tagPrefix = "detail_source_edit",
+                        merchantDefaultPointIds = merchantDefaultPointIds,
+                        onRestoreMerchantDefault = { selectedPointIds = emptySet() },
                     )
 
                     Text(
@@ -1585,15 +1720,32 @@ private fun WatchSourceEditDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OperatingProfileSection(
+    merchantId: String,
     lockedRules: List<LockedRuleEntry>,
     suspectedRules: List<SuspectedRule>,
+    pickupPoints: List<PickupPoint>,
+    merchantDefaultPointIds: List<String>,
+    onUpdateDefaultPickupPoints: (List<String>) -> Unit,
+    onAddPickupPoint: suspend (String) -> PickupPoint?,
     onPromote: (String) -> Unit,
     onEdit: (SuspectedRule) -> Unit,
     onIgnore: (String) -> Unit,
     onEditRuleNote: () -> Unit = {},
 ) {
+    val scope = rememberCoroutineScope()
+    var addedPoints by remember(merchantId) { mutableStateOf<List<PickupPoint>>(emptyList()) }
+    var showNewPointInput by remember(merchantId) { mutableStateOf(false) }
+    var draftPointName by remember(merchantId) { mutableStateOf("") }
+    var selectedDefaultPointIds by remember(merchantId, merchantDefaultPointIds) {
+        mutableStateOf(merchantDefaultPointIds)
+    }
+    val allPoints = remember(pickupPoints, addedPoints) {
+        (pickupPoints + addedPoints).distinctBy { it.id }
+    }
+
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1622,7 +1774,7 @@ private fun OperatingProfileSection(
             }
             if (lockedRules.isEmpty()) {
                 Text(
-                    "暂无锁定规则；可在预订窗口、常用取餐点或编辑商家中补充发团规律说明。",
+                    "暂无锁定规则；可在预订窗口、默认常用取餐点或编辑商家中补充发团规律说明。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1635,6 +1787,106 @@ private fun OperatingProfileSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(entry.text, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            HorizontalDivider()
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("merchant_default_pickup_points"),
+            ) {
+                Text(
+                    "默认常用取餐点",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "未单独指定取餐点的发团来源（及 0 来源商家）默认继承这里；勾选即保存。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (allPoints.isEmpty()) {
+                    Text(
+                        "尚无常用取餐点，可在下方新建。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("merchant_default_points_empty"),
+                    )
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        allPoints.forEach { point ->
+                            val selected = point.id in selectedDefaultPointIds
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    val next = if (selected) {
+                                        selectedDefaultPointIds.filterNot { it == point.id }
+                                    } else {
+                                        (selectedDefaultPointIds + point.id).distinct()
+                                    }
+                                    selectedDefaultPointIds = next
+                                    onUpdateDefaultPickupPoints(next)
+                                },
+                                label = { Text(point.name) },
+                                modifier = Modifier.testTag("merchant_default_point_chip_${point.id}"),
+                            )
+                        }
+                    }
+                }
+                if (!showNewPointInput) {
+                    TextButton(
+                        onClick = { showNewPointInput = true },
+                        modifier = Modifier.testTag("merchant_default_point_new_trigger"),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("新建常用取餐点")
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedTextField(
+                            value = draftPointName,
+                            onValueChange = { draftPointName = it },
+                            label = { Text("新建常用取餐点") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("merchant_default_point_new_input"),
+                        )
+                        TextButton(
+                            onClick = {
+                                val name = draftPointName.trim()
+                                if (name.isEmpty()) return@TextButton
+                                scope.launch {
+                                    onAddPickupPoint(name)?.let { created ->
+                                        addedPoints = (addedPoints + created).distinctBy { it.id }
+                                        val next = (selectedDefaultPointIds + created.id).distinct()
+                                        selectedDefaultPointIds = next
+                                        onUpdateDefaultPickupPoints(next)
+                                    }
+                                    draftPointName = ""
+                                    showNewPointInput = false
+                                }
+                            },
+                            modifier = Modifier.testTag("merchant_default_point_new_confirm"),
+                        ) {
+                            Text("新建")
+                        }
+                        TextButton(
+                            onClick = {
+                                draftPointName = ""
+                                showNewPointInput = false
+                            },
+                            modifier = Modifier.testTag("merchant_default_point_new_cancel"),
+                        ) {
+                            Text("取消")
+                        }
                     }
                 }
             }
@@ -1821,8 +2073,15 @@ private fun buildLockedRules(
     windowSummary(profile.merchant.bookingWindowRules).let {
         if (it.isNotEmpty()) locked += LockedRuleEntry("预订窗口", it)
     }
-    val pointNames = watchSources.flatMap { it.pickupPointIds }.distinct()
-        .mapNotNull { id -> pickupPoints.firstOrNull { p -> p.id == id }?.name }
+    val defaultIds = profile.merchant.defaultPickupPointIds
+    val effectivePointIds = if (watchSources.isEmpty()) {
+        defaultIds
+    } else {
+        watchSources.flatMap { it.pickupPointIds.ifEmpty { defaultIds } }.distinct()
+    }
+    val pointNames = effectivePointIds.mapNotNull { id ->
+        pickupPoints.firstOrNull { p -> p.id == id }?.name
+    }
     if (pointNames.isNotEmpty()) locked += LockedRuleEntry("常用取餐点", pointNames.joinToString("、"))
     return locked
 }
@@ -1832,17 +2091,35 @@ private fun windowSummary(rules: List<BookingWindowRule>): String {
     return rules.joinToString("；") { rule ->
         val open = MealBookingWindow.formatMinute(rule.openMinuteOfDay)
         val cutoff = MealBookingWindow.formatMinute(rule.cutoffMinuteOfDay)
+        val pickup = MealBookingWindow.formatMinute(rule.pickupMinuteOfDay)
         buildString {
             append(rule.slot.displayName)
             if (open.isNotEmpty()) append(" ").append(open).append(" 开订")
             if (cutoff.isNotEmpty()) append(" ").append(cutoff).append(" 截单")
+            if (pickup.isNotEmpty()) append(" · 取餐 ").append(pickup)
         }
     }
 }
 
-private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
-    val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
-    return if (names.isEmpty()) "取餐点：未配置（点开来源可添加）" else "取餐点：${names.joinToString("、")}"
+private fun WatchSource.pickupPointSummary(
+    points: List<PickupPoint>,
+    merchantDefaultPointIds: List<String> = emptyList(),
+): String {
+    if (pickupPointIds.isNotEmpty()) {
+        val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
+        if (names.isEmpty()) return "取餐点：未配置（点开来源可添加）"
+        return if (merchantDefaultPointIds.isNotEmpty()) {
+            "取餐点（本群单独指定）：${names.joinToString("、")}"
+        } else {
+            "取餐点：${names.joinToString("、")}"
+        }
+    }
+    val defaultNames = merchantDefaultPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
+    return if (defaultNames.isNotEmpty()) {
+        "取餐点（继承商家默认）：${defaultNames.joinToString("、")}"
+    } else {
+        "取餐点：未配置（点开来源可添加）"
+    }
 }
 
 private fun WatchSource.keywordListSummary(globalKeywords: StoredKeywordList): String {

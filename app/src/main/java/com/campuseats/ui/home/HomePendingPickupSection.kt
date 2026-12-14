@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,20 +24,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.campuseats.core.Money
 import com.campuseats.storage.GroupBuyActivity
-import com.campuseats.storage.GroupBuyOrder
+import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.HomeGroupSummary
+import com.campuseats.storage.PendingPickupEntry
 import java.time.ZoneId
 
-/** 首页「待取餐」提示条目：一笔已跟团、尚未取餐的跟团订单。 */
-data class PendingPickupEntry(
-    val activity: GroupBuyActivity,
-    val order: GroupBuyOrder,
-    val merchantName: String,
-)
-
 /**
- * 首页独立「待取餐」提示：与「现在可订」区块分开判断。活动已停接 / 关闭不影响提示；
- * 点击进入活动 / 订单与取餐信息（截单后仍可进入）。
+ * 首页独立「待取餐」提示：与「现在可订」区块分开判断。
+ * - 校园团餐已跟团且未结束时直接展示，支持一键「已取餐 / 结束」；
+ * - 历史跟团订单与线上团购订单保持兼容回显，点击进入活动详情 / 编辑。
  */
 @Composable
 fun HomePendingPickupSection(
@@ -45,10 +41,11 @@ fun HomePendingPickupSection(
     zoneId: ZoneId,
     pickupPointName: (String?) -> String? = { null },
     onOpenActivity: (GroupBuyActivity) -> Unit,
+    onCompleteCampusActivity: (String) -> Unit = {},
 ) {
     if (entries.isEmpty()) return
 
-    val visible = entries.sortedBy { it.activity.mealDateEpochDay ?: Long.MAX_VALUE }
+    val visible = entries.sortedBy { it.activity?.mealDateEpochDay ?: Long.MAX_VALUE }
 
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -86,39 +83,158 @@ fun HomePendingPickupSection(
                 )
             }
             visible.forEach { entry ->
-                PendingPickupRow(
-                    entry = entry,
-                    todayEpochDay = todayEpochDay,
-                    pickupPointName = pickupPointName,
-                    onClick = { onOpenActivity(entry.activity) },
-                )
+                when (entry) {
+                    is PendingPickupEntry.CampusActivityEntry -> CampusPendingPickupRow(
+                        entry = entry,
+                        todayEpochDay = todayEpochDay,
+                        zoneId = zoneId,
+                        pickupPointName = pickupPointName,
+                        onOpen = { onOpenActivity(entry.activity) },
+                        onComplete = { onCompleteCampusActivity(entry.activity.id) },
+                    )
+                    is PendingPickupEntry.LegacyOrderEntry -> LegacyPendingPickupRow(
+                        entry = entry,
+                        todayEpochDay = todayEpochDay,
+                        pickupPointName = pickupPointName,
+                        onClick = { entry.activity?.let(onOpenActivity) },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PendingPickupRow(
-    entry: PendingPickupEntry,
+private fun CampusPendingPickupRow(
+    entry: PendingPickupEntry.CampusActivityEntry,
+    todayEpochDay: Long,
+    zoneId: ZoneId,
+    pickupPointName: (String?) -> String?,
+    onOpen: () -> Unit,
+    onComplete: () -> Unit,
+) {
+    val activity = entry.activity
+    val dayLabel = HomeGroupSummary.displayMealDate(activity, zoneId)?.let {
+        HomeGroupSummary.mealDayLabel(it.toEpochDay(), todayEpochDay)
+    }
+    val slotLabel = activity.mealSlot?.displayName
+    val pickupLabel = entry.actualPickupPoint?.name
+        ?: pickupPointName(activity.actualPickupPointId)
+    val pickupTimeLabel = activity.pickupAtEpochMillis?.let {
+        "取餐 ${GroupBuyTimes.instantText(it, zoneId)}"
+    }
+    val legacySummary = if (entry.legacyOrders.isNotEmpty()) {
+        val itemsText = entry.legacyOrders
+            .flatMap { it.items }
+            .joinToString("、") { "${it.name}×${it.quantity}" }
+        val totalCents = entry.legacyOrders.sumOf { it.effectiveTotalCents }
+        buildString {
+            if (itemsText.isNotBlank()) {
+                append(itemsText)
+                append(" · ")
+            }
+            append("实付 ${Money.formatYuan(totalCents)}")
+        }
+    } else {
+        null
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(vertical = 6.dp)
+            .testTag("home_pending_pickup_${activity.id}"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                dayLabel?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+                slotLabel?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+                pickupTimeLabel?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+            Text(
+                text = entry.merchantName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            pickupLabel?.let {
+                Text(
+                    text = "取餐点：$it",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            activity.pickupNote?.takeIf { it.isNotBlank() }?.let { note ->
+                Text(
+                    text = "取餐速记：$note",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            legacySummary?.let { summary ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        FilledTonalButton(
+            onClick = onComplete,
+            modifier = Modifier.testTag("home_pending_complete_${activity.id}"),
+        ) {
+            Text("已取餐 / 结束")
+        }
+    }
+}
+
+@Composable
+private fun LegacyPendingPickupRow(
+    entry: PendingPickupEntry.LegacyOrderEntry,
     todayEpochDay: Long,
     pickupPointName: (String?) -> String?,
     onClick: () -> Unit,
 ) {
     val activity = entry.activity
     val order = entry.order
-    val dayLabel = activity.mealDateEpochDay?.let {
+    val dayLabel = activity?.mealDateEpochDay?.let {
         HomeGroupSummary.mealDayLabel(it, todayEpochDay)
     }
-    val slotLabel = activity.mealSlot?.displayName
+    val slotLabel = activity?.mealSlot?.displayName
     val itemSummary = order.items.joinToString("、") { "${it.name}×${it.quantity}" }
-    val pickupLabel = pickupPointName(order.pickupPointId)
+    val pickupLabel = entry.pickupPoint?.name
+        ?: pickupPointName(order.pickupPointId)
         ?: order.pickupPointRaw?.takeIf { it.isNotBlank() }
-        ?: activity.pickupPointRaw?.takeIf { it.isNotBlank() }
+        ?: activity?.pickupPointRaw?.takeIf { it.isNotBlank() }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = activity != null, onClick = onClick)
             .padding(vertical = 6.dp)
             .testTag("home_pending_pickup_${order.id}"),
         horizontalArrangement = Arrangement.spacedBy(10.dp),

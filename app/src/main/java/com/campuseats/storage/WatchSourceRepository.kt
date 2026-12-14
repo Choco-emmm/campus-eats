@@ -67,6 +67,7 @@ class WatchSourceRepository(
     private val dao = database.watchSourceDao()
     private val linkDao = database.sourcePickupPointDao()
     private val pickupDao = database.pickupPointDao()
+    private val merchantPickupPointDao = database.merchantPickupPointDao()
 
     /**
      * 先读整行再回写的写操作（改名 + 词表、启停、信号开关、触发配置）共用同一把锁：
@@ -276,13 +277,26 @@ class WatchSourceRepository(
 
     suspend fun delete(id: String) = dao.delete(id)
 
-    /** 该来源当前支持的取餐点 id 集合（顺序无关）。 */
-    suspend fun listSupportedPointIds(sourceId: String): List<String> =
+    /** 仅读取本来源自身配置的取餐点 id（不含继承的商家默认），供界面判断是否使用群级覆盖。 */
+    suspend fun listOwnPointIds(sourceId: String): List<String> =
         linkDao.listPointIdsForSource(sourceId)
 
-    /** 该来源当前支持的取餐点（领域对象，按常用点排序顺序返回）。 */
+    /** 该来源当前是否正在继承所属商家的默认取餐点（未配置群级覆盖）。 */
+    suspend fun isUsingMerchantDefaultPoints(sourceId: String): Boolean =
+        listOwnPointIds(sourceId).isEmpty()
+
+    /** 该来源当前生效的取餐点 id 集合：优先群级覆盖，为空时继承所属商家默认常用取餐点。 */
+    suspend fun listSupportedPointIds(sourceId: String): List<String> {
+        val own = linkDao.listPointIdsForSource(sourceId)
+        if (own.isNotEmpty()) return own
+        val source = dao.get(sourceId) ?: return emptyList()
+        return merchantPickupPointDao.listPointIdsForMerchant(source.merchantId)
+    }
+
+    /** 该来源当前支持的取餐点（领域对象，按常用点排序顺序返回；群未指定时继承商家默认）。 */
     suspend fun listSupportedPoints(sourceId: String): List<PickupPoint> {
-        val ids = linkDao.listPointIdsForSource(sourceId).toSet()
+        val ids = listSupportedPointIds(sourceId).toSet()
+        if (ids.isEmpty()) return emptyList()
         return pickupDao.getAll().filter { it.id in ids }.map { it.toDomain() }
     }
 

@@ -45,7 +45,7 @@ fun HomeBookableMealsSection(
     if (activities.isEmpty()) return
     val visible = activities.sortedWith(
         compareBy(
-            { it.mealDateEpochDay ?: Long.MAX_VALUE },
+            { HomeGroupSummary.displayMealDate(it, zoneId)?.toEpochDay() ?: Long.MAX_VALUE },
             { it.mealSlot?.ordinal ?: Int.MAX_VALUE },
         ),
     )
@@ -109,8 +109,8 @@ private fun BookableMealRow(
     zoneId: ZoneId,
     onClick: () -> Unit,
 ) {
-    val dayLabel = activity.mealDateEpochDay?.let {
-        HomeGroupSummary.mealDayLabel(it, todayEpochDay)
+    val dayLabel = HomeGroupSummary.displayMealDate(activity, zoneId)?.let {
+        HomeGroupSummary.mealDayLabel(it.toEpochDay(), todayEpochDay)
     }
     val slotLabel = activity.mealSlot?.displayName
     val cutoffLabel = activity.cutoffAtEpochMillis

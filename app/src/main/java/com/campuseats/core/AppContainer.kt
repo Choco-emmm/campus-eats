@@ -431,6 +431,7 @@ open class AppContainer(
                     )
                 }
             },
+            pickupPoints = pickupPointRepository,
         )
     }
 
@@ -450,6 +451,8 @@ open class AppContainer(
                 }
             },
             operatingProfile = merchantOperatingProfileService,
+            watchSources = watchSourceRepository,
+            pickupPoints = pickupPointRepository,
         )
     }
 
