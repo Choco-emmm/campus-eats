@@ -117,6 +117,8 @@ data class UserPreferences(
     val poolPolicy: RecommendationPoolPolicy = RecommendationPoolPolicy.DEFAULT,
     /** 已一键屏蔽的未绑定群名；命中群的通知在捕获入口静默丢弃，恢复监听后重新可被发现。 */
     val mutedUnboundGroups: List<String> = emptyList(),
+    /** 待重跑的 AI 托管降级上下文：键为活动 id；空表示无待重跑活动。 */
+    val hostedReruns: Map<String, HostedRerunMarker> = emptyMap(),
 )
 
 class UserPreferencesRepository(
@@ -182,6 +184,7 @@ class UserPreferencesRepository(
             usageThresholdReminderMarker = prefs[KEY_USAGE_THRESHOLD_REMINDER_MARKER],
             lastBalanceRefreshEpochMillis = prefs[KEY_LAST_BALANCE_REFRESH_EPOCH_MILLIS],
             mutedUnboundGroups = prefs[KEY_MUTED_UNBOUND_GROUPS].orEmpty().toList(),
+            hostedReruns = readHostedReruns(prefs),
             poolPolicy = RecommendationPoolPolicy(
                 includeDelivery = prefs[KEY_POOL_INCLUDE_DELIVERY] ?: true,
                 includeActiveCampusGroupMeal = prefs[KEY_POOL_INCLUDE_ACTIVE_CAMPUS] ?: true,
@@ -380,6 +383,58 @@ class UserPreferencesRepository(
             BoundSourceMatcher.normalizeName(it) == target
         }
     }
+
+    /** 观察待重跑的 AI 托管降级上下文（键为活动 id）。 */
+    fun observeHostedReruns(): Flow<Map<String, HostedRerunMarker>> =
+        observePreferences().map { it.hostedReruns }
+
+    /** 读取某活动的待重跑上下文；无记录或已过期时返回 null。 */
+    suspend fun getHostedRerun(activityId: String): HostedRerunMarker? =
+        observePreferences().first().hostedReruns[activityId]
+
+    /**
+     * 暂存一条降级重跑上下文：覆盖同活动旧记录；超出容量上限时丢弃最早写入的条目，
+     * 窗口外旧记录随读写自动清理。
+     */
+    suspend fun saveHostedRerun(marker: HostedRerunMarker) {
+        dataStore.edit { prefs ->
+            val now = clock.nowEpochMillis()
+            val current = readHostedReruns(prefs)
+                .filterValues { it.capturedAtEpochMillis + HOSTED_RERUN_TTL_MILLIS > now }
+                .toMutableMap()
+            current[marker.activityId] = marker
+            if (current.size > MAX_HOSTED_RERUNS) {
+                val overflow = current.size - MAX_HOSTED_RERUNS
+                val droppedKeys = current.entries
+                    .sortedBy { it.value.capturedAtEpochMillis }
+                    .take(overflow)
+                    .map { it.key }
+                droppedKeys.forEach { current.remove(it) }
+            }
+            if (current.isEmpty()) {
+                prefs.remove(KEY_HOSTED_RERUNS_JSON)
+            } else {
+                prefs[KEY_HOSTED_RERUNS_JSON] = backupJson.encodeToString(current)
+            }
+        }
+    }
+
+    /** 清除某活动的待重跑标记；活动结束 / 关单、重跑成功后调用。 */
+    suspend fun clearHostedRerun(activityId: String) {
+        dataStore.edit { prefs ->
+            val current = readHostedReruns(prefs) - activityId
+            if (current.isEmpty()) {
+                prefs.remove(KEY_HOSTED_RERUNS_JSON)
+            } else {
+                prefs[KEY_HOSTED_RERUNS_JSON] = backupJson.encodeToString(current)
+            }
+        }
+    }
+
+    private fun readHostedReruns(prefs: Preferences): Map<String, HostedRerunMarker> = runCatching {
+        val raw = prefs[KEY_HOSTED_RERUNS_JSON] ?: return emptyMap()
+        backupJson.decodeFromString<Map<String, HostedRerunMarker>>(raw)
+    }.getOrDefault(emptyMap())
 
     /** 记录一次未绑定群线索被人工丢弃；只保留近 7 天窗口内的事件，窗口外旧事件不落盘。 */
     suspend fun recordUnboundGroupDiscard(name: String) {
@@ -867,6 +922,7 @@ class UserPreferencesRepository(
         private val KEY_LAST_NOTIFY_REBIND_EPOCH_MILLIS = longPreferencesKey("last_notify_rebind_epoch_millis")
         private val KEY_SUPPRESSED_AUTO_SESSIONS = stringSetPreferencesKey("suppressed_auto_capture_sessions")
         private val KEY_MUTED_UNBOUND_GROUPS = stringSetPreferencesKey("muted_unbound_group_names")
+        private val KEY_HOSTED_RERUNS_JSON = stringPreferencesKey("hosted_rerun_markers_json")
         private val KEY_UNBOUND_DISCARD_EVENTS_JSON = stringPreferencesKey("unbound_group_discard_events_json")
         private val KEY_NOTIFY_HEALTH_RECORDS_JSON = stringPreferencesKey("notify_health_records_json")
         private val KEY_ADVICE_AUTO_GENERATE_ENABLED = booleanPreferencesKey("advice_auto_generate_enabled")
@@ -893,6 +949,12 @@ class UserPreferencesRepository(
         const val DEFAULT_EXPIRY_SUMMARY_MINUTE = 0
         const val DEFAULT_ADVICE_DAILY_HOUR = com.campuseats.storage.DEFAULT_ADVICE_DAILY_HOUR
         const val DEFAULT_ADVICE_DAILY_MINUTE = com.campuseats.storage.DEFAULT_ADVICE_DAILY_MINUTE
+
+        /** 待重跑上下文容量上限；超出时丢弃最早写入的条目。 */
+        const val MAX_HOSTED_RERUNS = 20
+
+        /** 待重跑上下文保留窗口：24 小时，超出后随读写自动清理。 */
+        const val HOSTED_RERUN_TTL_MILLIS: Long = 24 * DAY_MILLIS
 
         fun create(context: Context, clock: Clock = SystemClock()): UserPreferencesRepository {
             return UserPreferencesRepository(context.applicationContext.userPreferencesDataStore, clock)

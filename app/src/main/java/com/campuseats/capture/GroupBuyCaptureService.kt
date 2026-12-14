@@ -74,6 +74,8 @@ import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.PickupPointRepository
 import com.campuseats.storage.WatchSource
 import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.storage.HostedRerunMarker
+import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.ChannelEntryDraft
 import kotlinx.coroutines.flow.first
 import java.time.Instant
@@ -151,6 +153,9 @@ private val HOSTED_ACTION_PROMPT = """
 线上团购（快递发货形态）没有午 / 晚餐段概念，餐段留空，不要为其推断餐段。
 """.trimIndent()
 
+/** 托管解析总尝试次数：初始一次 + 最多两次瞬断退避重试。 */
+private const val MAX_HOSTED_ATTEMPTS = 3
+
 /**
  * 通知监听 / 截屏 OCR → L1 解析 → 三级商家匹配 → 晋升门槛 / 软去重 / 停接联动的业务编排。
  *
@@ -190,6 +195,10 @@ class GroupBuyCaptureService(
     private val pickupPoints: PickupPointRepository? = null,
     /** 已屏蔽的未绑定群名集合；命中群的通知静默丢弃，已绑定发团来源不受影响。 */
     private val mutedUnboundGroupsProvider: suspend () -> Set<String> = { emptySet() },
+    /** 待重跑上下文持久化接缝；未注入时不暂存降级标记。 */
+    private val hostedRerunStore: UserPreferencesRepository? = null,
+    /** 托管重试退避延迟接缝；默认零延迟，测试可注入确定性退避。 */
+    private val hostedRetryDelay: suspend (attempt: Int) -> Unit = { },
 ) : NotificationCaptureSink {
 
     /** 同来源 30 秒内的重复横幅合并，避免群消息连发刷屏。 */
@@ -702,11 +711,12 @@ class GroupBuyCaptureService(
         val bound = watchSources?.resolveBound(request.sourceKey) ?: return GroupBuyCaptureOutcome.Ignored
         val watch = (bound as? BoundSourceMatch.Bound)?.source ?: return GroupBuyCaptureOutcome.Ignored
         if (watch.parseMode != ParseMode.AI_HOSTED) return GroupBuyCaptureOutcome.Ignored
-        return executeHostedBatch(watch, request.current, request.history)
+        return executeHostedBatch(watch, request.sourceKey, request.current, request.history)
     }
 
     private suspend fun executeHostedBatch(
         watch: WatchSource,
+        sourceKey: String,
         current: List<HostedBatchMessage>,
         history: List<HostedBatchMessage>,
     ): GroupBuyCaptureOutcome {
@@ -714,7 +724,7 @@ class GroupBuyCaptureService(
         val watchMerchantId = watch.merchantId
         val watchSignalCreates = watch.signalCreatesActivity
         val watchKeywords = watch.effectiveKeywordList()
-        val sourceKey = watch.sourceName
+        val sourceName = watch.sourceName
         val channelTarget = current.firstOrNull()?.channelTarget
         val isOwnMessage = current.any { it.isOwnMessage }
 
@@ -797,19 +807,23 @@ class GroupBuyCaptureService(
         // 私人备注只经 Guard 在出口兜底剔除；不进上下文拼装（ADR-0012 / ADR-0019）。
         val privateNotes = listOfNotNull(profile.merchant.notes?.trim()).filter { it.isNotEmpty() }
 
-        val result = l2.parse(
-            ParseInput(
-                systemPrompt = HOSTED_ACTION_PROMPT,
-                text = contextText,
-                module = AiModule.NOTIFY_HOSTED,
-                sourceLabel = watch.sourceName,
-                redacted = redactEnabled,
-                privateNotes = privateNotes,
-            ),
+        val result = runHostedParse(
+            l2 = l2,
+            contextText = contextText,
+            privateNotes = privateNotes,
+            redactEnabled = redactEnabled,
+            sourceLabel = sourceName,
         )
         val actions = result.getOrNull()?.let { HostedActionParser.parseActions(it, clock) }.orEmpty()
         if (result.isFailure || actions.isEmpty()) {
-            return fallback()
+            val fallbackOutcome = fallback()
+            persistHostedRerunMarker(
+                watch = watch,
+                sourceKey = sourceKey,
+                rawBatchText = mergedCurrent,
+                outcome = fallbackOutcome,
+            )
+            return fallbackOutcome
         }
         return applyHostedActions(
             actions = actions,
@@ -821,6 +835,98 @@ class GroupBuyCaptureService(
             effectiveDefaultPointIds = supportedPointIds,
             allPoints = allPoints,
         )
+    }
+
+    /**
+     * 托管单轮解析：可重试的瞬时网络异常按注入退避延迟重试（初始一次 + 最多两次额外尝试）；
+     * 认证 / 配额 / 未配置等不可重试错误立即返回。每次真实请求都经 L2 出口如实记审计与 Token 统计，
+     * 重试不合并调用，也不绕过传输层。
+     */
+    private suspend fun runHostedParse(
+        l2: L2ParserClient,
+        contextText: String,
+        privateNotes: List<String>,
+        redactEnabled: Boolean,
+        sourceLabel: String?,
+    ): Result<String> {
+        var lastFailure: Throwable? = null
+        repeat(MAX_HOSTED_ATTEMPTS) { attempt ->
+            val result = l2.parse(
+                ParseInput(
+                    systemPrompt = HOSTED_ACTION_PROMPT,
+                    text = contextText,
+                    module = AiModule.NOTIFY_HOSTED,
+                    sourceLabel = sourceLabel,
+                    redacted = redactEnabled,
+                    privateNotes = privateNotes,
+                ),
+            )
+            if (result.isSuccess) return result
+            lastFailure = result.exceptionOrNull()
+            val retryable = lastFailure?.let { RetryPolicy.isRetryable(it) } ?: false
+            if (!retryable || attempt == MAX_HOSTED_ATTEMPTS - 1) {
+                return Result.failure(lastFailure ?: IllegalStateException("AI 解析失败"))
+            }
+            hostedRetryDelay(attempt + 1)
+        }
+        return Result.failure(lastFailure ?: IllegalStateException("AI 解析失败"))
+    }
+
+    /**
+     * 托管瞬断全部重试失败后，把本地规则安全兜底落到的活动记为待重跑；
+     * 落停接线索 / 忽略 / 已关单的结果不产生重跑标记。
+     */
+    private suspend fun persistHostedRerunMarker(
+        watch: WatchSource,
+        sourceKey: String,
+        rawBatchText: String,
+        outcome: GroupBuyCaptureOutcome,
+    ) {
+        val store = hostedRerunStore ?: return
+        val activityId = when (outcome) {
+            is GroupBuyCaptureOutcome.AutoPromoted -> outcome.activities.firstOrNull()?.id
+            is GroupBuyCaptureOutcome.CutoffUpdated -> outcome.activity.id
+            else -> null
+        }
+        if (activityId == null) return
+        store.saveHostedRerun(
+            HostedRerunMarker(
+                activityId = activityId,
+                sourceKey = sourceKey,
+                sourceName = watch.sourceName,
+                rawBatchText = rawBatchText.trim(),
+                capturedAtEpochMillis = clock.nowEpochMillis(),
+            ),
+        )
+    }
+
+    /**
+     * 单场活动一键重跑 AI 托管：从已暂存的降级上下文重建批次请求，复用同一托管落地链路；
+     * 成功落地后清除待重跑标记，仍失败则保留标记并回传结果供界面温和提示稍后重试。
+     */
+    suspend fun retryHostedActivity(activityId: String): GroupBuyCaptureOutcome {
+        val store = hostedRerunStore ?: return GroupBuyCaptureOutcome.Ignored
+        val marker = store.getHostedRerun(activityId) ?: return GroupBuyCaptureOutcome.Ignored
+        val request = HostedBatchRequest(
+            sourceKey = marker.sourceKey,
+            current = listOf(
+                HostedBatchMessage(
+                    id = activityId,
+                    text = marker.rawBatchText,
+                    epochMillis = marker.capturedAtEpochMillis,
+                    channelTarget = null,
+                    isOwnMessage = false,
+                ),
+            ),
+            history = emptyList(),
+        )
+        val outcome = ingestHostedBatch(request)
+        if (outcome is GroupBuyCaptureOutcome.AutoPromoted ||
+            outcome is GroupBuyCaptureOutcome.CutoffUpdated
+        ) {
+            store.clearHostedRerun(activityId)
+        }
+        return outcome
     }
 
     private suspend fun inferHostedHistorySlot(
