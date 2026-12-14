@@ -304,6 +304,22 @@ class HomeBookableMealsUiTest {
     }
 
     @Test
+    fun bookable_rowExitsAtCutoffWithoutDatabaseChange() {
+        val activities = listOf(activity("live", "shop", today, CampusMealSlot.DINNER, cutoffAt = now + 1000))
+        composeRule.setContent {
+            val stageTime = rememberActivityStageTime(activities, clock)
+            HomeBookableMealsSection(
+                activities.filter { HomeGroupSummary.isHomeBookable(it, stageTime, zone) },
+                mapOf("shop" to "小店"), todayEpochDay, zone, {}, {},
+            )
+        }
+        composeRule.onNodeWithTag("home_bookable_meal_live").assertExists()
+        clock.advanceByMillis(1000)
+        composeRule.mainClock.advanceTimeBy(1100)
+        composeRule.onNodeWithTag("home_bookable_meal_live").assertDoesNotExist()
+    }
+
+    @Test
     fun bookable_crossMidnightDisplaysCutoffDateAsTodayLunch() {
         val yesterday = today.minusDays(1)
         val crossMidnight = activity(

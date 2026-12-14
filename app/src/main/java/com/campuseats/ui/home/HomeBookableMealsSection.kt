@@ -15,19 +15,61 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.campuseats.core.Clock
+import com.campuseats.core.DAY_MILLIS
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyTimes
 import com.campuseats.storage.HomeGroupSummary
+import kotlinx.coroutines.delay
 import java.time.ZoneId
 
 /** 首页「现在可订」最多直接预览的场次；超出后由「查看全部」进入开团囤货页。 */
 private const val PREVIEW_LIMIT = 2
+
+/** 活动阶段不依赖数据库写入。回到前台立即刷新，前台仅等到下一次阶段变化或跨日。 */
+@Composable
+internal fun rememberActivityStageTime(activities: List<GroupBuyActivity>, clock: Clock): Long {
+    var now by remember(activities, clock) { mutableLongStateOf(clock.nowEpochMillis()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(activities, clock, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = clock.nowEpochMillis()
+                var next = clock.today().plusDays(1).atStartOfDay(clock.zoneId()).toInstant().toEpochMilli()
+                fun consider(time: Long?) {
+                    if (time != null && time > now && time < next) next = time
+                }
+                for (activity in activities) {
+                    if (activity.isClosed) continue
+                    consider(activity.openAtEpochMillis)
+                    consider(activity.cutoffAtEpochMillis)
+                    consider(activity.pickupAtEpochMillis)
+                    if (activity.mealDateEpochDay == null && activity.cutoffAtEpochMillis == null &&
+                        activity.pickupAtEpochMillis == null
+                    ) {
+                        consider(activity.createdAtEpochMillis + DAY_MILLIS)
+                    }
+                }
+                delay((next - clock.nowEpochMillis()).coerceAtLeast(1L))
+            }
+        }
+    }
+    return now
+}
 
 /**
  * 首页「现在可订」汇总：只读展示当前可预订的校园团餐，按用餐日 + 餐段排序；
