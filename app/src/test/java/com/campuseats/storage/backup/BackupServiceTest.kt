@@ -3,6 +3,9 @@ package com.campuseats.storage.backup
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.storage.MerchantSuspectedRuleRepository
+import com.campuseats.storage.SuspectedRuleCategory
+import com.campuseats.storage.SuspectedRuleCandidate
 import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.ActivityCustomEntry
@@ -1047,6 +1050,54 @@ class BackupServiceTest {
         assertThat(restored.totalPaidCents).isEqualTo(3200)
         assertThat(restored.courier).isEqualTo(CourierType.SF_EXPRESS_COLD)
         targetDb.close()
+    }
+
+    @Test
+    fun lockedPickupAndLearningHistorySurviveBothImportsButStayOutOfTemplates() = runTest {
+        pickup.upsert(PickupPointDraft(id = "north", name = "北门"))
+        val id = merchants.createMerchant(
+            MerchantDraft(
+                name = "午餐店", supplyMode = SupplyMode.CAMPUS_GROUP_MEAL, channels = emptyList(),
+                bookingWindowRules = listOf(
+                    BookingWindowRule(id = "lunch", slot = CampusMealSlot.LUNCH, pickupMinuteOfDay = 720),
+                ),
+            ),
+        ).merchant.id
+        merchants.replaceDefaultPickupPointIds(id, listOf("north"))
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = id, summary = "午餐", providedPickupPointIds = listOf("north"),
+                actualPickupPointId = "north", pickupNote = "取两份",
+            ),
+        )
+        val rules = MerchantSuspectedRuleRepository(database, clock)
+        val candidates = listOf(
+            SuspectedRuleCandidate(SuspectedRuleCategory.WEEKDAY, "周三出摊"),
+            SuspectedRuleCandidate(SuspectedRuleCategory.PICKUP_POINT, "北门"),
+        )
+        rules.mergeCandidates(id, candidates)
+        rules.ignore(id, rules.listActive(id).single { it.text == "北门" }.id)
+        val template = service.encode(service.exportTemplate())
+        listOf("north", "周三出摊", "北门", "取两份", "pickupMinuteOfDay").forEach {
+            assertThat(template).doesNotContain(it)
+        }
+
+        val text = service.encode(service.exportFull())
+        for (mode in FullImportMode.entries) {
+            val db = newInMemoryDb()
+            val repo = MerchantRepository(db, clock)
+            BackupService(db, clock, repo).importFull(service.decode(text), mode, store)
+            val merchant = repo.getMerchant(id)!!.merchant
+            assertThat(merchant.bookingWindowRules.single().pickupMinuteOfDay).isEqualTo(720)
+            assertThat(merchant.defaultPickupPointIds).containsExactly("north")
+            val activity = GroupBuyRepository(db, clock).observeActivities().first().single()
+            assertThat(activity.actualPickupPointId).isEqualTo("north")
+            assertThat(activity.pickupNote).isEqualTo("取两份")
+            val restored = MerchantSuspectedRuleRepository(db, clock)
+            assertThat(restored.listAll(id)).containsExactlyElementsIn(rules.listAll(id))
+            assertThat(restored.mergeCandidates(id, candidates).map { it.text }).containsExactly("周三出摊")
+            db.close()
+        }
     }
 
     @Test
@@ -3014,5 +3065,475 @@ class BackupServiceTest {
 
         val profile = requireNotNull(merchants.observeMerchant("m-old").first())
         assertThat(profile.merchant.isArchived).isFalse()
+    }
+
+    // ---------------------------------------------------------------------
+    // 验收：带图 .zip 归档导出/导入、缺失跳过、增量护图、无损回滚与规则合并
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun exportFullArchive_andImportFullArchive_roundTripsMealAndOrderPhotos() = runTest {
+        val sourcePhotoDir = File(tempFolder.root, "source-photos").apply { mkdirs() }
+        val targetPhotoDir = File(tempFolder.root, "target-photos").apply { mkdirs() }
+        val sourcePhotoPort = DirectoryBackupPhotoStore(sourcePhotoDir)
+        val targetPhotoPort = DirectoryBackupPhotoStore(targetPhotoDir)
+        val archiveService = BackupService(
+            database = database,
+            clock = clock,
+            merchants = merchants,
+            profiles = profiles,
+            keywords = keywordStore,
+            preferences = prefsStore,
+            photoPort = sourcePhotoPort,
+        )
+
+        val mealBytes = byteArrayOf(0x01, 0x02, 0x03, 0x04)
+        val orderBytes = byteArrayOf(0x0A, 0x0B, 0x0C, 0x0D)
+        val mealPhotoFile = File(sourcePhotoDir, "meal_1.jpg").apply { writeBytes(mealBytes) }
+        val orderPhotoFile = File(sourcePhotoDir, "order_1.png").apply { writeBytes(orderBytes) }
+
+        val merchant = merchants.createMerchant(
+            MerchantDraft(
+                id = "m-zip",
+                name = "带图团购店",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                channels = emptyList(),
+            ),
+        )
+        val meal = meals.upsert(
+            MealRecordDraft(
+                merchantId = merchant.merchant.id,
+                itemNames = listOf("黄油吐司"),
+                photoPaths = listOf(mealPhotoFile.absolutePath),
+            ),
+        )
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                summary = "周末开团",
+            ),
+        )
+        val order = GroupBuyOrderRepository(database, clock).upsert(
+            GroupBuyOrderDraft(
+                activityId = activity.id,
+                items = listOf(GroupBuyOrderItem("黄油吐司", 1, 2400)),
+                orderImagePaths = listOf(orderPhotoFile.absolutePath),
+            ),
+        )
+
+        val exported = archiveService.exportFullArchive()
+        assertThat(BackupArchiveCodec.isZip(exported.bytes)).isTrue()
+        assertThat(exported.summary.images).isEqualTo(2)
+
+        val decodedArchive = BackupArchiveCodec.decodeArchive(exported.bytes, archiveService::decode)
+        assertThat(decodedArchive.file.meals.single().photoEntries)
+            .containsExactly("photos/meals/${meal.id}_0.jpg")
+        assertThat(decodedArchive.file.groupBuyOrders.single().orderImageEntries)
+            .containsExactly("photos/orders/${order.id}_0.png")
+        assertThat(decodedArchive.file.meals.single().localPhotoPaths).isNull()
+        assertThat(decodedArchive.file.groupBuyOrders.single().localOrderImagePaths).isNull()
+
+        val targetDb = newInMemoryDb()
+        val targetService = BackupService(
+            database = targetDb,
+            clock = clock,
+            merchants = MerchantRepository(targetDb, clock),
+            photoPort = targetPhotoPort,
+        )
+        val targetSnapshotStore = DirectoryBackupFileStore(File(tempFolder.root, "zip-target-snapshots"))
+        targetService.importFullArchive(exported.bytes, FullImportMode.RESTORE, targetSnapshotStore)
+
+        val restoredMeal = MealRecordRepository(targetDb, clock).allRecords().single()
+        assertThat(restoredMeal.photoPaths).hasSize(1)
+        val restoredMealFile = File(restoredMeal.photoPaths.single())
+        assertThat(restoredMealFile.isFile).isTrue()
+        assertThat(restoredMealFile.parentFile!!.canonicalFile).isEqualTo(targetPhotoDir.canonicalFile)
+        assertThat(restoredMealFile.readBytes()).isEqualTo(mealBytes)
+
+        val restoredOrder = GroupBuyOrderRepository(targetDb, clock).getAllOrders().single()
+        assertThat(restoredOrder.orderImagePaths).hasSize(1)
+        val restoredOrderFile = File(restoredOrder.orderImagePaths.single())
+        assertThat(restoredOrderFile.isFile).isTrue()
+        assertThat(restoredOrderFile.parentFile!!.canonicalFile).isEqualTo(targetPhotoDir.canonicalFile)
+        assertThat(restoredOrderFile.readBytes()).isEqualTo(orderBytes)
+        targetDb.close()
+    }
+
+    @Test
+    fun exportFullArchive_skipsMissingImagesAndImportSkipsMissingZipEntries() = runTest {
+        val photoDir = File(tempFolder.root, "partial-photos").apply { mkdirs() }
+        val photoPort = DirectoryBackupPhotoStore(photoDir)
+        val archiveService = BackupService(database, clock, merchants, photoPort = photoPort)
+
+        val existingBytes = byteArrayOf(0x11, 0x22, 0x33)
+        val existingFile = File(photoDir, "present.jpg").apply { writeBytes(existingBytes) }
+        val missingFile = File(photoDir, "gone.jpg")
+
+        val merchant = merchants.createMerchant(
+            MerchantDraft(id = "m-missing", name = "缺图测试店", supplyMode = SupplyMode.DELIVERY, channels = emptyList()),
+        )
+        val meal = meals.upsert(
+            MealRecordDraft(
+                merchantId = merchant.merchant.id,
+                itemNames = listOf("煎饺"),
+                photoPaths = listOf(existingFile.absolutePath, missingFile.absolutePath),
+            ),
+        )
+
+        val exported = archiveService.exportFullArchive()
+        assertThat(exported.summary.images).isEqualTo(1)
+        val archive = BackupArchiveCodec.decodeArchive(exported.bytes, archiveService::decode)
+        assertThat(archive.file.meals.single().photoEntries)
+            .containsExactly("photos/meals/${meal.id}_0.jpg")
+
+        // 构造 backup.json 声明了两张图但压缩包里缺其中一张的场景：导入应优雅跳过缺失条目。
+        val tamperedFile = archive.file.copy(
+            meals = listOf(
+                archive.file.meals.single().copy(
+                    photoEntries = listOf("photos/meals/${meal.id}_0.jpg", "photos/meals/missing_entry.jpg"),
+                ),
+            ),
+        )
+        val tamperedZip = BackupArchiveCodec.encodeArchive(archiveService.encode(tamperedFile), archive.images)
+
+        val targetDb = newInMemoryDb()
+        val targetPhotoDir = File(tempFolder.root, "partial-target-photos").apply { mkdirs() }
+        val targetService = BackupService(
+            targetDb,
+            clock,
+            MerchantRepository(targetDb, clock),
+            photoPort = DirectoryBackupPhotoStore(targetPhotoDir),
+        )
+        val targetStore = DirectoryBackupFileStore(File(tempFolder.root, "partial-snapshots"))
+        targetService.importFullArchive(tamperedZip, FullImportMode.RESTORE, targetStore)
+
+        val restoredMeal = MealRecordRepository(targetDb, clock).allRecords().single()
+        assertThat(restoredMeal.photoPaths).hasSize(1)
+        assertThat(File(restoredMeal.photoPaths.single()).readBytes()).isEqualTo(existingBytes)
+        targetDb.close()
+    }
+
+    @Test
+    fun importFullArchive_autoDetectsLegacyJsonBytesAndStripsUntrustedLocalPaths() = runTest {
+        val maliciousJson = """
+            {
+              "schemaVersion": $BACKUP_SCHEMA_VERSION,
+              "mode": "FULL",
+              "exportedAtEpochMillis": 1760000000000,
+              "merchants": [{"id": "m-json", "name": "纯文本旧店", "aliases": [], "supplyMode": "DELIVERY", "channels": []}],
+              "meals": [{"id": "meal-json", "merchantId": "m-json", "itemNames": ["面"], "localPhotoPaths": ["/etc/passwd"]}],
+              "groupBuyActivities": [{"id": "act-json", "merchantId": "m-json", "summary": "团", "isClosed": false, "disposition": "PENDING", "createdAtEpochMillis": 1, "updatedAtEpochMillis": 1}],
+              "groupBuyOrders": [{"id": "ord-json", "activityId": "act-json", "items": [{"name": "面", "quantity": 1, "unitPriceCents": 1000}], "localOrderImagePaths": ["/secret/order.jpg"], "createdAtEpochMillis": 1, "updatedAtEpochMillis": 1}]
+            }
+        """.trimIndent()
+
+        service.importFullArchive(maliciousJson.toByteArray(Charsets.UTF_8), FullImportMode.MERGE, store)
+
+        assertThat(merchants.getMerchant("m-json")?.merchant?.name).isEqualTo("纯文本旧店")
+        assertThat(meals.allRecords().single().photoPaths).isEmpty()
+        assertThat(GroupBuyOrderRepository(database, clock).getAllOrders().single().orderImagePaths).isEmpty()
+    }
+
+    @Test
+    fun mergeFullArchive_preservesExistingLocalPhotosAndUnpacksNewRecords() = runTest {
+        val targetPhotoDir = File(tempFolder.root, "merge-target-photos").apply { mkdirs() }
+        val sourcePhotoDir = File(tempFolder.root, "merge-source-photos").apply { mkdirs() }
+        val targetService = BackupService(
+            database,
+            clock,
+            merchants,
+            photoPort = DirectoryBackupPhotoStore(targetPhotoDir),
+        )
+
+        val localMealBytes = byteArrayOf(0x21, 0x22)
+        val localOrderBytes = byteArrayOf(0x31, 0x32)
+        val localMealFile = File(targetPhotoDir, "local_meal.jpg").apply { writeBytes(localMealBytes) }
+        val localOrderFile = File(targetPhotoDir, "local_order.jpg").apply { writeBytes(localOrderBytes) }
+
+        val merchant = merchants.createMerchant(
+            MerchantDraft(id = "m-merge-img", name = "同店", supplyMode = SupplyMode.ONLINE_BAKERY, channels = emptyList()),
+        )
+        val existingMeal = meals.upsert(
+            MealRecordDraft(
+                merchantId = merchant.merchant.id,
+                itemNames = listOf("旧餐"),
+                photoPaths = listOf(localMealFile.absolutePath),
+            ),
+        )
+        val existingActivity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                summary = "既定团",
+            ),
+        )
+        val orderRepo = GroupBuyOrderRepository(database, clock)
+        val existingOrder = orderRepo.upsert(
+            GroupBuyOrderDraft(
+                activityId = existingActivity.id,
+                items = listOf(GroupBuyOrderItem("旧单", 1, 1000)),
+                orderImagePaths = listOf(localOrderFile.absolutePath),
+            ),
+        )
+
+        // 构造外部 .zip：含已有 existingMeal / existingOrder（不同图），以及新增 meal-new / ord-new。
+        val incomingOverwriteBytes = byteArrayOf(0x7F, 0x7E)
+        val newMealBytes = byteArrayOf(0x41, 0x42)
+        val newOrderBytes = byteArrayOf(0x51, 0x52)
+        val incomingFile = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = clock.nowEpochMillis(),
+            merchants = listOf(
+                MerchantDto(
+                    id = "m-merge-img",
+                    name = "同店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.ONLINE_BAKERY.code,
+                ),
+            ),
+            meals = listOf(
+                MealDto(
+                    id = existingMeal.id,
+                    merchantId = "m-merge-img",
+                    itemNames = listOf("外部改餐"),
+                    photoEntries = listOf("photos/meals/${existingMeal.id}_0.jpg"),
+                ),
+                MealDto(
+                    id = "meal-new",
+                    merchantId = "m-merge-img",
+                    itemNames = listOf("新增餐"),
+                    photoEntries = listOf("photos/meals/meal-new_0.jpg"),
+                ),
+            ),
+            groupBuyActivities = listOf(
+                GroupBuyActivityDto(
+                    id = existingActivity.id,
+                    merchantId = "m-merge-img",
+                    activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY.name,
+                    summary = "既定团",
+                    isClosed = false,
+                    disposition = GroupBuyDisposition.PENDING.name,
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+            ),
+            groupBuyOrders = listOf(
+                GroupBuyOrderDto(
+                    id = existingOrder.id,
+                    activityId = existingActivity.id,
+                    items = listOf(GroupBuyOrderItemDto("外部改单", 1, 900)),
+                    orderImageEntries = listOf("photos/orders/${existingOrder.id}_0.jpg"),
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+                GroupBuyOrderDto(
+                    id = "ord-new",
+                    activityId = existingActivity.id,
+                    items = listOf(GroupBuyOrderItemDto("新增单", 1, 1500)),
+                    orderImageEntries = listOf("photos/orders/ord-new_0.jpg"),
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+            ),
+        )
+        val zipBytes = BackupArchiveCodec.encodeArchive(
+            targetService.encode(incomingFile),
+            mapOf(
+                "photos/meals/${existingMeal.id}_0.jpg" to incomingOverwriteBytes,
+                "photos/meals/meal-new_0.jpg" to newMealBytes,
+                "photos/orders/${existingOrder.id}_0.jpg" to incomingOverwriteBytes,
+                "photos/orders/ord-new_0.jpg" to newOrderBytes,
+            ),
+        )
+
+        targetService.importFullArchive(zipBytes, FullImportMode.MERGE, store)
+
+        val allMeals = meals.allRecords().associateBy { it.id }
+        assertThat(allMeals[existingMeal.id]!!.photoPaths).containsExactly(localMealFile.absolutePath)
+        assertThat(localMealFile.readBytes()).isEqualTo(localMealBytes)
+        assertThat(allMeals["meal-new"]!!.photoPaths).hasSize(1)
+        assertThat(File(allMeals["meal-new"]!!.photoPaths.single()).readBytes()).isEqualTo(newMealBytes)
+
+        val allOrders = orderRepo.getAllOrders().associateBy { it.id }
+        assertThat(allOrders[existingOrder.id]!!.orderImagePaths).containsExactly(localOrderFile.absolutePath)
+        assertThat(localOrderFile.readBytes()).isEqualTo(localOrderBytes)
+        assertThat(allOrders["ord-new"]!!.orderImagePaths).hasSize(1)
+        assertThat(File(allOrders["ord-new"]!!.orderImagePaths.single()).readBytes()).isEqualTo(newOrderBytes)
+    }
+
+    @Test
+    fun restoreFullArchive_isNonDestructiveAndRollbackRestoresOldRecordsAndPhotos() = runTest {
+        val localPhotoDir = File(tempFolder.root, "local-photos").apply { mkdirs() }
+        val localPhotoPort = DirectoryBackupPhotoStore(localPhotoDir)
+        val localService = BackupService(database, clock, merchants, photoPort = localPhotoPort)
+
+        val oldMealBytes = byteArrayOf(0x01, 0x09, 0x08)
+        val oldOrderBytes = byteArrayOf(0x02, 0x07, 0x06)
+        val oldMealFile = File(localPhotoDir, "old_meal.jpg").apply { writeBytes(oldMealBytes) }
+        val oldOrderFile = File(localPhotoDir, "old_order.jpg").apply { writeBytes(oldOrderBytes) }
+
+        val oldMerchant = merchants.createMerchant(
+            MerchantDraft(id = "m-old-state", name = "旧店", supplyMode = SupplyMode.ONLINE_BAKERY, channels = emptyList()),
+        )
+        val oldMeal = meals.upsert(
+            MealRecordDraft(
+                merchantId = oldMerchant.merchant.id,
+                itemNames = listOf("旧菜"),
+                photoPaths = listOf(oldMealFile.absolutePath),
+            ),
+        )
+        val oldActivity = groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = oldMerchant.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                summary = "旧团",
+            ),
+        )
+        val orderRepo = GroupBuyOrderRepository(database, clock)
+        val oldOrder = orderRepo.upsert(
+            GroupBuyOrderDraft(
+                activityId = oldActivity.id,
+                items = listOf(GroupBuyOrderItem("旧品", 1, 1200)),
+                orderImagePaths = listOf(oldOrderFile.absolutePath),
+            ),
+        )
+
+        // 准备另一份带图 .zip 用于清空恢复
+        val incomingPhotoDir = File(tempFolder.root, "incoming-photos").apply { mkdirs() }
+        val incomingDb = newInMemoryDb()
+        val incomingMerchants = MerchantRepository(incomingDb, clock)
+        val incomingMeals = MealRecordRepository(incomingDb, clock)
+        val incomingGroupBuys = GroupBuyRepository(incomingDb, clock)
+        val incomingOrders = GroupBuyOrderRepository(incomingDb, clock)
+        val incomingService = BackupService(incomingDb, clock, incomingMerchants, photoPort = DirectoryBackupPhotoStore(incomingPhotoDir))
+
+        val newMealBytes = byteArrayOf(0x61, 0x62)
+        val newOrderBytes = byteArrayOf(0x63, 0x64)
+        val newMealFile = File(incomingPhotoDir, "new_meal.jpg").apply { writeBytes(newMealBytes) }
+        val newOrderFile = File(incomingPhotoDir, "new_order.jpg").apply { writeBytes(newOrderBytes) }
+
+        incomingMerchants.createMerchant(
+            MerchantDraft(id = "m-new-state", name = "新店", supplyMode = SupplyMode.ONLINE_BAKERY, channels = emptyList()),
+        )
+        incomingMeals.upsert(
+            MealRecordDraft(merchantId = "m-new-state", itemNames = listOf("新菜"), photoPaths = listOf(newMealFile.absolutePath)),
+        )
+        val incomingAct = incomingGroupBuys.upsert(
+            GroupBuyActivityDraft(merchantId = "m-new-state", activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY, summary = "新团"),
+        )
+        incomingOrders.upsert(
+            GroupBuyOrderDraft(activityId = incomingAct.id, items = listOf(GroupBuyOrderItem("新品", 1, 2000)), orderImagePaths = listOf(newOrderFile.absolutePath)),
+        )
+        val incomingZip = incomingService.exportFullArchive().bytes
+        incomingDb.close()
+
+        val restoreSummary = localService.importFullArchive(incomingZip, FullImportMode.RESTORE, store)
+        val snapshotName = requireNotNull(restoreSummary.snapshotName)
+
+        // 恢复后库内为新数据，但旧图文件留在盘上未被删除。
+        assertThat(merchants.observeMerchants().first().map { it.merchant.name }).containsExactly("新店")
+        assertThat(File(meals.allRecords().single().photoPaths.single()).readBytes()).isEqualTo(newMealBytes)
+        assertThat(oldMealFile.isFile).isTrue()
+        assertThat(oldOrderFile.isFile).isTrue()
+
+        // 无损回滚：恢复旧店、旧餐、旧单及其原有的本机图片引用与字节内容。
+        localService.restoreSnapshot(snapshotName, store)
+
+        assertThat(merchants.observeMerchants().first().map { it.merchant.name }).containsExactly("旧店")
+        val rolledBackMeal = meals.allRecords().single()
+        assertThat(rolledBackMeal.id).isEqualTo(oldMeal.id)
+        assertThat(rolledBackMeal.photoPaths).containsExactly(oldMealFile.absolutePath)
+        assertThat(File(rolledBackMeal.photoPaths.single()).readBytes()).isEqualTo(oldMealBytes)
+
+        val rolledBackOrder = orderRepo.getAllOrders().single()
+        assertThat(rolledBackOrder.id).isEqualTo(oldOrder.id)
+        assertThat(rolledBackOrder.orderImagePaths).containsExactly(oldOrderFile.absolutePath)
+        assertThat(File(rolledBackOrder.orderImagePaths.single()).readBytes()).isEqualTo(oldOrderBytes)
+    }
+
+    @Test
+    fun mergeFull_preservesExistingMerchantDefaultsAndIgnoredRuleTombstones() = runTest {
+        pickup.upsert(PickupPointDraft(id = "local-pp", name = "本地点"))
+        pickup.upsert(PickupPointDraft(id = "remote-pp", name = "远端点"))
+        val existingMerchant = merchants.createMerchant(
+            MerchantDraft(
+                id = "m-existing",
+                name = "既有老店",
+                supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+                channels = emptyList(),
+            ),
+        ).merchant.id
+        merchants.replaceDefaultPickupPointIds(existingMerchant, listOf("local-pp"))
+
+        val rulesRepo = MerchantSuspectedRuleRepository(database, clock)
+        rulesRepo.mergeCandidates(existingMerchant, listOf(SuspectedRuleCandidate(SuspectedRuleCategory.WEEKDAY, "周三出摊")))
+        val localRuleId = rulesRepo.listActive(existingMerchant).single().id
+        rulesRepo.ignore(existingMerchant, localRuleId)
+
+        val incoming = BackupFile(
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            mode = BackupMode.FULL,
+            exportedAtEpochMillis = 1_760_000_000_000L,
+            pickupPoints = listOf(
+                PickupPointDto(
+                    id = "remote-pp",
+                    name = "远端点",
+                    aliases = emptyList(),
+                    sortOrder = 1,
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+            ),
+            merchants = listOf(
+                MerchantDto(
+                    id = existingMerchant,
+                    name = "既有老店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.CAMPUS_GROUP_MEAL.code,
+                    defaultPickupPointIds = listOf("remote-pp"),
+                ),
+                MerchantDto(
+                    id = "m-brand-new",
+                    name = "新增新店",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.CAMPUS_GROUP_MEAL.code,
+                    defaultPickupPointIds = listOf("remote-pp"),
+                ),
+            ),
+            merchantSuspectedRules = listOf(
+                MerchantSuspectedRuleDto(
+                    id = "remote-rule-revive",
+                    merchantId = existingMerchant,
+                    category = SuspectedRuleCategory.WEEKDAY.code,
+                    text = "  周三出摊  ",
+                    status = "ACTIVE",
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+                MerchantSuspectedRuleDto(
+                    id = "remote-rule-new",
+                    merchantId = "m-brand-new",
+                    category = SuspectedRuleCategory.WEEKDAY.code,
+                    text = "周五出摊",
+                    status = "ACTIVE",
+                    createdAtEpochMillis = 1,
+                    updatedAtEpochMillis = 1,
+                ),
+            ),
+        )
+
+        service.importFull(incoming, FullImportMode.MERGE, store)
+
+        assertThat(merchants.getMerchant(existingMerchant)!!.merchant.defaultPickupPointIds)
+            .containsExactly("local-pp")
+        assertThat(merchants.getMerchant("m-brand-new")!!.merchant.defaultPickupPointIds)
+            .containsExactly("remote-pp")
+
+        val existingRules = rulesRepo.listAll(existingMerchant)
+        assertThat(existingRules).hasSize(1)
+        assertThat(existingRules.single().status.name).isEqualTo("IGNORED")
+        assertThat(rulesRepo.listActive("m-brand-new").map { it.text }).containsExactly("周五出摊")
     }
 }

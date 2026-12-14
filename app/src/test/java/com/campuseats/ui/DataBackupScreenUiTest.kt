@@ -130,5 +130,72 @@ class DataBackupScreenUiTest {
         composeRule.onNodeWithText("商家 2", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("取餐点 1", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("来源 1", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("含 0 张回看图", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun fullBackupCardShowsZipPrimaryAndJsonSecondaryExportButtons() {
+        var zipClicks = 0
+        var jsonClicks = 0
+        composeRule.setThemedContent {
+            DataBackupScreen(
+                onBack = {},
+                onExportTemplate = {},
+                onImportTemplate = {},
+                onExportFull = { zipClicks++ },
+                onImportFull = {},
+                onExportFullJson = { jsonClicks++ },
+            )
+        }
+
+        composeRule.onNodeWithText("含回看配图", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("AI 推测规律", substring = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("export_full_button").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("export_full_json_button").performScrollTo().assertIsDisplayed().performClick()
+
+        assertThat(zipClicks).isEqualTo(1)
+        assertThat(jsonClicks).isEqualTo(1)
+    }
+
+    @Test
+    fun exportSummaryShowsImageCountForFullAndOmitsForTemplate() {
+        composeRule.setThemedContent {
+            DataBackupScreen(
+                onBack = {},
+                onExportTemplate = {},
+                onImportTemplate = {},
+                onExportFull = {},
+                onImportFull = {},
+                exportSummary = ExportSummary(
+                    mode = BackupMode.FULL,
+                    merchants = 1,
+                    images = 4,
+                ),
+            )
+        }
+
+        composeRule.onNodeWithText("含 4 张回看图", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun exportSummaryOmitsImageCountForTemplate() {
+        composeRule.setThemedContent {
+            DataBackupScreen(
+                onBack = {},
+                onExportTemplate = {},
+                onImportTemplate = {},
+                onExportFull = {},
+                onImportFull = {},
+                exportSummary = ExportSummary(
+                    mode = BackupMode.TEMPLATE,
+                    merchants = 2,
+                    images = 0,
+                ),
+            )
+        }
+
+        composeRule.onNodeWithText("商家 2", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("张回看图", substring = true).assertDoesNotExist()
     }
 }
