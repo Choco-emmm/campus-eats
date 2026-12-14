@@ -413,6 +413,33 @@ class WatchCaptureServiceTest {
     }
 
     @Test
+    fun campusMealInvertedHistory_isNotReused_andDoesNotEstimateCutoff() = runTest {
+        val target = merchant("校园小馆")
+        saveSignalSource(target.merchant.id, "校园小馆团购群", WatchSourceType.GROUP_CHAT)
+        // 昨日午场历史：取餐 16:20 对午餐属于倒挂异常时刻，不得沿用其截单 / 取餐。
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                merchantId = target.merchant.id,
+                mealSlot = CampusMealSlot.LUNCH,
+                openAtEpochMillis = yesterdayMillis(10 * 60 + 30),
+                cutoffAtEpochMillis = yesterdayMillis(11 * 60 + 30),
+                pickupAtEpochMillis = yesterdayMillis(16 * 60 + 20),
+                summary = "昨日倒挂午团",
+            )
+        )
+
+        clock.setMillis(todayMillis(10 * 60))
+        val outcome = service.ingestNotification("校园小馆团购群", "m1", "校园小馆：@所有人 今天继续团", now)
+
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single { it.summary != "昨日倒挂午团" }
+        assertThat(activity.pickupAtEpochMillis).isNull()
+        assertThat(activity.cutoffAtEpochMillis).isNull()
+        assertThat(activity.openAtEpochMillis).isEqualTo(now)
+        assertThat(activity.summary).doesNotContain("参考上次")
+    }
+
+    @Test
     fun campusMealProtectedMorningActivityDoesNotBlockEveningCapture() = runTest {
         val cases = listOf(
             "已跟团" to GroupBuyDisposition.JOINED,
@@ -642,7 +669,6 @@ class WatchCaptureServiceTest {
     fun signalFallback_threeChitChatMessages_keepSingleFallbackActivity() = runTest {
         val target = merchant("吐司团", supplyMode = SupplyMode.ONLINE_BAKERY)
         saveSignalSource(target.merchant.id, "吐司团群", WatchSourceType.GROUP_CHAT)
-        val todayEpochDay = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
 
         listOf("今天随便聊两句", "再补一句闲聊", "随口说的补充").forEachIndexed { index, text ->
             service.ingestNotification(
@@ -657,7 +683,8 @@ class WatchCaptureServiceTest {
         assertThat(activities).hasSize(1)
         val fallback = activities.single()
         assertThat(fallback.merchantId).isEqualTo(target.merchant.id)
-        assertThat(fallback.mealDateEpochDay).isEqualTo(todayEpochDay)
+        // 线上团购不落用餐日 / 餐段：闲聊兜底场同样保持双空，不从时刻修饰词派生归属。
+        assertThat(fallback.mealDateEpochDay).isNull()
         assertThat(fallback.mealSlot).isNull()
         assertThat(fallback.pickupAtEpochMillis).isNull()
     }

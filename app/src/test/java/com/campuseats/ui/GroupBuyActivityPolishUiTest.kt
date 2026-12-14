@@ -19,10 +19,13 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.ChannelEntry
 import com.campuseats.storage.ChannelPlatform
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.CourierType
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
+import com.campuseats.storage.TimeSource
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyOrderItem
@@ -40,6 +43,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
@@ -286,5 +290,140 @@ class GroupBuyActivityPolishUiTest {
         composeRule.onNodeWithTag("detail_add_order").performScrollTo().performClick()
         composeRule.onNodeWithTag("order_save").assertIsDisplayed()
         assertThat(savedDraft).isNull()
+    }
+
+    private fun todayMillis(minuteOfDay: Int): Long =
+        LocalDate.ofInstant(Instant.ofEpochMilli(now), zone)
+            .atTime(minuteOfDay / 60, minuteOfDay % 60)
+            .atZone(zone).toInstant().toEpochMilli()
+
+    @Test
+    fun editorLunchSlotDefaultsCutoffAndPickupToReasonableMorningValues() {
+        val merchant = profile("m-a", "甜品商家A")
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = null,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("activity_slot_LUNCH").performScrollTo().performClick()
+
+        composeRule.onNodeWithText("10:00").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("12:00").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun editorDinnerSlotDefaultsCutoffAndPickupToReasonableEveningValues() {
+        val merchant = profile("m-a", "甜品商家A")
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = null,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("activity_slot_DINNER").performScrollTo().performClick()
+
+        composeRule.onNodeWithText("16:00").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("17:30").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun editorDinnerMorningPickupWarnsOffersOneTapCorrection_andStillAllowsSave() {
+        val merchant = profile("m-a", "甜品商家A")
+        val existing = GroupBuyActivity(
+            activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+            id = "a-warn-dinner",
+            merchantId = merchant.merchant.id,
+            channelEntryId = null,
+            openAtEpochMillis = todayMillis(9 * 60),
+            cutoffAtEpochMillis = todayMillis(11 * 60),
+            cutoffIsEstimated = false,
+            pickupAtEpochMillis = todayMillis(10 * 60 + 30),
+            summary = "倒挂团",
+            isClosed = false,
+            disposition = GroupBuyDisposition.PENDING,
+            manuallyEdited = true,
+            mealSlot = CampusMealSlot.DINNER,
+            timeSource = TimeSource.MANUAL,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        var saved: GroupBuyActivityDraft? = null
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = existing,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        composeRule.onNodeWithTag("activity_time_warning_pickup").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_time_correct_pickup").assertIsDisplayed()
+        composeRule.onNodeWithText("改为 22:30").assertIsDisplayed()
+
+        // 一键顺延 12 小时：取餐 10:30 -> 22:30。
+        composeRule.onNodeWithTag("activity_time_correct_pickup").performClick()
+        composeRule.onNodeWithText("22:30").performScrollTo().assertIsDisplayed()
+
+        // 软纠偏不阻断保存；修正后的时刻随草稿回写。
+        composeRule.onNodeWithTag("save_activity_button").performClick()
+        val draft = requireNotNull(saved)
+        assertThat(draft.pickupAtEpochMillis).isEqualTo(todayMillis(22 * 60 + 30))
+    }
+
+    @Test
+    fun editorDawnPickupWarnsButKeepsOriginalTimeWhenSaved() {
+        val merchant = profile("m-a", "甜品商家A")
+        val existing = GroupBuyActivity(
+            activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+            id = "a-warn-dawn",
+            merchantId = merchant.merchant.id,
+            channelEntryId = null,
+            openAtEpochMillis = todayMillis(3 * 60),
+            cutoffAtEpochMillis = todayMillis(4 * 60),
+            cutoffIsEstimated = false,
+            pickupAtEpochMillis = todayMillis(4 * 60 + 30),
+            summary = "凌晨加餐团",
+            isClosed = false,
+            disposition = GroupBuyDisposition.PENDING,
+            manuallyEdited = true,
+            mealSlot = CampusMealSlot.LUNCH,
+            timeSource = TimeSource.MANUAL,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+        var saved: GroupBuyActivityDraft? = null
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = existing,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = { saved = it },
+            )
+        }
+
+        composeRule.onNodeWithTag("activity_time_warning_pickup").performScrollTo().assertIsDisplayed()
+
+        // 不点修正直接保存：特殊加餐场次保留原时刻，保存不被拦截。
+        composeRule.onNodeWithTag("save_activity_button").performClick()
+        val draft = requireNotNull(saved)
+        assertThat(draft.pickupAtEpochMillis).isEqualTo(todayMillis(4 * 60 + 30))
     }
 }

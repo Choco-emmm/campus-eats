@@ -343,6 +343,7 @@ class GroupBuyActiveImportService(
             effectiveDefaultPointIds = effectiveDefaultPointIds,
             recentConfirmedSameSlot = if (isCampusMeal) recentSameSlot else emptyList(),
             zoneId = zone,
+            mealSlot = inferredSlot,
         )
     }
 

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -73,6 +74,7 @@ import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyTimes
+import com.campuseats.storage.MealSlotTimeGuard
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SupplyMode
@@ -210,6 +212,34 @@ fun GroupBuyActivityEditorScreen(
         } else {
             null
         }
+    // 软纠偏：凌晨早段或与餐段倒挂的时刻仅提示 + 一键顺延 12 小时，不阻断保存；
+    // 特殊加餐场次仍允许保留原时刻。
+    val timeWarnings: List<SlotTimeWarning> = buildList {
+        pickupMinute?.let { pickup ->
+            if (MealSlotTimeGuard.isRejectedPickup(mealSlot, pickup)) {
+                add(
+                    SlotTimeWarning(
+                        field = TimeFieldKey.PICKUP,
+                        label = "取餐",
+                        currentMinute = pickup,
+                        correctedMinute = Math.floorMod(pickup + 12 * 60, 24 * 60),
+                    ),
+                )
+            }
+        }
+        cutoffMinute?.let { cutoff ->
+            if (MealSlotTimeGuard.isDawn(cutoff)) {
+                add(
+                    SlotTimeWarning(
+                        field = TimeFieldKey.CUTOFF,
+                        label = "截单",
+                        currentMinute = cutoff,
+                        correctedMinute = Math.floorMod(cutoff + 12 * 60, 24 * 60),
+                    ),
+                )
+            }
+        }
+    }
 
     fun resolveChannelChoice(): ActivityChannelChoice = when (channelMode) {
         ChannelChoiceMode.NONE -> ActivityChannelChoice.None
@@ -591,7 +621,14 @@ fun GroupBuyActivityEditorScreen(
                     CampusMealSlot.entries.forEach { slot ->
                         FilterChip(
                             selected = mealSlot == slot,
-                            onClick = { mealSlot = if (mealSlot == slot) null else slot },
+                            onClick = {
+                                val next = if (mealSlot == slot) null else slot
+                                mealSlot = next
+                                if (next != null) {
+                                    if (cutoffMinute == null) cutoffMinute = defaultCutoffMinute(next)
+                                    if (pickupMinute == null) pickupMinute = defaultPickupMinute(next)
+                                }
+                            },
                             label = { Text(slot.displayName) },
                             modifier = Modifier.testTag("activity_slot_${slot.name}"),
                         )
@@ -642,6 +679,42 @@ fun GroupBuyActivityEditorScreen(
                         tag = "activity_pickup_time",
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+
+            if (isCampusMeal) {
+                timeWarnings.forEach { warning ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("activity_time_warning_${warning.field.key}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "${warning.label}时间与所选餐段不符，可顺延 12 小时",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                when (warning.field) {
+                                    TimeFieldKey.PICKUP -> pickupMinute = warning.correctedMinute
+                                    TimeFieldKey.CUTOFF -> cutoffMinute = warning.correctedMinute
+                                }
+                            },
+                            modifier = Modifier.testTag("activity_time_correct_${warning.field.key}"),
+                        ) {
+                            Text("改为 ${minuteText(warning.correctedMinute)}")
+                        }
+                    }
                 }
             }
 
@@ -856,8 +929,8 @@ fun GroupBuyActivityEditorScreen(
     timePickerTarget?.let { target ->
         val initial = when (target) {
             TimeTarget.OPEN -> openMinute
-            TimeTarget.CUTOFF -> cutoffMinute
-            TimeTarget.PICKUP -> pickupMinute
+            TimeTarget.CUTOFF -> cutoffMinute ?: mealSlot?.let(::defaultCutoffMinute)
+            TimeTarget.PICKUP -> pickupMinute ?: mealSlot?.let(::defaultPickupMinute)
         } ?: (nowZoned.hour * 60 + nowZoned.minute)
         key(target) {
             val pickerState = rememberTimePickerState(
@@ -1135,6 +1208,29 @@ private fun atDate(date: LocalDate, minuteOfDay: Int, zoneId: ZoneId): Long =
         .toEpochMilli()
 
 private fun minuteText(minuteOfDay: Int): String = "%02d:%02d".format(minuteOfDay / 60, minuteOfDay % 60)
+
+/** 选定餐段后，截单 / 取餐选择器的合理初值。 */
+private fun defaultCutoffMinute(slot: CampusMealSlot): Int = when (slot) {
+    CampusMealSlot.LUNCH -> 10 * 60
+    CampusMealSlot.DINNER -> 16 * 60
+}
+
+private fun defaultPickupMinute(slot: CampusMealSlot): Int = when (slot) {
+    CampusMealSlot.LUNCH -> 12 * 60
+    CampusMealSlot.DINNER -> 17 * 60 + 30
+}
+
+private enum class TimeFieldKey(val key: String) {
+    CUTOFF("cutoff"),
+    PICKUP("pickup"),
+}
+
+private data class SlotTimeWarning(
+    val field: TimeFieldKey,
+    val label: String,
+    val currentMinute: Int,
+    val correctedMinute: Int,
+)
 
 /**
  * 「开团与线索」顶置场景化快捷入库条。
