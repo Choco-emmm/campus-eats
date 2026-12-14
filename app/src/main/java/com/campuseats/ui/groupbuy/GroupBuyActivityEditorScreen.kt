@@ -1134,14 +1134,13 @@ fun GroupQuickCaptureBar(
             .fillMaxWidth()
             .testTag("group_quick_capture"),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "快捷入库",
                     style = MaterialTheme.typography.titleSmall,
@@ -1153,19 +1152,21 @@ fun GroupQuickCaptureBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            OutlinedButton(
-                onClick = onPickScreenshot,
-                modifier = Modifier.testTag("group_capture_pick"),
-            ) {
-                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("截屏识别")
-            }
-            OutlinedButton(
-                onClick = onCreateActivity,
-                modifier = Modifier.testTag("create_group_activity_button"),
-            ) {
-                Text("新建活动")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onPickScreenshot,
+                    modifier = Modifier.testTag("group_capture_pick"),
+                ) {
+                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("截屏识别")
+                }
+                OutlinedButton(
+                    onClick = onCreateActivity,
+                    modifier = Modifier.testTag("create_group_activity_button"),
+                ) {
+                    Text("新建活动")
+                }
             }
         }
     }
