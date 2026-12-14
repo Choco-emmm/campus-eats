@@ -111,6 +111,7 @@ import com.campuseats.ui.groupbuy.supportedPickupPointsFor
 import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
+import com.campuseats.ui.home.rememberActivityStageTime
 import com.campuseats.ui.meal.MealLedgerScreen
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MealSuggestions
@@ -519,11 +520,11 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyMap())
 
         // 首页「现在可订」：按当前可订状态汇总校园团餐，支持当天晚餐与次日午餐同时出现。
-        val homeBookableActivities = remember(groupBuyActivities, todayEpochDay) {
-            val now = container.clock.nowEpochMillis()
+        val stageTime = rememberActivityStageTime(groupBuyActivities, container.clock)
+        val homeBookableActivities = remember(groupBuyActivities, stageTime) {
             val zoneId = container.clock.zoneId()
             groupBuyActivities.filter { activity ->
-                HomeGroupSummary.isHomeBookable(activity, now, zoneId)
+                HomeGroupSummary.isHomeBookable(activity, stageTime, zoneId)
             }
         }
 
@@ -991,7 +992,7 @@ fun CampusEatsApp(
                     onQuickCreateMerchant = quickCreateMerchant,
                     recentMerchantIds = recentMerchantIds,
                     zoneId = container.clock.zoneId(),
-                    nowEpochMillis = container.clock.nowEpochMillis(),
+                    nowEpochMillis = stageTime,
                     initialSegment = initialSegment,
                     onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource, rememberAlias ->
                         scope.launch {
