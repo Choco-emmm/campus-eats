@@ -44,6 +44,8 @@ import com.campuseats.parser.resolveKeywords
 import com.campuseats.parser.TimeBucket
 import com.campuseats.parser.L1ParseResult
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.ActivityStage
+import com.campuseats.storage.ActivityStageRules
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.BoundSourceMatch
 import com.campuseats.storage.effectiveKeywordList
@@ -717,6 +719,7 @@ class GroupBuyCaptureService(
             supportedPointIds.mapNotNull { id -> allPoints.firstOrNull { it.id == id } }
         }
         val openActivities = groupBuyRepository.locateOpenActivities(profile.merchant.id, null, null, null)
+            .filterNot { ActivityStageRules.derive(it, clock.nowEpochMillis(), clock.zoneId()) == ActivityStage.ENDED }
         val todayClosedActivities = groupBuyRepository.listTodayClosedOrCutoffActivities(profile.merchant.id)
         val profileContext = operatingProfile?.buildContextText(profile.merchant.id).orEmpty()
 
@@ -1040,13 +1043,19 @@ class GroupBuyCaptureService(
         val zone = clock.zoneId()
         // 用餐日与餐段优先以取餐/截单时刻为锚点，避免前晚开订（openAt 在前一天）误落到前一天晚餐。
         val anchor = action.pickupAtEpochMillis ?: action.cutoffAtEpochMillis ?: action.openAtEpochMillis
-        val mealDate = anchor?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay() }
         val explicitTextSlot = if (supplyMode.supportsMealSlot) {
             parser.parse(rawText, clock).slots.firstOrNull()?.bucket?.toMealSlot()
         } else {
             null
         }
-        val mealSlot = if (supplyMode.supportsMealSlot && anchor != null) {
+        // 简短接龙可能只有开订时间或没有任何时间。唯一命中窗口时补足用餐日和餐段，仍保留待核实状态。
+        val window = if (isCampusMeal && action.pickupAtEpochMillis == null && action.cutoffAtEpochMillis == null) {
+            BookingWindowResolver.resolve(anchor ?: clock.nowEpochMillis(), zone, profile.merchant.bookingWindowRules)
+                ?.takeIf { explicitTextSlot == null || it.slot == explicitTextSlot }
+        } else null
+        val mealDate = window?.mealDateEpochDay
+            ?: anchor?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay() }
+        val mealSlot = window?.slot ?: if (supplyMode.supportsMealSlot && anchor != null) {
             if (action.pickupAtEpochMillis == null && action.cutoffAtEpochMillis == null && explicitTextSlot != null) {
                 explicitTextSlot
             } else {
