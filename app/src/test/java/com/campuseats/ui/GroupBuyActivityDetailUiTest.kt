@@ -25,6 +25,9 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
+import com.campuseats.parser.ParseMode
+import com.campuseats.parser.TriggerMode
+import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.ActivityListAssembler
 import com.campuseats.storage.ActivityStage
 import com.campuseats.storage.ActivityStageRules
@@ -36,6 +39,7 @@ import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrder
+import com.campuseats.storage.HostedRerunMarker
 import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.HomeGroupSummary
@@ -52,6 +56,7 @@ import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
+import com.campuseats.testutil.FakeL2ParserClient
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
 import com.campuseats.testutil.waitForTag
@@ -659,5 +664,71 @@ class GroupBuyActivityDetailUiTest {
         composeRule.onNodeWithText("编辑开团活动").assertIsDisplayed()
         composeRule.onNodeWithTag("activity_summary").performScrollTo()
         composeRule.onNodeWithText("待编辑补全的活动").assertIsDisplayed()
+    }
+
+    @Test
+    fun hostedRerunBanner_showsOnMarkedActivityAndClearsOnRetrySuccess() {
+        val merchantId = createOnlineMerchant("线上吐司社")
+        runBlocking {
+            container.watchSourceRepository.save(
+                merchantId = merchantId,
+                sourceName = "吐司社群",
+                sourceType = WatchSourceType.GROUP_CHAT,
+                triggerMode = TriggerMode.ANY_NOTIFICATION,
+                parseMode = ParseMode.AI_HOSTED,
+            )
+        }
+        val activity = runBlocking {
+            container.groupBuyRepository.upsert(
+                GroupBuyActivityDraft(
+                    merchantId = merchantId,
+                    activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                    summary = "本地暂存团",
+                    openAtEpochMillis = now - 3_600_000L,
+                    cutoffAtEpochMillis = now + 3_600_000L,
+                    bookingState = BookingState.ACCEPTING,
+                ),
+            )
+        }
+        val hostedJson = """
+            {"actions":[{"action":"CREATE","supplyMode":"DELIVERY",
+              "cutoffAt":"2025-10-10 12:00","summary":"AI 重跑新团","confidence":"HIGH"}]}
+        """.trimIndent()
+        val l2 = FakeL2ParserClient(Result.success(hostedJson))
+        val testContainer = AppContainer(
+            clock = clock,
+            database = database,
+            preferencesRepository = container.preferencesRepository,
+            externalLaunchPort = FakeExternalLaunchPort(),
+            l2ClientOverride = l2,
+        )
+        runBlocking {
+            testContainer.preferencesRepository.saveHostedRerun(
+                HostedRerunMarker(
+                    activityId = activity.id,
+                    sourceKey = "吐司社群",
+                    sourceName = "吐司社群",
+                    rawBatchText = "明天 12:00 截单",
+                    capturedAtEpochMillis = now,
+                ),
+            )
+        }
+
+        composeRule.setContent {
+            CampusEatsApp(container = testContainer, openGroupActivityId = activity.id)
+        }
+
+        composeRule.waitForTag("activity_detail_hosted_rerun_bar")
+        composeRule.onNodeWithText("AI 托管暂未连上，已本地暂存").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_detail_retry_hosted").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("activity_detail_retry_hosted").performClick()
+        composeRule.waitUntil(5_000) {
+            runBlocking { testContainer.preferencesRepository.getHostedRerun(activity.id) == null }
+        }
+
+        composeRule.onNodeWithTag("activity_detail_hosted_rerun_bar").assertDoesNotExist()
+        val cleared = runBlocking { testContainer.preferencesRepository.getHostedRerun(activity.id) }
+        assertThat(cleared).isNull()
     }
 }

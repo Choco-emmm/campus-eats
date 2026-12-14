@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.campuseats.capture.GroupBuyCaptureOutcome
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.toLearningSnapshot
 import com.campuseats.core.AppContainer
@@ -134,6 +135,9 @@ fun GroupBuyActivityDetailHost(
     val aiConfigured = preferences.l2BaseUrl.isNotBlank() &&
         preferences.l2ModelName.isNotBlank() &&
         container.l2SecretStore.read() != null
+    val hasPendingHostedRerun = activity?.let {
+        !it.isClosed && preferences.hostedReruns[it.id] != null
+    } ?: false
 
     GroupBuyActivityDetailScreen(
         activity = activity,
@@ -153,6 +157,23 @@ fun GroupBuyActivityDetailHost(
         orderRecognition = container.orderRecognitionService,
         orderAiConfigured = aiConfigured,
         visionDecision = visionDecision,
+        hasPendingHostedRerun = hasPendingHostedRerun,
+        onRetryHosted = {
+            val target = activity ?: return@GroupBuyActivityDetailScreen
+            scope.launch {
+                runCatching { container.groupBuyCaptureService.retryHostedActivity(target.id) }
+                    .onSuccess { outcome ->
+                        val landed = outcome is GroupBuyCaptureOutcome.AutoPromoted ||
+                            outcome is GroupBuyCaptureOutcome.CutoffUpdated
+                        if (landed) {
+                            onShowMessage("已重新解析并更新活动")
+                        } else {
+                            onShowMessage("AI 托管暂未连上，可稍后再试")
+                        }
+                    }
+                    .onFailure { onShowMessage("AI 托管暂未连上，可稍后再试") }
+            }
+        },
         onBack = onBack,
         onEdit = { activity?.let { onEdit(it.id) } },
         onConfirmWithoutEditing = {
@@ -210,6 +231,7 @@ fun GroupBuyActivityDetailHost(
                     container.groupBuyRepository.completeCampusActivity(target.id)
                 }.onSuccess {
                     container.groupBuyReminderScheduler.onActivityDismissed(target.id)
+                    container.preferencesRepository.clearHostedRerun(target.id)
                     onShowMessage("已取餐，本场结束")
                 }.onFailure {
                     onShowMessage(it.message ?: "结束失败")
@@ -259,6 +281,7 @@ fun GroupBuyActivityDetailHost(
                     container.groupBuyRepository.confirmReceipt(target.id)
                 }.onSuccess {
                     container.groupBuyReminderScheduler.onActivityDismissed(target.id)
+                    container.preferencesRepository.clearHostedRerun(target.id)
                     onShowMessage("已记录收货，本场结束")
                 }.onFailure {
                     onShowMessage(it.message ?: "收货记录失败")
@@ -293,6 +316,8 @@ fun GroupBuyActivityDetailScreen(
     orderRecognition: OrderRecognitionService? = null,
     orderAiConfigured: Boolean = false,
     visionDecision: VisionDecision? = null,
+    hasPendingHostedRerun: Boolean = false,
+    onRetryHosted: () -> Unit = {},
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onConfirmWithoutEditing: () -> Unit = {},
@@ -397,6 +422,10 @@ fun GroupBuyActivityDetailScreen(
                         .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 72.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    if (hasPendingHostedRerun) {
+                        HostedRerunBar(onRetry = onRetryHosted)
+                    }
+
                     if (stage == ActivityStage.PENDING_VERIFICATION) {
                         PendingVerificationBar(
                             onConfirmOk = onConfirmWithoutEditing,
@@ -570,6 +599,34 @@ fun GroupBuyActivityDetailScreen(
                 onImportOrder(order, drafts)
             },
         )
+    }
+}
+
+@Composable
+private fun HostedRerunBar(onRetry: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("activity_detail_hosted_rerun_bar"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "AI 托管暂未连上，已本地暂存",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            OutlinedButton(
+                onClick = onRetry,
+                modifier = Modifier.testTag("activity_detail_retry_hosted"),
+            ) {
+                Text("重试 AI 解析")
+            }
+        }
     }
 }
 

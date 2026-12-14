@@ -383,7 +383,8 @@ class GroupBuyHostedActionsContextTest {
         enqueue("甜品福利群", "m1", "甜品商家A：明天 11:40 开团下单", now)
         consumer.processDue()
 
-        assertThat(l2.callCount).isEqualTo(1)
+        // 瞬断瞬时异常按退避重试三轮，全部失败后才走加固本地规则兜底。
+        assertThat(l2.callCount).isEqualTo(3)
         val persisted = groupBuys.observeActivities().first() + leads.observePendingLeads().first()
         assertThat(persisted).isNotEmpty()
     }

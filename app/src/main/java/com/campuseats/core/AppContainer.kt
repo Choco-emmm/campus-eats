@@ -425,6 +425,7 @@ open class AppContainer(
             mutedUnboundGroupsProvider = {
                 preferencesRepository.observePreferences().first().mutedUnboundGroups.toSet()
             },
+            hostedRerunStore = preferencesRepository,
             resolveVision = { visionEnvironmentResolver.current() },
             l2Client = l2Client,
             imageDataUrlProvider = { imageDataUrlProvider(it) },
