@@ -12,6 +12,7 @@ import com.campuseats.notify.HostedBatchRequest
 import com.campuseats.notify.NotificationCaptureSink
 import com.campuseats.parser.AiModule
 import com.campuseats.parser.CaptureAction
+import com.campuseats.parser.FulfillmentNoticeDetector
 import com.campuseats.parser.HostedAction
 import com.campuseats.parser.HostedActionType
 import com.campuseats.parser.HostedActionParser
@@ -108,8 +109,11 @@ sealed interface GroupBuyCaptureOutcome {
         val reason: String? = null,
     ) : GroupBuyCaptureOutcome
 
-    /** 噪声 / 空文本 / 弱信号，忽略。 */
+    /** 噪声 / 空文本 / 弱信号，静默忽略。 */
     data object Ignored : GroupBuyCaptureOutcome
+
+    /** 纯履约到货 / 存柜通知：已忽略且未创建任何开团活动，捕获审计记为已忽略。 */
+    data object FulfillmentIgnored : GroupBuyCaptureOutcome
 }
 
 /** 截屏识别编排结果；[fallbackHint] 为 AI 不可用后回退离线识别的用户可见提示；[windowSuggestion] 为 #241 预订窗口轻量建议。 */
@@ -142,6 +146,9 @@ private val HOSTED_ACTION_PROMPT = """
 }
 只要开订或截单时间已明确（含依据商家预订窗口推算），即使消息未写取餐点或取餐时间，confidence 仍标 HIGH；仅在开订与截单都无法推算，或无法确认该消息是否为开团通知时标 LOW；只能依据消息、历史上下文与已知事实，不要编造价格、时间或商家名；无法判定就 SKIP。
 若今日某场次已在「今日已截团/已结束活动」中，且本次是无日期的新开团通知，请结合商家的「预订窗口」与「发团规律说明」判断归入明日对应场次还是当日加开场次（动作 CREATE）；若仅为纯取餐提醒/到货通知则输出 SKIP。
+未来截单预告（通知中给出晚于当前时刻的截单/截团/截止时刻）：返回 MERGE_UPDATE，在目标既有活动上更新 cutoffAt；这类消息仍在接单，绝不返回 STOP_CLOSE。
+纯到货 / 存柜 / 取餐通知（无开团动作、无价格商品、无截单时刻）：返回 SKIP，不新建活动。
+线上团购（快递发货形态）没有午 / 晚餐段概念，餐段留空，不要为其推断餐段。
 """.trimIndent()
 
 /**
@@ -451,6 +458,10 @@ class GroupBuyCaptureService(
         if (eligibility is SignalEligibility.Excluded) {
             return GroupBuyCaptureOutcome.Ignored
         }
+        // 纯履约到货 / 存柜通知：无开团动作、价格商品与截单时刻，直接忽略，不新建开团活动。
+        if (FulfillmentNoticeDetector.isPureFulfillment(text, clock)) {
+            return GroupBuyCaptureOutcome.FulfillmentIgnored
+        }
         val openHit = keywords.hitOpen(text)
         val hasOpenKeyword = openHit != null
 
@@ -477,6 +488,10 @@ class GroupBuyCaptureService(
                 matchedHit = openHit,
             )
         }
+        // 纯状态停接里携带严格未来截单预告的，不走关单 / 停接线索，改走截单更新链路。
+        if (result.action == CaptureAction.STOP_CLOSED && result.futureCutoff != null) {
+            result = result.copy(action = CaptureAction.FUTURE_CUTOFF, matchedHit = null)
+        }
 
         // 正式预告携带明确场次时，允许穿过「无开团动作」的早退门，后续按预告门控判定。
         val previewSignalPassesGate = evidence.previewWord && evidence.explicitDate
@@ -496,7 +511,8 @@ class GroupBuyCaptureService(
                 // 停接 / 倒计时走各自专属产线，不参与开订弱信号闸门。
                 !hasOpenKeyword && !watchSignalCreates && !hasBodyEvidence &&
                     result.action != CaptureAction.STOP_CLOSED &&
-                    result.action != CaptureAction.COUNTDOWN_CUTOFF ->
+                    result.action != CaptureAction.COUNTDOWN_CUTOFF &&
+                    result.action != CaptureAction.FUTURE_CUTOFF ->
                     return GroupBuyCaptureOutcome.Ignored
             }
         }
@@ -538,6 +554,12 @@ class GroupBuyCaptureService(
 
         if (result.action == CaptureAction.COUNTDOWN_CUTOFF) {
             return handleCountdownCutoff(
+                text, source, imageUri, effectiveMatch, allMerchants, result, sourceKey,
+            )
+        }
+
+        if (result.action == CaptureAction.FUTURE_CUTOFF) {
+            return handleFutureCutoff(
                 text, source, imageUri, effectiveMatch, allMerchants, result, sourceKey,
             )
         }
@@ -1335,6 +1357,82 @@ class GroupBuyCaptureService(
         return GroupBuyCaptureOutcome.CutoffUpdated(
             activity = updated,
             reason = "倒计时 ${minutes} 分钟截单；场次仍在接单",
+        )
+    }
+
+    /**
+     * 未来截单预告：唯一定位到进行中活动时补齐 / 更新 cutoffAt；人工锁定不覆盖；
+     * 0 场 / 多场 / 受保护时落待核实开团活动并保留原文。全程不关闭活动、不取消提醒。
+     */
+    private suspend fun handleFutureCutoff(
+        text: String,
+        source: CaptureLeadSource,
+        imageUri: String?,
+        match: MerchantMatch?,
+        allMerchants: List<MerchantProfile>,
+        result: L1ParseResult,
+        sourceKey: String?,
+    ): GroupBuyCaptureOutcome {
+        val futureCutoff = result.futureCutoff ?: return GroupBuyCaptureOutcome.Ignored
+        if (match == null || !match.autoPromotable) {
+            val lead = persistLead(
+                text, result.candidateMerchantName, source, imageUri, match, allMerchants, result.slots,
+                result.matchedHit,
+            )
+            return GroupBuyCaptureOutcome.LeadCreated(
+                lead = lead,
+                reason = "未来截单预告：未绑定到可自动处理的商家",
+                silent = true,
+                hit = result.matchedHit,
+            )
+        }
+        val merchant = match.profile.merchant
+        val scope = resolveScope(result, merchant, text)
+        val candidates = groupBuyRepository.locateOpenActivities(
+            merchant.id, scope.dateEpochDay, scope.mealSlot, scope.bookingKey,
+        )
+        if (candidates.size == 1) {
+            val target = candidates.first()
+            val updated = groupBuyRepository.applyCountdownCutoff(target.id, futureCutoff.atEpochMillis)
+            if (updated != null) {
+                activitySavedPort.onActivitySaved(updated.id)
+                notifyAlert(
+                    sourceKey = sourceKey,
+                    title = "截单更新 · ${merchant.name}",
+                    body = updated.summary.ifBlank { "已更新截单时间，场次仍在接单" },
+                    activityId = updated.id,
+                )
+                return GroupBuyCaptureOutcome.CutoffUpdated(
+                    activity = updated,
+                    reason = "未来截单 ${formatHHmm(futureCutoff.atEpochMillis, clock.zoneId())}；场次仍在接单",
+                )
+            }
+            // 人工锁定：不覆盖，落到待核实活动保留原文。
+        }
+        val draft = buildWatchDraft(
+            match = match,
+            slot = result.slots.firstOrNull(),
+            rawText = text,
+            watchId = null,
+        ).copy(
+            cutoffAtEpochMillis = futureCutoff.atEpochMillis,
+            pendingVerification = true,
+            timeSource = TimeSource.LOCAL_RULE,
+        )
+        val activity = groupBuyRepository.upsertWatchCaptured(draft)
+        activity?.let {
+            leadRepository.markAutoCaptured(it)
+            notifyAlert(
+                sourceKey = sourceKey,
+                title = "截单预告 · ${merchant.name}",
+                body = it.summary.ifBlank { "截单时间待核实，保留原文" },
+                activityId = it.id,
+            )
+        }
+        return GroupBuyCaptureOutcome.AutoPromoted(
+            activities = listOfNotNull(activity),
+            reason = "未来截单预告：场次待核实，保留原文",
+            hit = result.matchedHit,
         )
     }
 
