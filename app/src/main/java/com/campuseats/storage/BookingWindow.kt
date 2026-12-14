@@ -55,7 +55,7 @@ data class MealBookingWindow(
 }
 
 /**
- * 一条常用预订窗口规则：某餐段按固定节奏重复，开订时刻 → 截单时刻。
+ * 一条常用预订窗口规则：某餐段按固定节奏重复，开订时刻 → 截单时刻，以及可选的常规取餐时刻。
  *
  * @param id 规则稳定标识，供编辑 / 删除定位。
  * @param slot 餐段（午餐 / 晚餐）。
@@ -66,6 +66,7 @@ data class MealBookingWindow(
  * @param cutoffMinuteOfDay 截单时刻（当日分钟数 0..1439）；null 表示未配置。
  * @param openDayOffset 开订相对用餐日提前的天数：0 当日；1 前一日傍晚；2.. 提前数天。
  *   开订时刻晚于截单时刻时同样按跨午夜处理。
+ * @param pickupMinuteOfDay 可选的常规取餐时刻（当日分钟数 0..1439）；null 表示未配置。
  */
 @Serializable
 data class BookingWindowRule(
@@ -77,10 +78,47 @@ data class BookingWindowRule(
     val openMinuteOfDay: Int? = null,
     val cutoffMinuteOfDay: Int? = null,
     val openDayOffset: Int = 0,
+    val pickupMinuteOfDay: Int? = null,
 ) {
-    /** 两个时刻都齐备才算已配置；任一为空表示规则未填全。 */
+    /** 任一时刻（开订 / 截单 / 常规取餐）已填即算规则已配置。 */
     val isConfigured: Boolean
-        get() = openMinuteOfDay != null && cutoffMinuteOfDay != null
+        get() = openMinuteOfDay != null || cutoffMinuteOfDay != null || pickupMinuteOfDay != null
+
+    /** 校验常规取餐时刻不得早于截单时刻；非法返回中文错误提示，合法返回 null。 */
+    fun validatePickupAfterCutoff(): String? =
+        if (cutoffMinuteOfDay != null && pickupMinuteOfDay != null && pickupMinuteOfDay < cutoffMinuteOfDay) {
+            "常规取餐时刻不能早于截单时刻"
+        } else {
+            null
+        }
+
+    fun describeRule(): String = describeRule(this)
+}
+
+/** 格式化单条预订窗口规则摘要，含可选常规取餐时刻（` · 取餐 HH:mm`）。 */
+fun describeRule(rule: BookingWindowRule): String {
+    val open = MealBookingWindow.formatMinute(rule.openMinuteOfDay)
+    val cutoff = MealBookingWindow.formatMinute(rule.cutoffMinuteOfDay)
+    val pickup = MealBookingWindow.formatMinute(rule.pickupMinuteOfDay)
+    return buildString {
+        append(rule.slot.displayName)
+        if (open.isNotEmpty()) {
+            append(' ')
+            when (rule.openDayOffset) {
+                0 -> {}
+                1 -> append("前一天 ")
+                else -> append("提前").append(rule.openDayOffset).append("天 ")
+            }
+            append(open).append(" 开订")
+        }
+        if (cutoff.isNotEmpty()) {
+            append(if (open.isNotEmpty()) " → " else " ")
+            append(cutoff).append(" 截单")
+        }
+        if (pickup.isNotEmpty()) {
+            append(" · 取餐 ").append(pickup)
+        }
+    }
 }
 
 /** 商家规则集合的持久化 JSON 信封；旧库该列存单餐段窗口 JSON，读取时兼容转换。 */

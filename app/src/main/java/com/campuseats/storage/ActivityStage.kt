@@ -34,7 +34,7 @@ object ActivityStageRules {
      * 4. 预订状态为 CLOSED 且截单时刻为空 → 已截单
      * 5. 开订时刻存在且未到 → 待开订
      * 6. 开订时刻已到 且（截单时刻为空或未过）→ 可订中
-     * 7. 仅有截单时刻且未过 → 可订中
+     * 7. 仅有截单时刻且未过（取餐时刻为空或预订状态为 ACCEPTING）→ 可订中
      * 8. 三个时间都为空 且预订状态为 UNKNOWN → 待核实
      *
      * 其余时间信息不足以判定可订的情形一律归为待核实，缺失时间字段不会形成永远可订的僵尸活动。
@@ -72,7 +72,7 @@ object ActivityStageRules {
         if (openReached && cutoffPending) return ActivityStage.BOOKABLE
 
         val onlyCutoff = activity.openAtEpochMillis == null &&
-            activity.pickupAtEpochMillis == null &&
+            (activity.pickupAtEpochMillis == null || activity.bookingState == BookingState.ACCEPTING) &&
             activity.cutoffAtEpochMillis != null &&
             activity.cutoffAtEpochMillis > nowMillis
         if (onlyCutoff) return ActivityStage.BOOKABLE
@@ -161,19 +161,20 @@ object ActivityListAssembler {
         ordersByActivity: Map<String, List<GroupBuyOrder>>,
         importedOrderIds: Set<String>,
         nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
     ): ActivityListBucket {
         val history = mutableListOf<GroupBuyActivity>()
         val active = mutableListOf<GroupBuyActivity>()
         activities.forEach { activity ->
             val orders = ordersByActivity[activity.id].orEmpty()
-            if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis)) {
+            if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis, zone)) {
                 history += activity
             } else {
                 active += activity
             }
         }
         val bookable = active
-            .filter { ActivityStageRules.derive(it, nowMillis) == ActivityStage.BOOKABLE }
+            .filter { ActivityStageRules.derive(it, nowMillis, zone) == ActivityStage.BOOKABLE }
             .sortedWith(
                 compareBy(
                     { it.cutoffAtEpochMillis ?: Long.MAX_VALUE },
@@ -183,7 +184,7 @@ object ActivityListAssembler {
             )
         // 待核实与可订中互斥；「全部」保留全部未归档活动（含待核实）。
         val pending = active
-            .filter { ActivityStageRules.derive(it, nowMillis) == ActivityStage.PENDING_VERIFICATION }
+            .filter { ActivityStageRules.derive(it, nowMillis, zone) == ActivityStage.PENDING_VERIFICATION }
         return ActivityListBucket(bookable = bookable, pending = pending, all = active, history = history)
     }
 }
@@ -202,8 +203,9 @@ object MerchantActiveActivitySummary {
         orders: List<GroupBuyOrder>,
         importedOrderIds: Set<String>,
         nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
     ): Boolean {
-        if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis)) return false
-        return ActivityStageRules.derive(activity, nowMillis) in visibleStages
+        if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis, zone)) return false
+        return ActivityStageRules.derive(activity, nowMillis, zone) in visibleStages
     }
 }

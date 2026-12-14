@@ -77,8 +77,10 @@ import com.campuseats.recommend.RecommendationService
 import com.campuseats.recommend.UrgentGroupMealProvider
 import com.campuseats.storage.backup.AndroidBackupDocumentStore
 import com.campuseats.storage.backup.BackupFileStore
+import com.campuseats.storage.backup.BackupPhotoPort
 import com.campuseats.storage.backup.BackupService
 import com.campuseats.storage.backup.DirectoryBackupFileStore
+import com.campuseats.storage.backup.DirectoryBackupPhotoStore
 import com.campuseats.storage.CaptureAuditLogRepository
 import com.campuseats.storage.DurableInboxRepository
 import com.campuseats.storage.AiEgressAuditRepository
@@ -144,6 +146,7 @@ open class AppContainer(
         com.campuseats.update.NoOpApkInstallerPort,
     private val updatesDir: java.io.File =
         java.io.File(System.getProperty("java.io.tmpdir"), "campus-eats-updates"),
+    private val backupPhotoPort: BackupPhotoPort? = null,
 ) {
     private val injectedNotificationGateway: NotificationGateway = notificationGateway
     private val injectedWakeLockPort: WakeLockPort = wakeLockPort
@@ -431,6 +434,7 @@ open class AppContainer(
                     )
                 }
             },
+            pickupPoints = pickupPointRepository,
         )
     }
 
@@ -450,6 +454,8 @@ open class AppContainer(
                 }
             },
             operatingProfile = merchantOperatingProfileService,
+            watchSources = watchSourceRepository,
+            pickupPoints = pickupPointRepository,
         )
     }
 
@@ -565,6 +571,7 @@ open class AppContainer(
             profiles = tasteProfileRepository,
             keywords = preferencesRepository,
             preferences = preferencesRepository,
+            photoPort = backupPhotoPort,
         )
     }
 
@@ -764,6 +771,7 @@ open class AppContainer(
                 activeNotificationSource = AndroidActiveNotificationSource(),
                 apkInstallerPort = com.campuseats.update.AndroidApkInstallerPort(appContext),
                 updatesDir = java.io.File(appContext.cacheDir, "updates"),
+                backupPhotoPort = DirectoryBackupPhotoStore(java.io.File(appContext.filesDir, "meal_photos")),
             )
         }
     }

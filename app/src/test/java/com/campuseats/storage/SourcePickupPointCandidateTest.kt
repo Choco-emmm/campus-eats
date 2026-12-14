@@ -107,4 +107,62 @@ class SourcePickupPointCandidateTest {
         val hits = PickupPointMatcher().match("七饭天台自提，18:00 前取", supported)
         assertThat(hits.map { it.point.id }).containsExactly(added.id)
     }
+
+    @Test
+    fun candidatesFallBackToMerchantDefaultsWhenSourcesEmpty() = runTest {
+        seedMerchant("m-1")
+        seedPoint("p-1", "三饭")
+        seedPoint("p-2", "南门")
+        merchantRepository.replaceDefaultPickupPointIds("m-1", listOf("p-1", "p-2"))
+        val merchant = merchantRepository.getMerchant("m-1")!!.merchant
+        val points = pickupPointRepository.listAll()
+
+        assertThat(
+            supportedPickupPointsFor(emptyList(), points, "m-1", merchant.defaultPickupPointIds)
+                .map { it.name },
+        ).containsExactly("三饭", "南门").inOrder()
+
+        assertThat(
+            supportedPickupPointsFor(emptyList(), points, "m-1", merchant)
+                .map { it.name },
+        ).containsExactly("三饭", "南门").inOrder()
+
+        assertThat(
+            supportedPickupPointsFor(emptyList(), points, "m-1", listOf(merchant))
+                .map { it.name },
+        ).containsExactly("三饭", "南门").inOrder()
+    }
+
+    @Test
+    fun candidatesFallBackToMerchantDefaultsWhenSourceOwnPointsEmpty_andOverrideWhenNonEmpty() = runTest {
+        seedMerchant("m-1")
+        seedMerchant("m-2")
+        seedPoint("p-1", "三饭")
+        seedPoint("p-2", "南门")
+        merchantRepository.replaceDefaultPickupPointIds("m-1", listOf("p-1"))
+        merchantRepository.replaceDefaultPickupPointIds("m-2", listOf("p-1"))
+
+        watchSourceRepository.save(
+            merchantId = "m-1",
+            sourceName = "继承默认群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = emptyList(),
+        )
+        watchSourceRepository.save(
+            merchantId = "m-2",
+            sourceName = "独立覆盖群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            pickupPointIds = listOf("p-2"),
+        )
+
+        val sources = watchSourceRepository.observeAll().first()
+        val points = pickupPointRepository.listAll()
+        val m1 = merchantRepository.getMerchant("m-1")!!.merchant
+        val m2 = merchantRepository.getMerchant("m-2")!!.merchant
+
+        assertThat(supportedPickupPointsFor(sources, points, "m-1", m1).map { it.name })
+            .containsExactly("三饭")
+        assertThat(supportedPickupPointsFor(sources, points, "m-2", m2).map { it.name })
+            .containsExactly("南门")
+    }
 }

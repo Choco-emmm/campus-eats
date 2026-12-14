@@ -202,7 +202,7 @@ fun NotifyCaptureSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(
                             onClick = onOpenSourceWizard,
                             modifier = Modifier.testTag("source_wizard_entry"),
@@ -338,13 +338,15 @@ private fun WatchSourceCard(
         }
 
         watchSources.forEach { source ->
+            val ownerMerchant = merchants.firstOrNull { it.merchant.id == source.merchantId }?.merchant
+            val merchantDefaultIds = ownerMerchant?.defaultPickupPointIds.orEmpty()
             Column(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(source.sourceName, style = MaterialTheme.typography.bodyMedium)
                         Text(
                             "${source.sourceType.displayName} · ${
-                                merchants.firstOrNull { it.merchant.id == source.merchantId }?.merchant?.name ?: "商家已删除"
+                                ownerMerchant?.name ?: "商家已删除"
                             }",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -355,7 +357,7 @@ private fun WatchSourceCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            source.pickupPointSummary(points),
+                            source.pickupPointSummary(points, merchantDefaultIds),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -561,10 +563,40 @@ private fun WatchSourceCard(
                 )
             }
         }
+        val addMerchantDefaultIds = merchants
+            .firstOrNull { it.merchant.id == merchantId }
+            ?.merchant?.defaultPickupPointIds
+            .orEmpty()
         Text(
-            "支持的取餐点（可多选，不选表示未指定）",
+            "支持的取餐点（可多选，点击点位即改为本群单独指定）",
             style = MaterialTheme.typography.labelMedium,
         )
+        if (selectedPointIds.isEmpty()) {
+            Text(
+                "未单独指定时继承商家默认（${addMerchantDefaultIds.distinct().size} 个）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("watch_add_points_inherit_hint"),
+            )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "当前为本群单独指定（${selectedPointIds.size} 个）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+                TextButton(
+                    onClick = { selectedPointIds = emptySet() },
+                    modifier = Modifier.testTag("watch_add_points_restore_default"),
+                ) {
+                    Text("恢复继承商家默认")
+                }
+            }
+        }
         if (points.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 points.forEach { point ->
@@ -716,16 +748,40 @@ private fun WatchSourceCard(
 
     editingPointsFor?.let { source ->
         var draft by remember(source.id) { mutableStateOf(source.pickupPointIds.toSet()) }
+        val merchantDefaultIds = merchants
+            .firstOrNull { it.merchant.id == source.merchantId }
+            ?.merchant?.defaultPickupPointIds
+            .orEmpty()
+        val defaultNames = merchantDefaultIds.distinct().mapNotNull { id ->
+            points.firstOrNull { it.id == id }?.name
+        }
         AlertDialog(
             onDismissRequest = { editingPointsFor = null },
             title = { Text("「${source.sourceName}」的取餐点") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "勾选该来源支持的取餐点；不选表示未指定。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (draft.isEmpty()) {
+                        Text(
+                            "未单独指定时继承商家默认（${merchantDefaultIds.distinct().size} 个）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("watch_points_inherit_hint"),
+                        )
+                        if (defaultNames.isNotEmpty()) {
+                            Text(
+                                "当前继承：${defaultNames.joinToString("、")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Text(
+                            "当前为本群单独指定（${draft.size} 个）；点击下方点位可增减或恢复继承商家默认。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("watch_points_override_hint"),
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         points.forEach { point ->
                             FilterChip(
@@ -741,13 +797,26 @@ private fun WatchSourceCard(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateWatchSupportedPoints(source.id, draft.toList())
-                        editingPointsFor = null
-                    },
-                    modifier = Modifier.testTag("watch_points_save"),
-                ) { Text("保存") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (draft.isNotEmpty() || source.pickupPointIds.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                onUpdateWatchSupportedPoints(source.id, emptyList())
+                                editingPointsFor = null
+                            },
+                            modifier = Modifier.testTag("watch_points_restore_default"),
+                        ) {
+                            Text("恢复继承商家默认")
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            onUpdateWatchSupportedPoints(source.id, draft.toList())
+                            editingPointsFor = null
+                        },
+                        modifier = Modifier.testTag("watch_points_save"),
+                    ) { Text("保存") }
+                }
             },
             dismissButton = {
                 TextButton(onClick = { editingPointsFor = null }) { Text("取消") }
@@ -891,9 +960,25 @@ private fun WatchSourceCard(
 /** 把「甲,乙 丙、丁」这类输入切成去重词表。 */
 private fun parseKeywordText(raw: String): List<String> = parseWatchKeywords(raw)
 
-private fun WatchSource.pickupPointSummary(points: List<PickupPoint>): String {
-    val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
-    return if (names.isEmpty()) "取餐点：未指定" else "取餐点：${names.joinToString("、")}"
+private fun WatchSource.pickupPointSummary(
+    points: List<PickupPoint>,
+    merchantDefaultPointIds: List<String> = emptyList(),
+): String {
+    if (pickupPointIds.isNotEmpty()) {
+        val names = pickupPointIds.mapNotNull { id -> points.firstOrNull { it.id == id }?.name }
+        if (names.isEmpty()) return "取餐点：未指定"
+        return if (merchantDefaultPointIds.isNotEmpty()) {
+            "取餐点（本群单独指定）：${names.joinToString("、")}"
+        } else {
+            "取餐点：${names.joinToString("、")}"
+        }
+    }
+    val distinctDefaults = merchantDefaultPointIds.distinct()
+    return if (distinctDefaults.isNotEmpty()) {
+        "未单独指定时继承商家默认（${distinctDefaults.size} 个）"
+    } else {
+        "取餐点：未指定"
+    }
 }
 
 private fun WatchSource.keywordListSummary(): String {

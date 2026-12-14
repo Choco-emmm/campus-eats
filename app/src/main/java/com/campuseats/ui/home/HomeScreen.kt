@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.campuseats.storage.ActivityListSegment
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.PantryItem
+import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.storage.displayTitle
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
@@ -134,6 +135,7 @@ fun HomeScreen(
     pendingPickupEntries: List<PendingPickupEntry> = emptyList(),
     homeMerchantNames: Map<String, String> = emptyMap(),
     onOpenGroupActivity: (GroupBuyActivity) -> Unit = {},
+    onCompleteCampusActivity: (String) -> Unit = {},
     pickupPointName: (String?) -> String? = { null },
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.TODAY) }
@@ -250,6 +252,7 @@ fun HomeScreen(
                 pendingPickupEntries = pendingPickupEntries,
                 homeMerchantNames = homeMerchantNames,
                 onOpenGroupActivity = onOpenGroupActivity,
+                onCompleteCampusActivity = onCompleteCampusActivity,
                 pickupPointName = pickupPointName,
                 onOpenPantry = {
                     selectedTab = HomeTab.GROUP_BUYS
@@ -371,6 +374,7 @@ private fun TodayActionHomeBody(
     pendingPickupEntries: List<PendingPickupEntry>,
     homeMerchantNames: Map<String, String>,
     onOpenGroupActivity: (GroupBuyActivity) -> Unit,
+    onCompleteCampusActivity: (String) -> Unit = {},
     pickupPointName: (String?) -> String?,
     onOpenPantry: () -> Unit,
     onOpenAllGroupBuys: () -> Unit,
@@ -424,6 +428,7 @@ private fun TodayActionHomeBody(
                 pickupPointName = pickupPointName,
                 onOpenPending = onOpenGroupActivity,
                 onOpenPantry = onOpenPantry,
+                onCompleteCampusActivity = onCompleteCampusActivity,
             )
         }
 

@@ -21,6 +21,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
@@ -64,6 +65,7 @@ import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyActivityEntry
 import com.campuseats.storage.groupBuyActivityEntry
 import com.campuseats.storage.resolveChannelEntry
@@ -75,10 +77,6 @@ import com.campuseats.storage.MealInsights
 import com.campuseats.storage.MealRecord
 import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MerchantProfile
-import com.campuseats.storage.backup.BackupMode
-import com.campuseats.storage.backup.ExportSummary
-import com.campuseats.storage.backup.FullImportMode
-import com.campuseats.storage.backup.ImportSummary
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.StanceSuggestion
@@ -98,6 +96,7 @@ import com.campuseats.ui.eat.rememberDailyRecommendationHost
 import com.campuseats.ui.groupbuy.ActivityPickupMemory
 import com.campuseats.ui.groupbuy.activityChanged
 import com.campuseats.ui.groupbuy.activityDiffSummary
+import com.campuseats.ui.groupbuy.GroupBuyActivityDetailHost
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
@@ -106,11 +105,11 @@ import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
 import com.campuseats.ui.groupbuy.activityPickupMemory
-import com.campuseats.ui.groupbuy.offeredPickupPointsFor
 import com.campuseats.ui.groupbuy.supportedPickupPointsFor
+import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.ui.home.HomeScreen
 import com.campuseats.ui.home.HomeScreenSlots
-import com.campuseats.ui.home.PendingPickupEntry
+import com.campuseats.ui.home.rememberActivityStageTime
 import com.campuseats.ui.meal.MealLedgerScreen
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MealSuggestions
@@ -150,7 +149,7 @@ import com.campuseats.core.VisionEntryDisabledReason
 import com.campuseats.core.VisionRecognitionPolicy
 import com.campuseats.core.VisionSupport
 import com.campuseats.ui.settings.ModelSettingsScreen
-import com.campuseats.ui.settings.DataBackupScreen
+import com.campuseats.ui.settings.DataBackupHost
 import com.campuseats.ui.settings.KeepAliveHintBar
 import com.campuseats.ui.settings.KeywordLexiconScreen
 import com.campuseats.ui.settings.PickupPointsScreen
@@ -171,6 +170,7 @@ import com.campuseats.ui.share.ShareOrderPickScreen
 import com.campuseats.ui.theme.CampusEatsTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -185,6 +185,7 @@ object AppRoutes {
     const val MEAL_NEW_UNBOUND = "meal/new/unbound"
     const val MEAL_EDIT = "meal/{recordId}/edit?merchantId={merchantId}"
     const val GROUP_ACTIVITY_NEW = "groupbuy/new"
+    const val GROUP_ACTIVITY_DETAIL = "groupbuy/{activityId}"
     const val GROUP_ACTIVITY_EDIT = "groupbuy/{activityId}/edit"
     const val SHARE_IMPORT = "share/import"
     const val SHARE_ORDER = "share/order"
@@ -215,6 +216,7 @@ object AppRoutes {
     fun editMealRecord(recordId: String, merchantId: String?): String =
         if (merchantId.isNullOrBlank()) "meal/$recordId/edit" else "meal/$recordId/edit?merchantId=$merchantId"
     fun newGroupActivity(): String = "groupbuy/new"
+    fun groupActivityDetail(activityId: String): String = "groupbuy/$activityId"
     fun editGroupActivity(activityId: String): String = "groupbuy/$activityId/edit"
     fun priceCheckEdit(planId: String): String = "pricecheck/$planId/edit"
     fun mealCapture(uri: String): String = "capture/meal?uri=${Uri.encode(uri)}"
@@ -246,8 +248,9 @@ fun CampusEatsApp(
         LaunchedEffect(openGroupActivityId) {
             val target = openGroupActivityId
             if (target != null && target != consumedAlertActivityId) {
+                navController.currentBackStackEntryFlow.first()
                 consumedAlertActivityId = target
-                navController.navigate(AppRoutes.editGroupActivity(target))
+                navController.navigate(AppRoutes.groupActivityDetail(target))
             }
         }
 
@@ -380,10 +383,10 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyList())
 
         fun supportedPickupPoints(merchantId: String?): List<PickupPoint> =
-            supportedPickupPointsFor(watchSources, pickupPoints, merchantId)
-
-        fun offeredPickupPoints(activity: GroupBuyActivity): List<PickupPoint> =
-            offeredPickupPointsFor(activity, supportedPickupPoints(activity.merchantId))
+            supportedPickupPointsFor(
+                watchSources, pickupPoints, merchantId,
+                merchant = activeMerchants.firstOrNull { it.merchant.id == merchantId }?.merchant,
+            )
 
         // 定位活动归属的发团来源：多来源商家按关联入口名 / 活动摘要匹配，定位不到就当作没有记忆。
         fun pickupMemory(activity: GroupBuyActivity): ActivityPickupMemory? {
@@ -400,9 +403,9 @@ fun CampusEatsApp(
 
         fun rememberedPickupPointId(merchantId: String?): String? =
             watchSources.filter { it.merchantId == merchantId }.singleOrNull()?.lastPickupPointId
-
-        fun sourceIdForMerchant(merchantId: String?): String? =
-            watchSources.filter { it.merchantId == merchantId }.singleOrNull()?.id
+                ?: groupBuyActivities.asSequence()
+                    .filter { it.merchantId == merchantId && it.actualPickupPointId != null }
+                    .maxByOrNull { it.updatedAtEpochMillis }?.actualPickupPointId
 
         suspend fun addPickupFavorite(name: String): PickupPoint? =
             runCatching {
@@ -519,10 +522,11 @@ fun CampusEatsApp(
         }.collectAsState(initial = emptyMap())
 
         // 首页「现在可订」：按当前可订状态汇总校园团餐，支持当天晚餐与次日午餐同时出现。
-        val homeBookableActivities = remember(groupBuyActivities, todayEpochDay) {
-            val now = container.clock.nowEpochMillis()
+        val stageTime = rememberActivityStageTime(groupBuyActivities, container.clock)
+        val homeBookableActivities = remember(groupBuyActivities, stageTime) {
+            val zoneId = container.clock.zoneId()
             groupBuyActivities.filter { activity ->
-                HomeGroupSummary.isHomeBookable(activity, todayEpochDay.toLong(), now)
+                HomeGroupSummary.isHomeBookable(activity, stageTime, zoneId)
             }
         }
 
@@ -532,21 +536,14 @@ fun CampusEatsApp(
             groupBuyActivities.filter { HomeGroupSummary.isHomePendingVerification(it, now) }
         }
 
-        // 首页「待取餐」：已跟团且未取餐的订单；活动停接 / 关闭与可订状态分别判断。
-        val pendingPickupEntries = remember(groupBuyActivities, groupBuyOrders) {
-            val byActivity = groupBuyActivities.associateBy { it.id }
-            groupBuyOrders.mapNotNull { order ->
-                val activity = byActivity[order.activityId]
-                if (HomeGroupSummary.isPendingPickup(order, activity) && activity != null) {
-                    PendingPickupEntry(
-                        activity = activity,
-                        order = order,
-                        merchantName = merchantNames[activity.merchantId] ?: "商家已删除",
-                    )
-                } else {
-                    null
-                }
-            }
+        // 首页「待取餐」：校园团餐已跟团未结束直接展示，历史 / 线上团购订单按活动去重兼容回显。
+        val pendingPickupEntries = remember(groupBuyActivities, groupBuyOrders, merchantNames, pickupPoints) {
+            HomeGroupSummary.pendingPickupEntries(
+                activities = groupBuyActivities,
+                orders = groupBuyOrders,
+                merchantNames = merchantNames,
+                pickupPoints = pickupPoints,
+            )
         }
 
         // 统一「面板内极简新建商家」：创建成功返回新 id，供选择器自动选中回填。
@@ -698,93 +695,6 @@ fun CampusEatsApp(
                 }.onFailure {
                     leadL2Errors = leadL2Errors + (lead.id to (it.message ?: "AI 辅助解析失败"))
                 }
-            }
-        }
-
-        // 双模式 JSON 导入导出：文档选择走 SAF 启动器，读写经薄端口，核心逻辑在 BackupService。
-        var pendingExport by remember { mutableStateOf<BackupMode?>(null) }
-        var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
-        var exportSummary by remember { mutableStateOf<ExportSummary?>(null) }
-        var lastImportSummary by remember { mutableStateOf<ImportSummary?>(null) }
-        var snapshots by remember { mutableStateOf<List<String>>(emptyList()) }
-
-        val createDocumentLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument("application/json")
-        ) { uri ->
-            val kind = pendingExport
-            pendingExport = null
-            if (uri == null || kind == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                runCatching {
-                    val file = when (kind) {
-                        BackupMode.TEMPLATE -> container.backupService.exportTemplate()
-                        BackupMode.FULL -> container.backupService.exportFull()
-                    }
-                    val text = container.backupService.encode(file)
-                    val store = container.backupDocumentStore ?: error("文档存储未初始化")
-                    store.writeText(uri.toString(), text)
-                    ExportSummary.from(file)
-                }.onSuccess { summary ->
-                    exportSummary = summary
-                    showMessage(exportResultMessage(kind, summary))
-                }.onFailure { showMessage(it.message ?: "导出失败") }
-            }
-        }
-
-        val openDocumentLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.OpenDocument()
-        ) { uri ->
-            val pending = pendingImport
-            pendingImport = null
-            if (uri == null || pending == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                runCatching {
-                    val store = container.backupDocumentStore ?: error("文档存储未初始化")
-                    val text = store.readText(uri.toString())
-                    val file = container.backupService.decode(text)
-                    when (pending) {
-                        PendingImport.Template -> container.backupService.importTemplate(file)
-                        is PendingImport.Full -> container.backupService.importFull(
-                            file, pending.mode, container.backupFileStore,
-                        )
-                    }
-                }.onSuccess { summary ->
-                    lastImportSummary = summary
-                    snapshots = container.backupService.listSnapshots(container.backupFileStore)
-                    showMessage(importResultMessage(pending, summary))
-                }.onFailure { showMessage(it.message ?: "导入失败") }
-            }
-        }
-
-        fun exportTemplate() {
-            pendingExport = BackupMode.TEMPLATE
-            createDocumentLauncher.launch("campus-eats-template.json")
-        }
-
-        fun exportFull() {
-            pendingExport = BackupMode.FULL
-            createDocumentLauncher.launch("campus-eats-backup.json")
-        }
-
-        fun importTemplate() {
-            pendingImport = PendingImport.Template
-            openDocumentLauncher.launch(arrayOf("application/json", "text/plain"))
-        }
-
-        fun importFull(mode: FullImportMode) {
-            pendingImport = PendingImport.Full(mode)
-            openDocumentLauncher.launch(arrayOf("application/json", "text/plain"))
-        }
-
-        fun rollbackToSnapshot(name: String) {
-            scope.launch {
-                runCatching {
-                    container.backupService.restoreSnapshot(name, container.backupFileStore)
-                }.onSuccess { summary ->
-                    lastImportSummary = summary
-                    snapshots = container.backupService.listSnapshots(container.backupFileStore)
-                    showMessage("已回滚到快照：$name；退路快照：${summary.snapshotName ?: "未知"}")
-                }.onFailure { showMessage(it.message ?: "回滚失败") }
             }
         }
 
@@ -997,7 +907,7 @@ fun CampusEatsApp(
                     onQuickCreateMerchant = quickCreateMerchant,
                     recentMerchantIds = recentMerchantIds,
                     zoneId = container.clock.zoneId(),
-                    nowEpochMillis = container.clock.nowEpochMillis(),
+                    nowEpochMillis = stageTime,
                     initialSegment = initialSegment,
                     onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource, rememberAlias ->
                         scope.launch {
@@ -1084,7 +994,7 @@ fun CampusEatsApp(
                         }
                     },
                     onOpenActivity = { activity ->
-                        navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                        navController.navigate(AppRoutes.groupActivityDetail(activity.id))
                     },
                     onCreateActivity = { navController.navigate(AppRoutes.newGroupActivity()) },
                     onSetDisposition = { activity, disposition ->
@@ -1191,12 +1101,6 @@ fun CampusEatsApp(
                                 container.groupBuyOrderFulfillmentService.save(draft, merchantName)
                             }
                                 .onSuccess {
-                                    activity?.let { pickupMemory(it) }?.sourceId?.let { sid ->
-                                        container.watchSourceRepository.setLastPickupPointId(
-                                            sid,
-                                            draft.pickupPointId,
-                                        )
-                                    }
                                     showMessage("已保存跟团订单")
                                 }
                                 .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
@@ -1236,10 +1140,23 @@ fun CampusEatsApp(
                                 .onFailure { showMessage(it.message ?: "入库失败") }
                         }
                     },
-                    pickupPointsForMerchant = { mid -> supportedPickupPoints(mid) },
+                    pickupPointsForMerchant = { pickupPoints },
                     rememberedPickupPointIdForMerchant = { mid -> rememberedPickupPointId(mid) },
                     rememberedPickupPointIdForActivity = { act -> pickupMemory(act)?.lastPickupPointId },
-                    onAddPickupFavorite = { name -> addPickupFavorite(name) },
+                    onJoinCampus = { activity, merchantId, point, note ->
+                        scope.launch {
+                            runCatching {
+                                if (activity == null) {
+                                    container.groupBuyRepository.quickJoinCampusActivity(merchantId, point, note)
+                                } else {
+                                    container.groupBuyRepository.joinCampusActivity(
+                                        activity.id, point, note, pickupMemory(activity)?.sourceId,
+                                    )
+                                }
+                            }.onSuccess { showMessage("已跟团") }
+                                .onFailure { showMessage(it.message ?: "跟团失败") }
+                        }
+                    },
                     pickupPointName = { id -> pickupPoints.find { it.id == id }?.name },
                     upgradeHintForActivity = { activity ->
                         IrregularSourceUpgradeEvaluator.hintForMerchant(irregularSourceHints, activity.merchantId)
@@ -1489,7 +1406,17 @@ fun CampusEatsApp(
                             pendingPickupEntries = pendingPickupEntries,
                             homeMerchantNames = merchantNames,
                             onOpenGroupActivity = { activity ->
-                                navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                                navController.navigate(AppRoutes.groupActivityDetail(activity.id))
+                            },
+                            onCompleteCampusActivity = { activityId ->
+                                scope.launch {
+                                    runCatching { container.groupBuyRepository.completeCampusActivity(activityId) }
+                                        .onSuccess {
+                                            container.groupBuyReminderScheduler.onActivityDismissed(activityId)
+                                            showMessage("已取餐，本场结束")
+                                        }
+                                        .onFailure { showMessage(it.message ?: "结束失败") }
+                                }
                             },
                             pickupPointName = { id -> pickupPoints.find { it.id == id }?.name },
                         )
@@ -1720,6 +1647,13 @@ fun CampusEatsApp(
                                     showMessage(if (ruleNote.isNullOrBlank()) "已清空发团规律说明" else "已保存发团规律说明")
                                 }
                             },
+                            onUpdateDefaultPickupPoints = { pointIds ->
+                                scope.launch {
+                                    runCatching {
+                                        container.merchantRepository.replaceDefaultPickupPointIds(merchantId, pointIds)
+                                    }.onFailure { showMessage(it.message ?: "更新默认取餐点失败") }
+                                }
+                            },
                             onSoftDelete = {
                                 scope.launch {
                                     container.merchantRepository.softDeleteMerchant(merchantId)
@@ -1833,7 +1767,7 @@ fun CampusEatsApp(
                                     ordersByActivity = ordersByActivity,
                                     nowEpochMillis = container.clock.nowEpochMillis(),
                                     onOpenActivity = { activity ->
-                                        navController.navigate(AppRoutes.editGroupActivity(activity.id))
+                                        navController.navigate(AppRoutes.groupActivityDetail(activity.id))
                                     },
                                 )
                             },
@@ -1925,6 +1859,9 @@ fun CampusEatsApp(
                         route = AppRoutes.MEAL_NEW,
                         arguments = listOf(navArgument("merchantId") { type = NavType.StringType }),
                     ) { backStackEntry ->
+                        DisposableEffect(Unit) {
+                            onDispose { mealPrefill = null }
+                        }
                         val merchantId = backStackEntry.arguments?.getString("merchantId").orEmpty()
                         val profile by remember(merchantId) {
                             container.merchantRepository.observeMerchant(merchantId)
@@ -1957,7 +1894,7 @@ fun CampusEatsApp(
                                 onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
                                 onCreateMealMerchant = createMealMerchant,
                                 onQuickCreateMealMerchant = quickCreateMealMerchant,
-                                onBack = { navController.popBackStack() },
+                                onBack = { mealPrefill = null; navController.popBackStack() },
                                 onSave = { draft ->
                                     scope.launch {
                                         runCatching { container.mealRecordRepository.upsert(draft) }
@@ -1979,6 +1916,9 @@ fun CampusEatsApp(
                     composable(
                         route = AppRoutes.MEAL_NEW_UNBOUND,
                     ) {
+                        DisposableEffect(Unit) {
+                            onDispose { mealPrefill = null }
+                        }
                         MealRecordEditorScreen(
                             merchant = null,
                             existing = null,
@@ -1997,7 +1937,7 @@ fun CampusEatsApp(
                             onDismissMealL2 = { mealL2State = MealL2AssistUi.Idle },
                             onCreateMealMerchant = createMealMerchant,
                             onQuickCreateMealMerchant = quickCreateMealMerchant,
-                            onBack = { navController.popBackStack() },
+                            onBack = { mealPrefill = null; navController.popBackStack() },
                             onSave = { draft ->
                                 scope.launch {
                                     runCatching { container.mealRecordRepository.upsert(draft) }
@@ -2288,7 +2228,7 @@ fun CampusEatsApp(
                         var pickedActivity by remember { mutableStateOf<com.campuseats.storage.GroupBuyActivity?>(null) }
                         ShareOrderPickScreen(
                             activities = groupBuyActivities
-                                .filter { !it.isClosed }
+                                .filter { !it.isClosed && it.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY }
                                 .sortedByDescending { it.createdAtEpochMillis },
                             merchantNames = merchantNames,
                             onBack = { navController.popBackStack() },
@@ -2314,9 +2254,6 @@ fun CampusEatsApp(
                                     pickedActivity = null
                                     captureHost.clearPrefillOrder()
                                 },
-                                pickupSupportedPoints = offeredPickupPoints(activity),
-                                rememberedPickupPointId = pickupMemory(activity)?.lastPickupPointId,
-                                onAddPickupFavorite = { name -> addPickupFavorite(name) },
                                 onSave = { draft ->
                                     scope.launch {
                                         val merchantName = merchantNames[activity.merchantId] ?: "商家"
@@ -2324,12 +2261,6 @@ fun CampusEatsApp(
                                             container.groupBuyOrderFulfillmentService.save(draft, merchantName)
                                         }
                                             .onSuccess {
-                                                pickupMemory(activity)?.sourceId?.let { sid ->
-                                                    container.watchSourceRepository.setLastPickupPointId(
-                                                        sid,
-                                                        draft.pickupPointId,
-                                                    )
-                                                }
                                                 pickedActivity = null
                                                 withContext(Dispatchers.Main.immediate) {
                                                     navController.popBackStack()
@@ -2403,19 +2334,10 @@ fun CampusEatsApp(
                     }
 
                     composable(AppRoutes.BACKUP) {
-                        LaunchedEffect(Unit) {
-                            snapshots = container.backupService.listSnapshots(container.backupFileStore)
-                        }
-                        DataBackupScreen(
+                        DataBackupHost(
+                            container = container,
                             onBack = { navController.popBackStack() },
-                            onExportTemplate = { exportTemplate() },
-                            onImportTemplate = { importTemplate() },
-                            onExportFull = { exportFull() },
-                            onImportFull = { mode -> importFull(mode) },
-                            exportSummary = exportSummary,
-                            snapshots = snapshots,
-                            lastImportSummary = lastImportSummary,
-                            onRollback = { name -> rollbackToSnapshot(name) },
+                            onMessage = { showMessage(it) },
                         )
                     }
 
@@ -2957,12 +2879,6 @@ fun CampusEatsApp(
                                     }
                                     runCatching { container.groupBuyRepository.upsert(draft) }
                                         .onSuccess { saved ->
-                                            sourceIdForMerchant(draft.merchantId)?.let { sid ->
-                                                container.watchSourceRepository.setLastPickupPointId(
-                                                    sid,
-                                                    draft.pickupPointId,
-                                                )
-                                            }
                                             container.groupBuyReminderScheduler.onActivitySaved(saved.id)
                                             withContext(Dispatchers.Main.immediate) {
                                                 navController.popBackStack()
@@ -2972,6 +2888,25 @@ fun CampusEatsApp(
                                         .onFailure { showMessage(it.message ?: "保存失败") }
                                 }
                             },
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.GROUP_ACTIVITY_DETAIL,
+                        arguments = listOf(navArgument("activityId") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        GroupBuyActivityDetailHost(
+                            activityId = backStackEntry.arguments?.getString("activityId").orEmpty(),
+                            container = container, merchants = activeMerchants, merchantNames = merchantNames,
+                            ordersByActivity = ordersByActivity, pickupPoints = pickupPoints,
+                            importedOrderIds = pantryTracked.importedOrderIds, preferences = preferences,
+                            visionDecision = visionDecision, guide = guide, pickupMemory = ::pickupMemory,
+                            onBack = { navController.popBackStack() },
+                            onEdit = { id -> navController.navigate(AppRoutes.editGroupActivity(id)) },
+                            onLogMeal = { draft -> mealPrefill = draft; draft.merchantId?.let { navController.navigate(AppRoutes.newMealRecord(it)) } },
+                            onSavePantryDraft = pantryTracked::savePantryDraft,
+                            onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onQuickCreateMerchant = quickCreateMerchant, onShowMessage = ::showMessage,
                         )
                     }
 
@@ -3028,12 +2963,6 @@ fun CampusEatsApp(
                                                             finalSummary = draft.summary,
                                                         )
                                                     }
-                                                }
-                                                sourceIdForMerchant(draft.merchantId)?.let { sid ->
-                                                    container.watchSourceRepository.setLastPickupPointId(
-                                                        sid,
-                                                        draft.pickupPointId,
-                                                    )
                                                 }
                                                 container.groupBuyReminderScheduler.onActivitySaved(saved.id)
                                                 withContext(Dispatchers.Main.immediate) {
@@ -3095,30 +3024,6 @@ fun CampusEatsApp(
 
             }
         }
-    }
-}
-
-private sealed interface PendingImport {
-    data object Template : PendingImport
-    data class Full(val mode: FullImportMode) : PendingImport
-}
-
-private fun exportResultMessage(kind: BackupMode, summary: ExportSummary): String {
-    val base = if (kind == BackupMode.TEMPLATE) "同校清单模板已导出" else "个人全量备份已导出"
-    return "$base：商家 ${summary.merchants}、渠道 ${summary.channels}、分组 ${summary.groups}、" +
-        "记录 ${summary.meals}、计划 ${summary.plans}、活动 ${summary.activities}、订单 ${summary.orders}、" +
-        "取餐点 ${summary.pickupPoints}、来源 ${summary.watchSources}"
-}
-
-private fun importResultMessage(pending: PendingImport, summary: ImportSummary): String = when (pending) {
-    PendingImport.Template -> "清单已合并：新增商家 ${summary.merchantsAdded}、入口 ${summary.channelsAdded}、" +
-        "分组 ${summary.groupsAdded}；跳过 ${summary.skipped} 条"
-    is PendingImport.Full -> if (pending.mode == FullImportMode.RESTORE) {
-        "已清空恢复，回滚快照：${summary.snapshotName ?: "未知"}"
-    } else {
-        "已增量合并：商家 +${summary.merchantsAdded}，记录 +${summary.mealsAdded}，" +
-            "计划 +${summary.plansAdded}，活动 +${summary.activitiesAdded}；" +
-            "跳过 ${summary.skipped} 条，冲突 ${summary.conflicts} 条"
     }
 }
 

@@ -224,6 +224,8 @@ data class Merchant(
     val deletedAtEpochMillis: Long?,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    /** 商家锁定规则层默认的常用取餐点 ID 列表（按 sortOrder 排序）；未绑来源也可配置并由来源默认继承。 */
+    val defaultPickupPointIds: List<String> = emptyList(),
 )
 
 /**

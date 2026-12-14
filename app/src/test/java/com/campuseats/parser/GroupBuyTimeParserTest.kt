@@ -242,6 +242,57 @@ class GroupBuyTimeParserTest {
     }
 
     @Test
+    fun afternoonMealCutoff_keepsMorningCutoffHourAndEveningBucket() {
+        val slots = GroupBuyTimeParser.parse("下午餐截团时间 10:30 分", clock)
+
+        assertThat(slots).hasSize(1)
+        val slot = slots.single()
+        assertThat(slot.cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
+        assertThat(slot.bucket).isEqualTo(TimeBucket.EVENING)
+    }
+
+    @Test
+    fun afternoonTeaAndCutoffGuard_handlesAdjacentAndNonAdjacentPmMarkers() {
+        // 「下午茶」餐段名词屏蔽：不把 10:30 偏移成 22:30。
+        val teaSlots = GroupBuyTimeParser.parse("下午茶截团时间 10:30", clock)
+        assertThat(teaSlots).hasSize(1)
+        assertThat(teaSlots.single().cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
+        assertThat(teaSlots.single().bucket).isEqualTo(TimeBucket.EVENING)
+
+        // 截团词先于 1..11 点且无紧邻 PM 标记：保持上午。
+        val afternoonGroupCutoff = GroupBuyTimeParser.parse("下午团截团时间 10:30 分", clock)
+        assertThat(afternoonGroupCutoff).hasSize(1)
+        assertThat(afternoonGroupCutoff.single().cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
+
+        // 紧邻「下午」PM 标记：仍正确识别为 15:00。
+        val adjacentPmAfterCutoff = GroupBuyTimeParser.parse("截单时间下午3点", clock)
+        assertThat(adjacentPmAfterCutoff).hasSize(1)
+        assertThat(adjacentPmAfterCutoff.single().cutoffMinuteOfDay).isEqualTo(15 * 60)
+
+        val afternoonBeforeCutoff = GroupBuyTimeParser.parse("下午3点截单", clock)
+        assertThat(afternoonBeforeCutoff).hasSize(1)
+        assertThat(afternoonBeforeCutoff.single().cutoffMinuteOfDay).isEqualTo(15 * 60)
+    }
+
+    @Test
+    fun afternoonGroupWithTrailingCutoff_keepsMorningTime() {
+        for (text in listOf("下午团上午 10:30 截单", "下午团 10:30 截团")) {
+            val slot = GroupBuyTimeParser.parse(text, clock).single()
+            assertThat(slot.cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
+            assertThat(slot.bucket).isEqualTo(TimeBucket.EVENING)
+        }
+    }
+
+    @Test
+    fun afternoonMealMultiClauseCutoff_inheritsEveningBucketWithoutLunchSplit() {
+        val slots = GroupBuyTimeParser.parse("明天下午餐，截团时间 10:30 分", clock)
+
+        assertThat(slots.map { it.bucket }.distinct()).containsExactly(TimeBucket.EVENING)
+        val cutoff = slots.first { it.cutoffMinuteOfDay != null }
+        assertThat(cutoff.cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
+    }
+
+    @Test
     fun parseNumericHandlesArabicChineseAndTens() {
         assertThat(GroupBuyTimeParser.parseNumeric("7")).isEqualTo(7)
         assertThat(GroupBuyTimeParser.parseNumeric("九")).isEqualTo(9)
@@ -249,5 +300,29 @@ class GroupBuyTimeParserTest {
         assertThat(GroupBuyTimeParser.parseNumeric("十五")).isEqualTo(15)
         assertThat(GroupBuyTimeParser.parseNumeric("二十一")).isEqualTo(21)
         assertThat(GroupBuyTimeParser.parseNumeric("半")).isNull()
+    }
+
+    @Test
+    fun parsesMidnightNoonAndLateNightBoundaries() {
+        val late = GroupBuyTimeParser.parse("23:00 截单", clock).single()
+        assertThat(late.cutoffMinuteOfDay).isEqualTo(23 * 60)
+        assertThat(late.bucket).isEqualTo(TimeBucket.EVENING)
+
+        val noon = GroupBuyTimeParser.parse("12:00 取餐", clock).single()
+        assertThat(noon.pickupMinuteOfDay).isEqualTo(12 * 60)
+        assertThat(noon.bucket).isEqualTo(TimeBucket.NOON)
+
+        val afterMidnight = GroupBuyTimeParser.parse("00:30 截单", clock).single()
+        assertThat(afterMidnight.cutoffMinuteOfDay).isEqualTo(30)
+        assertThat(afterMidnight.bucket).isEqualTo(TimeBucket.MORNING)
+    }
+
+    @Test
+    fun afternoonMealWithMorningPrefixCutoff_doesNotMisclassifyShangwuAsNoon() {
+        val slots = GroupBuyTimeParser.parse("明天下午餐，上午 10:30 截单", clock)
+
+        assertThat(slots.map { it.bucket }.distinct()).containsExactly(TimeBucket.EVENING)
+        val cutoff = slots.first { it.cutoffMinuteOfDay != null }
+        assertThat(cutoff.cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
     }
 }

@@ -73,14 +73,15 @@ internal fun inferOpenDayOffset(
 
 private val PREVIEW_WEEKDAY_CHARS = listOf("一", "二", "三", "四", "五", "六", "日")
 
-/** 生成弹窗底部白话生效预览，如「每周一、三、五：前一天 20:00 开订 → 当天 11:00 截单」。 */
+/** 生成弹窗底部白话生效预览，如「每周一、三、五：前一天 20:00 开订 → 当天 11:00 截单 · 取餐 12:15」。 */
 internal fun formatBookingRulePreview(
     repeat: BookingRepeat,
     weekDays: Collection<Int>,
     monthDays: Collection<Int>,
-    openMinuteOfDay: Int,
-    cutoffMinuteOfDay: Int,
+    openMinuteOfDay: Int?,
+    cutoffMinuteOfDay: Int?,
     openDayOffset: Int,
+    pickupMinuteOfDay: Int? = null,
 ): String {
     val repeatPrefix = when (repeat) {
         BookingRepeat.DAILY -> "每天"
@@ -103,5 +104,18 @@ internal fun formatBookingRulePreview(
     }
     val openStr = MealBookingWindow.formatMinute(openMinuteOfDay)
     val cutoffStr = MealBookingWindow.formatMinute(cutoffMinuteOfDay)
-    return "$repeatPrefix：$openDayLabel $openStr 开订 → 当天 $cutoffStr 截单"
+    val pickupStr = MealBookingWindow.formatMinute(pickupMinuteOfDay)
+    val windowPart = when {
+        openStr.isNotEmpty() && cutoffStr.isNotEmpty() -> "$openDayLabel $openStr 开订 → 当天 $cutoffStr 截单"
+        openStr.isNotEmpty() -> "$openDayLabel $openStr 开订"
+        cutoffStr.isNotEmpty() -> "当天 $cutoffStr 截单"
+        else -> ""
+    }
+    val pickupPart = if (pickupStr.isNotEmpty()) "取餐 $pickupStr" else ""
+    val body = listOf(windowPart, pickupPart).filter { it.isNotEmpty() }.joinToString(" · ")
+    return if (body.isEmpty()) {
+        "$repeatPrefix：请至少设置一个时刻（开订 / 截单 / 取餐）"
+    } else {
+        "$repeatPrefix：$body"
+    }
 }

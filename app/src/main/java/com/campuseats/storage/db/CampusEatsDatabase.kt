@@ -28,6 +28,7 @@ import com.campuseats.storage.ChannelPlatform
         PickupPointEntity::class,
         SourcePickupPointEntity::class,
         ActivityPickupPointEntity::class,
+        MerchantPickupPointEntity::class,
         AiEgressAuditLogEntity::class,
         AiTokenUsageEntity::class,
         MerchantSuspectedRuleEntity::class,
@@ -54,7 +55,8 @@ import com.campuseats.storage.ChannelPlatform
     // ADR-0017 持久化通知短期收件箱（48h TTL 队列 + 退避重试），升到 31。
     // #246 商家学习反馈样本表（纠偏 / 核实 / 确认 / 误判 / 落库佐证），升到 32。
     // #236 发团来源两层配置瘦身：旧「信号即开团」开关平滑迁入「收到即触发」，升到 33。
-    version = 33,
+    // ADR-0019：活动补实选取餐点与取餐速记列，新增商家默认常用取餐点关联表，升到 34。
+    version = 34,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -74,6 +76,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
     abstract fun pickupPointDao(): PickupPointDao
     abstract fun sourcePickupPointDao(): SourcePickupPointDao
     abstract fun activityPickupPointDao(): ActivityPickupPointDao
+    abstract fun merchantPickupPointDao(): MerchantPickupPointDao
     abstract fun aiEgressAuditDao(): AiEgressAuditDao
     abstract fun aiTokenUsageDao(): AiTokenUsageDao
     abstract fun merchantSuspectedRuleDao(): MerchantSuspectedRuleDao
@@ -1017,6 +1020,41 @@ abstract class CampusEatsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 33 → 34：ADR-0019 校园团餐轻跟团与商家默认取餐点。
+         * - `group_buy_activities` 新增可空 `actualPickupPointId`（实选取餐点）与 `pickupNote`（取餐速记）；
+         * - 新增 `merchant_pickup_points` 商家 ↔ 常用取餐点多对多关联表及双侧索引；
+         * - 既有活动、商家与取餐点数据原样保留，不做静默清洗。
+         */
+        internal val MIGRATION_33_34 = object : Migration(33, 34) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `group_buy_activities` ADD COLUMN `actualPickupPointId` TEXT")
+                db.execSQL("ALTER TABLE `group_buy_activities` ADD COLUMN `pickupNote` TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `merchant_pickup_points` (
+                        `merchantId` TEXT NOT NULL,
+                        `pickupPointId` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`merchantId`, `pickupPointId`),
+                        FOREIGN KEY(`merchantId`) REFERENCES `merchants`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pickupPointId`) REFERENCES `pickup_points`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_merchant_pickup_points_merchantId` " +
+                        "ON `merchant_pickup_points` (`merchantId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_merchant_pickup_points_pickupPointId` " +
+                        "ON `merchant_pickup_points` (`pickupPointId`)",
+                )
+            }
+        }
+
         fun create(context: Context): CampusEatsDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -1050,6 +1088,7 @@ abstract class CampusEatsDatabase : RoomDatabase() {
                     MIGRATION_30_31,
                     MIGRATION_31_32,
                     MIGRATION_32_33,
+                    MIGRATION_33_34,
                 )
                 // V1 尚未发布，开发期结构演进优先走迁移，缺失路径直接重建本地库。
                 .fallbackToDestructiveMigration(dropAllTables = true)

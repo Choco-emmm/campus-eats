@@ -45,6 +45,11 @@ object GroupBuyTimeParser {
     /** 紧邻这些单位的数字是金额 / 份数 / 人数 / 倒计时，不构成月日候选。 */
     private val NON_DATE_UNIT_PREFIX = Regex("""^(?:元|块|¥|￥|份|人|个|盒|斤|两|分钟|秒)""")
 
+    /** 餐段复合名词含「下午 / 午」字样，判断 12 小时制时段移位时需先屏蔽，避免把上午截团误移到夜间。 */
+    private val MEAL_SLOT_NOUNS = Regex("""下午餐|下午茶""")
+    private val CUTOFF_KEYWORDS = arrayOf("截团", "截单", "截止", "停接")
+    private val ADJACENT_PM_MARKER = Regex("""(?:下午|晚上|今晚|傍晚|晚间|晚)\s*$""")
+
     private val CN_DIGITS = mapOf(
         '零' to 0,
         '一' to 1,
@@ -83,35 +88,59 @@ object GroupBuyTimeParser {
         // 整条通知里出现的第一个明确日期作为缺日期分句的归属锚点；
         // 分句自身带明确日期时优先用自身，锚点只补缺，不静默落到通知当天。
         val anchor = clauses.firstNotNullOfOrNull { resolveDate(it, today)?.date }
-        val slots = clauses.flatMap { clause -> parseClause(clause, today, anchor) }
+        val rawParsed = clauses.flatMap { clause -> parseClause(clause, today, anchor) }
+        val explicitBucketsByDay = rawParsed
+            .mapNotNull { item -> item.explicitBucket?.let { item.slot.dateEpochDay to it } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, buckets) -> buckets.distinct().singleOrNull() }
+        val slots = rawParsed.map { item ->
+            val slot = item.slot
+            val inherited = if (item.explicitBucket == null &&
+                slot.cutoffMinuteOfDay != null &&
+                slot.openMinuteOfDay == null &&
+                slot.pickupMinuteOfDay == null
+            ) {
+                explicitBucketsByDay[slot.dateEpochDay]
+            } else {
+                null
+            }
+            if (inherited != null) slot.copy(bucket = inherited) else slot
+        }
         return slots.distinct()
     }
+
+    private data class ClauseSlot(val slot: ParsedSlot, val explicitBucket: TimeBucket?)
 
     private fun parseClause(
         clause: String,
         today: LocalDate,
         anchor: LocalDate?,
-    ): List<ParsedSlot> {
+    ): List<ClauseSlot> {
         val dateResult = resolveDate(clause, today)
         val date = dateResult?.date ?: anchor ?: today
         val explicitDate = dateResult?.explicit == true
+        val explicitBucket = explicitBucketOf(clause)
 
         val range = RANGE_TIME.find(clause)
         if (range != null) {
-            val first = minuteOf(range.groupValues[1], range.groupValues[2], clause)
-            val second = minuteOf(range.groupValues[3], range.groupValues[4], clause)
+            val first = minuteOf(range.groupValues[1], range.groupValues[2], clause, range.range.first)
+            val secondStart = range.groups[3]?.range?.first ?: range.range.first
+            val second = minuteOf(range.groupValues[3], range.groupValues[4], clause, secondStart)
             if (first != null && second != null) {
                 // `11:30—11:45` 这类区间：前段记为开团时刻，后段记为取餐时刻。
                 val bucket = resolveBucket(clause, first)
                 return listOf(
-                    ParsedSlot(
-                        dateEpochDay = date.toEpochDay(),
-                        openMinuteOfDay = first,
-                        pickupMinuteOfDay = second,
-                        bucket = bucket,
-                        hasExplicitDate = explicitDate,
-                        hasSpecificTime = true,
-                        rawText = clause,
+                    ClauseSlot(
+                        ParsedSlot(
+                            dateEpochDay = date.toEpochDay(),
+                            openMinuteOfDay = first,
+                            pickupMinuteOfDay = second,
+                            bucket = bucket,
+                            hasExplicitDate = explicitDate,
+                            hasSpecificTime = true,
+                            rawText = clause,
+                        ),
+                        explicitBucket = explicitBucket,
                     ),
                 )
             }
@@ -119,10 +148,16 @@ object GroupBuyTimeParser {
 
         val matches = SINGLE_TIME.findAll(clause).toList()
         if (matches.isEmpty()) {
-            return listOfNotNull(nullIfNoClue(clause, date, explicitDate))
+            return listOfNotNull(
+                nullIfNoClue(clause, date, explicitDate)?.let {
+                    ClauseSlot(it, explicitBucket = explicitBucket)
+                },
+            )
         }
         return matches.mapNotNull { match ->
-            buildSingleSlot(match, clause, date, explicitDate)
+            buildSingleSlot(match, clause, date, explicitDate)?.let {
+                ClauseSlot(it, explicitBucket = explicitBucket)
+            }
         }
     }
 
@@ -132,12 +167,12 @@ object GroupBuyTimeParser {
         date: LocalDate,
         explicitDate: Boolean,
     ): ParsedSlot? {
-        val minute = minuteOf(match.groupValues[1], match.groupValues[2], clause) ?: return null
+        val minute = minuteOf(match.groupValues[1], match.groupValues[2], clause, match.range.first) ?: return null
         var openMinute: Int? = null
         var cutoffMinute: Int? = null
         var pickupMinute: Int? = null
         when {
-            containsAny(clause, "截单", "截止", "停接", "截团") -> cutoffMinute = minute
+            containsAny(clause, *CUTOFF_KEYWORDS) -> cutoffMinute = minute
             containsAny(clause, "取餐", "自取", "自提", "拿餐", "取货") -> pickupMinute = minute
             containsAny(clause, "开团", "开啦", "下单", "报名", "参团", "开售") -> openMinute = minute
             else -> pickupMinute = minute
@@ -211,25 +246,41 @@ object GroupBuyTimeParser {
         return null
     }
 
-    private fun resolveBucket(line: String, minuteOfDay: Int?): TimeBucket {
-        when {
-            containsAny(line, "早上", "早晨", "早餐", "早") -> return TimeBucket.MORNING
-            // 「下午」含「午」字，必须先于「午」判断，避免「下午团 / 下午配送」被误归入午餐档（#259）。
-            containsAny(line, "下午") -> return TimeBucket.EVENING
-            containsAny(line, "中午", "午餐", "午饭", "午") -> return TimeBucket.NOON
-            containsAny(line, "晚上", "晚", "傍晚") -> return TimeBucket.EVENING
+    private fun explicitBucketOf(line: String): TimeBucket? {
+        // 「上午」含「午」字但不代表午餐餐段，先屏蔽避免截单前缀误判成 NOON 而阻断跨句继承。
+        val sanitized = line.replace("上午", " ")
+        return when {
+            containsAny(sanitized, "早上", "早晨", "早餐", "早") -> TimeBucket.MORNING
+            // 「下午」含「午」字，必须先于「午」判断，避免「下午团 / 下午配送」被误归入午餐档。
+            containsAny(sanitized, "下午") -> TimeBucket.EVENING
+            containsAny(sanitized, "中午", "午餐", "午饭", "午") -> TimeBucket.NOON
+            containsAny(sanitized, "晚上", "晚", "傍晚") -> TimeBucket.EVENING
+            else -> null
         }
-        return TimeBucket.ofMinuteOfDay(minuteOfDay)
     }
 
-    private fun minuteOf(hourText: String, minuteText: String?, periodText: String): Int? {
+    private fun resolveBucket(line: String, minuteOfDay: Int?): TimeBucket =
+        explicitBucketOf(line) ?: TimeBucket.ofMinuteOfDay(minuteOfDay)
+
+    private fun minuteOf(
+        hourText: String,
+        minuteText: String?,
+        periodText: String,
+        matchStartIndex: Int = periodText.length,
+    ): Int? {
         var hour = parseNumeric(hourText) ?: return null
         if (hour !in 0..23) return null
-        // 12 小时制时段词：下午 / 晚上 / 傍晚 / 今晚 的 1..11 点补 12；
-        // 中午 1..6 点补 12（「午餐11:30」仍按 11:30，不能变成 23:30）。
-        val isEvening = containsAny(periodText, "晚上", "今晚", "晚", "傍晚", "下午")
-        val isNoon = containsAny(periodText, "中午", "午餐", "午饭")
-        if (hour in 1..11 && isEvening) hour += 12
+        // 12 小时制时段词：先屏蔽「下午餐 / 下午茶」等餐段名词，再检查 下午 / 晚上 / 傍晚 / 今晚；
+        // 截团词可在时刻前后。仅当时刻紧邻明确 PM 标记时移位（如「下午3点截单」）。
+        val maskedPeriodText = MEAL_SLOT_NOUNS.replace(periodText, " ")
+        val prefix = periodText.substring(0, matchStartIndex.coerceIn(0, periodText.length))
+        val maskedPrefix = MEAL_SLOT_NOUNS.replace(prefix, " ")
+        val hasCutoff = containsAny(periodText, *CUTOFF_KEYWORDS)
+        val hasAdjacentPm = ADJACENT_PM_MARKER.containsMatchIn(maskedPrefix)
+        val allowPmShift = !hasCutoff || hasAdjacentPm
+        val isEvening = containsAny(maskedPeriodText, "晚上", "今晚", "晚", "傍晚", "下午")
+        val isNoon = containsAny(maskedPeriodText, "中午", "午餐", "午饭")
+        if (hour in 1..11 && isEvening && allowPmShift) hour += 12
         if (hour in 1..6 && isNoon) hour += 12
         val minute = when {
             minuteText.isNullOrBlank() -> 0

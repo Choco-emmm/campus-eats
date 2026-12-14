@@ -32,6 +32,7 @@ class GroupBuyRepository(
     private val activityDao: GroupBuyActivityDao = database.groupBuyActivityDao()
     private val activityLinkDao = database.activityPickupPointDao()
     private val merchantDao = database.merchantDao()
+    private val watchSourceDao = database.watchSourceDao()
 
     /**
      * 存在即更新、否则插入：活动是跟团订单的级联父表，不能用 REPLACE 先删父行，
@@ -196,6 +197,21 @@ class GroupBuyRepository(
         val primaryPointId = draft.pickupPointId?.takeIf { it.isNotBlank() }
             ?: existing?.pickupPointId
             ?: providedIds.firstOrNull()
+        val actualPointId = draft.actualPickupPointId?.trim()?.takeIf { it.isNotEmpty() }
+        val pickupNote = draft.pickupNote?.trim()?.takeIf { it.isNotEmpty() }
+        val effectiveProvidedIds = if (providedIds.isNotEmpty()) {
+            (providedIds + listOfNotNull(primaryPointId)).distinct()
+        } else if (existing != null) {
+            activityLinkDao.listPointIdsForActivity(existing.id)
+        } else {
+            emptyList()
+        }
+        val offered = effectiveProvidedIds + listOfNotNull(primaryPointId)
+        if (activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL &&
+            actualPointId != null && offered.isNotEmpty() && actualPointId !in offered
+        ) {
+            throw IllegalArgumentException("实选取餐点不在本场活动提供取餐点范围内")
+        }
         val entity = GroupBuyActivityEntity(
             id = existing?.id ?: draft.id ?: UUID.randomUUID().toString(),
             merchantId = merchantId,
@@ -224,6 +240,8 @@ class GroupBuyRepository(
             reminderAtEpochMillis = existing?.reminderAtEpochMillis ?: draft.reminderAtEpochMillis,
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
             updatedAtEpochMillis = now,
+            actualPickupPointId = actualPointId,
+            pickupNote = pickupNote,
         )
         database.withTransaction {
             upsertActivity(entity)
@@ -805,7 +823,171 @@ class GroupBuyRepository(
         reminderAtEpochMillis = activity.reminderAtEpochMillis,
         createdAtEpochMillis = activity.createdAtEpochMillis,
         updatedAtEpochMillis = activity.updatedAtEpochMillis,
+        actualPickupPointId = activity.actualPickupPointId,
+        pickupNote = activity.pickupNote,
     )
+
+    /** 快速记跟团仅选商家时，建活动与选点记忆同一事务提交。 */
+    suspend fun quickJoinCampusActivity(
+        merchantId: String,
+        actualPickupPointId: String?,
+        pickupNote: String?,
+    ): GroupBuyActivity = database.withTransaction {
+        val activity = upsert(GroupBuyActivityDraft(merchantId = merchantId, openAtEpochMillis = clock.nowEpochMillis()))
+        joinCampusActivity(activity.id, actualPickupPointId, pickupNote)
+    }
+
+    /**
+     * 校园团餐极轻「已跟团」：置位已跟团并保持未结束（驱动首页待取餐），
+     * 记录可选实选取餐点（校验落在非空提供点集合内）与单行取餐速记，
+     * 同步更新对应发团来源的上次选点记忆；不创建任何跟团订单。
+     */
+    suspend fun joinCampusActivity(
+        activityId: String,
+        actualPickupPointId: String?,
+        pickupNote: String?,
+        watchSourceId: String? = null,
+    ): GroupBuyActivity = database.withTransaction {
+        val existing = requireNotNull(activityDao.getById(activityId)?.toDomainWithLinks()) {
+            "开团活动不存在"
+        }
+        require(existing.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) { "线上团购请记录跟团订单" }
+        val cleanPointId = actualPickupPointId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanNote = pickupNote?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPointId != null &&
+            existing.offeredPickupPointIds.isNotEmpty() &&
+            cleanPointId !in existing.offeredPickupPointIds
+        ) {
+            throw IllegalArgumentException("实选取餐点不在本场活动提供取餐点范围内")
+        }
+        val now = clock.nowEpochMillis()
+        val updated = existing.copy(
+            disposition = GroupBuyDisposition.JOINED,
+            isClosed = if (existing.disposition == GroupBuyDisposition.JOINED) existing.isClosed else false,
+            manuallyEdited = true,
+            actualPickupPointId = cleanPointId,
+            pickupNote = cleanNote,
+            updatedAtEpochMillis = now,
+        )
+        upsertActivity(entityOf(updated))
+        if (cleanPointId != null) {
+            val resolvedSourceId = watchSourceId?.takeIf { it.isNotBlank() }
+                ?: watchSourceDao.listForMerchant(existing.merchantId).singleOrNull()?.id
+            if (resolvedSourceId != null) {
+                watchSourceDao.get(resolvedSourceId)?.let { source ->
+                    watchSourceDao.upsert(source.copy(lastPickupPointId = cleanPointId))
+                }
+            }
+        }
+        requireNotNull(activityDao.getById(activityId)).toDomainWithLinks()
+    }
+
+    /** 校园团餐「已取餐 / 结束」：置为已结束，立即退出首页待取餐。 */
+    suspend fun completeCampusActivity(activityId: String): GroupBuyActivity {
+        val existing = requireNotNull(activityDao.getById(activityId)) { "开团活动不存在" }
+        require(existing.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) { "仅校园团餐可标记已取餐" }
+        val updated = existing.copy(
+            isClosed = true,
+            bookingState = BookingState.CLOSED,
+            updatedAtEpochMillis = clock.nowEpochMillis(),
+        )
+        upsertActivity(updated)
+        return requireNotNull(activityDao.getById(activityId)).toDomainWithLinks()
+    }
+
+    /**
+     * 详情页「确认无误」：在不改动阶段派生规则的前提下退出待核实阶段；
+     * 置为正在接单并标记人工已核实，缺开订与截单时刻（或仅取餐时刻）时回填创建时刻作为开订时刻。
+     */
+    suspend fun confirmWithoutEditing(activityId: String): GroupBuyActivity {
+        val existing = requireNotNull(activityDao.getById(activityId)) { "开团活动不存在" }
+        val now = clock.nowEpochMillis()
+        val needsOpenBackfill = existing.openAtEpochMillis == null &&
+            (existing.cutoffAtEpochMillis == null || existing.pickupAtEpochMillis != null)
+        val updated = existing.copy(
+            bookingState = BookingState.ACCEPTING,
+            manuallyEdited = true,
+            openAtEpochMillis = existing.openAtEpochMillis
+                ?: if (needsOpenBackfill) minOf(existing.createdAtEpochMillis, now) else null,
+            updatedAtEpochMillis = now,
+        )
+        upsertActivity(updated)
+        return requireNotNull(activityDao.getById(activityId)).toDomainWithLinks()
+    }
+
+    /** 某商家同餐段最近已确认的历史活动（排除待核实与已跳过），按用餐日倒序、创建时间倒序排列。 */
+    suspend fun listRecentConfirmedByMerchantAndSlot(
+        merchantId: String,
+        slot: CampusMealSlot,
+        limit: Int = 3,
+    ): List<GroupBuyActivity> {
+        if (limit <= 0) return emptyList()
+        val now = clock.nowEpochMillis()
+        val zone = clock.zoneId()
+        return activityDao.listByMerchant(merchantId)
+            .toDomainWithLinks()
+            .filter {
+                it.mealSlot == slot &&
+                    ActivityStageRules.derive(it, now, zone) != ActivityStage.PENDING_VERIFICATION &&
+                    it.disposition != GroupBuyDisposition.SKIPPED
+            }
+            .sortedWith(
+                compareByDescending<GroupBuyActivity> { it.mealDateEpochDay ?: Long.MIN_VALUE }
+                    .thenByDescending { it.createdAtEpochMillis },
+            )
+            .take(limit)
+    }
+
+    /** 某商家最近已确认的历史活动（跨餐段兜底，排除待核实与已跳过），按用餐日倒序、创建时间倒序排列。 */
+    suspend fun listRecentConfirmedByMerchant(
+        merchantId: String,
+        limit: Int = 3,
+    ): List<GroupBuyActivity> {
+        if (limit <= 0) return emptyList()
+        val now = clock.nowEpochMillis()
+        val zone = clock.zoneId()
+        return activityDao.listByMerchant(merchantId)
+            .toDomainWithLinks()
+            .filter {
+                ActivityStageRules.derive(it, now, zone) != ActivityStage.PENDING_VERIFICATION &&
+                    it.disposition != GroupBuyDisposition.SKIPPED
+            }
+            .sortedWith(
+                compareByDescending<GroupBuyActivity> { it.mealDateEpochDay ?: Long.MIN_VALUE }
+                    .thenByDescending { it.createdAtEpochMillis },
+            )
+            .take(limit)
+    }
+
+    /**
+     * 解析上次选定的取餐点 id：
+     * 1. 若指定 [watchSourceId] 且其 `lastPickupPointId` 非空且匹配 [candidateIds]（或候选集为空），优先返回；
+     * 2. 否则回退到该商家最近一次校园团餐活动记录的 `actualPickupPointId`（或兼容旧 `pickupPointId`）。
+     */
+    suspend fun resolveLastPickedPointId(
+        merchantId: String,
+        watchSourceId: String?,
+        candidateIds: Set<String> = emptySet(),
+    ): String? {
+        fun matchesCandidate(pointId: String?): String? =
+            pointId?.takeIf { it.isNotBlank() }?.takeIf {
+                candidateIds.isEmpty() || it in candidateIds
+            }
+
+        if (!watchSourceId.isNullOrBlank()) {
+            matchesCandidate(watchSourceDao.get(watchSourceId)?.lastPickupPointId)?.let { return it }
+        }
+
+        return activityDao.listByMerchant(merchantId)
+            .sortedWith(
+                compareByDescending<GroupBuyActivityEntity> { it.updatedAtEpochMillis }
+                    .thenByDescending { it.createdAtEpochMillis },
+            )
+            .filter { it.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL }
+            .firstNotNullOfOrNull { entity ->
+                matchesCandidate(entity.actualPickupPointId) ?: matchesCandidate(entity.pickupPointId)
+            }
+    }
 
     /**
      * 恢复一场已停接的活动：同时撤销「已跟团 / 本期跳过」这类不再打扰的处置。

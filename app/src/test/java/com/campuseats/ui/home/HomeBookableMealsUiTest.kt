@@ -4,9 +4,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,6 +20,8 @@ import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.HomeGroupSummary
+import com.campuseats.storage.PendingPickupEntry
+import com.campuseats.storage.PickupPoint
 import com.campuseats.testutil.FakeClock
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -117,6 +121,7 @@ class HomeBookableMealsUiTest {
         pending: List<PendingPickupEntry>,
         names: Map<String, String>,
         onOpenActivity: (GroupBuyActivity) -> Unit = {},
+        onCompleteCampusActivity: (String) -> Unit = {},
     ) {
         composeRule.setContent {
             HomeScreen(
@@ -128,6 +133,7 @@ class HomeBookableMealsUiTest {
                 pendingPickupEntries = pending,
                 homeMerchantNames = names,
                 onOpenGroupActivity = onOpenActivity,
+                onCompleteCampusActivity = onCompleteCampusActivity,
                 onOpenMerchants = {},
                 onCreateMerchant = {},
                 onOpenMerchantDetail = {},
@@ -282,7 +288,7 @@ class HomeBookableMealsUiTest {
         )
 
         val visible = listOf(bookable, closed, online, future).filter {
-            HomeGroupSummary.isHomeBookable(it, todayEpochDay, now)
+            HomeGroupSummary.isHomeBookable(it, now, zone)
         }
 
         mountHome(
@@ -295,6 +301,43 @@ class HomeBookableMealsUiTest {
         composeRule.onNodeWithTag("home_bookable_meal_closed").assertIsNotDisplayed()
         composeRule.onNodeWithTag("home_bookable_meal_online").assertIsNotDisplayed()
         composeRule.onNodeWithTag("home_bookable_meal_future").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun bookable_rowExitsAtCutoffWithoutDatabaseChange() {
+        val activities = listOf(activity("live", "shop", today, CampusMealSlot.DINNER, cutoffAt = now + 1000))
+        composeRule.setContent {
+            val stageTime = rememberActivityStageTime(activities, clock)
+            HomeBookableMealsSection(
+                activities.filter { HomeGroupSummary.isHomeBookable(it, stageTime, zone) },
+                mapOf("shop" to "小店"), todayEpochDay, zone, {}, {},
+            )
+        }
+        composeRule.onNodeWithTag("home_bookable_meal_live").assertExists()
+        clock.advanceByMillis(1000)
+        composeRule.mainClock.advanceTimeBy(1100)
+        composeRule.onNodeWithTag("home_bookable_meal_live").assertDoesNotExist()
+    }
+
+    @Test
+    fun bookable_crossMidnightDisplaysCutoffDateAsTodayLunch() {
+        val yesterday = today.minusDays(1)
+        val crossMidnight = activity(
+            id = "cross",
+            merchantId = "m-a",
+            mealDate = yesterday,
+            mealSlot = CampusMealSlot.LUNCH,
+            openAt = millis(yesterday, 19, 0),
+            cutoffAt = millis(today, 8, 0),
+        )
+        val checkAt = millis(today, 3, 8)
+        assertThat(HomeGroupSummary.isHomeBookable(crossMidnight, checkAt, zone)).isTrue()
+
+        mountBookable(listOf(crossMidnight), mapOf("m-a" to "一号食堂"))
+
+        composeRule.onNodeWithTag("home_bookable_meal_cross").assertIsDisplayed()
+        composeRule.onNodeWithText("今天").assertIsDisplayed()
+        composeRule.onNodeWithText("午餐").assertIsDisplayed()
     }
 
     // ---- AC3：待取餐独立于可订摘要，截单 / 停接后仍可见 ----
@@ -315,7 +358,7 @@ class HomeBookableMealsUiTest {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 HomePendingPickupSection(
                     entries = listOf(
-                        PendingPickupEntry(joined, pick, "一号食堂"),
+                        PendingPickupEntry.LegacyOrderEntry(pick, joined, "一号食堂"),
                     ),
                     todayEpochDay = todayEpochDay,
                     zoneId = zone,
@@ -345,7 +388,7 @@ class HomeBookableMealsUiTest {
 
         mountHome(
             bookable = emptyList(),
-            pending = listOf(PendingPickupEntry(joined, pick, "一号食堂")),
+            pending = listOf(PendingPickupEntry.LegacyOrderEntry(pick, joined, "一号食堂")),
             names = mapOf("m-a" to "一号食堂"),
             onOpenActivity = { openedActivityId = it.id },
         )
@@ -375,5 +418,42 @@ class HomeBookableMealsUiTest {
         }
 
         composeRule.onNodeWithTag("home_pending_pickup").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun pendingPickup_campusEntryRendersWithoutOrderAndCompletesOnButtonClick() {
+        val joinedCampus = activity(
+            "campus-joined", "m-a", today, CampusMealSlot.DINNER,
+            bookingState = BookingState.ACCEPTING,
+            isClosed = false,
+            disposition = GroupBuyDisposition.JOINED,
+            pickupAt = millis(today, 18, 0),
+        ).copy(actualPickupPointId = "pp-1", pickupNote = "少葱加香菜")
+        val point = PickupPoint("pp-1", "三饭", emptyList(), 0, now, now)
+        val completedIds = mutableListOf<String>()
+
+        mountHome(
+            bookable = emptyList(),
+            pending = listOf(
+                PendingPickupEntry.CampusActivityEntry(
+                    activity = joinedCampus,
+                    merchantName = "一号食堂",
+                    actualPickupPoint = point,
+                ),
+            ),
+            names = mapOf("m-a" to "一号食堂"),
+            onCompleteCampusActivity = { completedIds += it },
+        )
+
+        composeRule.onNodeWithTag("home_pending_pickup").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_pending_pickup_campus-joined").assertIsDisplayed()
+        composeRule.onNodeWithText("一号食堂").assertIsDisplayed()
+        composeRule.onNodeWithText("取餐点：三饭").assertIsDisplayed()
+        composeRule.onNodeWithText("取餐速记：少葱加香菜").assertIsDisplayed()
+        composeRule.onAllNodesWithText("发货", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("快递", substring = true).assertCountEquals(0)
+
+        composeRule.onNodeWithTag("home_pending_complete_campus-joined").performClick()
+        assertThat(completedIds).containsExactly("campus-joined")
     }
 }

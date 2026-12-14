@@ -3,9 +3,13 @@ package com.campuseats.ui.merchant
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -190,5 +194,156 @@ class MerchantDetailBookingWindowUiTest {
 
         assertThat(saved).hasSize(1)
         assertThat(saved.single()).isEmpty()
+    }
+
+    @Test
+    fun standalonePickupTime_clearsOpenAndCutoffWithClearButtonsAndSaves() {
+        val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆", stance = MerchantStance.TO_EXPLORE)
+        val saved = mutableListOf<List<BookingWindowRule>>()
+
+        composeRule.setThemedContent {
+            MerchantDetailScreen(
+                profile = base,
+                onBack = {},
+                onEdit = {},
+                onUpdateStance = {},
+                onToggleArchive = {},
+                onSoftDelete = {},
+                onUpdateBookingWindowRules = { saved += it },
+                onLaunchChannel = {},
+                onLaunchNoteUrl = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("detail_booking_rules_add").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_open_clear").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_cutoff_clear").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("booking_rule_pickup_time").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_time_picker").assertIsDisplayed()
+        composeRule.onNodeWithTag("rule_dialog_time_picker_toggle_input").performClick()
+        composeRule.waitForIdle()
+        val timeInputs = composeRule.onAllNodes(hasSetTextAction(), useUnmergedTree = true)
+        timeInputs[0].performTextReplacement("12")
+        timeInputs[1].performTextReplacement("15")
+        composeRule.onNodeWithTag("rule_dialog_time_picker_confirm").performClick()
+
+        composeRule.onNodeWithTag("rule_dialog_preview")
+            .performScrollTo()
+            .assertTextContains("每天：取餐 12:15")
+
+        composeRule.onNodeWithTag("rule_dialog_save").performClick()
+
+        assertThat(saved).hasSize(1)
+        val rule = saved.single().single()
+        assertThat(rule.openMinuteOfDay).isNull()
+        assertThat(rule.cutoffMinuteOfDay).isNull()
+        assertThat(rule.pickupMinuteOfDay).isEqualTo(12 * 60 + 15)
+    }
+
+    @Test
+    fun pickupTimeBeforeCutoff_showsValidationErrorAndBlocksSave() {
+        val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆", stance = MerchantStance.TO_EXPLORE)
+        val saved = mutableListOf<List<BookingWindowRule>>()
+
+        composeRule.setThemedContent {
+            MerchantDetailScreen(
+                profile = base,
+                onBack = {},
+                onEdit = {},
+                onUpdateStance = {},
+                onToggleArchive = {},
+                onSoftDelete = {},
+                onUpdateBookingWindowRules = { saved += it },
+                onLaunchChannel = {},
+                onLaunchNoteUrl = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("detail_booking_rules_add").performScrollTo().performClick()
+        composeRule.onNodeWithTag("booking_rule_pickup_time").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_time_picker_toggle_input").performClick()
+        composeRule.waitForIdle()
+        var timeInputs = composeRule.onAllNodes(hasSetTextAction(), useUnmergedTree = true)
+        timeInputs[0].performTextReplacement("10")
+        timeInputs[1].performTextReplacement("30")
+        composeRule.onNodeWithTag("rule_dialog_time_picker_confirm").performClick()
+
+        composeRule.onNodeWithTag("rule_dialog_save").performClick()
+        assertThat(saved).isEmpty()
+        composeRule.onNodeWithTag("rule_dialog_error")
+            .performScrollTo()
+            .assertTextContains("常规取餐时刻不能早于截单时刻")
+
+        composeRule.onNodeWithTag("booking_rule_pickup_time").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_time_picker_toggle_input").performClick()
+        composeRule.waitForIdle()
+        timeInputs = composeRule.onAllNodes(hasSetTextAction(), useUnmergedTree = true)
+        timeInputs[0].performTextReplacement("11")
+        timeInputs[1].performTextReplacement("30")
+        composeRule.onNodeWithTag("rule_dialog_time_picker_confirm").performClick()
+
+        composeRule.onNodeWithTag("rule_dialog_preview")
+            .performScrollTo()
+            .assertTextContains("每天：当天 09:00 开订 → 当天 11:00 截单 · 取餐 11:30")
+        composeRule.onNodeWithTag("rule_dialog_save").performClick()
+
+        assertThat(saved).hasSize(1)
+        val rule = saved.single().single()
+        assertThat(rule.openMinuteOfDay).isEqualTo(9 * 60)
+        assertThat(rule.cutoffMinuteOfDay).isEqualTo(11 * 60)
+        assertThat(rule.pickupMinuteOfDay).isEqualTo(11 * 60 + 30)
+    }
+
+    @Test
+    fun editingStandalonePickupRule_preservesNullOpenAndCutoff_andRendersCardAndSummary() {
+        val seedRule = BookingWindowRule(
+            id = "r-pickup",
+            slot = CampusMealSlot.LUNCH,
+            repeat = BookingRepeat.DAILY,
+            openMinuteOfDay = null,
+            cutoffMinuteOfDay = null,
+            pickupMinuteOfDay = 12 * 60 + 15,
+        )
+        val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆", stance = MerchantStance.TO_EXPLORE)
+        val profile = base.copy(
+            merchant = base.merchant.copy(bookingWindowRules = listOf(seedRule)),
+        )
+        val saved = mutableListOf<List<BookingWindowRule>>()
+
+        composeRule.setThemedContent {
+            MerchantDetailScreen(
+                profile = profile,
+                onBack = {},
+                onEdit = {},
+                onUpdateStance = {},
+                onToggleArchive = {},
+                onSoftDelete = {},
+                onUpdateBookingWindowRules = { saved += it },
+                onLaunchChannel = {},
+                onLaunchNoteUrl = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("detail_locked_rules_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("午餐 · 取餐 12:15", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNode(
+            hasTestTag("detail_booking_rule_r-pickup_card") and
+                hasAnyDescendant(hasText("取餐 12:15", substring = true)),
+        ).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("detail_booking_rule_r-pickup_edit").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_preview")
+            .performScrollTo()
+            .assertTextContains("每天：取餐 12:15")
+        composeRule.onNodeWithTag("rule_dialog_save").performClick()
+
+        assertThat(saved).hasSize(1)
+        val rule = saved.single().single()
+        assertThat(rule.openMinuteOfDay).isNull()
+        assertThat(rule.cutoffMinuteOfDay).isNull()
+        assertThat(rule.pickupMinuteOfDay).isEqualTo(12 * 60 + 15)
     }
 }

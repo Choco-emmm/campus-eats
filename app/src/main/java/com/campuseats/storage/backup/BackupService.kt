@@ -43,6 +43,8 @@ import com.campuseats.storage.db.GroupBuyOrderEntity
 import com.campuseats.storage.db.MealRecordEntity
 import com.campuseats.storage.db.MerchantEntity
 import com.campuseats.storage.db.MerchantGroupCrossRef
+import com.campuseats.storage.db.MerchantPickupPointEntity
+import com.campuseats.storage.db.MerchantSuspectedRuleEntity
 import com.campuseats.storage.db.PantryItemEntity
 import com.campuseats.storage.db.PriceCheckPlanEntity
 import com.campuseats.storage.db.PickupPointEntity
@@ -101,9 +103,14 @@ data class ExportSummary(
     val orders: Int = 0,
     val pickupPoints: Int = 0,
     val watchSources: Int = 0,
+    val images: Int = 0,
 ) {
     companion object {
-        fun from(file: BackupFile): ExportSummary = ExportSummary(
+        fun from(
+            file: BackupFile,
+            images: Int = file.meals.sumOf { it.photoEntries.size } +
+                file.groupBuyOrders.sumOf { it.orderImageEntries.size },
+        ): ExportSummary = ExportSummary(
             mode = file.mode,
             merchants = file.merchants.size,
             channels = file.channels.size,
@@ -114,9 +121,16 @@ data class ExportSummary(
             orders = file.groupBuyOrders.size,
             pickupPoints = file.pickupPoints.size,
             watchSources = file.watchSources.size,
+            images = images,
         )
     }
 }
+
+/** `.zip` 个人全量备份导出产物：二进制归档字节流与实际打入包内的概览计数。 */
+data class ArchiveExportResult(
+    val bytes: ByteArray,
+    val summary: ExportSummary,
+)
 
 /** 规范化去重键：去空白、转小写。 */
 internal fun normalizeName(raw: String): String =
@@ -144,6 +158,8 @@ class BackupService(
     private val keywords: LocalKeywordStore? = null,
     /** 个人偏好（三温区空间配置、采购建议自动生成）读写；为 null 时备份文件不携带也不写入。 */
     private val preferences: PersonalPreferencesBackupStore? = null,
+    /** 本地回看图字节读写端口；为 null 时仅做结构化 JSON 往返，不读写图片文件。 */
+    private val photoPort: BackupPhotoPort? = null,
 ) {
     private val merchantDao get() = database.merchantDao()
     private val groupDao get() = database.customGroupDao()
@@ -158,6 +174,8 @@ class BackupService(
     private val watchSourceDao get() = database.watchSourceDao()
     private val sourceLinkDao get() = database.sourcePickupPointDao()
     private val activityLinkDao get() = database.activityPickupPointDao()
+    private val merchantPickupPointDao get() = database.merchantPickupPointDao()
+    private val merchantSuspectedRuleDao get() = database.merchantSuspectedRuleDao()
 
     // ---------------------------------------------------------------------
     // 导出
@@ -200,7 +218,7 @@ class BackupService(
         )
     }
 
-    /** 个人全量备份：全部结构化业务记录；本机回看配图不落盘。 */
+    /** 个人全量备份（纯文本 JSON）：全部结构化业务记录；不含本机回看配图字节或路径。 */
     suspend fun exportFull(): BackupFile {
         val merchants = merchantDao.getAllMerchants()
             .filter { it.deletedAtEpochMillis == null }
@@ -209,6 +227,10 @@ class BackupService(
         val channels = channelDao.getAllChannels().filter { it.merchantId in merchantIds }
         val groups = groupDao.getAllGroups()
         val refs = merchantDao.getAllCrossRefs()
+        val merchantDefaultPoints = merchantPickupPointDao.listAll().groupBy { it.merchantId }
+        val suspectedRules = merchants.flatMap { merchant ->
+            merchantSuspectedRuleDao.listForMerchant(merchant.id).map { it.toDto() }
+        }
         val activities = activityDao.getAllActivities().filter { it.merchantId in merchantIds }
         val activityIds = activities.map { it.id }.toSet()
         val activityLinks = activityLinkDao.listAll().groupBy { it.activityId }
@@ -233,6 +255,7 @@ class BackupService(
                     schedule = m.schedule.code,
                     openOnEpochDay = m.openOnEpochDay,
                     groupIds = refs.filter { it.merchantId == m.id }.map { it.groupId }.distinct(),
+                    defaultPickupPointIds = merchantDefaultPoints[m.id].orEmpty().map { it.pickupPointId },
                     isArchived = m.isArchived,
                 )
             },
@@ -263,7 +286,77 @@ class BackupService(
             pantrySpaceConfigs = preferences?.readSpaceConfigs() ?: emptyList(),
             adviceAutoGenerate = preferences?.readAdviceAutoGenerate()?.takeUnless { it.isDefault },
             watchSources = watchSourceDao.getAll().map { it.toDto(sourceLinkDao.listPointIdsForSource(it.id)) },
+            merchantSuspectedRules = suspectedRules,
         )
+    }
+
+    /** 个人全量备份（带图 `.zip` 归档）：打包 `backup.json` 与存在的本地回看配图；缺失图片静默跳过并按实际打包数计数。 */
+    suspend fun exportFullArchive(): ArchiveExportResult {
+        val base = exportFull()
+        val images = linkedMapOf<String, ByteArray>()
+
+        val mealEntities = mealDao.getAllRecords().associateBy { it.id }
+        val updatedMeals = base.meals.map { dto ->
+            val paths = mealEntities[dto.id]?.photoPaths.orEmpty()
+            val entries = packImages("meals", dto.id, paths, images)
+            dto.copy(photoEntries = entries, localPhotoPaths = null)
+        }
+
+        val orderEntities = orderDao.getAllOrders().associateBy { it.id }
+        val updatedOrders = base.groupBuyOrders.map { dto ->
+            val paths = orderEntities[dto.id]?.orderImagePaths.orEmpty()
+            val entries = packImages("orders", dto.id, paths, images)
+            dto.copy(orderImageEntries = entries, localOrderImagePaths = null)
+        }
+
+        val archiveFile = base.copy(
+            meals = updatedMeals,
+            groupBuyOrders = updatedOrders,
+        )
+        val jsonText = encode(archiveFile)
+        val zipBytes = BackupArchiveCodec.encodeArchive(jsonText, images)
+        val summary = ExportSummary.from(archiveFile, images = images.size)
+        return ArchiveExportResult(bytes = zipBytes, summary = summary)
+    }
+
+    /**
+     * 本机无损回滚快照：保留用餐记录与跟团订单的本机私有图片路径引用，
+     * 供清空恢复后回滚时原样恢复旧图引用（清空恢复不删除私有目录图片文件）。
+     */
+    internal suspend fun exportFullSnapshot(): BackupFile {
+        val base = exportFull()
+        val mealEntities = mealDao.getAllRecords().associateBy { it.id }
+        val orderEntities = orderDao.getAllOrders().associateBy { it.id }
+        return base.copy(
+            meals = base.meals.map { dto ->
+                dto.copy(localPhotoPaths = mealEntities[dto.id]?.photoPaths.orEmpty())
+            },
+            groupBuyOrders = base.groupBuyOrders.map { dto ->
+                dto.copy(localOrderImagePaths = orderEntities[dto.id]?.orderImagePaths.orEmpty())
+            },
+        )
+    }
+
+    private suspend fun packImages(
+        bucket: String,
+        recordId: String,
+        localPaths: List<String>,
+        outImages: MutableMap<String, ByteArray>,
+    ): List<String> {
+        val port = photoPort ?: return emptyList()
+        if (localPaths.isEmpty()) return emptyList()
+        val entries = mutableListOf<String>()
+        for ((index, path) in localPaths.withIndex()) {
+            val bytes = port.readBytes(path) ?: continue
+            val ext = path.substringAfterLast('.', "")
+                .lowercase()
+                .replace(Regex("[^a-z0-9]"), "")
+                .ifEmpty { "jpg" }
+            val entryName = "photos/$bucket/${recordId}_$index.$ext"
+            outImages[entryName] = bytes
+            entries += entryName
+        }
+        return entries
     }
 
     fun encode(file: BackupFile): String =
@@ -298,6 +391,7 @@ class BackupService(
         openMinuteOfDay = openMinuteOfDay,
         cutoffMinuteOfDay = cutoffMinuteOfDay,
         openDayOffset = openDayOffset,
+        pickupMinuteOfDay = pickupMinuteOfDay,
     )
 
     private fun BookingWindowRuleDto.toRule(): BookingWindowRule? {
@@ -312,6 +406,7 @@ class BackupService(
             openMinuteOfDay = openMinuteOfDay,
             cutoffMinuteOfDay = cutoffMinuteOfDay,
             openDayOffset = openDayOffset.coerceAtLeast(0),
+            pickupMinuteOfDay = pickupMinuteOfDay,
         )
     }
 
@@ -326,24 +421,25 @@ class BackupService(
 
     /** 模板导入：非破坏性增量合并，本地立场 / 备注 / 分组编辑不被覆盖。 */
     suspend fun importTemplate(file: BackupFile): ImportSummary {
-        requireSupportedSchema(file)
+        val sanitized = stripUntrustedLocalPaths(file)
+        requireSupportedSchema(sanitized)
         val summary = ImportSummary()
-        val groupIdMap = mergeGroups(file.groups, summary)
+        val groupIdMap = mergeGroups(sanitized.groups, summary)
 
         val existingMerchants = merchantDao.getAllMerchants().toMutableList()
         val existingChannels = channelDao.getAllChannels().toMutableList()
         val merchantIdMap = mutableMapOf<String, String>()
 
-        for (dto in file.merchants) {
+        for (dto in sanitized.merchants) {
             val match = existingMerchants.firstOrNull { it.id == dto.id }
                 ?: existingMerchants.firstOrNull { candidate ->
                     normalizeName(candidate.name) == normalizeName(dto.name) &&
-                        sharesPlatform(candidate.id, dto, file, existingChannels)
+                        sharesPlatform(candidate.id, dto, sanitized, existingChannels)
                 }
             if (match != null) {
                 // 已存在：保留本地立场 / 备注，只补缺渠道与分组归属。
                 merchantIdMap[dto.id] = match.id
-                insertMissingChannels(dto, match.id, file, existingChannels, summary)
+                insertMissingChannels(dto, match.id, sanitized, existingChannels, summary)
                 attachGroups(dto, match.id, groupIdMap)
                 continue
             }
@@ -371,26 +467,47 @@ class BackupService(
             existingMerchants.add(entity)
             merchantIdMap[dto.id] = dto.id
             summary.merchantsAdded++
-            insertMissingChannels(dto, entity.id, file, existingChannels, summary)
+            insertMissingChannels(dto, entity.id, sanitized, existingChannels, summary)
             attachGroups(dto, entity.id, groupIdMap)
         }
-        mergeTracked(file, merchantIdMap, summary)
+        mergeTracked(sanitized, merchantIdMap, summary)
         return summary
     }
 
-    /** 全量备份导入：增量合并或清空恢复；两种模式执行前都强制在本地留存可读回的回滚快照。 */
+    /** 全量备份导入（纯结构化）：增量合并或清空恢复；两种模式执行前都强制在本地留存可读回的回滚快照。 */
     suspend fun importFull(
         file: BackupFile,
         mode: FullImportMode,
         store: BackupFileStore,
     ): ImportSummary {
-        requireSupportedSchema(file)
+        val sanitized = stripUntrustedLocalPaths(file)
+        requireSupportedSchema(sanitized)
         val snapshotName = writeRollbackSnapshot(store)
         val summary = when (mode) {
-            FullImportMode.MERGE -> mergeFull(file).copy(snapshotName = snapshotName)
-            FullImportMode.RESTORE -> restoreFull(file).copy(snapshotName = snapshotName)
+            FullImportMode.MERGE -> mergeFull(sanitized, emptyMap()).copy(snapshotName = snapshotName)
+            FullImportMode.RESTORE -> restoreFull(sanitized, emptyMap(), trustLocalPaths = false)
+                .copy(snapshotName = snapshotName)
         }
-        persistPreferences(file)
+        persistPreferences(sanitized)
+        return summary
+    }
+
+    /** 全量备份导入（自动识别 `.zip` 归档与纯文本 `.json`）：解压图片并落地前强制留存无损回滚快照。 */
+    suspend fun importFullArchive(
+        bytes: ByteArray,
+        mode: FullImportMode,
+        store: BackupFileStore,
+    ): ImportSummary {
+        val archive = BackupArchiveCodec.decodeAuto(bytes, ::decode)
+        val sanitized = stripUntrustedLocalPaths(archive.file)
+        requireSupportedSchema(sanitized)
+        val snapshotName = writeRollbackSnapshot(store)
+        val summary = when (mode) {
+            FullImportMode.MERGE -> mergeFull(sanitized, archive.images).copy(snapshotName = snapshotName)
+            FullImportMode.RESTORE -> restoreFull(sanitized, archive.images, trustLocalPaths = false)
+                .copy(snapshotName = snapshotName)
+        }
+        persistPreferences(sanitized)
         return summary
     }
 
@@ -408,10 +525,16 @@ class BackupService(
         requireSupportedSchema(file)
         // 先留退路：把当前库整份快照落盘并读回校验，失败则中止，绝不改动库内容。
         val safetySnapshot = writeRollbackSnapshot(store)
-        val summary = restoreFull(file).copy(snapshotName = safetySnapshot)
+        val summary = restoreFull(file, emptyMap(), trustLocalPaths = true).copy(snapshotName = safetySnapshot)
         persistPreferences(file)
         return summary
     }
+
+    /** 外部导入统一剥离未受信任的本机文件路径字段，避免外部 JSON 伪造或劫持本机私有目录引用。 */
+    private fun stripUntrustedLocalPaths(file: BackupFile): BackupFile = file.copy(
+        meals = file.meals.map { it.copy(localPhotoPaths = null) },
+        groupBuyOrders = file.groupBuyOrders.map { it.copy(localOrderImagePaths = null) },
+    )
 
     /** 词表与个人偏好的落盘；模板 / 旧备份缺字段时保留本机现有定制。 */
     private suspend fun persistPreferences(file: BackupFile) {
@@ -433,7 +556,7 @@ class BackupService(
      * 增量合并与清空恢复共用同一道回滚保底。
      */
     private suspend fun writeRollbackSnapshot(store: BackupFileStore): String {
-        val snapshot = exportFull()
+        val snapshot = exportFullSnapshot()
         val snapshotText = encode(snapshot)
         val snapshotName = store.writeSnapshot("rollback-${clock.nowEpochMillis()}.json", snapshotText)
         val readback = store.readSnapshot(snapshotName)
@@ -443,13 +566,17 @@ class BackupService(
         return snapshotName
     }
 
-    private suspend fun mergeFull(file: BackupFile): ImportSummary {
+    private suspend fun mergeFull(
+        file: BackupFile,
+        archiveImages: Map<String, ByteArray>,
+    ): ImportSummary {
         val summary = ImportSummary()
         val groupIdMap = mergeGroups(file.groups, summary)
 
         val existingMerchants = merchantDao.getAllMerchants().toMutableList()
         val existingChannels = channelDao.getAllChannels().toMutableList()
         val merchantIdMap = mutableMapOf<String, String>()
+        val newlyAddedMerchants = mutableListOf<MerchantDto>()
 
         for (dto in file.merchants) {
             val match = existingMerchants.firstOrNull { it.id == dto.id }
@@ -488,30 +615,49 @@ class BackupService(
             merchants.upsertMerchantEntity(entity)
             existingMerchants.add(entity)
             merchantIdMap[dto.id] = entity.id
+            newlyAddedMerchants += dto
             summary.merchantsAdded++
             insertMissingChannels(dto, entity.id, file, existingChannels, summary)
             attachGroups(dto, entity.id, groupIdMap)
         }
 
-        mergeMeals(file, merchantIdMap, summary)
+        mergeMeals(file, merchantIdMap, archiveImages, summary)
         mergePlans(file, merchantIdMap, summary)
-        // 父表先于子表：先合并取餐点与发团来源，再合并活动 / 订单，避免引用先于父行落地。
+        // 父表先于子表：先合并取餐点，再补商家默认取餐点、推测规律与发团来源，最后合并活动 / 订单。
         mergePickupPoints(file, summary)
+        mergeMerchantDefaultPickupPoints(newlyAddedMerchants)
+        mergeSuspectedRules(file, merchantIdMap)
         mergeWatchSources(file, summary)
         val activityIdMap = mergeActivities(file, merchantIdMap, summary)
-        mergeOrders(file, activityIdMap, summary)
+        mergeOrders(file, activityIdMap, archiveImages, summary)
         mergePantry(file)
         mergeTracked(file, merchantIdMap, summary)
         // 增量合并保留本机画像手改，不被备份覆盖；画像随清空恢复路径整行覆写。
         return summary
     }
 
-    private suspend fun restoreFull(file: BackupFile): ImportSummary {
+    private suspend fun restoreFull(
+        file: BackupFile,
+        archiveImages: Map<String, ByteArray>,
+        trustLocalPaths: Boolean,
+    ): ImportSummary {
+        // 先于事务完成图片解包落盘（绝不删旧图，写新唯一文件名）；回滚快照则直接复用原有本机路径。
+        val mealPhotosById: Map<String, List<String>> = if (trustLocalPaths) {
+            file.meals.associate { it.id to (it.localPhotoPaths ?: emptyList()) }
+        } else {
+            file.meals.associate { it.id to unpackEntries(it.photoEntries, archiveImages) }
+        }
+        val orderPhotosById: Map<String, List<String>> = if (trustLocalPaths) {
+            file.groupBuyOrders.associate { it.id to (it.localOrderImagePaths ?: emptyList()) }
+        } else {
+            file.groupBuyOrders.associate { it.id to unpackEntries(it.orderImageEntries, archiveImages) }
+        }
+
         // 回滚快照已在 [importFull] 阶段写盘并读回校验通过；此处才清库并按依赖顺序写回备份。
         // 画像与用餐记录在同一事务内覆写，恢复后立即可读且一致。
         database.withTransaction {
             database.clearAllTables()
-            insertAll(file)
+            insertAll(file, mealPhotosById, orderPhotosById)
             persistProfile(file.tasteProfile)
         }
 
@@ -524,6 +670,21 @@ class BackupService(
             activitiesAdded = file.groupBuyActivities.size,
             ordersAdded = file.groupBuyOrders.size,
         )
+    }
+
+    private suspend fun unpackEntries(
+        entries: List<String>,
+        archiveImages: Map<String, ByteArray>,
+    ): List<String> {
+        val port = photoPort ?: return emptyList()
+        if (entries.isEmpty()) return emptyList()
+        val restored = mutableListOf<String>()
+        for (entryName in entries) {
+            val bytes = archiveImages[entryName] ?: continue
+            val path = port.writeRestoredImage(entryName, bytes) ?: continue
+            restored += path
+        }
+        return restored
     }
 
     // ---------------------------------------------------------------------
@@ -612,6 +773,7 @@ class BackupService(
     private suspend fun mergeMeals(
         file: BackupFile,
         merchantIdMap: Map<String, String>,
+        archiveImages: Map<String, ByteArray>,
         summary: ImportSummary,
     ) {
         val existing = mealDao.getAllRecords().map { it.id }.toSet()
@@ -627,6 +789,7 @@ class BackupService(
                 summary.skipped++
                 continue
             }
+            val photoPaths = unpackEntries(dto.photoEntries, archiveImages)
             val entity = MealRecordEntity(
                 id = dto.id,
                 merchantId = targetMerchantId,
@@ -638,7 +801,7 @@ class BackupService(
                 couponNote = dto.couponNote,
                 sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
                 reviewNote = dto.reviewNote,
-                photoPaths = emptyList(),
+                photoPaths = photoPaths,
                 excludeFromTasteProfile = dto.excludeFromTasteProfile,
                 merchantNameSnapshot = dto.merchantNameSnapshot,
                 createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
@@ -727,6 +890,8 @@ class BackupService(
                 reminderAtEpochMillis = dto.reminderAtEpochMillis,
                 createdAtEpochMillis = dto.createdAtEpochMillis,
                 updatedAtEpochMillis = dto.updatedAtEpochMillis,
+                actualPickupPointId = dto.actualPickupPointId?.takeIf { it in existingPointIds },
+                pickupNote = normalizePickupRaw(dto.pickupNote),
             )
             activityDao.insertActivity(entity)
             val providedIds = (dto.providedPickupPointIds + listOfNotNull(dto.pickupPointId))
@@ -742,6 +907,7 @@ class BackupService(
     private suspend fun mergeOrders(
         file: BackupFile,
         activityIdMap: Map<String, String>,
+        archiveImages: Map<String, ByteArray>,
         summary: ImportSummary,
     ) {
         val existing = orderDao.getAllOrders().map { it.id }.toSet()
@@ -756,6 +922,7 @@ class BackupService(
                 summary.skipped++
                 continue
             }
+            val orderImages = unpackEntries(dto.orderImageEntries, archiveImages)
             orderDao.upsert(
                 GroupBuyOrderEntity(
                     id = dto.id,
@@ -767,6 +934,7 @@ class BackupService(
                     courier = dto.courier?.let { runCatching { CourierType.valueOf(it) }.getOrNull() },
                     origin = dto.origin,
                     notes = dto.notes,
+                    orderImagePaths = orderImages,
                     pickupPointId = dto.pickupPointId?.takeIf { it in existingPointIds },
                     pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
                     createdAtEpochMillis = dto.createdAtEpochMillis,
@@ -822,6 +990,63 @@ class BackupService(
     }
 
     /**
+     * 仅为本次增量合并新增的商家补写默认常用取餐点；既有商家的本地配置保持不动，
+     * 且过滤掉本机不存在的取餐点引用避免外键悬空。
+     */
+    private suspend fun mergeMerchantDefaultPickupPoints(newlyAddedMerchants: List<MerchantDto>) {
+        if (newlyAddedMerchants.isEmpty()) return
+        val existingPointIds = pickupPointDao.getAll().map { it.id }.toSet()
+        for (dto in newlyAddedMerchants) {
+            val validIds = dto.defaultPickupPointIds.distinct().filter { it in existingPointIds }
+            if (validIds.isNotEmpty()) {
+                merchantPickupPointDao.insertAll(
+                    validIds.mapIndexed { index, pointId ->
+                        MerchantPickupPointEntity(
+                            merchantId = dto.id,
+                            pickupPointId = pointId,
+                            sortOrder = index,
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * 增量合并商家 AI 推测规律（含 `IGNORED` 屏蔽墓碑）：
+     * 按 `merchantIdMap` 重映射所属商家，跳过同 id 或同 `(merchantId, category, normalizedText)` 的已有规律，
+     * 确保本机已划掉屏蔽的规律不被外部备份复活。
+     */
+    private suspend fun mergeSuspectedRules(
+        file: BackupFile,
+        merchantIdMap: Map<String, String>,
+    ) {
+        if (file.merchantSuspectedRules.isEmpty()) return
+        val seenIdsByMerchant = mutableMapOf<String, MutableSet<String>>()
+        val seenKeysByMerchant = mutableMapOf<String, MutableSet<Pair<String, String>>>()
+
+        for (dto in file.merchantSuspectedRules) {
+            val targetMerchantId = merchantIdMap[dto.merchantId] ?: continue
+            val ids = seenIdsByMerchant.getOrPut(targetMerchantId) {
+                merchantSuspectedRuleDao.listForMerchant(targetMerchantId).map { it.id }.toMutableSet()
+            }
+            val keys = seenKeysByMerchant.getOrPut(targetMerchantId) {
+                merchantSuspectedRuleDao.listForMerchant(targetMerchantId)
+                    .map { suspectedRuleKey(it.category, it.text) }
+                    .toMutableSet()
+            }
+            val key = suspectedRuleKey(dto.category, dto.text)
+            if (dto.id in ids || key in keys) continue
+            merchantSuspectedRuleDao.upsert(dto.toEntity(targetMerchantId))
+            ids += dto.id
+            keys += key
+        }
+    }
+
+    private fun suspectedRuleKey(category: String, text: String): Pair<String, String> =
+        category.trim().lowercase() to text.trim().lowercase()
+
+    /**
      * 增量合并发团来源：已存在的来源保留本机启停 / 屏蔽词 / 取餐点关联，只补缺；
      * 来源所依赖的商家在本机缺失时记为冲突并放弃，避免外键悬空。
      */
@@ -850,8 +1075,13 @@ class BackupService(
         }
     }
 
-    private suspend fun insertAll(file: BackupFile) {
+    private suspend fun insertAll(
+        file: BackupFile,
+        mealPhotosById: Map<String, List<String>>,
+        orderPhotosById: Map<String, List<String>>,
+    ) {
         val restoredPointIds = file.pickupPoints.map { it.id }.toSet()
+        val restoredMerchantIds = file.merchants.map { it.id }.toSet()
         file.groups.forEach { dto ->
             groupDao.insertGroup(
                 CustomGroupEntity(
@@ -906,8 +1136,27 @@ class BackupService(
                 )
             }
         }
-        // 父表先于子表：先写取餐点，再写发团来源与来源-取餐点关联，最后写活动 / 订单。
+        // 父表先于子表：先写取餐点，再写商家默认取餐点、推测规律与发团来源，最后写活动 / 订单。
         file.pickupPoints.forEach { dto -> pickupPointDao.insert(dto.toEntity()) }
+        file.merchants.forEach { dto ->
+            val defaultPointIds = dto.defaultPickupPointIds.distinct().filter { it in restoredPointIds }
+            if (defaultPointIds.isNotEmpty()) {
+                merchantPickupPointDao.insertAll(
+                    defaultPointIds.mapIndexed { index, pointId ->
+                        MerchantPickupPointEntity(
+                            merchantId = dto.id,
+                            pickupPointId = pointId,
+                            sortOrder = index,
+                        )
+                    },
+                )
+            }
+        }
+        file.merchantSuspectedRules.forEach { dto ->
+            if (dto.merchantId in restoredMerchantIds) {
+                merchantSuspectedRuleDao.upsert(dto.toEntity(dto.merchantId))
+            }
+        }
         file.watchSources.forEach { dto ->
             watchSourceDao.upsert(
                 dto.toEntity().copy(
@@ -934,7 +1183,7 @@ class BackupService(
                     couponNote = dto.couponNote,
                     sentiment = dto.sentiment?.let { runCatching { MealSentiment.valueOf(it) }.getOrNull() },
                     reviewNote = dto.reviewNote,
-                    photoPaths = emptyList(),
+                    photoPaths = mealPhotosById[dto.id].orEmpty(),
                     excludeFromTasteProfile = dto.excludeFromTasteProfile,
                     merchantNameSnapshot = dto.merchantNameSnapshot,
                     createdAtEpochMillis = dto.eatenAtEpochMillis ?: clock.nowEpochMillis(),
@@ -990,6 +1239,8 @@ class BackupService(
                     reminderAtEpochMillis = dto.reminderAtEpochMillis,
                     createdAtEpochMillis = dto.createdAtEpochMillis,
                     updatedAtEpochMillis = dto.updatedAtEpochMillis,
+                    actualPickupPointId = dto.actualPickupPointId?.takeIf { it in restoredPointIds },
+                    pickupNote = normalizePickupRaw(dto.pickupNote),
                 )
             )
             val providedIds = (dto.providedPickupPointIds + listOfNotNull(dto.pickupPointId))
@@ -1010,6 +1261,7 @@ class BackupService(
                     courier = dto.courier?.let { runCatching { CourierType.valueOf(it) }.getOrNull() },
                     origin = dto.origin,
                     notes = dto.notes,
+                    orderImagePaths = orderPhotosById[dto.id].orEmpty(),
                     pickupPointId = dto.pickupPointId?.takeIf { it in restoredPointIds },
                     pickupPointRaw = normalizePickupRaw(dto.pickupPointRaw),
                     createdAtEpochMillis = dto.createdAtEpochMillis,
@@ -1137,6 +1389,8 @@ class BackupService(
         bookingState = bookingState.name,
         followed = followed,
         reminderAtEpochMillis = reminderAtEpochMillis,
+        actualPickupPointId = actualPickupPointId,
+        pickupNote = normalizePickupRaw(pickupNote),
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
@@ -1310,4 +1564,28 @@ class BackupService(
         aiInferred = aiInferred,
         suppressedTags = suppressedTags,
     )
+
+    private fun MerchantSuspectedRuleEntity.toDto(): MerchantSuspectedRuleDto =
+        MerchantSuspectedRuleDto(
+            id = id,
+            merchantId = merchantId,
+            category = category,
+            text = text,
+            status = status,
+            watermarkEpochMillis = watermarkEpochMillis,
+            createdAtEpochMillis = createdAtEpochMillis,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+        )
+
+    private fun MerchantSuspectedRuleDto.toEntity(targetMerchantId: String): MerchantSuspectedRuleEntity =
+        MerchantSuspectedRuleEntity(
+            id = id,
+            merchantId = targetMerchantId,
+            category = category,
+            text = text,
+            status = status,
+            watermarkEpochMillis = watermarkEpochMillis,
+            createdAtEpochMillis = createdAtEpochMillis,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+        )
 }

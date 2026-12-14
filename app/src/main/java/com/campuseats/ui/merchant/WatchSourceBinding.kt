@@ -72,6 +72,26 @@ class WatchSourceBindingCoordinator internal constructor(
                 }
             }
     }
+    fun updateSupportedPoints(sourceId: String, pointIds: List<String>) {
+        scope.launch {
+            runCatching {
+                repository.replaceSupportedPointIds(sourceId, pointIds)
+            }.onSuccess {
+                onMessage(
+                    if (pointIds.isEmpty()) "已恢复继承商家默认取餐点" else "已更新来源取餐点",
+                )
+            }.onFailure { onMessage(it.message ?: "更新来源取餐点失败") }
+        }
+    }
+
+    fun restoreMerchantDefaultPoints(sourceId: String) {
+        scope.launch {
+            runCatching {
+                repository.replaceSupportedPointIds(sourceId, emptyList())
+            }.onSuccess { onMessage("已恢复继承商家默认取餐点") }
+                .onFailure { onMessage(it.message ?: "恢复继承商家默认失败") }
+        }
+    }
 }
 
 @Composable

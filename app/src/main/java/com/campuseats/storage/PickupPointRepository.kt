@@ -19,6 +19,7 @@ class PickupPointRepository(
     private val clock: Clock,
 ) {
     private val dao = database.pickupPointDao()
+    private val merchantPointLinkDao = database.merchantPickupPointDao()
     private val sourceLinkDao = database.sourcePickupPointDao()
     private val activityLinkDao = database.activityPickupPointDao()
     private val activityDao = database.groupBuyActivityDao()
@@ -72,9 +73,11 @@ class PickupPointRepository(
      */
     suspend fun delete(id: String) {
         database.withTransaction {
+            merchantPointLinkDao.deleteForPoint(id)
             sourceLinkDao.deleteForPoint(id)
             activityLinkDao.deleteForPoint(id)
             activityDao.clearPickupPointId(id)
+            activityDao.clearActualPickupPointId(id)
             orderDao.clearPickupPointId(id)
             watchSourceDao.clearLastPickupPointId(id)
             dao.delete(id)

@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.campuseats.capture.BookingWindowSuggestion
 import com.campuseats.capture.IrregularSourceUpgradeHint
@@ -164,7 +165,7 @@ fun GroupBuysAndLeadsSection(
     rememberedPickupPointIdForActivity: (GroupBuyActivity) -> String? = {
         rememberedPickupPointIdForMerchant(it.merchantId)
     },
-    onAddPickupFavorite: suspend (String) -> PickupPoint? = { null },
+    onJoinCampus: (GroupBuyActivity?, String, String?, String?) -> Unit = { _, _, _, _ -> },
     pickupPointName: (String?) -> String? = { null },
     /** 按商家归属解析的发团来源群名，供关键词搜索；空表示该商家未绑定来源。 */
     sourceNamesByMerchant: Map<String, List<String>> = emptyMap(),
@@ -199,8 +200,8 @@ fun GroupBuysAndLeadsSection(
         activities.flatMap { it.tags }.distinct()
     }
 
-    val bucket = remember(activities, ordersByActivity, importedOrderIds, nowEpochMillis) {
-        ActivityListAssembler.partition(activities, ordersByActivity, importedOrderIds, nowEpochMillis)
+    val bucket = remember(activities, ordersByActivity, importedOrderIds, nowEpochMillis, zoneId) {
+        ActivityListAssembler.partition(activities, ordersByActivity, importedOrderIds, nowEpochMillis, zoneId)
     }
 
     val segmentActivities = when (segment) {
@@ -403,13 +404,7 @@ fun GroupBuysAndLeadsSection(
                 onOpenAiSettings = onOpenAiSettings,
                 onSaveOrder = onSaveOrder,
                 onDeleteOrder = onDeleteOrder,
-                onCheckInOrder = onCheckInOrder,
-                todayEpochDay = todayEpochDay,
-                importedOrderIds = importedOrderIds,
-                onImportOrder = onImportOrder,
-                pickupPointsForMerchant = pickupPointsForMerchant,
-                rememberedPickupPointIdForActivity = rememberedPickupPointIdForActivity,
-                onAddPickupFavorite = onAddPickupFavorite,
+                onJoinCampus = { quickEditor = QuickOrderTarget.Existing(it) },
                 pickupPointName = pickupPointName,
                 upgradeHintForActivity = upgradeHintForActivity,
                 onUpgradeSourceToAiHosted = onUpgradeSourceToAiHosted,
@@ -444,10 +439,10 @@ fun GroupBuysAndLeadsSection(
             ActivityListSegment.HISTORY -> timeline(filteredActivities)
             ActivityListSegment.ALL -> {
                 val primary = filteredActivities.filter {
-                    ActivityStageRules.derive(it, nowEpochMillis) != ActivityStage.CUTOFF
+                    ActivityStageRules.derive(it, nowEpochMillis, zoneId) != ActivityStage.CUTOFF
                 }
                 val cutoff = filteredActivities.filter {
-                    ActivityStageRules.derive(it, nowEpochMillis) == ActivityStage.CUTOFF
+                    ActivityStageRules.derive(it, nowEpochMillis, zoneId) == ActivityStage.CUTOFF
                 }
                 if (primary.isNotEmpty()) timeline(primary)
                 if (cutoff.isNotEmpty()) {
@@ -588,6 +583,27 @@ fun GroupBuysAndLeadsSection(
     }
 
     quickEditor?.let { target ->
+        val activity = (target as? QuickOrderTarget.Existing)?.activity
+        val merchantId = when (target) {
+            is QuickOrderTarget.Existing -> target.activity.merchantId
+            is QuickOrderTarget.Merchant -> target.merchantId
+        }
+        val mode = activity?.activityMode ?: merchants.firstOrNull { it.merchant.id == merchantId }
+            ?.merchant?.supplyMode?.defaultActivityMode ?: return@let
+        if (mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+            CampusJoinDialog(
+                activity = activity,
+                points = pickupPointsForMerchant(merchantId),
+                rememberedPointId = activity?.let(rememberedPickupPointIdForActivity)
+                    ?: rememberedPickupPointIdForMerchant(merchantId),
+                onDismiss = { quickEditor = null },
+                onConfirm = { point, note ->
+                    quickEditor = null
+                    onJoinCampus(activity, merchantId, point, note)
+                },
+            )
+            return@let
+        }
         GroupBuyOrderEditorDialog(
             activityId = when (target) {
                 is QuickOrderTarget.Existing -> target.activity.id
@@ -1095,13 +1111,7 @@ private fun ActivityTimeline(
     onOpenAiSettings: () -> Unit,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
-    onCheckInOrder: (GroupBuyActivity, GroupBuyOrder, String, Long) -> Unit,
-    todayEpochDay: Int,
-    importedOrderIds: Set<String>,
-    onImportOrder: (GroupBuyActivity, GroupBuyOrder, List<PantryItemDraft>) -> Unit,
-    pickupPointsForMerchant: (String?) -> List<PickupPoint>,
-    rememberedPickupPointIdForActivity: (GroupBuyActivity) -> String?,
-    onAddPickupFavorite: suspend (String) -> PickupPoint?,
+    onJoinCampus: (GroupBuyActivity) -> Unit,
     pickupPointName: (String?) -> String?,
     upgradeHintForActivity: (GroupBuyActivity) -> IrregularSourceUpgradeHint? = { null },
     onUpgradeSourceToAiHosted: (WatchSource) -> Unit = {},
@@ -1153,13 +1163,7 @@ private fun ActivityTimeline(
                     onOpenAiSettings = onOpenAiSettings,
                     onSaveOrder = onSaveOrder,
                     onDeleteOrder = onDeleteOrder,
-                    onCheckInOrder = { order, name, price -> onCheckInOrder(activity, order, name, price) },
-                    todayEpochDay = todayEpochDay,
-                    importedOrderIds = importedOrderIds,
-                    onImportOrder = { targetOrder, drafts -> onImportOrder(activity, targetOrder, drafts) },
-                    pickupPointsForMerchant = pickupPointsForMerchant,
-                    rememberedPickupPointIdForActivity = rememberedPickupPointIdForActivity,
-                    onAddPickupFavorite = onAddPickupFavorite,
+                    onJoinCampus = onJoinCampus,
                     pickupPointName = pickupPointName,
                     upgradeHint = upgradeHintForActivity(activity),
                     onUpgradeSourceToAiHosted = onUpgradeSourceToAiHosted,
@@ -1197,22 +1201,14 @@ private fun ActivityCard(
     onOpenAiSettings: () -> Unit,
     onSaveOrder: (GroupBuyOrderDraft) -> Unit,
     onDeleteOrder: (GroupBuyOrder) -> Unit,
-    onCheckInOrder: (GroupBuyOrder, String, Long) -> Unit,
-    todayEpochDay: Int,
-    importedOrderIds: Set<String>,
-    onImportOrder: (GroupBuyOrder, List<PantryItemDraft>) -> Unit,
-    pickupPointsForMerchant: (String?) -> List<PickupPoint>,
-    rememberedPickupPointIdForActivity: (GroupBuyActivity) -> String?,
-    onAddPickupFavorite: suspend (String) -> PickupPoint?,
+    onJoinCampus: (GroupBuyActivity) -> Unit,
     pickupPointName: (String?) -> String?,
     upgradeHint: IrregularSourceUpgradeHint? = null,
     onUpgradeSourceToAiHosted: (WatchSource) -> Unit = {},
     onDismissUpgradeHint: (String) -> Unit = {},
 ) {
     var orderDialogOpen by remember(activity.id) { mutableStateOf(false) }
-    var editingOrder by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
-    var checkInTarget by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
-    var importTarget by remember(activity.id) { mutableStateOf<GroupBuyOrder?>(null) }
+    val campus = activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
     var reminderDialogOpen by remember(activity.id) { mutableStateOf(false) }
     var overflowOpen by remember(activity.id) { mutableStateOf(false) }
     val cardState = activity.cardState(nowEpochMillis)
@@ -1402,7 +1398,7 @@ private fun ActivityCard(
                     }
                 }
             }
-            val providedNames = activity.offeredPickupPointIds.mapNotNull { pickupPointName(it) }
+            val providedNames = if (campus) activity.offeredPickupPointIds.mapNotNull { pickupPointName(it) } else emptyList()
             if (providedNames.size > 1) {
                 Text(
                     text = "取餐点：" + providedNames.joinToString("、"),
@@ -1417,7 +1413,7 @@ private fun ActivityCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("activity_pickup_label_${activity.id}"),
                 )
-            } else {
+            } else if (campus) {
                 activity.pickupPointRaw?.takeIf { it.isNotBlank() }?.let { raw ->
                     Text(
                         text = "未匹配：$raw",
@@ -1452,14 +1448,15 @@ private fun ActivityCard(
                 ActivityCardState.BOOKABLE -> {
                     Button(
                         onClick = {
-                            editingOrder = null
-                            orderDialogOpen = true
+                            if (campus) onJoinCampus(activity) else {
+                                orderDialogOpen = true
+                            }
                         },
                         modifier = Modifier.testTag("record_order_${activity.id}"),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("记跟团")
+                        Text(if (campus) "已跟团" else "记跟团")
                     }
                 }
                 ActivityCardState.JOINED -> {
@@ -1472,7 +1469,7 @@ private fun ActivityCard(
                 }
             }
 
-            if (ActivityStageRules.shouldShowReceiptConfirm(activity, nowEpochMillis)) {
+            if (ActivityStageRules.shouldShowReceiptConfirm(activity, nowEpochMillis, zoneId)) {
                 FilledTonalButton(
                     onClick = onConfirmReceipt,
                     modifier = Modifier.testTag("confirm_receipt_${activity.id}"),
@@ -1484,79 +1481,18 @@ private fun ActivityCard(
             }
 
             if (activity.disposition == GroupBuyDisposition.JOINED) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "跟团订单（${orders.size}）",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    orders.forEachIndexed { orderIndex, order ->
-                        if (orderIndex == 0 || orders[orderIndex - 1].shipDateEpochDay != order.shipDateEpochDay) {
-                            Text(
-                                text = order.shipDateEpochDay?.let {
-                                    LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("M/d")) + " 发货"
-                                } ?: "未填发货日期",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = orderSummary(order),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("order_summary_${activity.id}_$orderIndex"),
-                            )
-                            TextButton(
-                                onClick = {
-                                    editingOrder = order
-                                    orderDialogOpen = true
-                                },
-                                modifier = Modifier.testTag("edit_order_${activity.id}_$orderIndex"),
-                            ) { Text("编辑") }
-                            TextButton(
-                                onClick = { checkInTarget = order },
-                                modifier = Modifier.testTag("checkin_order_${activity.id}_$orderIndex"),
-                            ) { Text("去打卡") }
-                            TextButton(
-                                onClick = { importTarget = order },
-                                modifier = Modifier.testTag("import_order_${activity.id}_$orderIndex"),
-                            ) {
-                                Text(if (order.id in importedOrderIds) "补录入库" else "一键入库")
-                            }
-                        }
-                        pickupPointName(order.pickupPointId)?.let { name ->
-                            Text(
-                                text = "取餐点：$name",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("order_pickup_label_${order.id}"),
-                            )
-                        }
-                        if (order.id in importedOrderIds) {
-                            StatusPill(
-                                text = "已入库",
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.testTag("order_imported_badge_${activity.id}_$orderIndex"),
-                            )
-                        }
-                    }
-                    TextButton(
-                        onClick = {
-                            editingOrder = null
-                            orderDialogOpen = true
-                        },
-                        modifier = Modifier.testTag("add_order_${activity.id}"),
-                    ) {
-                        Text(if (orders.isEmpty()) "＋ 记录跟团订单" else "＋ 再记一单")
-                    }
-                }
+                Text(
+                    text = joinedCompactSummary(
+                        activity = activity,
+                        orders = orders,
+                        pickupPointName = pickupPointName,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("joined_compact_summary_${activity.id}"),
+                )
             }
 
             // 次要操作：跳过留在卡片内；删除收进「更多」菜单，不与主操作争视线。
@@ -1600,10 +1536,10 @@ private fun ActivityCard(
         }
     }
 
-    if (orderDialogOpen) {
+    if (orderDialogOpen && !campus) {
         GroupBuyOrderEditorDialog(
             activityId = activity.id,
-            existing = editingOrder,
+            existing = null,
             zoneId = zoneId,
             nowEpochMillis = nowEpochMillis,
             defaultDestinationProvince = defaultDestinationProvince,
@@ -1612,24 +1548,13 @@ private fun ActivityCard(
             aiConfigured = orderAiConfigured,
             visionDecision = visionDecision,
             onOpenAiSettings = onOpenAiSettings,
-            onDismiss = {
-                orderDialogOpen = false
-                editingOrder = null
-            },
-            pickupSupportedPoints = offeredPickupPointsFor(
-                activity,
-                pickupPointsForMerchant(activity.merchantId),
-            ),
-            rememberedPickupPointId = rememberedPickupPointIdForActivity(activity),
-            onAddPickupFavorite = onAddPickupFavorite,
+            onDismiss = { orderDialogOpen = false },
             onSave = { draft ->
                 orderDialogOpen = false
-                editingOrder = null
                 onSaveOrder(draft)
             },
             onDelete = { order ->
                 orderDialogOpen = false
-                editingOrder = null
                 onDeleteOrder(order)
             },
         )
@@ -1676,55 +1601,31 @@ private fun ActivityCard(
             confirmButton = { TextButton(onClick = { reminderDialogOpen = false }) { Text("关闭") } },
         )
     }
-
-    checkInTarget?.let { order ->
-        OrderCheckInDialog(
-            order = order,
-            onDismiss = { checkInTarget = null },
-            onConfirm = { name, price, _ ->
-                checkInTarget = null
-                onCheckInOrder(order, name, price)
-            },
-        )
-    }
-
-    importTarget?.let { order ->
-        OrderPantryImportDialog(
-            order = order,
-            merchantId = activity.merchantId,
-            merchantName = merchantName,
-            todayEpochDay = todayEpochDay,
-            alreadyImported = order.id in importedOrderIds,
-            onDismiss = { importTarget = null },
-            onConfirm = { drafts ->
-                importTarget = null
-                onImportOrder(order, drafts)
-            },
-        )
-    }
 }
 
-private fun orderSummary(order: GroupBuyOrder): String = buildString {
-    if (order.items.isNotEmpty()) {
-        append(order.items.joinToString("、") { "${it.name}×${it.quantity}" })
-        append(" · ")
+private fun joinedCompactSummary(
+    activity: GroupBuyActivity,
+    orders: List<GroupBuyOrder>,
+    pickupPointName: (String?) -> String?,
+): String {
+    if (activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+        return buildList {
+            add("已跟团")
+            pickupPointName(activity.actualPickupPointId)?.takeIf { it.isNotBlank() }?.let(::add)
+            activity.pickupNote?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+        }.joinToString(" · ")
     }
-    append("实付 ${Money.formatYuan(order.effectiveTotalCents)}")
-    order.courier?.let { append(" · ${it.displayName}") }
-    order.shipDateEpochDay?.let {
-        append(" · ${LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("M/d"))} 发货")
+    if (orders.isEmpty()) return "已跟团 · 暂无订单"
+    val totalCents = orders.sumOf { it.effectiveTotalCents }
+    val fmt = DateTimeFormatter.ofPattern("M/d")
+    val earliestEta = orders.mapNotNull { it.etaStartEpochDay }.minOrNull()
+    val earliestShip = orders.mapNotNull { it.shipDateEpochDay }.minOrNull()
+    val suffix = when {
+        earliestEta != null -> " · 预计 ${LocalDate.ofEpochDay(earliestEta).format(fmt)} 到货"
+        earliestShip != null -> " · ${LocalDate.ofEpochDay(earliestShip).format(fmt)} 发货"
+        else -> ""
     }
-    val etaStart = order.etaStartEpochDay
-    if (etaStart != null) {
-        val fmt = DateTimeFormatter.ofPattern("M/d")
-        val end = order.etaEndEpochDay
-        append(
-            " · 预计 " + LocalDate.ofEpochDay(etaStart).format(fmt) +
-                (end?.takeIf { it != etaStart }?.let { "–" + LocalDate.ofEpochDay(it).format(fmt) } ?: "") +
-                " 收货" + if (order.etaManuallyOverridden) "(手填)" else ""
-        )
-    }
-    if (!order.calendarSyncEnabled) append(" · 未同步日历")
+    return "已跟团 · ${orders.size} 笔 ${Money.formatYuan(totalCents)}$suffix"
 }
 
 /**
@@ -2080,7 +1981,61 @@ private fun ActivityPickerSheet(
     }
 }
 
-/** 顶栏直录目标：既有活动挂单，或仅选商家由后台补建活动。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CampusJoinDialog(
+    activity: GroupBuyActivity?,
+    points: List<PickupPoint>,
+    rememberedPointId: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (String?, String?) -> Unit,
+) {
+    val isEditingJoin = activity?.disposition == GroupBuyDisposition.JOINED
+    val candidates = activity?.let { offeredPickupPointsFor(it, points) } ?: points
+    var selected by remember(activity?.id) {
+        mutableStateOf((activity?.actualPickupPointId ?: rememberedPointId)?.takeIf { id ->
+            candidates.any { it.id == id }
+        })
+    }
+    var note by remember(activity?.id) { mutableStateOf(activity?.pickupNote.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isEditingJoin) "修改取餐点 / 速记" else "已跟团") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (candidates.isNotEmpty()) {
+                    Text("实选取餐点（可选）")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        candidates.forEach { point ->
+                            FilterChip(
+                                selected = selected == point.id,
+                                onClick = { selected = point.id.takeUnless { it == selected } },
+                                label = { Text(point.name) },
+                                modifier = Modifier.testTag("campus_join_point_${point.id}"),
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("取餐速记（可选）") },
+                    placeholder = { Text("如：贝果，取餐号 23") },
+                    singleLine = true,
+                    modifier = Modifier.testTag("campus_join_note"),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selected, note.trim().ifEmpty { null }) },
+                modifier = Modifier.testTag("campus_join_save"),
+            ) { Text(if (isEditingJoin) "保存" else "确认已跟团") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
 private sealed interface QuickOrderTarget {
     data class Existing(val activity: GroupBuyActivity) : QuickOrderTarget
     data class Merchant(val merchantId: String) : QuickOrderTarget

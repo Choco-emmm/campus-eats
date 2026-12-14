@@ -290,6 +290,10 @@ data class GroupBuyActivity(
     val reminderAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    /** 校园团餐「已跟团」时用户选定的本人实际取餐点 id；必须落在非空 [providedPickupPointIds] 内。 */
+    val actualPickupPointId: String? = null,
+    /** 校园团餐「已跟团」时的可选单行取餐速记。 */
+    val pickupNote: String? = null,
 ) {
     /** 订单可选的实际取餐点：活动提供集合与主点归一并去重；取餐点不参与归场键。 */
     val offeredPickupPointIds: List<String>
@@ -385,6 +389,10 @@ data class GroupBuyActivityDraft(
     val followed: Boolean = false,
     /** 绝对提醒时刻；null 表示跟随相对提前分钟数。 */
     val reminderAtEpochMillis: Long? = null,
+    /** 校园团餐「已跟团」时选定的实选取餐点 id。 */
+    val actualPickupPointId: String? = null,
+    /** 校园团餐「已跟团」时的可选取餐速记。 */
+    val pickupNote: String? = null,
 ) {
     /** 三态渠道入口选择：专用态优先，其次引用态，无入口为 None。 */
     val channelChoice: ActivityChannelChoice

@@ -1403,6 +1403,74 @@ class CampusEatsMigrationTest {
         db.close()
     }
 
+    @Test
+    fun migration33To34_addsActualPickupColumnsAndMerchantPickupPointsKeepingExistingRows() {
+        helper.createDatabase(DB_NAME_33_34, 33).apply {
+            execSQL(
+                "INSERT INTO merchants (id, name, aliases, supplyMode, stance, noteUrl, notes, ruleNote, " +
+                    "lunchBookingWindow, dinnerBookingWindow, schedule, openOnEpochDay, isArchived, " +
+                    "deletedAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('m-1', '旧小馆', '[]', 'CAMPUS_GROUP_MEAL', 'TO_EXPLORE', NULL, NULL, NULL, " +
+                    "NULL, NULL, 'PERMANENT', NULL, 0, NULL, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO pickup_points (id, name, aliases, sortOrder, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('pp-1', '三饭', '[]', 0, 1, 1)"
+            )
+            execSQL(
+                "INSERT INTO group_buy_activities (id, merchantId, activityMode, channelEntryId, openAtEpochMillis, " +
+                    "cutoffAtEpochMillis, cutoffIsEstimated, pickupAtEpochMillis, summary, isClosed, disposition, " +
+                    "manuallyEdited, openLeadMinutesOverride, cutoffLeadMinutesOverride, calendarEventId, " +
+                    "tags, pickupPointId, pickupPointRaw, timeSource, mealDateEpochDay, mealSlot, bookingKey, " +
+                    "bookingState, followed, reminderAtEpochMillis, createdAtEpochMillis, updatedAtEpochMillis) " +
+                    "VALUES ('a-1', 'm-1', 'CAMPUS_GROUP_MEAL', NULL, 1000, 2000, 0, 3000, '旧午团', 0, " +
+                    "'PENDING', 0, NULL, NULL, NULL, '[]', 'pp-1', NULL, 'MANUAL', 20000, 'LUNCH', NULL, " +
+                    "'ACCEPTING', 0, NULL, 1, 1)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB_NAME_33_34,
+            34,
+            true,
+            CampusEatsDatabase.MIGRATION_33_34,
+        )
+
+        db.query(
+            "SELECT summary, pickupPointId, actualPickupPointId, pickupNote FROM group_buy_activities WHERE id = 'a-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("旧午团")
+            assertThat(cursor.getString(1)).isEqualTo("pp-1")
+            assertThat(cursor.isNull(2)).isTrue()
+            assertThat(cursor.isNull(3)).isTrue()
+        }
+
+        db.execSQL(
+            "UPDATE group_buy_activities SET actualPickupPointId = 'pp-1', pickupNote = '少辣多饭' WHERE id = 'a-1'"
+        )
+        db.query(
+            "SELECT actualPickupPointId, pickupNote FROM group_buy_activities WHERE id = 'a-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("pp-1")
+            assertThat(cursor.getString(1)).isEqualTo("少辣多饭")
+        }
+
+        db.execSQL(
+            "INSERT INTO merchant_pickup_points (merchantId, pickupPointId, sortOrder) VALUES ('m-1', 'pp-1', 0)"
+        )
+        db.query(
+            "SELECT pickupPointId, sortOrder FROM merchant_pickup_points WHERE merchantId = 'm-1'"
+        ).use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("pp-1")
+            assertThat(cursor.getInt(1)).isEqualTo(0)
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB_NAME = "migration-7-8-test"
         const val DB_NAME_8_9 = "migration-8-9-test"
@@ -1431,5 +1499,6 @@ class CampusEatsMigrationTest {
         const val DB_NAME_29_30 = "migration-29-30-test"
         const val DB_NAME_30_31 = "migration-30-31-test"
         const val DB_NAME_31_32 = "migration-31-32-test"
+        const val DB_NAME_33_34 = "migration-33-34-test"
     }
 }
