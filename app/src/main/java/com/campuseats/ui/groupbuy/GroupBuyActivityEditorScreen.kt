@@ -27,6 +27,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +78,7 @@ import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.components.MerchantSelectorField
 import com.campuseats.ui.theme.tabularNumerals
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -96,7 +99,7 @@ fun GroupBuyActivityEditorScreen(
     nowEpochMillis: Long,
     defaultLeadMinutes: Int = 10,
     onBack: () -> Unit,
-    onSave: (GroupBuyActivityDraft) -> Unit,
+    onSave: suspend (GroupBuyActivityDraft) -> Unit,
     onDelete: ((String) -> Unit)? = null,
     recentMerchantIds: List<String> = emptyList(),
     /** 本机已有活动标签，供编辑时复用；按归一结果去重展示。 */
@@ -115,6 +118,10 @@ fun GroupBuyActivityEditorScreen(
 ) {
     val nowZoned = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
     val today = nowZoned.toLocalDate()
+
+    val scope = rememberCoroutineScope()
+    // 保存防重入：异步保存完成前忽略重复点击，避免重复提交同一场活动。
+    var saveInFlight by remember(existing?.id) { mutableStateOf(false) }
 
     var merchantId by remember(existing?.id) {
         mutableStateOf(existing?.merchantId ?: merchants.firstOrNull()?.merchant?.id)
@@ -250,6 +257,7 @@ fun GroupBuyActivityEditorScreen(
             Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
                 Button(
                     onClick = {
+                        if (saveInFlight) return@Button
                         val openAt = openMinute?.let { atDate(openDate, it, zoneId) }
                         val pickup = pickupMinute?.let { atDate(pickupDate, it, zoneId) }
                         val cutoff = when {
@@ -258,43 +266,53 @@ fun GroupBuyActivityEditorScreen(
                             else -> null
                         }
                         val resolvedChannel = resolveChannelChoice()
-                        onSave(
-                            GroupBuyActivityDraft(
-                                id = existing?.id,
-                                merchantId = merchantId.orEmpty(),
-                                activityMode = activityMode,
-                                channelEntryId = (resolvedChannel as? ActivityChannelChoice.Referenced)?.entryId,
-                                customEntry = (resolvedChannel as? ActivityChannelChoice.Custom)?.entry,
-                                openAtEpochMillis = openAt,
-                                cutoffAtEpochMillis = cutoff,
-                                cutoffIsEstimated = cutoff != null && cutoffMinute == null,
-                                pickupAtEpochMillis = if (isCampusMeal) pickup else existing?.pickupAtEpochMillis,
-                                summary = summary,
-                                isClosed = closed,
-                                disposition = disposition,
-                                openLeadMinutesOverride = openOverride,
-                                cutoffLeadMinutesOverride = cutoffOverride,
-                                tags = ActivityTags.normalize(tags),
-                                pickupPointId = providedPointIds.firstOrNull(),
-                                pickupPointRaw = pickupPointRaw,
-                                actualPickupPointId = existing?.actualPickupPointId,
-                                pickupNote = existing?.pickupNote,
-                                providedPickupPointIds = providedPointIds,
-                                timeSource = timeSource,
-                                mealDateEpochDay = if (isCampusMeal) mealDate.toEpochDay() else null,
-                                mealSlot = if (isCampusMeal) mealSlot else null,
-                                bookingKey = existing?.bookingKey,
-                                bookingState = if (closed) BookingState.CLOSED else BookingState.ACCEPTING,
-                            )
+                        val draft = GroupBuyActivityDraft(
+                            id = existing?.id,
+                            merchantId = merchantId.orEmpty(),
+                            activityMode = activityMode,
+                            channelEntryId = (resolvedChannel as? ActivityChannelChoice.Referenced)?.entryId,
+                            customEntry = (resolvedChannel as? ActivityChannelChoice.Custom)?.entry,
+                            openAtEpochMillis = openAt,
+                            cutoffAtEpochMillis = cutoff,
+                            cutoffIsEstimated = cutoff != null && cutoffMinute == null,
+                            pickupAtEpochMillis = if (isCampusMeal) pickup else existing?.pickupAtEpochMillis,
+                            summary = summary,
+                            isClosed = closed,
+                            disposition = disposition,
+                            openLeadMinutesOverride = openOverride,
+                            cutoffLeadMinutesOverride = cutoffOverride,
+                            tags = ActivityTags.normalize(tags),
+                            pickupPointId = providedPointIds.firstOrNull(),
+                            pickupPointRaw = pickupPointRaw,
+                            actualPickupPointId = existing?.actualPickupPointId,
+                            pickupNote = existing?.pickupNote,
+                            providedPickupPointIds = providedPointIds,
+                            timeSource = timeSource,
+                            mealDateEpochDay = if (isCampusMeal) mealDate.toEpochDay() else null,
+                            mealSlot = if (isCampusMeal) mealSlot else null,
+                            bookingKey = existing?.bookingKey,
+                            bookingState = if (closed) BookingState.CLOSED else BookingState.ACCEPTING,
                         )
+                        saveInFlight = true
+                        scope.launch {
+                            try {
+                                onSave(draft)
+                            } finally {
+                                saveInFlight = false
+                            }
+                        }
                     },
-                    enabled = merchantId != null,
+                    enabled = merchantId != null && !saveInFlight,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                         .testTag("save_activity_button"),
                 ) {
-                    Text(if (existing == null) "保存开团活动" else "保存修改")
+                    if (saveInFlight) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(if (existing == null) "保存开团活动" else "保存修改")
+                    }
                 }
             }
         },

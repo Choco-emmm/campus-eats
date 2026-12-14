@@ -47,6 +47,16 @@ class MerchantSuspectedRuleRepository(
         dao.delete(merchantId, ruleId)
     }
 
+    /**
+     * 一键清空该店全部生效中推测规律：仅删除 `ACTIVE` 行，`IGNORED` 永久屏蔽项原样保留，
+     * 不写入新的屏蔽记录。
+     */
+    suspend fun clearActive(merchantId: String) {
+        dao.listByStatus(merchantId, SuspectedRuleStatus.ACTIVE.name).forEach { row ->
+            dao.delete(merchantId, row.id)
+        }
+    }
+
     /** 屏蔽防复活查询：同商家同文本是否已被划掉。 */
     suspend fun isIgnored(merchantId: String, text: String): Boolean {
         val key = normalize(text)
@@ -104,7 +114,23 @@ class MerchantSuspectedRuleRepository(
                 )
             }
         }
+        trimActiveToCap(merchantId)
         return listActive(merchantId)
+    }
+
+    /** 单店生效中规律超过上限时，按最近佐证时间从旧到新裁剪；`IGNORED` 不参与裁剪。 */
+    private suspend fun trimActiveToCap(merchantId: String) {
+        val active = dao.listByStatus(merchantId, SuspectedRuleStatus.ACTIVE.name)
+        if (active.size <= MAX_ACTIVE_RULES) return
+        val oldest = active
+            .sortedWith(
+                compareBy(
+                    { it.watermarkEpochMillis ?: it.updatedAtEpochMillis },
+                    { it.createdAtEpochMillis },
+                ),
+            )
+            .take(active.size - MAX_ACTIVE_RULES)
+        oldest.forEach { row -> dao.delete(merchantId, row.id) }
     }
 
     private fun ruleKey(category: String, text: String): String =
@@ -130,5 +156,8 @@ class MerchantSuspectedRuleRepository(
 
     private companion object {
         const val MAX_RULE_TEXT_LENGTH = 80
+
+        /** 单店生效中推测规律上限：超出后从最旧的一条开始裁剪。 */
+        const val MAX_ACTIVE_RULES = 5
     }
 }

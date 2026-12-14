@@ -1732,6 +1732,12 @@ fun CampusEatsApp(
                                         .onSuccess { showMessage("已划掉屏蔽") }
                                 }
                             },
+                            onClearActiveSuspectedRules = {
+                                runCatching {
+                                    container.merchantOperatingProfileService.clearActiveRules(merchantId)
+                                }.onFailure { showMessage(it.message ?: "清空推测规律失败") }
+                                    .onSuccess { showMessage("已清空全部推测规律") }
+                            },
                             globalKeywords = preferences.globalKeywords,
                             onAddWatchSource = { mid, name, type, keywordList, pointIds ->
                                 watchSourceBinding.addSource(mid, name, type, keywordList, pointIds)
@@ -2888,18 +2894,16 @@ fun CampusEatsApp(
                             },
                             onBack = { navController.popBackStack() },
                             onSave = { draft ->
-                                scope.launch {
-                                    // 手动开团入口：新建前判供给形态（既有活动编辑不受限）。
-                                    val gate = draft.id?.takeIf { it.isNotBlank() }?.let {
-                                        GroupBuyActivityEntry.Allowed
-                                    } ?: activeMerchants
-                                        .firstOrNull { it.merchant.id == draft.merchantId }
-                                        ?.merchant?.supplyMode?.groupBuyActivityEntry()
-                                        ?: GroupBuyActivityEntry.Allowed
-                                    if (gate is GroupBuyActivityEntry.Rejected) {
-                                        showMessage(gate.reason)
-                                        return@launch
-                                    }
+                                // 手动开团入口：新建前判供给形态（既有活动编辑不受限）。
+                                val gate = draft.id?.takeIf { it.isNotBlank() }?.let {
+                                    GroupBuyActivityEntry.Allowed
+                                } ?: activeMerchants
+                                    .firstOrNull { it.merchant.id == draft.merchantId }
+                                    ?.merchant?.supplyMode?.groupBuyActivityEntry()
+                                    ?: GroupBuyActivityEntry.Allowed
+                                if (gate is GroupBuyActivityEntry.Rejected) {
+                                    showMessage(gate.reason)
+                                } else {
                                     runCatching { container.groupBuyRepository.upsert(draft) }
                                         .onSuccess { saved ->
                                             container.groupBuyReminderScheduler.onActivitySaved(saved.id)
@@ -2965,39 +2969,37 @@ fun CampusEatsApp(
                                 },
                                 onBack = { navController.popBackStack() },
                                 onSave = { draft ->
-                                    scope.launch {
-                                        val original = currentActivity!!
-                                        val changed = activityChanged(original, draft)
-                                        runCatching { container.groupBuyRepository.upsert(draft) }
-                                            .onSuccess { saved ->
-                                                // 学习反馈样本：被用户改动记编辑修正（高权重）；未改动直接确认记正向样本。
-                                                runCatching {
-                                                    if (changed) {
-                                                        container.merchantLearningService.recordEditCorrection(
-                                                            merchantId = draft.merchantId,
-                                                            original = original.toLearningSnapshot(),
-                                                            finalSummary = draft.summary,
-                                                            diffSummary = activityDiffSummary(original, draft),
-                                                        )
-                                                    } else {
-                                                        container.merchantLearningService.recordVerifyConfirmed(
-                                                            merchantId = draft.merchantId,
-                                                            snapshot = original.toLearningSnapshot(),
-                                                            finalSummary = draft.summary,
-                                                        )
-                                                    }
+                                    val original = currentActivity!!
+                                    val changed = activityChanged(original, draft)
+                                    runCatching { container.groupBuyRepository.upsert(draft) }
+                                        .onSuccess { saved ->
+                                            // 学习反馈样本：被用户改动记编辑修正（高权重）；未改动直接确认记正向样本。
+                                            runCatching {
+                                                if (changed) {
+                                                    container.merchantLearningService.recordEditCorrection(
+                                                        merchantId = draft.merchantId,
+                                                        original = original.toLearningSnapshot(),
+                                                        finalSummary = draft.summary,
+                                                        diffSummary = activityDiffSummary(original, draft, container.clock.zoneId()),
+                                                    )
+                                                } else {
+                                                    container.merchantLearningService.recordVerifyConfirmed(
+                                                        merchantId = draft.merchantId,
+                                                        snapshot = original.toLearningSnapshot(),
+                                                        finalSummary = draft.summary,
+                                                    )
                                                 }
-                                                container.groupBuyReminderScheduler.onActivitySaved(saved.id)
-                                                withContext(Dispatchers.Main.immediate) {
-                                                    navController.popBackStack()
-                                                }
-                                                showMessage(
-                                                    if (changed) "已记住本次修正，下次落团自动参考"
-                                                    else "已更新开团活动",
-                                                )
                                             }
-                                            .onFailure { showMessage(it.message ?: "保存失败") }
-                                    }
+                                            container.groupBuyReminderScheduler.onActivitySaved(saved.id)
+                                            withContext(Dispatchers.Main.immediate) {
+                                                navController.popBackStack()
+                                            }
+                                            showMessage(
+                                                if (changed) "已记住本次修正，下次落团自动参考"
+                                                else "已更新开团活动",
+                                            )
+                                        }
+                                        .onFailure { showMessage(it.message ?: "保存失败") }
                                 },
                                 onDelete = { id ->
                                     scope.launch {

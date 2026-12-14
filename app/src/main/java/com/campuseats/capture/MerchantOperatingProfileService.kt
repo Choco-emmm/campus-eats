@@ -87,6 +87,11 @@ class MerchantOperatingProfileService(
         suspectedRules.ignore(merchantId, ruleId)
     }
 
+    /** 一键清空该店全部生效中推测规律；`IGNORED` 永久屏蔽项保留，不写入新屏蔽。 */
+    suspend fun clearActiveRules(merchantId: String) {
+        suspectedRules.clearActive(merchantId)
+    }
+
     /**
      * 升格为锁定规则：
      * - 惯用取餐点：按分隔符拆词后，命中已有常用取餐点名称 / 别名时写入商家默认常用取餐点

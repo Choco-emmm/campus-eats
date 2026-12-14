@@ -130,6 +130,25 @@ class MerchantOperatingProfileServiceTest {
     }
 
     @Test
+    fun clearActiveRules_deletesOnlyActiveRulesAndKeepsIgnored() = runTest {
+        val merchantId = seedMerchant()
+        val seeded = suspected.mergeCandidates(
+            merchantId,
+            listOf(
+                SuspectedRuleCandidate(SuspectedRuleCategory.OPEN_CUTOFF_PACE, "傍晚 6 点开团"),
+                SuspectedRuleCandidate(SuspectedRuleCategory.WEEKDAY, "周三不出摊"),
+            ),
+        )
+        service.ignoreRule(merchantId, seeded.first().id)
+
+        service.clearActiveRules(merchantId)
+
+        assertThat(suspected.listActive(merchantId)).isEmpty()
+        assertThat(requireNotNull(suspected.get(merchantId, seeded.first().id)).status)
+            .isEqualTo(SuspectedRuleStatus.IGNORED)
+    }
+
+    @Test
     fun ignoreRule_marksIgnoredAndMergeSeamDoesNotRevive() = runTest {
         val merchantId = seedMerchant()
         val seeded = suspected.mergeCandidates(
