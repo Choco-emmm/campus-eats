@@ -131,6 +131,9 @@ fun NotifyCaptureSettingsScreen(
     onOpenAppSettings: () -> Unit = {},
     onRefreshBatteryStatus: () -> Unit = {},
     onRemoveIgnoredSource: (String) -> Unit,
+    /** 已屏蔽的未绑定群名列表；逐行恢复监听后新消息重新可被捕获。 */
+    mutedUnboundGroups: List<String> = emptyList(),
+    onUnmuteUnboundGroup: (String) -> Unit = {},
     onOpenKeywordLexicon: () -> Unit = {},
     onClearAuditLogs: () -> Unit,
     onOpenSourceWizard: () -> Unit = {},
@@ -240,6 +243,11 @@ fun NotifyCaptureSettingsScreen(
             IgnoredSourcesCard(
                 sources = ignoredSources,
                 onRemove = onRemoveIgnoredSource,
+            )
+
+            MutedUnboundGroupsCard(
+                groups = mutedUnboundGroups,
+                onRestore = onUnmuteUnboundGroup,
             )
 
             AuditLogCard(
@@ -1084,6 +1092,43 @@ private fun IgnoredSourcesCard(
                         modifier = Modifier.testTag("remove_ignored_source_${source.hashCode()}"),
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = "恢复监听 $source")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MutedUnboundGroupsCard(
+    groups: List<String>,
+    onRestore: (String) -> Unit,
+) {
+    SettingsCard(title = "已屏蔽的未绑定群") {
+        Text(
+            "在线索卡片点「屏蔽此群（不再捕获）」后，该群通知静默丢弃；恢复监听后新消息重新可被发现。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (groups.isEmpty()) {
+            Text(
+                "还没有屏蔽任何未绑定群。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            groups.sorted().forEach { group ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "· $group",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = { onRestore(group) },
+                        modifier = Modifier.testTag("restore_muted_group_${group.hashCode()}"),
+                    ) {
+                        Text("恢复监听")
                     }
                 }
             }

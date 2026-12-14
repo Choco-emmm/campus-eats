@@ -421,6 +421,9 @@ open class AppContainer(
             alertsEnabled = {
                 preferencesRepository.observePreferences().first().captureAlertsEnabled
             },
+            mutedUnboundGroupsProvider = {
+                preferencesRepository.observePreferences().first().mutedUnboundGroups.toSet()
+            },
             resolveVision = { visionEnvironmentResolver.current() },
             l2Client = l2Client,
             imageDataUrlProvider = { imageDataUrlProvider(it) },
