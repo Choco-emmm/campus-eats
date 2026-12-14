@@ -1,6 +1,6 @@
 ## Agent navigation
 
-- **Issue tracker** (reading, claiming, linking, or closing GitHub issues/specs in `Choco-emmm/campus-eats`): see `docs/agents/issue-tracker.md`.
+- **Issue tracker** (reading, claiming, linking, or closing GitHub issues/specs in `Choco-emmm/jinchi`): see `docs/agents/issue-tracker.md`.
 - **Domain vocabulary & ADRs** (before exploring or naming domain concepts): read `GLOSSARY.md`, `docs/adr/`, and `docs/agents/domain.md`.
 - **Architecture & seams** (locating packages, `AppContainer` ports, UI routes, or bumping Room schema versions): see `docs/architecture.md`.
 - **Build, lint & Windows CLI** (running Gradle, ADB, git hooks, or PowerShell commands): see `docs/agents/android-dev.md`.
