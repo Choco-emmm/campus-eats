@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
@@ -178,12 +179,12 @@ class NotifyOpenOrderCaptureTest {
     }
 
     @Test
-    fun boundDm_serviceHandleOnly_stopClosureLeadKeepsExplicitCutoff_noAlias() = runTest {
+    fun boundDm_serviceHandleOnly_futureCutoffLandsPendingActivity_noAlias() = runTest {
         val target = merchant("甜品商家A")
         bindDm(target.merchant.id, "客服小王")
 
-        // 停接线索：绑定会话归属到已知商家；正文明确截单时刻保留在线索候选里，
-        // 客服名不作为候选店名写入，也不自动落别名。
+        // 未来截单预告：定位不到既有场次时，落待核实开团活动保留原文，不走停接关单、不落停接线索；
+        // 绑定会话归属到已知商家，客服名不作为候选店名写入，也不自动落别名。
         val outcome = service.ingestNotification(
             groupKey = "客服小王",
             messageId = "dm-handle-2",
@@ -191,12 +192,12 @@ class NotifyOpenOrderCaptureTest {
             epochMillis = now,
         )
 
-        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
-        val lead = (outcome as GroupBuyCaptureOutcome.LeadCreated).lead
-        assertThat(lead.merchantId).isEqualTo(target.merchant.id)
-        assertThat(lead.candidateMerchantName).isEqualTo("甜品商家A")
-        assertThat(lead.slots.single().cutoffMinuteOfDay).isEqualTo(11 * 60 + 30)
-        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.merchantId).isEqualTo(target.merchant.id)
+        assertThat(activity.bookingState).isEqualTo(BookingState.UNKNOWN)
+        assertThat(activity.cutoffAtEpochMillis).isNotNull()
+        assertThat(leads.observePendingLeads().first()).isEmpty()
         val stored = merchants.observeMerchant(target.merchant.id).first()
         assertThat(stored?.merchant?.aliases).isEmpty()
     }

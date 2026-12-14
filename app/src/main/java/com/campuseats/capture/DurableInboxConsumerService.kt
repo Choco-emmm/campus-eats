@@ -108,11 +108,15 @@ class DurableInboxConsumerService(
                 channelTarget = entry.channelTarget,
                 isOwnMessage = entry.isOwnMessage,
             )
-            if (outcome == GroupBuyCaptureOutcome.Ignored) {
-                inbox.markDone(entry.id)
-                return
+            when (outcome) {
+                GroupBuyCaptureOutcome.Ignored -> {
+                    inbox.markDone(entry.id)
+                    return
+                }
+                GroupBuyCaptureOutcome.FulfillmentIgnored ->
+                    writeAudit(entry, outcome, rejectReason = "纯履约到货 / 存柜通知")
+                else -> writeAudit(entry, outcome, rejectReason = null)
             }
-            writeAudit(entry, outcome, rejectReason = null)
             inbox.markDone(entry.id)
         } catch (t: Throwable) {
             handleFailure(entry, t)
@@ -158,12 +162,17 @@ class DurableInboxConsumerService(
             is GroupBuyCaptureOutcome.AutoPromoted -> outcome.hit
             else -> null
         }
+        val outcomeLabel = when (outcome) {
+            null -> FAILED_OUTCOME
+            GroupBuyCaptureOutcome.FulfillmentIgnored -> "Ignored"
+            else -> outcome::class.simpleName ?: UNKNOWN_OUTCOME
+        }
         auditRepository.record(
             sourceName = null,
             channelId = null,
             title = entry.sourceKey,
             bodyPreview = entry.rawBody,
-            outcome = outcome?.let { it::class.simpleName ?: UNKNOWN_OUTCOME } ?: FAILED_OUTCOME,
+            outcome = outcomeLabel,
             cleaned = false,
             leadId = leadId,
             activityId = activityId,

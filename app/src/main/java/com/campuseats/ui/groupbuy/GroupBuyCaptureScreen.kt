@@ -239,4 +239,5 @@ private fun GroupBuyCaptureOutcome.summary(): String = when (this) {
     is GroupBuyCaptureOutcome.ClosedExisting -> "已把当日 ${activities.size} 场活动标记为停接"
     is GroupBuyCaptureOutcome.CutoffUpdated -> "已更新截单时间，场次仍在接单"
     GroupBuyCaptureOutcome.Ignored -> "未识别到开团或停接信息"
+    GroupBuyCaptureOutcome.FulfillmentIgnored -> "纯履约到货 / 存柜通知，已忽略"
 }

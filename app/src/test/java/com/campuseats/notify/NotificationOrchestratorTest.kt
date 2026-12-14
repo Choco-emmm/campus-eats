@@ -618,21 +618,22 @@ class NotificationOrchestratorTest {
     }
 
     @Test
-    fun boundDmServiceHandleOnly_stopClosureLeadKeepsExplicitCutoff_noAlias() = runTest {
+    fun boundDmServiceHandleOnly_futureCutoffLandsPendingActivity_noAlias() = runTest {
         val merchant = createMerchant()
         watchSources.save(merchant.merchant.id, "客服小王", WatchSourceType.MERCHANT_DM)
 
-        // AC3：停接线索保留正文明确截单时刻；客服名不作为候选店名，也不自动落别名。
+        // 未来截单预告定位不到既有场次时，落待核实开团活动保留原文，不走停接关单、不落停接线索；
+        // 客服名不作为候选店名，也不自动落别名。
         val result = orchestrator.handle(
             snap(title = "客服小王", text = "客服小王：明天 11:30 截单", id = 71),
         )
 
-        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.LeadCreated::class.java)
-        val lead = (result.outcome as GroupBuyCaptureOutcome.LeadCreated).lead
-        assertThat(lead.merchantId).isEqualTo(merchant.merchant.id)
-        assertThat(lead.candidateMerchantName).isEqualTo("甜品商家A")
-        assertThat(lead.slots.single().cutoffMinuteOfDay).isEqualTo(11 * 60 + 30)
-        assertThat(groupBuys.observeActivities().first()).isEmpty()
+        assertThat(result.outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        val activity = groupBuys.observeActivities().first().single()
+        assertThat(activity.merchantId).isEqualTo(merchant.merchant.id)
+        assertThat(activity.bookingState).isEqualTo(BookingState.UNKNOWN)
+        assertThat(activity.cutoffAtEpochMillis).isNotNull()
+        assertThat(leads.observePendingLeads().first()).isEmpty()
         val stored = merchants.observeMerchant(merchant.merchant.id).first()
         assertThat(stored?.merchant?.aliases).isEmpty()
     }

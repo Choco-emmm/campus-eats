@@ -1,6 +1,7 @@
 package com.campuseats.capture
 
 import com.campuseats.parser.CountdownCutoffDetector
+import com.campuseats.parser.FutureCutoffDetector
 import com.campuseats.parser.GroupBuyKeywords
 import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.storage.CaptureLead
@@ -29,13 +30,15 @@ object StopClosureLeadClassifier {
      * 旧数据 / 手工线索无类别字段时回退内置词表正文扫描。倒计时 / 开团动作词正文与未命中返回 null。
      */
     fun hitStopKeyword(lead: CaptureLead): String? {
-        if (lead.hitCategory == LocalKeywordCategory.STOP.name) {
-            return lead.hitKeyword
-        }
         val text = lead.rawText ?: return null
         if (CountdownCutoffDetector.minutes(text) != null) return null
+        // 未来截单预告仍在接单：与编排层同一套判定，不渲染成停接线索。
+        if (FutureCutoffDetector.hasCutoffMoment(text)) return null
         if (GroupBuyKeywords.hasOpenAction(text)) return null
-        return GroupBuyKeywords.firstStopActionHit(text)
+        return when {
+            lead.hitCategory == LocalKeywordCategory.STOP.name -> lead.hitKeyword
+            else -> GroupBuyKeywords.firstStopActionHit(text)
+        }
     }
 
     /**
