@@ -23,15 +23,15 @@ Consulted during `/code-review`. Mechanical rules (wall-clock calls, Room schema
 
 ## 4. Privacy, offline-first & safety invariants (ADR-0002)
 
-- Zero outbound network requests unless the user explicitly configured BYOK L2 and manually triggered it — the only other allowed egress is the update manifest check and APK download defined by ADR-0005 (24-hour cooldown, disabled when `UPDATE_MANIFEST_URL` is blank).
+- Zero outbound network requests unless the user explicitly configured an external LLM and either manually triggered a request or explicitly opted a **发团来源** into source-scoped **AI 托管** (ADR-0018) — the only other allowed egress is the update manifest check and APK download defined by ADR-0005 (24-hour cooldown, disabled when `UPDATE_MANIFEST_URL` is blank).
 - BYOK API keys stay strictly inside `SecretStore` (Android Keystore in production); verify keys never enter Room, DataStore preferences, JSON exports, error strings, or logs.
 - Notification capture is strictly read-only (never calls `cancelNotification`); rejected or ignored messages are dropped without writing logs, and the local capture log records only persisted outcomes with a 7-day rolling retention.
 - Backup/restore imports create a readable rollback snapshot before mutating user data in both merge and full-restore modes.
 
 ## 5. Domain vocabulary
 
-- Types, UI labels, and test names use canonical terms from `GLOSSARY.md` (for example「商家」「供给形态」「渠道入口」「店铺立场」「自定义分组」「开团活动」「开团处置」「用餐记录」「查价计划」「捕获线索」「跟团订单」「发团来源」) rather than avoided synonyms.
-- User-facing UI copy uses「本地规则识别」and「AI 辅助解析 / AI 草稿」(never internal terms like `L1`, `L2`, or `BYOK`).
+- Types, UI labels, and test names use canonical terms from `GLOSSARY.md` (single source of truth; check `_Avoid_` entries there rather than relying on memory).
+- User-facing UI copy uses「本地规则识别」「AI 辅助解析」「AI 托管」「AI 识图」rather than internal engineering shorthands (`L1`, `L2`, `BYOK`).
 
 ## 6. Named constants over inline magic literals
 

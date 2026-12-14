@@ -40,6 +40,8 @@ Building several worktrees at once contends over their own `app/build` intermedi
 - Always quote `'@me'` in `gh` commands so PowerShell does not treat `@me` as variable splatting.
 - Pass multi-line text to `gh` via `--body-file <path>`.
 - Never use PowerShell string `.Replace()` for multi-line source edits (CRLF/backtick mismatches silently no-op); use file edit tools instead.
+- For multi-line or double-quoted Python scripts, write a scratch `.py` file and run `python <path>` instead of inline `python -c`.
+- For multi-field `gh ... --jq` queries, use `'[.a, .b] | @tsv'` rather than `"\(.a)"` string interpolation (PowerShell 5.1 strips inner quotes).
 
 ## Local CLI prerequisites
 
@@ -48,7 +50,7 @@ Building several worktrees at once contends over their own `app/build` intermedi
 ## Local ADB
 
 - If `adb` is not on `PATH`, check `D:\dev\platform-tools\platform-tools\adb.exe` or `$env:ANDROID_HOME\platform-tools\adb.exe`.
-- Prefer `uiautomator` text extraction over reading many full-screen PNGs. For Chinese UI, dump to a file and pull it (`adb shell uiautomator dump /sdcard/window_dump.xml`, then `adb pull /sdcard/window_dump.xml`), then extract `text` / `content-desc` attributes via regex. `adb exec-out uiautomator dump /dev/tty` can truncate multibyte text through some PowerShell pipes; use it only when the dump is ASCII.
+- Prefer `uiautomator` text extraction over reading many full-screen PNGs, or run `.\scripts\adb-snap.ps1 -Name <label> -Filter <prefix>` to capture PNG + XML and print matching `testTag`/`text` center coordinates in one step. For ad-hoc Chinese UI dumps, dump to `/sdcard/window_dump.xml` and `adb pull` (`adb exec-out` can truncate multibyte text through PowerShell pipes).
 - Real-device forensics & downgrade recipes:
   - **Large APK install (>50 MB)**: `adb push <apk> /data/local/tmp/app.apk` then `adb shell pm install -r /data/local/tmp/app.apk`. Streaming `adb install` over a relay/VPN link is prone to timeout mid-transfer.
   - **Downgrade install**: `adb install -r -d <apk>` (required when testing an older `versionCode`).

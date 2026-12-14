@@ -7,6 +7,11 @@ Check `app/src/test/java/com/campuseats/testutil/` before writing boilerplate:
 - **`TestFixtures.kt`**: `merchantProfile(...)`, `mealRecord(...)`, `newInMemoryDb(context)`, `newTestDataStore(dir, scope)`.
 - **`ComposeHarness.kt`**: `setThemedContent { ... }`, `setScrollableThemedContent { ... }`, `waitForNode(...)`, `scrollAndClickTag(...)`.
 - **Port fakes**: `FakeClock`, `FakeExternalLaunchPort`, `FakeReminderPort`, `FakeGroupBuyReminderPort`, `FakeCalendarPort`, `FakeNotificationGateway`, `FakeOcrEngine`, `FakeL2ParserClient`, `FakeL2Transport`, `FakeSecretStore`.
+- **High-frequency entry signatures** (read target constructors and a sibling test first so tests compile on the first run):
+  - `MerchantRepository.createMerchant(MerchantDraft(..., channels = emptyList()))`
+  - `GroupBuyRepository.upsert(GroupBuyActivityDraft(...))`
+  - `GroupBuyCaptureService.ingestNotification(...)` / `ingestHostedBatch(HostedBatchRequest(sourceKey = ...))`
+  - `WatchSourceType.GROUP_CHAT`, `ParseMode.LOCAL_ONLY` / `ParseMode.AI_HOSTED`, `SupplyMode.code`
 
 ## Fast feedback loop
 
@@ -20,7 +25,8 @@ When a test fails, narrow immediately with `--tests "com.campuseats.<pkg>.<TestC
 | **Scrollable screens** | Mount `Scaffold` / already-scrollable screens with `setThemedContent`; use `setScrollableThemedContent` only for bare sections | Wrapping a `Scaffold` or `LazyColumn` screen in `Modifier.verticalScroll(...)` (crashes with infinite max height) |
 | **Async state in Robolectric** | Drive coroutines / flows and settle with `composeRule.waitForIdle()` or `ComposeHarness.waitForNode(...)` | Relying on `composeRule.waitUntil` alone (Robolectric does not always pump the main Looper while polling) |
 | **Node matching** | Prefer `testTag`, or disambiguate duplicate text with `onAllNodesWithText(...).onFirst()` | Bare `onNodeWithText(...)` when header + card share the same label |
-| **Off-screen & dialogs** | Call `performScrollTo()` + `assertIsDisplayed()` before clicking off-screen nodes (`performClick()` on a clipped node fails silently without throwing or firing); use `assertExists()` on `AlertDialog` nodes if `assertIsDisplayed()` flakes | Assuming off-screen Compose nodes are visible or clickable without scrolling |
+| **Off-screen & dialogs** | Call `performScrollTo()` + `assertIsDisplayed()` before clicking off-screen nodes (`performClick()` on a clipped node fails silently without throwing or firing); use `assertExists()` on `AlertDialog` nodes if `assertIsDisplayed()` flakes; give `ModalBottomSheet` `rememberModalBottomSheetState(skipPartiallyExpanded = true)` + `verticalScroll` | Assuming off-screen Compose nodes or bottom-sheet buttons are visible without scrolling |
+| **Merged semantics** | Pass `useUnmergedTree = true` when asserting `testTag`s inside clickable `Card`s or `BadgedBox` / `Badge` children | Calling `onNodeWithTag(...)` with default merged tree on nested card/badge tags |
 
 ## Automated mechanical guardrails
 
@@ -33,6 +39,8 @@ When a test fails, narrow immediately with `--tests "com.campuseats.<pkg>.<TestC
 - Compose UI outside `ui/theme/` hardcodes colors (`Color(0x…)` or `Color.White`/`Black`/`Gray`/primaries) instead of `MaterialTheme.colorScheme` / `LocalSemanticColors`, which silently breaks the dark scheme.
 - New `Android*Port` implementations lack a dedicated Robolectric/JVM test file (`*Test.kt`).
 - `CampusEatsApp.kt` declares a parameterized `composable(AppRoutes.*)` route before a static/more-specific route it silently shadows (e.g., `merchant/{merchantId}` before `merchant/new`).
+- Nested `Scaffold(...)` screens accepting `showTopBar: Boolean` omit `contentWindowInsets` (causes double status-bar gap on real devices).
+- `CampusEatsApp.kt` exceeds its line-count ratchet (`3200` lines), forcing new feature orchestration into `ui/<feature>/`.
 
 ## Flake handling & targeted reruns
 

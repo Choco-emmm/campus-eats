@@ -588,4 +588,36 @@ class ArchitectureGuardrailTest {
         assertWithMessage("移除已不存在或已改造完成的护栏白名单条目:\n" + staleGrandfathered.joinToString("\n"))
             .that(staleGrandfathered).isEmpty()
     }
+
+    @Test
+    fun nestedScaffoldWithShowTopBar_mustDeclareContentWindowInsets() {
+        val uiDir = File(resolveAppDir(), "src/main/java/com/campuseats/ui")
+        val violations = mutableListOf<String>()
+        uiDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val text = file.readText()
+                if (Regex("""\bshowTopBar\s*:\s*Boolean\b""").containsMatchIn(text) &&
+                    Regex("""\bScaffold\s*\(""").containsMatchIn(text) &&
+                    !text.contains("contentWindowInsets")
+                ) {
+                    violations += file.relativeTo(uiDir).invariantSeparatorsPath
+                }
+            }
+        assertWithMessage(
+            "带 showTopBar 参数的嵌套 Scaffold 必须显式传入 contentWindowInsets（showTopBar=false 时传 WindowInsets(0,0,0,0)），" +
+                "避免与外层 HomeScreen Scaffold 叠加双倍状态栏留白:\n" + violations.joinToString("\n"),
+        ).that(violations).isEmpty()
+    }
+
+    @Test
+    fun campusEatsApp_lineCountRatchet() {
+        val appFile = File(resolveAppDir(), "src/main/java/com/campuseats/ui/CampusEatsApp.kt")
+        val lineCount = appFile.readLines().size
+        val maxLines = 3200
+        assertWithMessage(
+            "CampusEatsApp.kt 当前 $lineCount 行，超过棘轮上限 $maxLines 行；" +
+                "新功能的状态编排与回调请提取到对应 ui/<feature>/ 协调器，不要继续内联膨胀根壳层。",
+        ).that(lineCount).isAtMost(maxLines)
+    }
 }
