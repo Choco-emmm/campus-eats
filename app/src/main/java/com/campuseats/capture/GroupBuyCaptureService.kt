@@ -782,14 +782,15 @@ class GroupBuyCaptureService(
         )
     }
 
-    private fun inferHostedHistorySlot(
+    private suspend fun inferHostedHistorySlot(
         mergedCurrent: String,
         watch: WatchSource,
         rules: List<BookingWindowRule>,
         supportsMealSlot: Boolean,
     ): CampusMealSlot? {
         if (!supportsMealSlot) return null
-        val parsed = parser.parse(mergedCurrent, clock, watch.effectiveKeywordList(), watch.sourceType)
+        val keywords = resolveKeywords(globalKeywordsProvider(), watch.effectiveKeywordList())
+        val parsed = parser.parse(mergedCurrent, clock, keywords, watch.sourceType)
         val explicitSlot = parsed.slots.firstOrNull()?.bucket?.toMealSlot()
         if (explicitSlot != null) return explicitSlot
         val configuredRules = rules.filter { it.isConfigured }
