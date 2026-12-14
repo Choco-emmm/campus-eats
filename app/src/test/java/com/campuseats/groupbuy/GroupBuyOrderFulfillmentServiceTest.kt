@@ -176,7 +176,11 @@ class GroupBuyOrderFulfillmentServiceTest {
     @Test
     fun savingOrderToPendingActivity_flipsItToJoined() = runTest {
         val pending = activities.upsert(
-            GroupBuyActivityDraft(merchantId = campusMerchantId, summary = "待处理场次")
+            GroupBuyActivityDraft(
+                merchantId = campusMerchantId,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                summary = "本场改发快递",
+            )
         )
 
         service.save(draft(activityId = pending.id), merchantName = "校园小馆")
@@ -206,15 +210,18 @@ class GroupBuyOrderFulfillmentServiceTest {
     }
 
     @Test
-    fun merchantOnlySave_campusMerchantBuildsCampusModeActivity() = runTest {
-        val saved = service.save(
-            draft(activityId = "", calendarSyncEnabled = false),
-            merchantName = "校园小馆",
-            merchantId = campusMerchantId,
-        )
-
-        val activity = requireNotNull(activities.getActivity(saved.activityId))
-        assertThat(activity.activityMode).isEqualTo(GroupBuyActivityMode.CAMPUS_GROUP_MEAL)
+    fun merchantOnlySave_rejectsCampusWithoutPersistingAnOrderOrActivity() = runTest {
+        val before = activities.getAllActivities().map { it.id }
+        val result = runCatching {
+            service.save(
+                draft(activityId = "", calendarSyncEnabled = false),
+                merchantName = "校园小馆",
+                merchantId = campusMerchantId,
+            )
+        }
+        assertThat(result.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(orders.getAllOrders()).isEmpty()
+        assertThat(activities.getAllActivities().map { it.id }).containsExactlyElementsIn(before)
     }
 
     @Test

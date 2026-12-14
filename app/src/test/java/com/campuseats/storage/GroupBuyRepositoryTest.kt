@@ -749,6 +749,31 @@ class GroupBuyRepositoryTest {
     }
 
     @Test
+    fun quickCampusJoinCreatesOneJoinedActivityWithoutAnOrder() = runTest {
+        val merchant = createMerchant("团餐")
+        val joined = repository.quickJoinCampusActivity(merchant.merchant.id, null, "  16号  ")
+        assertThat(repository.getAllActivities().single()).isEqualTo(joined)
+        assertThat(joined.disposition).isEqualTo(GroupBuyDisposition.JOINED)
+        assertThat(joined.pickupNote).isEqualTo("16号")
+        assertThat(joined.mealDateEpochDay).isNotNull()
+        assertThat(GroupBuyOrderRepository(database, clock).getAllOrders()).isEmpty()
+    }
+
+    @Test
+    fun joiningCampusMealRejectsOnlineAndLegacySinglePointMismatch() = runTest {
+        val merchantId = createMerchant("商家").merchant.id
+        pickupPoints.upsert(PickupPointDraft(id = "pp-1", name = "三饭"))
+        val campus = repository.upsert(GroupBuyActivityDraft(merchantId = merchantId, pickupPointId = "pp-1"))
+        val online = repository.upsert(
+            GroupBuyActivityDraft(merchantId = merchantId, activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY),
+        )
+        assertThat(runCatching { repository.joinCampusActivity(campus.id, "pp-out", null) }.exceptionOrNull())
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(runCatching { repository.joinCampusActivity(online.id, null, null) }.exceptionOrNull())
+            .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
     fun completeCampusActivity_setsIsClosedTrue() = runTest {
         val merchant = createMerchant("已取餐商家")
         val activity = repository.upsert(

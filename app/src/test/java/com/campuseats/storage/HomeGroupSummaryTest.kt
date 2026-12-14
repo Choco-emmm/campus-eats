@@ -226,7 +226,7 @@ class HomeGroupSummaryTest {
     }
 
     @Test
-    fun pendingPickup_closedActivityStillKeepsJoinedOrder() {
+    fun pendingPickup_explicitlyCompletedCampusActivityStaysOutEvenWithLegacyOrder() {
         val closedJoined = activity(
             "closed-joined",
             disposition = GroupBuyDisposition.JOINED,
@@ -235,8 +235,7 @@ class HomeGroupSummaryTest {
         )
         val order = order("o-1", closedJoined.id)
 
-        // 开团处置与可订状态分别判断：活动已停接/关闭，待取餐提示仍保留。
-        assertThat(HomeGroupSummary.isPendingPickup(order, closedJoined)).isTrue()
+        assertThat(HomeGroupSummary.pendingPickupEntries(listOf(closedJoined), listOf(order), emptyMap())).isEmpty()
     }
 
     @Test

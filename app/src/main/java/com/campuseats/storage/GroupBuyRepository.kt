@@ -206,7 +206,10 @@ class GroupBuyRepository(
         } else {
             emptyList()
         }
-        if (actualPointId != null && effectiveProvidedIds.isNotEmpty() && actualPointId !in effectiveProvidedIds) {
+        val offered = effectiveProvidedIds + listOfNotNull(primaryPointId)
+        if (activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL &&
+            actualPointId != null && offered.isNotEmpty() && actualPointId !in offered
+        ) {
             throw IllegalArgumentException("实选取餐点不在本场活动提供取餐点范围内")
         }
         val entity = GroupBuyActivityEntity(
@@ -824,6 +827,16 @@ class GroupBuyRepository(
         pickupNote = activity.pickupNote,
     )
 
+    /** 快速记跟团仅选商家时，建活动与选点记忆同一事务提交。 */
+    suspend fun quickJoinCampusActivity(
+        merchantId: String,
+        actualPickupPointId: String?,
+        pickupNote: String?,
+    ): GroupBuyActivity = database.withTransaction {
+        val activity = upsert(GroupBuyActivityDraft(merchantId = merchantId, openAtEpochMillis = clock.nowEpochMillis()))
+        joinCampusActivity(activity.id, actualPickupPointId, pickupNote)
+    }
+
     /**
      * 校园团餐极轻「已跟团」：置位已跟团并保持未结束（驱动首页待取餐），
      * 记录可选实选取餐点（校验落在非空提供点集合内）与单行取餐速记，
@@ -834,15 +847,16 @@ class GroupBuyRepository(
         actualPickupPointId: String?,
         pickupNote: String?,
         watchSourceId: String? = null,
-    ): GroupBuyActivity {
+    ): GroupBuyActivity = database.withTransaction {
         val existing = requireNotNull(activityDao.getById(activityId)?.toDomainWithLinks()) {
             "开团活动不存在"
         }
+        require(existing.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) { "线上团购请记录跟团订单" }
         val cleanPointId = actualPickupPointId?.trim()?.takeIf { it.isNotEmpty() }
         val cleanNote = pickupNote?.trim()?.takeIf { it.isNotEmpty() }
         if (cleanPointId != null &&
-            existing.providedPickupPointIds.isNotEmpty() &&
-            cleanPointId !in existing.providedPickupPointIds
+            existing.offeredPickupPointIds.isNotEmpty() &&
+            cleanPointId !in existing.offeredPickupPointIds
         ) {
             throw IllegalArgumentException("实选取餐点不在本场活动提供取餐点范围内")
         }
@@ -855,26 +869,26 @@ class GroupBuyRepository(
             pickupNote = cleanNote,
             updatedAtEpochMillis = now,
         )
-        database.withTransaction {
-            upsertActivity(entityOf(updated))
-            if (cleanPointId != null) {
-                val resolvedSourceId = watchSourceId?.takeIf { it.isNotBlank() }
-                    ?: watchSourceDao.listForMerchant(existing.merchantId).singleOrNull()?.id
-                if (resolvedSourceId != null) {
-                    watchSourceDao.get(resolvedSourceId)?.let { source ->
-                        watchSourceDao.upsert(source.copy(lastPickupPointId = cleanPointId))
-                    }
+        upsertActivity(entityOf(updated))
+        if (cleanPointId != null) {
+            val resolvedSourceId = watchSourceId?.takeIf { it.isNotBlank() }
+                ?: watchSourceDao.listForMerchant(existing.merchantId).singleOrNull()?.id
+            if (resolvedSourceId != null) {
+                watchSourceDao.get(resolvedSourceId)?.let { source ->
+                    watchSourceDao.upsert(source.copy(lastPickupPointId = cleanPointId))
                 }
             }
         }
-        return requireNotNull(activityDao.getById(activityId)).toDomainWithLinks()
+        requireNotNull(activityDao.getById(activityId)).toDomainWithLinks()
     }
 
     /** 校园团餐「已取餐 / 结束」：置为已结束，立即退出首页待取餐。 */
     suspend fun completeCampusActivity(activityId: String): GroupBuyActivity {
         val existing = requireNotNull(activityDao.getById(activityId)) { "开团活动不存在" }
+        require(existing.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) { "仅校园团餐可标记已取餐" }
         val updated = existing.copy(
             isClosed = true,
+            bookingState = BookingState.CLOSED,
             updatedAtEpochMillis = clock.nowEpochMillis(),
         )
         upsertActivity(updated)

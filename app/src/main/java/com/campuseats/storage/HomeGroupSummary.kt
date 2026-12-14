@@ -66,9 +66,11 @@ object HomeGroupSummary {
             activity.disposition == GroupBuyDisposition.JOINED &&
             !activity.isClosed
 
-    /** 待取餐（订单兼容）：归属「已跟团」活动的订单；活动停接 / 关闭不影响该提示。 */
+    /** 老版跟团会自动置 isClosed，仍需兼容显示。明确结束的校园团餐不再回流。 */
     fun isPendingPickup(order: GroupBuyOrder, activity: GroupBuyActivity?): Boolean =
-        activity != null && activity.disposition == GroupBuyDisposition.JOINED
+        activity != null && activity.id == order.activityId && activity.disposition == GroupBuyDisposition.JOINED &&
+            !(activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL &&
+                activity.isClosed && activity.bookingState == BookingState.CLOSED)
 
     /**
      * 汇总首页「待取餐」列表并按活动去重：
