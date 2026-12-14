@@ -13,6 +13,7 @@ import com.campuseats.storage.CaptureLeadRepository
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyRepository
+import com.campuseats.storage.HostedRerunMarker
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantRepository
 import com.campuseats.storage.SupplyMode
@@ -234,6 +235,35 @@ class HostedRetryFallbackTest {
         val landed = (rerunOutcome as GroupBuyCaptureOutcome.AutoPromoted).activities
         assertThat(landed.map { it.id }).contains(fallbackActivity.id)
         assertThat(preferences.getHostedRerun(fallbackActivity.id)).isNull()
+    }
+
+    @Test
+    fun expiredHostedRerunMarker_isHiddenOnRead() = runTest {
+        val merchantId = seedHostedMerchant("雪媚娘小铺")
+        val activity = requireNotNull(groupBuys.upsertAutoCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchantId,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                openAtEpochMillis = epochMillis(dec14, 10, 0),
+                cutoffAtEpochMillis = epochMillis(dec14, 23, 0),
+                summary = "线上团",
+            ),
+        ))
+        preferences.saveHostedRerun(
+            HostedRerunMarker(
+                activityId = activity.id,
+                sourceKey = "雪媚娘小铺群",
+                sourceName = "雪媚娘小铺群",
+                rawBatchText = "今晚 20:30 截单啦",
+                capturedAtEpochMillis = clock.nowEpochMillis(),
+            ),
+        )
+        assertThat(preferences.getHostedRerun(activity.id)).isNotNull()
+
+        clock.advanceByMillis(UserPreferencesRepository.HOSTED_RERUN_TTL_MILLIS + 1)
+
+        assertThat(preferences.getHostedRerun(activity.id)).isNull()
+        assertThat(preferences.observeHostedReruns().first()).isEmpty()
     }
 
     @Test

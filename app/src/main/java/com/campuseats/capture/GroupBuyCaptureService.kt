@@ -1527,18 +1527,18 @@ class GroupBuyCaptureService(
             pendingVerification = true,
             timeSource = TimeSource.LOCAL_RULE,
         )
-        val activity = groupBuyRepository.upsertWatchCaptured(draft)
-        activity?.let {
-            leadRepository.markAutoCaptured(it)
-            notifyAlert(
-                sourceKey = sourceKey,
-                title = "截单预告 · ${merchant.name}",
-                body = it.summary.ifBlank { "截单时间待核实，保留原文" },
-                activityId = it.id,
-            )
-        }
+        // 0 场 / ≥2 场无法唯一定位，或人工锁定不覆盖：不并入既有进行中场次，
+        // 单独落一条待核实活动保留原文，避免含糊预告被静默归并进错误场次。
+        val activity = groupBuyRepository.upsert(draft.copy(autoCaptured = true, id = null))
+        leadRepository.markAutoCaptured(activity)
+        notifyAlert(
+            sourceKey = sourceKey,
+            title = "截单预告 · ${merchant.name}",
+            body = activity.summary.ifBlank { "截单时间待核实，保留原文" },
+            activityId = activity.id,
+        )
         return GroupBuyCaptureOutcome.AutoPromoted(
-            activities = listOfNotNull(activity),
+            activities = listOf(activity),
             reason = "未来截单预告：场次待核实，保留原文",
             hit = result.matchedHit,
         )

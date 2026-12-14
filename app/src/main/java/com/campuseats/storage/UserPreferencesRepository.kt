@@ -184,7 +184,7 @@ class UserPreferencesRepository(
             usageThresholdReminderMarker = prefs[KEY_USAGE_THRESHOLD_REMINDER_MARKER],
             lastBalanceRefreshEpochMillis = prefs[KEY_LAST_BALANCE_REFRESH_EPOCH_MILLIS],
             mutedUnboundGroups = prefs[KEY_MUTED_UNBOUND_GROUPS].orEmpty().toList(),
-            hostedReruns = readHostedReruns(prefs),
+            hostedReruns = activeHostedReruns(prefs),
             poolPolicy = RecommendationPoolPolicy(
                 includeDelivery = prefs[KEY_POOL_INCLUDE_DELIVERY] ?: true,
                 includeActiveCampusGroupMeal = prefs[KEY_POOL_INCLUDE_ACTIVE_CAMPUS] ?: true,
@@ -366,12 +366,14 @@ class UserPreferencesRepository(
         }
     }
 
-    /** 恢复监听某未绑定群；移出后该群新消息重新可被发现。 */
+    /** 恢复监听某未绑定群；归一化后命中移除，移出后该群新消息重新可被发现。 */
     suspend fun removeMutedUnboundGroup(name: String) {
-        val cleaned = name.trim()
-        if (cleaned.isEmpty()) return
+        val target = BoundSourceMatcher.normalizeName(name)
+        if (target.isEmpty()) return
         dataStore.edit { prefs ->
-            prefs[KEY_MUTED_UNBOUND_GROUPS] = prefs[KEY_MUTED_UNBOUND_GROUPS].orEmpty() - cleaned
+            val remaining = prefs[KEY_MUTED_UNBOUND_GROUPS].orEmpty()
+                .filterNot { BoundSourceMatcher.normalizeName(it) == target }
+            prefs[KEY_MUTED_UNBOUND_GROUPS] = remaining.toSet()
         }
     }
 
@@ -435,6 +437,14 @@ class UserPreferencesRepository(
         val raw = prefs[KEY_HOSTED_RERUNS_JSON] ?: return emptyMap()
         backupJson.decodeFromString<Map<String, HostedRerunMarker>>(raw)
     }.getOrDefault(emptyMap())
+
+    /** 读取侧同样按 24 小时窗口裁剪：过期重跑标记不再上抛，详情页横幅随之消失。 */
+    private fun activeHostedReruns(prefs: Preferences): Map<String, HostedRerunMarker> {
+        val now = clock.nowEpochMillis()
+        return readHostedReruns(prefs).filterValues {
+            it.capturedAtEpochMillis + HOSTED_RERUN_TTL_MILLIS > now
+        }
+    }
 
     /** 记录一次未绑定群线索被人工丢弃；只保留近 7 天窗口内的事件，窗口外旧事件不落盘。 */
     suspend fun recordUnboundGroupDiscard(name: String) {

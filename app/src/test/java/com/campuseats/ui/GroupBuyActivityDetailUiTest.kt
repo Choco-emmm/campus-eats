@@ -120,7 +120,7 @@ class GroupBuyActivityDetailUiTest {
         container = AppContainer(
             clock = clock,
             database = database,
-            preferencesRepository = UserPreferencesRepository(dataStore),
+            preferencesRepository = UserPreferencesRepository(dataStore, clock),
             externalLaunchPort = FakeExternalLaunchPort(),
         )
         resourceRule.database = database

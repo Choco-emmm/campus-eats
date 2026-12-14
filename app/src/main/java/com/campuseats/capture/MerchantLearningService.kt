@@ -14,12 +14,10 @@ import com.campuseats.storage.MerchantLearningSampleRepository
 import com.campuseats.storage.SuspectedRuleCandidate
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.WatchSourceRepository
+import com.campuseats.storage.formatLocalTimeShort
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /**
  * 商家学习反馈编排（ADR-0017 T4）。
@@ -247,8 +245,7 @@ class MerchantLearningService(
     }
 
     private fun formatLocalTime(epochMillis: Long): String =
-        LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMillis), clock.zoneId())
-            .format(LOCAL_TIME_FORMAT)
+        formatLocalTimeShort(epochMillis, clock.zoneId()).orEmpty()
 
     private suspend fun hasEnabledHostedSource(merchantId: String): Boolean =
         watchSources.listForMerchant(merchantId).any {
@@ -270,9 +267,6 @@ class MerchantLearningService(
 
         /** 高权重样本默认短防抖窗口：3 秒。 */
         const val DEFAULT_DEBOUNCE_MILLIS = 3_000L
-
-        /** 本地可读时刻格式：跨日样本仍能看出开 / 截团节奏，避免长毫秒串被误脱敏。 */
-        val LOCAL_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
         val LEARNING_SYSTEM_PROMPT = """
             你是校园团购的商家规律归纳助手。仅根据用户反馈样本，客观总结该商家在开/截团节奏、惯用取餐点、出摊星期、口令与噪音特征上可复用的事实规律；只输出宽容 JSON，不要解释、不要 Markdown。
