@@ -176,7 +176,11 @@ class GroupBuyOrderFulfillmentServiceTest {
     @Test
     fun savingOrderToPendingActivity_flipsItToJoined() = runTest {
         val pending = activities.upsert(
-            GroupBuyActivityDraft(merchantId = campusMerchantId, summary = "待处理场次")
+            GroupBuyActivityDraft(
+                merchantId = campusMerchantId,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                summary = "本场改发快递",
+            )
         )
 
         service.save(draft(activityId = pending.id), merchantName = "校园小馆")
