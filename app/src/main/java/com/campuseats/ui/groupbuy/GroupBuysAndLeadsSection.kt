@@ -947,13 +947,16 @@ private fun LeadCard(
             }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = onAssist,
-                    modifier = Modifier.testTag("lead_l2_$index"),
-                ) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("AI 辅助解析")
+                // 已有 AI 草稿的线索不再重复触发主按钮；尚未解析或解析失败的线索保留入口以便重跑。
+                if (l2Outcome == null) {
+                    FilledTonalButton(
+                        onClick = onAssist,
+                        modifier = Modifier.testTag("lead_l2_$index"),
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI 辅助解析")
+                    }
                 }
                 if (stopClosure) {
                     if (lead.merchantId == null) {
