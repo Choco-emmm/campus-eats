@@ -106,10 +106,14 @@ class MerchantOperatingProfileServiceTest {
     }
 
     @Test
-    fun promoteRule_matchedPickupPoint_linksToSourceAndKeepsRuleNoteEmpty() = runTest {
+    fun promoteRule_matchedPickupPoint_preservesSourceInheritanceAndCampusOverride() = runTest {
         val merchantId = seedMerchant()
         val point = points.addFavoritePoint("三饭天台", listOf("三饭"))
-        watchSources.save(merchantId, "三饭福利群", WatchSourceType.GROUP_CHAT)
+        val inherited = watchSources.save(merchantId, "三饭福利群", WatchSourceType.GROUP_CHAT)
+        val other = points.addFavoritePoint("南门", emptyList())
+        val overridden = watchSources.save(
+            merchantId, "另一校区", WatchSourceType.GROUP_CHAT, pickupPointIds = listOf(other.id),
+        )
         val seeded = suspected.mergeCandidates(
             merchantId,
             listOf(SuspectedRuleCandidate(SuspectedRuleCategory.PICKUP_POINT, "三饭")),
@@ -117,8 +121,9 @@ class MerchantOperatingProfileServiceTest {
 
         service.promoteRule(merchantId, seeded.single().id)
 
-        val sources = watchSources.listForMerchant(merchantId)
-        assertThat(sources.single().pickupPointIds).contains(point.id)
+        assertThat(watchSources.listOwnPointIds(inherited.id)).isEmpty()
+        assertThat(watchSources.listSupportedPointIds(inherited.id)).containsExactly(point.id)
+        assertThat(watchSources.listSupportedPointIds(overridden.id)).containsExactly(other.id)
         val updated = requireNotNull(merchants.getMerchant(merchantId))
         assertThat(updated.merchant.ruleNote).isNull()
         assertThat(suspected.listActive(merchantId)).isEmpty()
@@ -182,6 +187,27 @@ class MerchantOperatingProfileServiceTest {
 
         val aiIndex = text.indexOf("【AI 推测规律")
         assertThat(text.substring(aiIndex)).contains("· 无")
+    }
+
+    @Test
+    fun editAndPromoteRule_lockedSummaryShowsDefaultEvenWhenEveryGroupOverridesIt() = runTest {
+        val merchantId = seedMerchant()
+        val default = points.addFavoritePoint("三饭")
+        val other = points.addFavoritePoint("南门")
+        val source = watchSources.save(
+            merchantId, "另一校区", WatchSourceType.GROUP_CHAT, pickupPointIds = listOf(other.id),
+        )
+        val rule = suspected.mergeCandidates(
+            merchantId,
+            listOf(SuspectedRuleCandidate(SuspectedRuleCategory.PICKUP_POINT, "旧取餐点")),
+        ).single()
+
+        service.editAndPromoteRule(merchantId, rule.id, editedText = "三饭")
+
+        assertThat(watchSources.listSupportedPointIds(source.id)).containsExactly(other.id)
+        val profile = service.profile(merchantId)
+        assertThat(profile.merchant.defaultPickupPointIds).containsExactly(default.id)
+        assertThat(profile.lockedRules).contains(LockedRuleEntry("常用取餐点", "三饭、南门"))
     }
 
     @Test
