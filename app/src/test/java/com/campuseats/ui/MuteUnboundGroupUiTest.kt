@@ -155,7 +155,7 @@ class MuteUnboundGroupUiTest {
         }
 
         composeRule.onNodeWithText("已屏蔽的未绑定群").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("restore_muted_group_${"夜宵拼团群".hashCode()}")
+        composeRule.onNodeWithTag("restore_muted_group_0")
             .performScrollTo()
             .performClick()
         assertThat(restored).isEqualTo("夜宵拼团群")

@@ -73,6 +73,17 @@ class UserPreferencesMuteUnboundGroupTest {
     }
 
     @Test
+    fun removeMutedGroup_matchesNormalizedNameWithWhitespaceAndCase() = runTest {
+        preferences.addMutedUnboundGroup(" 夜宵拼团群 ")
+
+        // 屏蔽时的空白 / 内部空格 / 大小写差异，恢复监听仍应按归一化名命中移除。
+        preferences.removeMutedUnboundGroup("夜宵 拼团群")
+
+        assertThat(preferences.observeMutedUnboundGroups().first()).isEmpty()
+        assertThat(preferences.isMutedUnboundGroup("夜宵拼团群")).isFalse()
+    }
+
+    @Test
     fun discardEvents_countPerGroupWithinWindow() = runTest {
         repeat(2) { preferences.recordUnboundGroupDiscard("夜宵拼团群") }
         preferences.recordUnboundGroupDiscard("甜品福利群")

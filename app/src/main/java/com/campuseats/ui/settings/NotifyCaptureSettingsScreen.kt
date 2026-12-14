@@ -1117,7 +1117,7 @@ private fun MutedUnboundGroupsCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            groups.sorted().forEach { group ->
+            groups.sorted().forEachIndexed { index, group ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "· $group",
@@ -1126,7 +1126,7 @@ private fun MutedUnboundGroupsCard(
                     )
                     OutlinedButton(
                         onClick = { onRestore(group) },
-                        modifier = Modifier.testTag("restore_muted_group_${group.hashCode()}"),
+                        modifier = Modifier.testTag("restore_muted_group_$index"),
                     ) {
                         Text("恢复监听")
                     }

@@ -14,6 +14,7 @@ import com.campuseats.parser.ParseMode
 import com.campuseats.parser.TriggerMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.BookingRepeat
+import com.campuseats.storage.BookingState
 import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.CaptureAuditLogRepository
@@ -221,6 +222,40 @@ class FutureCutoffCaptureTest {
 
         assertThat(outcome).isNotInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
         assertThat(groupBuys.observeActivities().first().all { !it.isClosed }).isTrue()
+
+        // ≥2 场无法唯一定位：绝不联动停接、不落停接线索；原文单独落一条待核实开团活动，
+        // 既有两场保持原样、不被归并改写。
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        val activities = groupBuys.observeActivities().first()
+        val candidates = activities.filter { it.summary?.startsWith("午饭场次") == true }
+        assertThat(candidates).hasSize(2)
+        assertThat(candidates.all { it.bookingState == BookingState.ACCEPTING }).isTrue()
+        val pending = activities.single { it.bookingState == BookingState.UNKNOWN }
+        assertThat(pending.summary).contains("今天午餐 13:30 截团")
+        assertThat(pending.isClosed).isFalse()
+    }
+
+    @Test
+    fun futureCutoff_noCandidates_landsPendingActivityKeepingRawText() = runTest {
+        setupMerchant("二饭烤肉")
+
+        val outcome = newService().ingestNotification(
+            groupKey = "二饭烤肉群",
+            messageId = "m9",
+            text = "二饭烤肉：今天午餐 13:30 截团",
+            epochMillis = clock.nowEpochMillis(),
+        )
+
+        assertThat(outcome).isNotInstanceOf(GroupBuyCaptureOutcome.ClosedExisting::class.java)
+        assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
+        assertThat(leads.observePendingLeads().first()).isEmpty()
+        val activities = groupBuys.observeActivities().first()
+        assertThat(activities).hasSize(1)
+        val pending = activities.single()
+        assertThat(pending.bookingState).isEqualTo(BookingState.UNKNOWN)
+        assertThat(pending.summary).contains("今天午餐 13:30 截团")
+        assertThat(pending.isClosed).isFalse()
     }
 
     @Test

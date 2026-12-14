@@ -2,6 +2,7 @@ package com.campuseats.ui.groupbuy
 
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.formatLocalTimeShort
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -29,13 +30,13 @@ private fun activityDiffEntries(
         add(entry("摘要", original.summary, draft.summary))
     }
     if (original.openAtEpochMillis != draft.openAtEpochMillis) {
-        add(entry("开团时间", formatTime(original.openAtEpochMillis, zoneId), formatTime(draft.openAtEpochMillis, zoneId)))
+        add(entry("开团时间", formatLocalTimeShort(original.openAtEpochMillis, zoneId), formatLocalTimeShort(draft.openAtEpochMillis, zoneId)))
     }
     if (original.cutoffAtEpochMillis != draft.cutoffAtEpochMillis) {
-        add(entry("截单时间", formatTime(original.cutoffAtEpochMillis, zoneId), formatTime(draft.cutoffAtEpochMillis, zoneId)))
+        add(entry("截单时间", formatLocalTimeShort(original.cutoffAtEpochMillis, zoneId), formatLocalTimeShort(draft.cutoffAtEpochMillis, zoneId)))
     }
     if (original.pickupAtEpochMillis != draft.pickupAtEpochMillis) {
-        add(entry("取餐时间", formatTime(original.pickupAtEpochMillis, zoneId), formatTime(draft.pickupAtEpochMillis, zoneId)))
+        add(entry("取餐时间", formatLocalTimeShort(original.pickupAtEpochMillis, zoneId), formatLocalTimeShort(draft.pickupAtEpochMillis, zoneId)))
     }
     if (original.mealDateEpochDay != draft.mealDateEpochDay) {
         add(entry("用餐日", formatDate(original.mealDateEpochDay), formatDate(draft.mealDateEpochDay)))
@@ -57,14 +58,8 @@ private fun entry(label: String, before: String?, after: String?): String {
     return "$label：$beforeText → $afterText"
 }
 
-private fun formatTime(epochMillis: Long?, zoneId: ZoneId): String? = epochMillis?.let {
-    java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), zoneId)
-        .format(LOCAL_TIME_FORMAT)
-}
-
 private fun formatDate(epochDay: Long?): String? = epochDay?.let {
     LocalDate.ofEpochDay(it).format(LOCAL_DATE_FORMAT)
 }
 
-private val LOCAL_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 private val LOCAL_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")
