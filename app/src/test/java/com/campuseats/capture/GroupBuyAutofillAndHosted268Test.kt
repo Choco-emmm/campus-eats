@@ -217,6 +217,86 @@ class GroupBuyAutofillAndHosted268Test {
         assertThat(saved.providedPickupPointIds).containsExactly("hall")
     }
 
+    @Test
+    fun hostedMergeAndCreate_preservesManualCorrectionTimesAndProvidedPickupPoints() = runTest {
+        val id = configureLunch(ParseMode.AI_HOSTED)
+        val initialTransport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"CREATE\",\"summary\":\"午餐接龙\"}]}"}}]}""",
+            ),
+        )
+        service(initialTransport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "幸福小院群",
+                current = listOf(HostedBatchMessage("m1", "午餐开团接龙啦", clock.nowEpochMillis(), null, false)),
+                history = emptyList(),
+            ),
+        )
+        val first = groupBuys.observeActivities().first().single()
+        assertThat(first.pickupAtEpochMillis).isEqualTo(epochMillis(dec14, 12, 5))
+        assertThat(first.providedPickupPointIds).containsExactly("gate", "hall")
+
+        val manualOpen = epochMillis(dec14, 8, 50)
+        val manualCutoff = epochMillis(dec14, 11, 15)
+        val manualPickup = epochMillis(dec14, 12, 35)
+        groupBuys.upsert(
+            GroupBuyActivityDraft(
+                id = first.id,
+                merchantId = id,
+                openAtEpochMillis = manualOpen,
+                cutoffAtEpochMillis = manualCutoff,
+                pickupAtEpochMillis = manualPickup,
+                pickupPointId = "hall",
+                providedPickupPointIds = listOf("hall"),
+                summary = "人工修正",
+            ),
+        )
+
+        val mergeTransport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"MERGE_UPDATE\",\"targetActivityId\":\"${first.id}\",\"openAt\":\"2026-12-14 09:30\",\"cutoffAt\":\"2026-12-14 11:00\",\"pickupAt\":\"2026-12-14 12:15\",\"pickupPointId\":\"gate\",\"pickupPointRaw\":\"广工南门\",\"summary\":\"AI 托管合并覆盖\"}]}"}}]}""",
+            ),
+        )
+        service(mergeTransport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "幸福小院群",
+                current = listOf(HostedBatchMessage("m2", "午餐加菜，广工南门 12:15 取餐", clock.nowEpochMillis() + 60_000L, null, false)),
+                history = emptyList(),
+            ),
+        )
+        val afterMerge = groupBuys.observeActivities().first().single()
+        assertThat(afterMerge.id).isEqualTo(first.id)
+        assertThat(afterMerge.manuallyEdited).isTrue()
+        assertThat(afterMerge.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(afterMerge.openAtEpochMillis).isEqualTo(manualOpen)
+        assertThat(afterMerge.cutoffAtEpochMillis).isEqualTo(manualCutoff)
+        assertThat(afterMerge.pickupAtEpochMillis).isEqualTo(manualPickup)
+        assertThat(afterMerge.providedPickupPointIds).containsExactly("hall")
+        assertThat(afterMerge.summary).isEqualTo("人工修正")
+
+        val createTransport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"CREATE\",\"supplyMode\":\"CAMPUS_GROUP_MEAL\",\"openAt\":\"2026-12-14 09:40\",\"cutoffAt\":\"2026-12-14 10:55\",\"pickupAt\":\"2026-12-14 12:20\",\"pickupPointId\":\"gate\",\"pickupPointRaw\":\"广工南门\",\"summary\":\"AI 托管新建覆盖\"}]}"}}]}""",
+            ),
+        )
+        service(createTransport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "幸福小院群",
+                current = listOf(HostedBatchMessage("m3", "午餐再补一条，广工南门 12:20 取餐", clock.nowEpochMillis() + 120_000L, null, false)),
+                history = emptyList(),
+            ),
+        )
+        val afterCreate = groupBuys.observeActivities().first().single()
+        assertThat(afterCreate.id).isEqualTo(first.id)
+        assertThat(afterCreate.manuallyEdited).isTrue()
+        assertThat(afterCreate.timeSource).isEqualTo(TimeSource.MANUAL)
+        assertThat(afterCreate.openAtEpochMillis).isEqualTo(manualOpen)
+        assertThat(afterCreate.cutoffAtEpochMillis).isEqualTo(manualCutoff)
+        assertThat(afterCreate.pickupAtEpochMillis).isEqualTo(manualPickup)
+        assertThat(afterCreate.providedPickupPointIds).containsExactly("hall")
+        assertThat(afterCreate.summary).isEqualTo("人工修正")
+    }
+
     private fun sampleActivity(
         id: String,
         pickupAt: Long?,
