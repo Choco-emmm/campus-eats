@@ -52,6 +52,7 @@ object GroupBuyTimeParser {
     private val CUTOFF_KEYWORDS = arrayOf(
         "截团", "截单", "截止", "停接",
         "停止接龙", "停止接单", "停止报名", "截止报名",
+        "前下单", "前可下单", "前接龙", "前可接龙", "前报名",
     )
     private val ADJACENT_PM_MARKER = Regex("""(?:下午|晚上|今晚|傍晚|晚间|晚)\s*$""")
 

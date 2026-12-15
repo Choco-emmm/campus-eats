@@ -462,12 +462,14 @@ class BoundSourceAutoIntakeRepositoryTest {
             GroupBuyActivityDraft(
                 merchantId = merchant.merchant.id,
                 activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
-                openAtEpochMillis = clock.nowEpochMillis() - 6L * 24 * 60 * 60 * 1000,
+                openAtEpochMillis = clock.nowEpochMillis(),
                 summary = "上期开售",
                 disposition = GroupBuyDisposition.JOINED,
                 isClosed = true,
             ),
         )
+        // 推进 6 天模拟下一期开团（大橘馒头 12-09 旧团 → 12-15 新团）。
+        clock.advanceByMillis(6L * 24 * 60 * 60 * 1000)
 
         val newActivity = repository.upsertWatchCaptured(
             GroupBuyActivityDraft(

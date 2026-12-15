@@ -107,10 +107,18 @@ data class KeywordList(
         LocalKeywordCategory.BLOCK -> block
     }
 
-    /** 命中某类词的第一条；未命中返回 null。 */
+    /** 命中某类词的第一条；未命中返回 null。开团词自动排除紧邻否定前缀（如「不开团」「暂停开团」）。 */
     fun hit(category: LocalKeywordCategory, text: String): KeywordHit? =
         entries(category)
-            .firstOrNull { it.keyword.isNotEmpty() && text.contains(it.keyword) }
+            .firstOrNull { entry ->
+                if (entry.keyword.isEmpty()) {
+                    false
+                } else if (category == LocalKeywordCategory.OPEN) {
+                    GroupBuyKeywords.containsPositiveOpenKeyword(text, entry.keyword)
+                } else {
+                    text.contains(entry.keyword)
+                }
+            }
             ?.let { KeywordHit(it.keyword, it.origin, it.category) }
 
     fun hitOpen(text: String): KeywordHit? = hit(LocalKeywordCategory.OPEN, text)

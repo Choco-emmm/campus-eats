@@ -329,9 +329,9 @@ class GroupBuyTimeParserTest {
 
     @Test
     fun parsesColloquialChineseNumeralTimesWithPeriodAndSendTime() {
-        // 「下午」语境 + 口语数字时刻：四点五十 → 16:50。
+        // 「下午」语境 + 「前下单」截单语义：四点五十前下单 → 截单 16:50。
         val afternoon = GroupBuyTimeParser.parse("下午菜已出锅，四点五十前下单可出餐", clock)
-        assertThat(afternoon.first { it.openMinuteOfDay != null }.openMinuteOfDay)
+        assertThat(afternoon.first { it.cutoffMinuteOfDay != null }.cutoffMinuteOfDay)
             .isEqualTo(16 * 60 + 50)
 
         // 消息午后送达、无时段词：五点二十 → 17:20，不落 05:20 幽灵时刻。
@@ -389,5 +389,18 @@ class GroupBuyTimeParserTest {
         val shifted = GroupBuyTimeParser.parse("下午五点二十截单", morningClock)
         assertThat(shifted).hasSize(1)
         assertThat(shifted.single().cutoffMinuteOfDay).isEqualTo(17 * 60 + 20)
+    }
+
+    @Test
+    fun negatedOpenKeywords_areIgnoredUnlessAnotherPositiveOccurrenceExists() {
+        val keywords = resolveKeywords(StoredKeywordList.seed(), null)
+        assertThat(keywords.hitOpen("同学们，这周二三店里有学校的团餐单，所以不开团。")).isNull()
+        assertThat(keywords.hitOpen("今天暂停开团，明天恢复")).isNull()
+        assertThat(keywords.hitOpen("暂不接龙，别下单")).isNull()
+        assertThat(GroupBuyKeywords.hasOpenAction("这周二三不开团")).isFalse()
+
+        // 同一条消息里先否定再正向开团时，仍正常识别正向开团动作。
+        assertThat(keywords.hitOpen("今天不开团，明天正常开团")?.keyword).isEqualTo("开团")
+        assertThat(GroupBuyKeywords.hasOpenAction("不限量开团啦")).isTrue()
     }
 }

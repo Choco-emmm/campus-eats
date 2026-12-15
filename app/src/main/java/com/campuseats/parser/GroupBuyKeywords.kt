@@ -32,8 +32,33 @@ object GroupBuyKeywords {
         LocalKeywordCategory.BLOCK -> builtInNoiseActions
     }
 
+    /** 紧邻开团动作词前的否定前缀（如「不开团」「暂停开团」「别下单」），命中时不视为正向开团动作。 */
+    private val NEGATIVE_OPEN_PREFIXES: List<String> = listOf(
+        "暂不", "暂停", "停止", "无法", "不能", "不再",
+        "不", "没", "未", "别", "勿",
+    )
+
+    /**
+     * 判断 [text] 中是否存在未被否定前缀紧邻修饰的 [keyword] 正向命中。
+     * 例如「周二三不开团」返回 false，而「今天不开团，明天开团」在第二处命中时返回 true。
+     */
+    fun containsPositiveOpenKeyword(text: String, keyword: String): Boolean {
+        if (keyword.isEmpty() || text.isEmpty()) return false
+        var start = 0
+        while (start <= text.length - keyword.length) {
+            val idx = text.indexOf(keyword, startIndex = start)
+            if (idx < 0) return false
+            val prefix = text.substring(0, idx).trimEnd()
+            val negated = NEGATIVE_OPEN_PREFIXES.any { prefix.endsWith(it) }
+            if (!negated) return true
+            start = idx + keyword.length
+        }
+        return false
+    }
+
     /** 种子级兜底判定；正式判定走 [resolveKeywords] 产出的 [KeywordList]。 */
-    fun hasOpenAction(text: String): Boolean = builtInOpenActions.any { text.contains(it) }
+    fun hasOpenAction(text: String): Boolean =
+        builtInOpenActions.any { containsPositiveOpenKeyword(text, it) }
 
     fun hasStopAction(text: String): Boolean = builtInStopActions.any { text.contains(it) }
 

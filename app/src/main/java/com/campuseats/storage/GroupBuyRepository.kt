@@ -725,13 +725,15 @@ class GroupBuyRepository(
             .toDomainWithLinks()
             .firstOrNull { activity ->
                 // 线上团购作用域跨天匹配，但已结束（已关单或已过截单）的历史活动绝不能吞掉新一期开团；
-                // 仅在同一天内刚刚被用户「跳过」时做同日防刷保护，次日起一律正常建新团。
+                // 仅在同一天内刚刚结单 / 跳过 / 确认收货时做同日防刷保护，次日起一律正常建新团。
                 if (mode == GroupBuyActivityMode.ONLINE_GROUP_BUY) {
                     val closedOrEnded = activity.isClosed || isCutoffPassedForPostCutoffSplit(activity, mode, now)
                     if (closedOrEnded) {
-                        val skippedToday = activity.disposition == GroupBuyDisposition.SKIPPED &&
-                            activityDateEpochDay(activity, zone) == todayEpochDay
-                        if (!skippedToday) return@firstOrNull false
+                        val activityDay = activityDateEpochDay(activity, zone)
+                        val updatedDay = Instant.ofEpochMilli(activity.updatedAtEpochMillis)
+                            .atZone(zone).toLocalDate().toEpochDay()
+                        val closedSameDay = activityDay == todayEpochDay || updatedDay == todayEpochDay
+                        if (!closedSameDay) return@firstOrNull false
                     }
                 }
                 val protectedByUser = activity.manuallyEdited ||
