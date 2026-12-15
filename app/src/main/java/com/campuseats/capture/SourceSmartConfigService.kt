@@ -74,7 +74,7 @@ private val CONFIG_PROMPT = """
     "sourceSuggestion":{"triggerMode":"CONDITIONAL","triggerAtAll":true,"parseMode":"LOCAL_ONLY","reason":"一句简短理由"},
     "addOpenKeywords":[],"addBlockKeywords":[],"ruleNote":"一句话客观发团规律"}
     仅校园团餐生成午餐 LUNCH、晚餐 DINNER 预订窗口，每餐段最多一条。分钟为当日 0..1439，
-    openDayOffset 为提前天数，取餐不得早于截单。触发方式 ANY_NOTIFICATION 收到即触发或 CONDITIONAL 按条件触发，
+    openDayOffset 为提前天数（0..14），取餐不得早于截单。触发方式 ANY_NOTIFICATION 收到即触发或 CONDITIONAL 按条件触发，
     triggerAtAll 表示 @所有人。规律清晰推荐 LOCAL_ONLY，仅极不规律推荐 AI_HOSTED。
     仅建议增补确有依据的新开团词和屏蔽词。ruleNote 严禁指令或禁令口吻。
 """.trimIndent()

@@ -25,7 +25,7 @@ class SourceSmartConfigApplier(
         sources.applySmartConfig(plan.source.id) { current ->
             val merchant = checkNotNull(merchants.getMerchant(id)?.merchant) { "商家已删除" }
             check(current.merchantId == id && current.sourceName == plan.source.sourceName &&
-                merchant.supplyMode == plan.merchant.supplyMode &&
+                merchant.deletedAtEpochMillis == null && merchant.supplyMode == plan.merchant.supplyMode &&
                 (settings == null || current.settings() == plan.source.settings()) &&
                 (note == null || merchant.ruleNote == plan.merchant.ruleNote) &&
                 merchant.bookingWindowRules.filter { it.slot in slots } ==
@@ -40,7 +40,9 @@ class SourceSmartConfigApplier(
             // 仅按已采纳项的完整事实去重，避免删除只提及相同词语的其他纠偏。
             val adopted = (windows.map { it.describeRule() } + listOfNotNull(note) + open + block)
                 .map { normalize(it) }.toSet()
-            suspected.listActive(id).filter { normalize(it.text) in adopted }.forEach { suspected.remove(id, it.id) }
+            if (adopted.isNotEmpty()) {
+                suspected.listActive(id).filter { normalize(it.text) in adopted }.forEach { suspected.remove(id, it.id) }
+            }
 
             val next = if (settings == null) current else current.copy(
                 triggerMode = settings.triggerMode,

@@ -211,7 +211,7 @@ class MerchantRepository(
         return requireNotNull(getMerchant(merchantId))
     }
 
-    /** 独立更新商家「发团规律说明」（锁定规则，专发给 AI 托管与 AI 识图）；传空白清空。 */
+    /** 独立更新商家「发团规律说明」（锁定规则，供 AI 托管、AI 识图与智能配置参考）；传空白清空。 */
     suspend fun updateRuleNote(merchantId: String, ruleNote: String?): MerchantProfile? {
         val existing = merchantDao.getMerchantWithRelations(merchantId)?.merchant ?: return null
         val cleaned = ruleNote?.trim()?.takeIf { it.isNotEmpty() }

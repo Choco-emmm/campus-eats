@@ -117,7 +117,7 @@ class SourceSmartConfigTest {
         assertThat(log.redacted).isTrue()
     }
 
-    @Test fun defaultSelectionProtectsLockedValuesAndInheritsAllGlobalLists() = runBlocking {
+    @Test fun defaultSelectionProtectsLockedValuesAndInheritsAllGlobalLists() = runBlocking<Unit> {
         val source = prepare()
         val id = source.merchantId
         val old = BookingWindowRule("old", CampusMealSlot.LUNCH, openMinuteOfDay = 450, cutoffMinuteOfDay = 630)
@@ -161,5 +161,29 @@ class SourceSmartConfigTest {
         assertThat(result.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
         assertThat(app.merchantRepository.getMerchant(source.merchantId)!!.merchant.bookingWindowRules).isEmpty()
         assertThat(app.watchSourceRepository.listForMerchant(source.merchantId)).contains(source)
+    }
+
+    @Test fun oneSelectedWordMergesIntoLatestSourceListWithoutTouchingOtherSettings() = runBlocking {
+        val source = prepare()
+        val plan = analyze(source)
+        val manual = StoredKeywordList(open = listOf("限量"), stop = listOf("售罄"), block = listOf("寒暄"))
+        app.watchSourceRepository.updateKeywordList(source.id, manual)
+        val selected = plan.items.single { it.suggestion == "预订" }.id
+        repeat(2) { app.sourceSmartConfigApplier.apply(plan, setOf(selected)) }
+        val current = app.watchSourceRepository.listForMerchant(source.merchantId).single { it.id == source.id }
+        assertThat(current.keywordList).isEqualTo(manual.copy(open = listOf("限量", "预订")))
+        assertThat(current.triggerKeywords).isEqualTo(current.keywordList.open)
+        assertThat(current.parseMode).isEqualTo(ParseMode.AI_HOSTED)
+        assertThat(app.merchantRepository.getMerchant(source.merchantId)!!.merchant.ruleNote).isNull()
+        assertThat(app.merchantSuspectedRuleRepository.listActive(source.merchantId)).hasSize(2)
+    }
+
+    @Test fun invalidResponseAndRequestFailureAreReportedWithoutPartialSuggestions() = runBlocking {
+        val source = prepare()
+        for (response in listOf(Result.success("无法识别"), Result.failure(IllegalStateException()))) {
+            client.response = response
+            val result = app.sourceSmartConfigService.analyze(source.merchantId, source.id)
+            assertThat(result).isEqualTo(SourceSmartConfigResult.Failed)
+        }
     }
 }

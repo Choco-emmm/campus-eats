@@ -1,7 +1,9 @@
 package com.campuseats.capture
 
 import com.campuseats.parser.ParseMode
+import com.campuseats.parser.StoredKeywordList
 import com.campuseats.parser.TriggerMode
+import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.Merchant
@@ -50,9 +52,9 @@ class SourceSmartConfigPlan internal constructor(
             val previous = merchant.bookingWindowRules.filter { it.slot == window.slot }
             val original = previous.takeIf { it.isNotEmpty() }?.joinToString("\n") {
                 it.describeRule() + when (it.repeat) {
-                    com.campuseats.storage.BookingRepeat.DAILY -> ""
-                    com.campuseats.storage.BookingRepeat.WEEKLY -> " 每周 ${it.weekDays}"
-                    com.campuseats.storage.BookingRepeat.MONTHLY -> " 每月 ${it.monthDays}"
+                    BookingRepeat.DAILY -> ""
+                    BookingRepeat.WEEKLY -> " 每周 ${it.weekDays}"
+                    BookingRepeat.MONTHLY -> " 每月 ${it.monthDays}"
                 }
             }
             add(SourceSmartConfigItem(window.id, "预订窗口", window.describeRule(), original))
@@ -80,7 +82,7 @@ private fun JsonObject.number(key: String) = (get(key) as? JsonPrimitive)?.intOr
 
 private fun JsonObject.window(): BookingWindowRule? {
     val offset = if ("openDayOffset" in this) number("openDayOffset") ?: return null else 0
-    if (offset !in 0..31) return null
+    if (offset !in 0..14) return null
     val pickup = number("pickupMinuteOfDay")
     if (this["pickupMinuteOfDay"] != null && this["pickupMinuteOfDay"] != JsonNull &&
         (pickup == null || pickup !in 0..1439)
@@ -108,7 +110,7 @@ internal fun parseSourceSmartConfig(
     response: String,
     merchant: Merchant,
     source: WatchSource,
-    existing: com.campuseats.parser.StoredKeywordList,
+    existing: StoredKeywordList,
 ): SourceSmartConfigPlan? {
     val body = response.replace(Regex("(?is)<think>.*?</think>"), "")
     val start = body.indexOf('{')
