@@ -60,6 +60,7 @@ class GroupBuyLeadL2UiTest {
 
     private fun render(
         outcomes: Map<String, L2AssistOutcome> = emptyMap(),
+        errors: Map<String, String> = emptyMap(),
         needsConfig: Set<String> = emptySet(),
         onAssist: (CaptureLead) -> Unit = {},
         onOpenSettings: () -> Unit = {},
@@ -80,7 +81,7 @@ class GroupBuyLeadL2UiTest {
                     onDeleteActivity = {},
                     onAssistLead = onAssist,
                     leadL2Outcomes = outcomes,
-                    leadL2Errors = emptyMap(),
+                    leadL2Errors = errors,
                     leadL2NeedsConfig = needsConfig,
                     onOpenByokSettings = onOpenSettings,
                 )
@@ -93,6 +94,49 @@ class GroupBuyLeadL2UiTest {
         var assistedId: String? = null
         render(onAssist = { assistedId = it.id })
 
+        composeRule.onNodeWithTag("lead_l2_0").performScrollTo().performClick()
+        assertThat(assistedId).isEqualTo("l-1")
+    }
+
+    @Test
+    fun unparsedLead_showsPrimaryAssistButton() {
+        render()
+
+        composeRule.onNodeWithTag("lead_l2_0").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun parsedLead_hidesPrimaryAssistButtonButKeepsDraftAndActions() {
+        val outcome = L2AssistOutcome(
+            draft = L2Draft(
+                merchantName = "甜品商家A",
+                paidPriceCents = null,
+                couponNote = null,
+                itemNames = emptyList(),
+                slots = listOf(ParsedSlot(dateEpochDay = today.toEpochDay(), pickupMinuteOfDay = 11 * 60 + 45)),
+                summary = "周二下午团",
+            ),
+            redactedPreview = "甜品商家A 双拼 13.8 元",
+            redactedFieldCount = 0,
+        )
+
+        render(outcomes = mapOf("l-1" to outcome))
+
+        composeRule.onNodeWithTag("lead_l2_draft_0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("lead_l2_0").assertDoesNotExist()
+        // 既有绑定 / 转换操作不受影响。
+        composeRule.onNodeWithTag("lead_convert_0").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun failedParseLead_keepsAssistEntryToRetry() {
+        var assistedId: String? = null
+        render(
+            errors = mapOf("l-1" to "AI 辅助解析失败"),
+            onAssist = { assistedId = it.id },
+        )
+
+        composeRule.onNodeWithTag("lead_l2_error_0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("lead_l2_0").performScrollTo().performClick()
         assertThat(assistedId).isEqualTo("l-1")
     }

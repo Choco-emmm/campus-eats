@@ -135,6 +135,29 @@ class DurableInboxConsumerServiceTest {
     }
 
     @Test
+    fun fulfillmentIgnored_recordsIgnoredAuditWithoutActivity() = runTest {
+        val service = newService()
+        sink.outcome = GroupBuyCaptureOutcome.FulfillmentIgnored
+        service.enqueue(
+            InboxEnqueueRequest(
+                sourceKey = "二饭烤肉群",
+                messageId = "msg-f1",
+                text = "已存黄色美团外卖柜，尾号取餐",
+                epochMillis = clock.nowEpochMillis(),
+            ),
+        )
+
+        service.processDue()
+
+        val logs = auditRepository.observeLogs().first()
+        assertThat(logs).hasSize(1)
+        assertThat(logs.single().outcome).isEqualTo("Ignored")
+        assertThat(logs.single().rejectReason).contains("履约")
+        val done = inbox.observeAll().first().single()
+        assertThat(done.status).isEqualTo(InboxStatus.DONE)
+    }
+
+    @Test
     fun recover_afterRestart_resumesInterruptedProcessing_andConsumesPending() = runTest {
         val service = newService()
         service.enqueue(InboxEnqueueRequest("团A", "m-1", "开团消息一", clock.nowEpochMillis()))

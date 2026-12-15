@@ -71,3 +71,32 @@ object MealIdentity {
         }
     }
 }
+
+/**
+ * 校园团餐异常时刻硬拦截口径（GLOSSARY.md「开团活动」）：
+ * 原文未明示凌晨 / 半夜语境时，00:00–05:59 的早段时刻、午餐取餐晚于 15:00、
+ * 晚餐取餐早于 12:00 一律视为倒挂异常，解析 / 历史沿用 / 补全器都不得产出或回填。
+ */
+object MealSlotTimeGuard {
+    /** 凌晨防呆上界：00:00–05:59。 */
+    const val DAWN_END_MINUTE = 6 * 60
+
+    /** 午餐取餐允许的最晚时刻边界：晚于 15:00 视为倒挂。 */
+    const val LUNCH_PICKUP_LATE_MINUTE = 15 * 60
+
+    /** 晚餐取餐允许的最早时刻边界：早于 12:00 视为倒挂。 */
+    const val DINNER_PICKUP_EARLY_MINUTE = 12 * 60
+
+    fun isDawn(minuteOfDay: Int): Boolean = minuteOfDay in 0 until DAWN_END_MINUTE
+
+    /** 取餐时刻与餐段倒挂：午餐过晚 / 晚餐过早。 */
+    fun isPickupInverted(slot: CampusMealSlot?, minuteOfDay: Int): Boolean = when (slot) {
+        CampusMealSlot.LUNCH -> minuteOfDay > LUNCH_PICKUP_LATE_MINUTE
+        CampusMealSlot.DINNER -> minuteOfDay < DINNER_PICKUP_EARLY_MINUTE
+        null -> false
+    }
+
+    /** 取餐时刻是否属于应硬拦截的异常时刻（凌晨或跨餐段倒挂）。 */
+    fun isRejectedPickup(slot: CampusMealSlot?, minuteOfDay: Int): Boolean =
+        isDawn(minuteOfDay) || isPickupInverted(slot, minuteOfDay)
+}

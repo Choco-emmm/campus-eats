@@ -165,20 +165,31 @@ class GroupBuyRepository(
 
         val now = clock.nowEpochMillis()
         val zone = clock.zoneId()
-        val mealDate = draft.mealDateEpochDay
-            ?: existing?.mealDateEpochDay
-            ?: draft.takeIf { it.mealDateResolved }?.let {
-                MealIdentity.mealDateEpochDay(
-                    draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
-                )
-            }
-        val mealSlot = draft.mealSlot
-            ?: existing?.mealSlot
-            ?: draft.takeIf { it.mealSlotResolved }?.let {
-                MealIdentity.mealSlot(
-                    draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
-                )
-            }
+        val isCampusMeal = activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
+        // 线上团购无午 / 晚餐段与用餐日概念（GLOSSARY.md「开团活动」）：任何草稿、既有脏记录
+        // 或时刻推演都不得为其回填用餐日 / 餐段；仅校园团餐允许保留或按锚点时刻推演。
+        val mealDate = if (isCampusMeal) {
+            draft.mealDateEpochDay
+                ?: existing?.mealDateEpochDay
+                ?: draft.takeIf { it.mealDateResolved }?.let {
+                    MealIdentity.mealDateEpochDay(
+                        draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+                    )
+                }
+        } else {
+            null
+        }
+        val mealSlot = if (isCampusMeal) {
+            draft.mealSlot
+                ?: existing?.mealSlot
+                ?: draft.takeIf { it.mealSlotResolved }?.let {
+                    MealIdentity.mealSlot(
+                        draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
+                    )
+                }
+        } else {
+            null
+        }
         // 预告（开订时刻在未来）在确认接单前保持 UNKNOWN，不默认成正在接单；
         // 待核实活动（低置信度 / 缺关键时间）同样保留 UNKNOWN，交人工补全。
         val isFuturePreview = draft.openAtEpochMillis != null &&
@@ -528,6 +539,9 @@ class GroupBuyRepository(
         val activityKey = activity.bookingKey?.takeIf { it.isNotBlank() }
         if (bookingKey != null && activityKey != null && bookingKey != activityKey) return false
 
+        // 线上团购只按商家 + 未结束状态（+ 接龙标识）定位，用餐日与餐段都不参与归场。
+        if (activity.activityMode != GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return true
+
         if (mealDateEpochDay != null) {
             val activityDate = activity.mealDateEpochDay ?: activityDateEpochDay(activity, zone)
             if (activityDate != null && activityDate != mealDateEpochDay) return false
@@ -706,9 +720,22 @@ class GroupBuyRepository(
     ): GroupBuyActivity? {
         val zone = clock.zoneId()
         val now = clock.nowEpochMillis()
+        val todayEpochDay = clock.today().toEpochDay()
         return activityDao.listByMerchant(draft.merchantId)
             .toDomainWithLinks()
             .firstOrNull { activity ->
+                // 线上团购作用域跨天匹配，但已结束（已关单或已过截单）的历史活动绝不能吞掉新一期开团；
+                // 仅在同一天内刚刚结单 / 跳过 / 确认收货时做同日防刷保护，次日起一律正常建新团。
+                if (mode == GroupBuyActivityMode.ONLINE_GROUP_BUY) {
+                    val closedOrEnded = activity.isClosed || isCutoffPassedForPostCutoffSplit(activity, mode, now)
+                    if (closedOrEnded) {
+                        val activityDay = activityDateEpochDay(activity, zone)
+                        val updatedDay = Instant.ofEpochMilli(activity.updatedAtEpochMillis)
+                            .atZone(zone).toLocalDate().toEpochDay()
+                        val closedSameDay = activityDay == todayEpochDay || updatedDay == todayEpochDay
+                        if (!closedSameDay) return@firstOrNull false
+                    }
+                }
                 val protectedByUser = activity.manuallyEdited ||
                     activity.disposition == GroupBuyDisposition.JOINED ||
                     activity.disposition == GroupBuyDisposition.SKIPPED

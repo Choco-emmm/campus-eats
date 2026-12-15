@@ -278,6 +278,7 @@ open class AppContainer(
             secretStore = l2SecretStore,
             l2Client = l2Client,
             clock = clock,
+            watchSources = watchSourceRepository,
         )
     }
 
@@ -421,6 +422,10 @@ open class AppContainer(
             alertsEnabled = {
                 preferencesRepository.observePreferences().first().captureAlertsEnabled
             },
+            mutedUnboundGroupsProvider = {
+                preferencesRepository.observePreferences().first().mutedUnboundGroups.toSet()
+            },
+            hostedRerunStore = preferencesRepository,
             resolveVision = { visionEnvironmentResolver.current() },
             l2Client = l2Client,
             imageDataUrlProvider = { imageDataUrlProvider(it) },

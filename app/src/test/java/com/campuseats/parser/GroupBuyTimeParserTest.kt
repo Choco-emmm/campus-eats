@@ -5,6 +5,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Test
 import java.time.LocalDate
+import java.time.ZoneId
 
 class GroupBuyTimeParserTest {
 
@@ -324,5 +325,82 @@ class GroupBuyTimeParserTest {
         assertThat(slots.map { it.bucket }.distinct()).containsExactly(TimeBucket.EVENING)
         val cutoff = slots.first { it.cutoffMinuteOfDay != null }
         assertThat(cutoff.cutoffMinuteOfDay).isEqualTo(10 * 60 + 30)
+    }
+
+    @Test
+    fun parsesColloquialChineseNumeralTimesWithPeriodAndSendTime() {
+        // 「下午」语境 + 「前下单」截单语义：四点五十前下单 → 截单 16:50。
+        val afternoon = GroupBuyTimeParser.parse("下午菜已出锅，四点五十前下单可出餐", clock)
+        assertThat(afternoon.first { it.cutoffMinuteOfDay != null }.cutoffMinuteOfDay)
+            .isEqualTo(16 * 60 + 50)
+
+        // 消息午后送达、无时段词：五点二十 → 17:20，不落 05:20 幽灵时刻。
+        val arrival = GroupBuyTimeParser.parse("五点二十左右到", clock)
+        assertThat(arrival.first { it.pickupMinuteOfDay != null }.pickupMinuteOfDay)
+            .isEqualTo(17 * 60 + 20)
+
+        // 十点五十不在凌晨防呆区间，保持上午 10:50。
+        val morning = GroupBuyTimeParser.parse("十点五十截单", clock)
+        assertThat(morning.first { it.cutoffMinuteOfDay != null }.cutoffMinuteOfDay)
+            .isEqualTo(10 * 60 + 50)
+
+        val noon = GroupBuyTimeParser.parse("十二点开团", clock)
+        assertThat(noon.first { it.openMinuteOfDay != null }.openMinuteOfDay).isEqualTo(12 * 60)
+    }
+
+    @Test
+    fun dawnGuard_dropsEarlyHourWithoutExplicitDawnContext() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val morningClock = FakeClock(
+            LocalDate.of(2025, 10, 9).atTime(9, 0).atZone(zone).toInstant().toEpochMilli(),
+            zone,
+        )
+        // 上午送达且无午后语境：四点五十属于异常凌晨时刻，丢弃而非落 04:50。
+        val dropped = GroupBuyTimeParser.parse("四点五十自提", morningClock)
+        assertThat(dropped.any { it.pickupMinuteOfDay != null }).isFalse()
+
+        // 明示「凌晨」语境时保留早段时刻。
+        val explicit = GroupBuyTimeParser.parse("凌晨四点五十开团", morningClock)
+        assertThat(explicit).hasSize(1)
+        assertThat(explicit.single().openMinuteOfDay).isEqualTo(4 * 60 + 50)
+    }
+
+    @Test
+    fun crossSlotInvertedPickup_isDroppedWithoutEstimatingCutoff() {
+        // 午餐取餐晚于 15:00：倒挂时刻丢弃取餐字段，截单 / 开团字段保留。
+        val lunchLate = GroupBuyTimeParser.parse("午餐 16:20 取餐", clock)
+        assertThat(lunchLate).hasSize(1)
+        assertThat(lunchLate.single().pickupMinuteOfDay).isNull()
+
+        // 正常边界内的取餐时刻保留：午餐 12:20、晚餐 17:30。
+        val lunchOk = GroupBuyTimeParser.parse("午餐 12:20 取餐", clock).single()
+        assertThat(lunchOk.pickupMinuteOfDay).isEqualTo(12 * 60 + 20)
+        val dinnerOk = GroupBuyTimeParser.parse("晚餐 17:30 取餐", clock).single()
+        assertThat(dinnerOk.pickupMinuteOfDay).isEqualTo(17 * 60 + 30)
+    }
+
+    @Test
+    fun dawnGuard_afternoonContextShiftsEarlyHourToPm() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val morningClock = FakeClock(
+            LocalDate.of(2025, 10, 9).atTime(9, 0).atZone(zone).toInstant().toEpochMilli(),
+            zone,
+        )
+        val shifted = GroupBuyTimeParser.parse("下午五点二十截单", morningClock)
+        assertThat(shifted).hasSize(1)
+        assertThat(shifted.single().cutoffMinuteOfDay).isEqualTo(17 * 60 + 20)
+    }
+
+    @Test
+    fun negatedOpenKeywords_areIgnoredUnlessAnotherPositiveOccurrenceExists() {
+        val keywords = resolveKeywords(StoredKeywordList.seed(), null)
+        assertThat(keywords.hitOpen("同学们，这周二三店里有学校的团餐单，所以不开团。")).isNull()
+        assertThat(keywords.hitOpen("今天暂停开团，明天恢复")).isNull()
+        assertThat(keywords.hitOpen("暂不接龙，别下单")).isNull()
+        assertThat(GroupBuyKeywords.hasOpenAction("这周二三不开团")).isFalse()
+
+        // 同一条消息里先否定再正向开团时，仍正常识别正向开团动作。
+        assertThat(keywords.hitOpen("今天不开团，明天正常开团")?.keyword).isEqualTo("开团")
+        assertThat(GroupBuyKeywords.hasOpenAction("不限量开团啦")).isTrue()
     }
 }

@@ -1,10 +1,12 @@
 package com.campuseats.capture
 
 import com.campuseats.parser.CountdownCutoffDetector
+import com.campuseats.parser.FutureCutoffDetector
 import com.campuseats.parser.GroupBuyKeywords
 import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.storage.CaptureLead
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.MealIdentity
 import java.time.ZoneId
@@ -28,13 +30,15 @@ object StopClosureLeadClassifier {
      * 旧数据 / 手工线索无类别字段时回退内置词表正文扫描。倒计时 / 开团动作词正文与未命中返回 null。
      */
     fun hitStopKeyword(lead: CaptureLead): String? {
-        if (lead.hitCategory == LocalKeywordCategory.STOP.name) {
-            return lead.hitKeyword
-        }
         val text = lead.rawText ?: return null
         if (CountdownCutoffDetector.minutes(text) != null) return null
+        // 未来截单预告仍在接单：与编排层同一套判定，不渲染成停接线索。
+        if (FutureCutoffDetector.hasCutoffMoment(text)) return null
         if (GroupBuyKeywords.hasOpenAction(text)) return null
-        return GroupBuyKeywords.firstStopActionHit(text)
+        return when {
+            lead.hitCategory == LocalKeywordCategory.STOP.name -> lead.hitKeyword
+            else -> GroupBuyKeywords.firstStopActionHit(text)
+        }
     }
 
     /**
@@ -65,6 +69,8 @@ object StopClosureLeadClassifier {
 
     private fun scopeMatches(activity: GroupBuyActivity, slot: LeadSlot?, zoneId: ZoneId): Boolean {
         if (slot == null) return true
+        // 线上团购不按用餐日 / 餐段归场，只比对商家与接龙标识。
+        if (activity.activityMode != GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return true
         val activityDate = activity.mealDateEpochDay
             ?: MealIdentity.mealDateEpochDay(
                 activity.openAtEpochMillis, activity.cutoffAtEpochMillis, activity.pickupAtEpochMillis, zoneId,

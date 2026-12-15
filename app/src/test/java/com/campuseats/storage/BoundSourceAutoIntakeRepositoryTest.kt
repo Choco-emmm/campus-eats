@@ -455,6 +455,37 @@ class BoundSourceAutoIntakeRepositoryTest {
         assertThat(newActivity.bookingKey).isEqualTo("MINI_PROGRAM:#小程序://群接龙/tokenx")
     }
 
+    @Test
+    fun closedJoinedOnlineGroupBuy_doesNotSwallowNewOnlineActivity() = runTest {
+        val merchant = createMerchant("大橘馒头", SupplyMode.ONLINE_BAKERY)
+        val oldActivity = repository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                openAtEpochMillis = clock.nowEpochMillis(),
+                summary = "上期开售",
+                disposition = GroupBuyDisposition.JOINED,
+                isClosed = true,
+            ),
+        )
+        // 推进 6 天模拟下一期开团（大橘馒头 12-09 旧团 → 12-15 新团）。
+        clock.advanceByMillis(6L * 24 * 60 * 60 * 1000)
+
+        val newActivity = repository.upsertWatchCaptured(
+            GroupBuyActivityDraft(
+                merchantId = merchant.merchant.id,
+                activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                openAtEpochMillis = clock.nowEpochMillis(),
+                summary = "新一期小程序开售咯",
+                autoCaptured = true,
+            ),
+        )
+
+        assertThat(newActivity).isNotNull()
+        assertThat(newActivity!!.id).isNotEqualTo(oldActivity.id)
+        assertThat(repository.observeActivities().first()).hasSize(2)
+    }
+
     private class FakeSuppressionPort : AutoCaptureSuppressionPort {
         val suppressed = mutableSetOf<String>()
 

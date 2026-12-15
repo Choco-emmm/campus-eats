@@ -299,6 +299,39 @@ class GroupBuyAutofillAndHosted268Test {
         assertThat(afterCreate.summary).isEqualTo("人工修正")
     }
 
+    @Test
+    fun hostedOnlineGroupBuy_createDraftWithoutMealSlot() = runTest {
+        val id = merchants.createMerchant(
+            MerchantDraft(
+                name = "线上吐司",
+                supplyMode = SupplyMode.ONLINE_BAKERY,
+                channels = emptyList(),
+            ),
+        ).merchant.id
+        watchSources.save(
+            merchantId = id,
+            sourceName = "吐司福利群",
+            sourceType = WatchSourceType.GROUP_CHAT,
+            triggerMode = TriggerMode.ANY_NOTIFICATION,
+            parseMode = ParseMode.AI_HOSTED,
+        )
+        val transport = FakeL2Transport(
+            Result.success(
+                """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"CREATE\",\"supplyMode\":\"ONLINE_BAKERY\",\"openAt\":\"2026-12-14 10:00\",\"cutoffAt\":\"2026-12-14 20:00\",\"summary\":\"晚间团\"}]}"}}]}""",
+            ),
+        )
+        service(transport).ingestHostedBatch(
+            HostedBatchRequest(
+                sourceKey = "吐司福利群",
+                current = listOf(HostedBatchMessage("m1", "中午12点开团，今晚截单", clock.nowEpochMillis(), null, false)),
+                history = emptyList(),
+            ),
+        )
+        val saved = groupBuys.observeActivities().first().single()
+        assertThat(saved.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+        assertThat(saved.mealSlot).isNull()
+    }
+
     private fun sampleActivity(
         id: String,
         pickupAt: Long?,
@@ -428,6 +461,94 @@ class GroupBuyAutofillAndHosted268Test {
             zoneId = zone,
         )
         assertThat(oneMillisBeforeRejected.pickupAtEpochMillis).isNull()
+    }
+
+    @Test
+    fun pureResolver_rejectsDawnAndCrossSlotPickup_andSkipsInvertedHistory() {
+        val lunchCutoff = epochMillis(dec14, 11, 30)
+
+        // 午餐取餐晚于 15:00：显式倒挂取餐被硬拦截。
+        val lateLunch = GroupBuyAutofillResolver.resolve(
+            explicitPickupAt = epochMillis(dec14, 16, 20),
+            explicitPointIds = emptyList(),
+            cutoffAtEpochMillis = lunchCutoff,
+            mealDateEpochDay = dec14.toEpochDay(),
+            matchedRule = null,
+            effectiveDefaultPointIds = emptyList(),
+            recentConfirmedSameSlot = emptyList(),
+            zoneId = zone,
+            mealSlot = CampusMealSlot.LUNCH,
+        )
+        assertThat(lateLunch.pickupAtEpochMillis).isNull()
+
+        // 晚餐取餐早于 12:00：显式倒挂取餐被硬拦截。
+        val morningDinner = GroupBuyAutofillResolver.resolve(
+            explicitPickupAt = epochMillis(dec14, 10, 30),
+            explicitPointIds = emptyList(),
+            cutoffAtEpochMillis = epochMillis(dec14, 17, 0),
+            mealDateEpochDay = dec14.toEpochDay(),
+            matchedRule = null,
+            effectiveDefaultPointIds = emptyList(),
+            recentConfirmedSameSlot = emptyList(),
+            zoneId = zone,
+            mealSlot = CampusMealSlot.DINNER,
+        )
+        assertThat(morningDinner.pickupAtEpochMillis).isNull()
+
+        // 无凌晨 / 半夜语境的 04:30 取餐：硬拦截。
+        val dawn = GroupBuyAutofillResolver.resolve(
+            explicitPickupAt = epochMillis(dec14, 4, 30),
+            explicitPointIds = emptyList(),
+            cutoffAtEpochMillis = lunchCutoff,
+            mealDateEpochDay = dec14.toEpochDay(),
+            matchedRule = null,
+            effectiveDefaultPointIds = emptyList(),
+            recentConfirmedSameSlot = emptyList(),
+            zoneId = zone,
+            mealSlot = CampusMealSlot.LUNCH,
+        )
+        assertThat(dawn.pickupAtEpochMillis).isNull()
+
+        // 历史模板沿用：午餐历史 16:20 倒挂被跳过，无其他候选时留空，不据此估算截单。
+        val invertedHistory = listOf(
+            sampleActivity("h-inverted", pickupAt = epochMillis(dec14.minusDays(1), 16, 20)),
+        )
+        val fromInvertedHistory = GroupBuyAutofillResolver.resolve(
+            explicitPickupAt = null,
+            explicitPointIds = emptyList(),
+            cutoffAtEpochMillis = lunchCutoff,
+            mealDateEpochDay = dec14.toEpochDay(),
+            matchedRule = null,
+            effectiveDefaultPointIds = emptyList(),
+            recentConfirmedSameSlot = invertedHistory,
+            zoneId = zone,
+            mealSlot = CampusMealSlot.LUNCH,
+        )
+        assertThat(fromInvertedHistory.pickupAtEpochMillis).isNull()
+
+        // 预订窗口规则取餐倒挂：规则候选被拒，回落到历史有效时刻。
+        val lateRule = BookingWindowRule(
+            id = "r-late",
+            slot = CampusMealSlot.LUNCH,
+            openMinuteOfDay = 9 * 60,
+            cutoffMinuteOfDay = 11 * 60 + 30,
+            pickupMinuteOfDay = 16 * 60 + 30,
+        )
+        val validHistory = listOf(
+            sampleActivity("h-ok", pickupAt = epochMillis(dec14.minusDays(1), 12, 30)),
+        )
+        val ruleRejectedFallsBack = GroupBuyAutofillResolver.resolve(
+            explicitPickupAt = null,
+            explicitPointIds = emptyList(),
+            cutoffAtEpochMillis = lunchCutoff,
+            mealDateEpochDay = dec14.toEpochDay(),
+            matchedRule = lateRule,
+            effectiveDefaultPointIds = emptyList(),
+            recentConfirmedSameSlot = validHistory,
+            zoneId = zone,
+            mealSlot = CampusMealSlot.LUNCH,
+        )
+        assertThat(ruleRejectedFallsBack.pickupAtEpochMillis).isEqualTo(epochMillis(dec14, 12, 30))
     }
 
     @Test

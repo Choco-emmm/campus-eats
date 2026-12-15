@@ -129,6 +129,19 @@ class NotificationCaptureOrchestrator(
             recordFilteredNoise(snapshot.packageName)
             return NotificationHandleResult(decision, outcome)
         }
+        // 纯履约到货 / 存柜通知：忽略且不新建活动，捕获审计记为已忽略。
+        if (outcome == GroupBuyCaptureOutcome.FulfillmentIgnored) {
+            auditRepository.record(
+                sourceName = accepted.source.name,
+                channelId = snapshot.channelId,
+                title = accepted.sourceKey,
+                bodyPreview = snapshot.text,
+                outcome = "Ignored",
+                cleaned = false,
+                rejectReason = "纯履约到货 / 存柜通知",
+            )
+            return NotificationHandleResult(decision, outcome)
+        }
 
         val leadId = (outcome as? GroupBuyCaptureOutcome.LeadCreated)?.lead?.id
         val activityId = when (outcome) {

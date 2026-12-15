@@ -106,6 +106,9 @@ import java.time.format.DateTimeFormatter
 
 private val DAY_HEADER_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
 
+/** 同一未绑定群近 7 天丢弃线索达到该次数时，在线索卡片展示一键屏蔽降噪提示。 */
+private const val MUTE_HINT_DISCARD_THRESHOLD = 2
+
 /**
  * 「开团与线索」主内容：待核实捕获线索收件箱 + 正式开团活动时间线。
  */
@@ -144,6 +147,12 @@ fun GroupBuysAndLeadsSection(
     onOpenByokSettings: () -> Unit = {},
     leadSourceNames: Map<String, String> = emptyMap(),
     onIgnoreSource: (String) -> Unit = {},
+    /** 各未绑定群近 7 天被丢弃线索次数；达到阈值时在线索卡片展示一键屏蔽降噪提示。 */
+    discardCountsBySource: Map<String, Int> = emptyMap(),
+    /** 一键屏蔽某未绑定群：加入静默名单并清理该群待处理线索。 */
+    onMuteGroup: (String) -> Unit = {},
+    /** 跳转识别词表页按需删词。 */
+    onOpenKeywordLexicon: () -> Unit = {},
     ordersByActivity: Map<String, List<GroupBuyOrder>> = emptyMap(),
     defaultDestinationProvince: String? = null,
     orderPhotoPort: com.campuseats.capture.MealPhotoPort? = null,
@@ -291,6 +300,7 @@ fun GroupBuysAndLeadsSection(
             leads.forEachIndexed { index, lead ->
                 val outcome = leadL2Outcomes[lead.id]
                 val sourceName = leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }
+                val discardCount = sourceName?.let { discardCountsBySource[it] } ?: 0
                 val stopCandidates = if (StopClosureLeadClassifier.isStopClosureLead(lead)) {
                     StopClosureLeadClassifier.candidates(lead, activities, zoneId)
                 } else {
@@ -303,10 +313,13 @@ fun GroupBuysAndLeadsSection(
                     merchantName = merchants.firstOrNull { it.merchant.id == lead.merchantId }?.merchant?.name
                         ?: lead.candidateMerchantName,
                     zoneId = zoneId,
+                    supportsMealSlot = merchants.firstOrNull { it.merchant.id == lead.merchantId }
+                        ?.merchant?.supplyMode?.supportsMealSlot ?: true,
                     l2Outcome = outcome,
                     l2Error = leadL2Errors[lead.id],
                     l2NeedsConfig = lead.id in leadL2NeedsConfig,
                     stopCandidates = stopCandidates,
+                    deNoiseHint = discardCount >= MUTE_HINT_DISCARD_THRESHOLD,
                     onAssist = { onAssistLead(lead) },
                     onOpenSettings = onOpenByokSettings,
                     onConvert = { convertingLead = lead },
@@ -319,6 +332,8 @@ fun GroupBuysAndLeadsSection(
                     onStopClosurePick = { stopClosureLead = lead },
                     onDiscard = { onDiscardLead(lead) },
                     onIgnoreSource = sourceName?.let { source -> { onIgnoreSource(source) } },
+                    onMuteGroup = { sourceName?.let(onMuteGroup) },
+                    onOpenKeywordLexicon = onOpenKeywordLexicon,
                 )
             }
         }
@@ -749,6 +764,8 @@ private fun LeadCard(
     sourceName: String?,
     merchantName: String?,
     zoneId: ZoneId,
+    /** 归属商家是否按午 / 晚餐段归场；线上团购线索不展示餐段标签。 */
+    supportsMealSlot: Boolean = true,
     l2Outcome: L2AssistOutcome?,
     l2Error: String?,
     l2NeedsConfig: Boolean,
@@ -761,6 +778,9 @@ private fun LeadCard(
     onStopClosurePick: () -> Unit,
     onDiscard: () -> Unit,
     onIgnoreSource: (() -> Unit)?,
+    deNoiseHint: Boolean = false,
+    onMuteGroup: () -> Unit = {},
+    onOpenKeywordLexicon: () -> Unit = {},
 ) {
     val stopClosure = StopClosureLeadClassifier.isStopClosureLead(lead)
     val stopKeyword = StopClosureLeadClassifier.hitStopKeyword(lead)
@@ -768,7 +788,9 @@ private fun LeadCard(
     val stopBasis = buildList {
         stopKeyword?.let { add("停接词「$it」") }
         merchantName?.takeIf { it.isNotBlank() }?.let { add("归属商家：$it") }
-        lead.slots.firstOrNull()?.let { slot -> add(slotLabel(slot, zoneId)) }
+        lead.slots.firstOrNull()?.let { slot ->
+            if (supportsMealSlot) add(slotLabel(slot, zoneId))
+        }
     }.joinToString("；")
 
     Card(
@@ -898,7 +920,7 @@ private fun LeadCard(
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     lead.slots.forEach { slot ->
-                        SlotCandidatePill(slot = slot, zoneId = zoneId)
+                        SlotCandidatePill(slot = slot, zoneId = zoneId, showSlot = supportsMealSlot)
                     }
                 }
             }
@@ -916,14 +938,25 @@ private fun LeadCard(
                 }
             }
 
+            if (deNoiseHint) {
+                MuteSuggestionBar(
+                    index = index,
+                    onMute = onMuteGroup,
+                    onOpenLexicon = onOpenKeywordLexicon,
+                )
+            }
+
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = onAssist,
-                    modifier = Modifier.testTag("lead_l2_$index"),
-                ) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("AI 辅助解析")
+                // 已有 AI 草稿的线索不再重复触发主按钮；尚未解析或解析失败的线索保留入口以便重跑。
+                if (l2Outcome == null) {
+                    FilledTonalButton(
+                        onClick = onAssist,
+                        modifier = Modifier.testTag("lead_l2_$index"),
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI 辅助解析")
+                    }
                 }
                 if (stopClosure) {
                     if (lead.merchantId == null) {
@@ -986,10 +1019,57 @@ private fun LeadCard(
                     }
                 }
                 TextButton(
+                    onClick = onMuteGroup,
+                    modifier = Modifier.testTag("lead_mute_group_$index"),
+                ) {
+                    Text("屏蔽此群（不再捕获）")
+                }
+                TextButton(
                     onClick = onDiscard,
                     modifier = Modifier.testTag("lead_discard_$index"),
                 ) {
                     Text("丢弃")
+                }
+            }
+        }
+    }
+}
+
+/** 连续丢弃降噪提示：给出一键屏蔽与跳转识别词表两条出口。 */
+@Composable
+private fun MuteSuggestionBar(
+    index: Int,
+    onMute: () -> Unit,
+    onOpenLexicon: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lead_denoise_hint_$index"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "该群近 7 天已产生多条被丢弃线索，可一键屏蔽，或先调整识别词表。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onMute,
+                    modifier = Modifier.testTag("lead_mute_hint_$index"),
+                ) {
+                    Text("屏蔽此群")
+                }
+                TextButton(
+                    onClick = onOpenLexicon,
+                    modifier = Modifier.testTag("lead_lexicon_hint_$index"),
+                ) {
+                    Text("调整词表")
                 }
             }
         }
@@ -1039,10 +1119,10 @@ private fun L2LeadDraftCard(index: Int, outcome: L2AssistOutcome, zoneId: ZoneId
 
 /** 候选场次 Chip：归一化日期 / 餐段 / 时刻为主标签，原文片段附在下方便于回溯来源。 */
 @Composable
-private fun SlotCandidatePill(slot: LeadSlot, zoneId: ZoneId) {
+private fun SlotCandidatePill(slot: LeadSlot, zoneId: ZoneId, showSlot: Boolean = true) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         StatusPill(
-            text = slotLabel(slot, zoneId),
+            text = slotLabel(slot, zoneId, showSlot),
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         )
@@ -1056,14 +1136,14 @@ private fun SlotCandidatePill(slot: LeadSlot, zoneId: ZoneId) {
     }
 }
 
-private fun slotLabel(slot: LeadSlot, zoneId: ZoneId): String {
+private fun slotLabel(slot: LeadSlot, zoneId: ZoneId, showSlot: Boolean = true): String {
     val date = LocalDate.ofEpochDay(slot.dateEpochDay)
     val open = slot.openMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     val cutoff = slot.cutoffMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     val pickup = slot.pickupMinuteOfDay?.let { "%02d:%02d".format(it / 60, it % 60) }
     return buildString {
         append(date.format(DateTimeFormatter.ofPattern("M/d")))
-        slot.mealSlot?.let { append(" ${it.displayName}") }
+        if (showSlot) slot.mealSlot?.let { append(" ${it.displayName}") }
         open?.let { append(" 开团 $it") }
         cutoff?.let { append(" 截单 $it") }
         pickup?.let { append(" 取餐 $it") }

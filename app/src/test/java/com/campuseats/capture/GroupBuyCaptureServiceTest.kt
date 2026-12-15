@@ -7,6 +7,7 @@ import com.campuseats.storage.MerchantMatchTier
 import com.campuseats.storage.CaptureLeadSource
 import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyDisposition
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
@@ -416,6 +417,31 @@ class GroupBuyCaptureServiceTest {
         assertThat(outcome).isInstanceOf(GroupBuyCaptureOutcome.AutoPromoted::class.java)
         val activities = groupBuys.observeActivities().first()
         assertThat(activities).hasSize(1)
+    }
+
+    @Test
+    fun onlineGroupBuy_periodWordsNeverPersistMealSlot() = runTest {
+        val merchant = createMerchant("线上吐司", supplyMode = SupplyMode.ONLINE_BAKERY)
+        val watchSources = WatchSourceRepository(database, clock)
+        watchSources.save(merchant.merchant.id, "吐司福利群", WatchSourceType.GROUP_CHAT)
+        val watchedService = GroupBuyCaptureService(
+            ocrEngine = ocrEngine,
+            merchants = merchants,
+            leadRepository = leadRepository,
+            groupBuyRepository = groupBuys,
+            clock = clock,
+            watchSources = watchSources,
+        )
+
+        watchedService.ingestNotification(
+            "吐司福利群", "m1", "线上吐司：12月14日中午12点开团，今晚12点截单啦", now,
+        )
+
+        val activities = groupBuys.observeActivities().first()
+        assertThat(activities).hasSize(1)
+        val activity = activities.single()
+        assertThat(activity.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
+        assertThat(activity.mealSlot).isNull()
     }
 
     @Test
