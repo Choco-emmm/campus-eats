@@ -76,6 +76,29 @@ class WatchSourceRepository(
      */
     private val writeLock = Mutex()
 
+    /** 与手工编辑保持相同加锁顺序。商家锁定规则和来源配置一同提交或回滚。 */
+    internal suspend fun applySmartConfig(
+        sourceId: String,
+        update: suspend (WatchSource) -> WatchSource,
+    ) = writeLock.withLock {
+        database.withTransaction {
+            val row = checkNotNull(dao.get(sourceId)) { "发团来源已解绑" }
+            val current = row.toDomain(linkDao.listPointIdsForSource(sourceId))
+            val next = update(current)
+            if (next != current) {
+                dao.upsert(
+                    row.copy(
+                        triggerMode = next.triggerMode,
+                        triggerAtAll = next.triggerAtAll,
+                        parseMode = next.parseMode,
+                        keywordList = next.keywordList,
+                        triggerKeywords = next.triggerKeywords,
+                    ),
+                )
+            }
+        }
+    }
+
     fun observeAll(): Flow<List<WatchSource>> = dao.observeAll().map { entities ->
         entities.map { it.toDomain(linkDao.listPointIdsForSource(it.id)) }
     }

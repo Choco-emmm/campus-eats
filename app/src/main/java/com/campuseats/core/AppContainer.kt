@@ -8,6 +8,8 @@ import com.campuseats.capture.GroupBuyDismissalPort
 import com.campuseats.capture.CoroutineDurableInboxScheduler
 import com.campuseats.capture.DurableInboxConsumerService
 import com.campuseats.capture.L2AssistedParseService
+import com.campuseats.capture.SourceSmartConfigService
+import com.campuseats.capture.SourceSmartConfigApplier
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
 import com.campuseats.capture.MerchantLearningService
@@ -263,6 +265,20 @@ open class AppContainer(
             watchSources = watchSourceRepository,
             suspectedRules = merchantSuspectedRuleRepository,
             pickupPoints = pickupPointRepository,
+        )
+    }
+
+    val sourceSmartConfigService by lazy {
+        SourceSmartConfigService(
+            ByokConfigResolver(preferencesRepository, l2SecretStore), durableInboxRepository,
+            merchantRepository, watchSourceRepository, merchantSuspectedRuleRepository,
+            preferencesRepository, l2Client, clock,
+        )
+    }
+
+    val sourceSmartConfigApplier by lazy {
+        SourceSmartConfigApplier(
+            merchantRepository, watchSourceRepository, merchantSuspectedRuleRepository, preferencesRepository,
         )
     }
 

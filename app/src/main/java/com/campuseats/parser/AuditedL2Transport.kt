@@ -9,7 +9,7 @@ import kotlinx.serialization.json.Json
 
 /**
  * 唯一外发出口的审计 + 用量装饰器（ADR-0015）：
- * - 是否本地脱敏统一由用户开关决定：开启才 `Redactor.redact`，关闭直发原文；
+ * - 智能配置始终本地脱敏，其他场景由用户开关决定；
  *   审计 `redacted` 标记如实记录本次实际结果（开→true，关→false），不允许假装脱敏；
  * - 私人备注兜底剔除（ADR-0012），任何开关状态下都不得进入外发内容与审计摘要；
  * - 每次外部模型调用写一条 7 天滚动审计记录（模块 / 来源 / 是否脱敏 / 摘要 / 判定结果 / Token）；
@@ -24,7 +24,7 @@ class AuditedL2Transport(
 ) : L2Transport {
 
     override suspend fun postChatCompletion(request: L2ChatRequest): Result<String> {
-        val redactEnabled = redactBeforeSend()
+        val redactEnabled = request.module == AiModule.SOURCE_CONFIG_SUGGEST || redactBeforeSend()
         // 开启才在本机脱敏；关闭保留原文。私人备注任何情况都先剔除，且不进审计摘要。
         val localRedactedText = if (redactEnabled) {
             Redactor.redact(request.userText).redactedText

@@ -21,4 +21,6 @@ enum class AiModule(val label: String) {
 
     /** 商家规律提炼（反馈样本增量归纳，写入 AI 推测规律区）。 */
     MERCHANT_LEARNING("规律提炼"),
+
+    SOURCE_CONFIG_SUGGEST("智能配置"),
 }
