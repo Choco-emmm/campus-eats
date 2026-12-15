@@ -212,31 +212,43 @@ fun GroupBuyActivityEditorScreen(
         } else {
             null
         }
-    // 软纠偏：凌晨早段或与餐段倒挂的时刻仅提示 + 一键顺延 12 小时，不阻断保存；
-    // 特殊加餐场次仍允许保留原时刻。
-    val timeWarnings: List<SlotTimeWarning> = buildList {
-        pickupMinute?.let { pickup ->
-            if (MealSlotTimeGuard.isRejectedPickup(mealSlot, pickup)) {
-                add(
-                    SlotTimeWarning(
-                        field = TimeFieldKey.PICKUP,
-                        label = "取餐",
-                        currentMinute = pickup,
-                        correctedMinute = Math.floorMod(pickup + 12 * 60, 24 * 60),
-                    ),
-                )
-            }
+    // 软纠偏：凌晨早段或与餐段倒挂的时刻仅温和提示 + 一键顺延 12 小时，不阻断保存；
+    // 若已命中商家该餐段预订窗口（锁定规则），说明是该店正常节奏（如烘焙凌晨 03:00 截单），不再打扰。
+    val matchedBookingWindow = selectedProfile?.merchant?.bookingWindowRules
+        ?.filter { it.isConfigured }
+        ?.let { rules ->
+            mealSlot?.let { slot -> rules.firstOrNull { it.slot == slot } }
+                ?: rules.singleOrNull()
         }
-        cutoffMinute?.let { cutoff ->
-            if (MealSlotTimeGuard.isDawn(cutoff)) {
-                add(
-                    SlotTimeWarning(
-                        field = TimeFieldKey.CUTOFF,
-                        label = "截单",
-                        currentMinute = cutoff,
-                        correctedMinute = Math.floorMod(cutoff + 12 * 60, 24 * 60),
-                    ),
-                )
+    val timeWarnings: List<SlotTimeWarning> = if (!isCampusMeal) {
+        emptyList()
+    } else {
+        buildList {
+            pickupMinute?.let { pickup ->
+                val matchesRule = matchedBookingWindow?.pickupMinuteOfDay == pickup
+                if (!matchesRule && MealSlotTimeGuard.isRejectedPickup(mealSlot, pickup)) {
+                    add(
+                        SlotTimeWarning(
+                            field = TimeFieldKey.PICKUP,
+                            label = "取餐",
+                            currentMinute = pickup,
+                            correctedMinute = Math.floorMod(pickup + 12 * 60, 24 * 60),
+                        ),
+                    )
+                }
+            }
+            cutoffMinute?.let { cutoff ->
+                val matchesRule = matchedBookingWindow?.cutoffMinuteOfDay == cutoff
+                if (!matchesRule && MealSlotTimeGuard.isDawn(cutoff)) {
+                    add(
+                        SlotTimeWarning(
+                            field = TimeFieldKey.CUTOFF,
+                            label = "截单",
+                            currentMinute = cutoff,
+                            correctedMinute = Math.floorMod(cutoff + 12 * 60, 24 * 60),
+                        ),
+                    )
+                }
             }
         }
     }
@@ -694,13 +706,17 @@ fun GroupBuyActivityEditorScreen(
                         Icon(
                             Icons.Default.Warning,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "${warning.label}时间与所选餐段不符，可顺延 12 小时",
+                            text = if (MealSlotTimeGuard.isDawn(warning.currentMinute)) {
+                                "${warning.label}时间为凌晨 ${minuteText(warning.currentMinute)}，若指下午可顺延 12 小时"
+                            } else {
+                                "${warning.label}时间为 ${minuteText(warning.currentMinute)}，若填反了上下午可顺延 12 小时"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(

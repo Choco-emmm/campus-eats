@@ -426,4 +426,54 @@ class GroupBuyActivityPolishUiTest {
         val draft = requireNotNull(saved)
         assertThat(draft.pickupAtEpochMillis).isEqualTo(todayMillis(4 * 60 + 30))
     }
+
+    @Test
+    fun cutoffMatchingMerchantBookingWindow_doesNotShowDawnWarning() {
+        val merchant = profile("m-dorayaki", "炫彩千层糕-铜锣烧").let { p ->
+            p.copy(
+                merchant = p.merchant.copy(
+                    bookingWindowRules = listOf(
+                        com.campuseats.storage.BookingWindowRule(
+                            id = "rule-dinner",
+                            slot = CampusMealSlot.DINNER,
+                            openMinuteOfDay = 18 * 60 + 30,
+                            cutoffMinuteOfDay = 3 * 60,
+                            openDayOffset = 1,
+                        ),
+                    ),
+                ),
+            )
+        }
+        val existing = GroupBuyActivity(
+            id = "act-dorayaki",
+            merchantId = "m-dorayaki",
+            activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
+            channelEntryId = null,
+            openAtEpochMillis = todayMillis(18 * 60 + 30) - 24L * 60 * 60 * 1000,
+            cutoffAtEpochMillis = todayMillis(3 * 60),
+            cutoffIsEstimated = false,
+            pickupAtEpochMillis = null,
+            summary = "明天做铜锣烧",
+            isClosed = false,
+            disposition = GroupBuyDisposition.PENDING,
+            manuallyEdited = true,
+            mealSlot = CampusMealSlot.DINNER,
+            timeSource = TimeSource.MANUAL,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+
+        composeRule.setContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(merchant),
+                existing = existing,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("activity_time_warning_cutoff").assertDoesNotExist()
+    }
 }

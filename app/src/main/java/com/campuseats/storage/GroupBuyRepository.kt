@@ -720,9 +720,20 @@ class GroupBuyRepository(
     ): GroupBuyActivity? {
         val zone = clock.zoneId()
         val now = clock.nowEpochMillis()
+        val todayEpochDay = clock.today().toEpochDay()
         return activityDao.listByMerchant(draft.merchantId)
             .toDomainWithLinks()
             .firstOrNull { activity ->
+                // 线上团购作用域跨天匹配，但已结束（已关单或已过截单）的历史活动绝不能吞掉新一期开团；
+                // 仅在同一天内刚刚被用户「跳过」时做同日防刷保护，次日起一律正常建新团。
+                if (mode == GroupBuyActivityMode.ONLINE_GROUP_BUY) {
+                    val closedOrEnded = activity.isClosed || isCutoffPassedForPostCutoffSplit(activity, mode, now)
+                    if (closedOrEnded) {
+                        val skippedToday = activity.disposition == GroupBuyDisposition.SKIPPED &&
+                            activityDateEpochDay(activity, zone) == todayEpochDay
+                        if (!skippedToday) return@firstOrNull false
+                    }
+                }
                 val protectedByUser = activity.manuallyEdited ||
                     activity.disposition == GroupBuyDisposition.JOINED ||
                     activity.disposition == GroupBuyDisposition.SKIPPED
