@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 /**
  * 商家学习反馈样本事件类型（ADR-0017 T4 / #246）。
  *
- * 样本是「用户对 AI 产出的纠偏 / 核实 / 确认 / 误判」与「常规落库」的最小可追溯记录：
+ * 仅记录用户对 AI 产出的明确纠偏；保留旧版普通事件以读取历史样本。
  * 提炼出口只允许写 [MerchantOperatingProfileService.mergeCandidates]，锁定规则与
  * IGNORED 屏蔽项永不被改写或复活。
  */
@@ -16,13 +16,13 @@ enum class LearningSampleEvent(val displayName: String) {
     /** 待核实活动 / 线索核实后补全了缺失的时间 / 场次信息。高权重。 */
     VERIFY_COMPLETED("核实补全"),
 
-    /** 用户直接确认待核实内容无误，未做改动。正向样本。 */
+    /** 旧版直接确认无误，不参与提炼。 */
     VERIFY_CONFIRMED("确认无误"),
 
     /** AI 误判落团后被删除：负样本，引导后续对同类消息执行 SKIP。高权重。 */
     FALSE_POSITIVE_DELETE("误判删除"),
 
-    /** 常规活动落库成功：普通佐证样本，供水位线静默提炼。 */
+    /** 旧版常规落库，不参与提炼。 */
     ACTIVITY_LANDED("常规落库"),
     ;
 
