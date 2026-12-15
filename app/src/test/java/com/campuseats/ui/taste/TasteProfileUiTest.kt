@@ -120,8 +120,7 @@ class TasteProfileUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
-        composeRule.waitForTag("taste_profile_entry")
-        composeRule.onNodeWithTag("taste_profile_entry").assertIsDisplayed()
+        composeRule.waitForTag("taste_profile_entry").assertIsDisplayed()
         composeRule.waitForText(
             "还没维护长期饮食偏好，点这里记录忌口、偏好与阶段性状态。",
         )
@@ -129,9 +128,8 @@ class TasteProfileUiTest {
             "还没维护长期饮食偏好，点这里记录忌口、偏好与阶段性状态。",
         ).assertIsDisplayed()
 
-        composeRule.onNodeWithTag("taste_profile_entry").performClick()
-        composeRule.waitForTag("taste_profile_screen")
-        composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
+        composeRule.waitForTag("taste_profile_entry").performClick()
+        composeRule.waitForTag("taste_profile_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("taste_ai_coldstart").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("taste_tabloo_input").performScrollTo().performTextInput("香菜")
@@ -173,9 +171,9 @@ class TasteProfileUiTest {
             composeRule.setContent { CampusEatsApp(container = container) }
 
             composeRule.onNodeWithTag("tab_PROFILE").performClick()
-            composeRule.onNodeWithText("我的饮食偏好").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("taste_profile_entry").performClick()
-            composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
+            composeRule.waitForText("我的饮食偏好").performScrollTo().assertIsDisplayed()
+            composeRule.waitForTag("taste_profile_entry").performClick()
+            composeRule.waitForTag("taste_profile_screen").assertIsDisplayed()
 
             composeRule.onNodeWithText("饮食偏好").assertIsDisplayed()
             composeRule.onNodeWithText("我的固定偏好").performScrollTo().assertIsDisplayed()
@@ -193,11 +191,11 @@ class TasteProfileUiTest {
             composeRule.setContent { CampusEatsApp(container = container) }
 
             composeRule.onNodeWithTag("tab_PROFILE").performClick()
-            composeRule.onNodeWithTag("taste_profile_entry").performClick()
-            composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
+            composeRule.waitForTag("taste_profile_entry").performClick()
+            composeRule.waitForTag("taste_profile_screen").assertIsDisplayed()
 
             composeRule.onNodeWithTag("taste_clear_user").performScrollTo().performClick()
-            composeRule.onNodeWithText("清空我的固定偏好？").assertIsDisplayed()
+            composeRule.waitForText("清空我的固定偏好？").assertIsDisplayed()
             composeRule.onNodeWithText("取消").performClick()
 
             val profile = container.tasteProfileRepository.profile()
@@ -215,8 +213,8 @@ class TasteProfileUiTest {
             composeRule.setContent { CampusEatsApp(container = container) }
 
             composeRule.onNodeWithTag("tab_PROFILE").performClick()
-            composeRule.onNodeWithTag("taste_profile_entry").performClick()
-            composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
+            composeRule.waitForTag("taste_profile_entry").performClick()
+            composeRule.waitForTag("taste_profile_screen").assertIsDisplayed()
 
             composeRule.onNodeWithTag("taste_clear_user").performScrollTo().performClick()
             composeRule.onNodeWithTag("taste_clear_confirm_button").performClick()

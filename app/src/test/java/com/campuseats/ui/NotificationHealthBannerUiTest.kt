@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.campuseats.notify.NotificationHealthStatus
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -110,6 +111,6 @@ class NotificationHealthBannerUiTest {
 
         composeRule.onNodeWithTag("notify_permission_button").assertDoesNotExist()
         composeRule.onNodeWithTag("health_banner_expand").performClick()
-        composeRule.onNodeWithTag("notify_permission_button").performScrollTo().assertIsDisplayed()
+        composeRule.waitForTag("notify_permission_button").performScrollTo().assertIsDisplayed()
     }
 }

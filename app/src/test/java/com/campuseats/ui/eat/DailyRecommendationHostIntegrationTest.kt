@@ -3,6 +3,7 @@ package com.campuseats.ui.eat
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -165,6 +166,7 @@ class DailyRecommendationHostIntegrationTest {
         // 发送箭头提交单次需求：新增一次外发请求并携带本次需求。
         val callsBeforeSubmit = transport.callCount
         composeRule.onNodeWithTag("eat_oneshot_input").performTextInput("加个轻食")
+        composeRule.waitForNode(hasTestTag("eat_oneshot_submit") and isEnabled())
         composeRule.onNodeWithTag("eat_oneshot_submit").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             transport.requests.any { it.userText.contains("加个轻食") }
@@ -172,9 +174,12 @@ class DailyRecommendationHostIntegrationTest {
         assertThat(transport.callCount).isGreaterThan(callsBeforeSubmit)
 
         // 失败降级本地：回看块保留，不被空态替换。
+        composeRule.waitForNode(hasTestTag("eat_ai_request_button") and isEnabled())
+        val callsBeforeFailure = transport.callCount
         transport.response = Result.failure(IllegalStateException("网关 500"))
         composeRule.onNodeWithTag("eat_ai_request_button").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000L) { transport.callCount > callsBeforeSubmit }
+        composeRule.waitUntil(timeoutMillis = 10_000L) { transport.callCount > callsBeforeFailure }
+        composeRule.waitForNode(hasTestTag("eat_ai_request_button") and isEnabled())
         composeRule.onNodeWithTag("eat_last_ai_block").assertIsDisplayed()
         composeRule.onNodeWithTag("eat_last_ai_demand").assertIsDisplayed()
     }
@@ -194,7 +199,7 @@ class DailyRecommendationHostIntegrationTest {
             )
         }
 
-        composeRule.waitForNode(hasTestTag("eat_local_flip_button"), timeoutMillis = 10_000L)
+        composeRule.waitForNode(hasTestTag("eat_local_flip_button") and isEnabled())
         composeRule.onNodeWithTag("eat_local_flip_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("换一批（本地）").assertExists()
         composeRule.onNodeWithTag("eat_ai_request_button").assertDoesNotExist()

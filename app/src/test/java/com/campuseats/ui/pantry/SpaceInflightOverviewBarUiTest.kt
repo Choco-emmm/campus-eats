@@ -14,6 +14,7 @@ import com.campuseats.storage.PantrySpaceStatus
 import com.campuseats.storage.PantryStorageType
 import com.campuseats.storage.ZoneSpaceSummary
 import com.campuseats.testutil.setScrollableThemedContent
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -135,7 +136,7 @@ class SpaceInflightOverviewBarUiTest {
 
         composeRule.onNodeWithTag("space_overview_toggle").performClick()
 
-        composeRule.onNodeWithTag("space_zone_ROOM_TEMP").assertIsDisplayed()
+        composeRule.waitForTag("space_zone_ROOM_TEMP").assertIsDisplayed()
         composeRule.onNodeWithTag("space_zone_FRIDGE").assertIsDisplayed()
         composeRule.onNodeWithTag("space_zone_FREEZER").assertIsDisplayed()
         composeRule.onNodeWithTag("space_inflight_card_o-1").assertIsDisplayed().performClick()

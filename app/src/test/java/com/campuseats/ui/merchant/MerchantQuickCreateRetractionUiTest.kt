@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,7 +21,9 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForCondition
 import com.campuseats.testutil.waitForNode
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -102,21 +103,19 @@ class MerchantQuickCreateRetractionUiTest {
     fun quickCreate_showsNonBlockingSnackbar_andRetractingArchivesIt() {
         composeRule.setContent { CampusEatsApp(container = container) }
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
-        composeRule.onNodeWithTag("pantry_add_button").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("pantry_add_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("囤货贝果")
-        composeRule.onNodeWithTag("pantry_merchant_open").performClick()
+        composeRule.waitForTag("pantry_name_input").performTextInput("囤货贝果")
+        composeRule.waitForTag("pantry_merchant_open").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("pantry_merchant_quick_create").performClick()
-        composeRule.onNodeWithTag("pantry_merchant_new_name").performTextInput("填错的奶茶店")
+        composeRule.waitForTag("pantry_merchant_quick_create").performClick()
+        composeRule.waitForTag("pantry_merchant_new_name").performTextInput("填错的奶茶店")
         composeRule.onNodeWithTag("pantry_merchant_new_confirm").performClick()
         // 快建走真实 IO 协程（创建商家 → 回传 id → 关弹窗 → 选中），waitForIdle 不等别的调度器，
         // 必须等真正落地的终态再断言，否则全量负载下会抢在回传之前。
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodesWithTag("pantry_merchant_selected").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("pantry_merchant_selected")
 
         // 快建结束后没有阻塞式对话框，表单流程照常继续：快建弹窗关闭、新商家已选中、品名草稿还在。
         assertThat(
@@ -139,7 +138,9 @@ class MerchantQuickCreateRetractionUiTest {
 
         // 撤回不影响已填表单：保存后囤货条目仍挂在刚选的商家下。
         composeRule.onNodeWithTag("pantry_save_button").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitForCondition("saved pantry draft") {
+            runBlocking { container.pantryRepository.observeStock().first().isNotEmpty() }
+        }
         val stock = runBlocking { container.pantryRepository.observeStock().first() }
         assertThat(stock.map { it.itemName }).containsExactly("囤货贝果")
         val newMerchantId = runBlocking {
@@ -156,22 +157,19 @@ class MerchantQuickCreateRetractionUiTest {
     fun quickCreate_keepingMerchant_leavesItActive() {
         composeRule.setContent { CampusEatsApp(container = container) }
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
-        composeRule.onNodeWithTag("pantry_add_button").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("pantry_add_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("pantry_merchant_open").performClick()
+        composeRule.waitForTag("pantry_merchant_open").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("pantry_merchant_quick_create").performClick()
-        composeRule.onNodeWithTag("pantry_merchant_new_name").performTextInput("新建的面馆")
+        composeRule.waitForTag("pantry_merchant_quick_create").performClick()
+        composeRule.waitForTag("pantry_merchant_new_name").performTextInput("新建的面馆")
         composeRule.onNodeWithTag("pantry_merchant_new_confirm").performClick()
         composeRule.waitForIdle()
 
         // 不点「撤回」直接关掉提示（右滑 / 关闭图标路径等价于不处理），商家保持可选用。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("已新建商家", substring = true)
-                .fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForNode(hasText("已新建商家", substring = true))
         composeRule.mainClock.advanceTimeBy(15_000L)
         composeRule.waitForIdle()
 

@@ -10,6 +10,7 @@ import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -68,11 +69,11 @@ class MealRecordEditorDatePickerUiTest {
         composeRule.onNodeWithTag("meal_time_pick").performScrollTo().performClick()
 
         // 第一步：日期控件在小高度窗口内可见、未被裁切。
-        composeRule.onNodeWithTag("meal_date_picker").assertIsDisplayed()
+        composeRule.waitForTag("meal_date_picker").assertIsDisplayed()
         // 下一步进入时间步（弹窗按钮不在页面滚动列内，直接点击）。
         composeRule.onNodeWithTag("meal_date_next").performClick()
         // 第二步：时间控件在弹窗滚动列内可见，确定按钮仍可达。
-        composeRule.onNodeWithTag("meal_time_picker").assertIsDisplayed()
+        composeRule.waitForTag("meal_time_picker").assertIsDisplayed()
         composeRule.onNodeWithTag("meal_time_confirm").performClick()
 
         composeRule.onNodeWithTag("save_meal_button").performScrollTo().performClick()
@@ -91,6 +92,6 @@ class MealRecordEditorDatePickerUiTest {
         composeRule.onNodeWithTag("meal_date_next").performClick()
         composeRule.onNodeWithTag("meal_time_back").performClick()
 
-        composeRule.onNodeWithTag("meal_date_next").assertIsDisplayed()
+        composeRule.waitForTag("meal_date_next").assertIsDisplayed()
     }
 }

@@ -18,6 +18,7 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.MerchantListScreen
 import com.google.common.truth.Truth.assertThat
@@ -53,7 +54,7 @@ class MerchantRetailBrandUiTest {
         composeRule.onNodeWithTag("supply_mode_RETAIL_BRAND").performScrollTo().performClick()
 
         // 新渠道预设在编辑器平台芯片行中可见。
-        composeRule.onNodeWithTag("channel_0_platform_TAOBAO_TMALL").performScrollTo().assertIsDisplayed()
+        composeRule.waitForTag("channel_0_platform_TAOBAO_TMALL").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("channel_0_platform_JD").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("channel_0_platform_PDD").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("channel_0_platform_OFFLINE_MARKET").performScrollTo().performClick()

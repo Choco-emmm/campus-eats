@@ -100,7 +100,7 @@ class SmartConfigUiTest {
         ui.waitForText("应用已选")
         assertThat(client.calls.single().text).doesNotContain("今日午餐")
         ui.onNodeWithText("每天开团 → 周五开团").assertIsOff().performScrollTo().performClick()
-        ui.onNodeWithText("广告推送").assertIsOn().performScrollTo().performClick()
+        ui.waitForText("广告推送").assertIsOn().performScrollTo().performClick()
         ui.onNodeWithText("应用已选").performClick()
         ui.waitForText("已应用 2 项智能配置")
         ui.waitForText("周五开团")

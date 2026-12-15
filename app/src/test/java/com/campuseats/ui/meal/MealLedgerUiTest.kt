@@ -14,6 +14,7 @@ import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.merchant.MerchantListScreen
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -143,7 +144,7 @@ class MealLedgerUiTest {
 
         composeRule.onNodeWithTag("merchant_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_more_menu_button").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
+        composeRule.waitForTag("merchant_import_favorites").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_section_LEDGER").assertDoesNotExist()
         composeRule.onNodeWithTag("merchant_ledger").assertDoesNotExist()
         composeRule.onNodeWithText("用餐账本").assertDoesNotExist()

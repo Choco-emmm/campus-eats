@@ -23,6 +23,7 @@ import com.campuseats.testutil.FakeL2ParserClient
 import com.campuseats.testutil.FakeSecretStore
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
 import androidx.compose.ui.test.assertIsDisplayed
@@ -125,8 +126,8 @@ class TasteProfileAiZoneUiTest {
 
     private fun openProfileScreen() {
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
-        composeRule.onNodeWithTag("taste_profile_entry").performClick()
-        composeRule.onNodeWithTag("taste_profile_screen").assertIsDisplayed()
+        composeRule.waitForTag("taste_profile_entry").performClick()
+        composeRule.waitForTag("taste_profile_screen").assertIsDisplayed()
     }
 
     @Test

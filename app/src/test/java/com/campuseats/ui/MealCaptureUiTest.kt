@@ -23,6 +23,7 @@ import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.capture.EatQuickCaptureBar
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
@@ -210,7 +211,7 @@ class MealCaptureUiTest {
 
         // 勾选第二张（未匹配商家）→ 下一步可用，出现绑定入口。
         composeRule.onNodeWithTag("capture_check_1").performScrollTo().performClick()
-        composeRule.onNodeWithTag("capture_next").assertIsEnabled()
+        composeRule.waitForTag("capture_next").assertIsEnabled()
         composeRule.onNodeWithTag("capture_bind_picker_1_chip_m-a").performScrollTo().performClick()
         composeRule.onNodeWithTag("capture_bind_confirm_1").performScrollTo().performClick()
         assertThat(used?.first?.merchantName).isEqualTo("陌生商家C")
@@ -234,7 +235,7 @@ class MealCaptureUiTest {
         composeRule.onNodeWithTag("capture_check_0").performScrollTo().performClick()
         composeRule.onNodeWithTag("capture_check_1").performScrollTo().performClick()
 
-        composeRule.onNodeWithTag("capture_next").performScrollTo().assertIsEnabled()
+        composeRule.waitForTag("capture_next").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithText("下一步（已选 2 单）").performScrollTo().assertIsDisplayed()
         // 两条勾选订单各自进入自己的预填 / 绑定区块。
         composeRule.onNodeWithTag("capture_use_matched_0").performScrollTo().assertIsDisplayed()

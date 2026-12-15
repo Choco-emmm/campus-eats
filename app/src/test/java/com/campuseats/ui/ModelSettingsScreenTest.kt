@@ -23,6 +23,7 @@ import com.campuseats.core.VisionProbeOutcome
 import com.campuseats.core.VisionSupport
 import com.campuseats.parser.AiModule
 import com.campuseats.parser.TokenUsage
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.settings.ModelSettingsScreen
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -261,7 +262,7 @@ class ModelSettingsScreenTest {
         render(onSave = { url, model, key -> saved = Triple(url, model, key) })
 
         composeRule.onNodeWithTag("model_save").performScrollTo().performClick()
-        composeRule.onNodeWithTag("model_error").assertIsDisplayed()
+        composeRule.waitForTag("model_error").assertIsDisplayed()
         assertThat(saved).isNull()
     }
 
@@ -280,7 +281,7 @@ class ModelSettingsScreenTest {
         )
 
         composeRule.onNodeWithTag("vision_mode_AI_ONLY").performScrollTo().performClick()
-        composeRule.onNodeWithTag("vision_privacy_confirm").assertIsDisplayed()
+        composeRule.waitForTag("vision_privacy_confirm").assertIsDisplayed()
         assertThat(modes).isEmpty()
 
         composeRule.onNodeWithTag("vision_privacy_confirm").performClick()
@@ -333,7 +334,7 @@ class ModelSettingsScreenTest {
         )
 
         composeRule.onNodeWithTag("vision_mode_AUTO").performScrollTo().performClick()
-        composeRule.onNodeWithTag("vision_privacy_confirm").assertIsDisplayed()
+        composeRule.waitForTag("vision_privacy_confirm").assertIsDisplayed()
         assertThat(modes).isEmpty()
     }
 

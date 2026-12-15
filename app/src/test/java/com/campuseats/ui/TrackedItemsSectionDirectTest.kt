@@ -10,6 +10,7 @@ import com.campuseats.storage.TrackedItem
 import com.campuseats.storage.TrackedItemTag
 import com.campuseats.testutil.setScrollableThemedContent
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.pantry.TrackedItemEditorDialog
 import com.campuseats.ui.pantry.TrackedItemsEditorController
 import com.campuseats.ui.pantry.TrackedItemsSection
@@ -119,7 +120,7 @@ class TrackedItemsSectionDirectTest {
             }
         }
         composeRule.onNodeWithTag("detail_tracked_add").performClick()
-        composeRule.onNodeWithTag("tracked_name_input").assertIsDisplayed()
+        composeRule.waitForTag("tracked_name_input").assertIsDisplayed()
         composeRule.onNodeWithTag("tracked_note_input").assertIsDisplayed()
     }
 }

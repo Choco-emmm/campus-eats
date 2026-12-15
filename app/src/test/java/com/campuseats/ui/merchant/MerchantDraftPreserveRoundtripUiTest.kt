@@ -1,10 +1,10 @@
 package com.campuseats.ui.merchant
 
 import android.content.Context
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -34,6 +34,9 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForCondition
+import com.campuseats.testutil.waitForNode
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -112,24 +115,31 @@ class MerchantDraftPreserveRoundtripUiTest {
     private fun openPantryEditor() {
         composeRule.setContent { CampusEatsApp(container = container) }
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
-        composeRule.onNodeWithTag("pantry_add_button").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("pantry_add_button").performClick()
         composeRule.waitForIdle()
     }
 
     private fun openMerchantSheet() {
-        composeRule.onNodeWithTag("pantry_merchant_open").performScrollTo().performClick()
+        composeRule.waitForTag("pantry_merchant_open").performScrollTo().performClick()
         composeRule.waitForIdle()
     }
 
     private fun startQuickCreateDialog() {
         openMerchantSheet()
-        composeRule.onNodeWithTag("pantry_merchant_quick_create").performClick()
+        composeRule.waitForTag("pantry_merchant_quick_create").performClick()
         composeRule.waitForIdle()
     }
 
-    private fun stock(): List<PantryItem> =
-        runBlocking { container.pantryRepository.observeStock().first() }
+    private fun savePantryDraft(): PantryItem {
+        composeRule.onNodeWithTag("pantry_save_button").performClick()
+        var stock = emptyList<PantryItem>()
+        composeRule.waitForCondition("saved pantry draft") {
+            stock = runBlocking { container.pantryRepository.observeStock().first() }
+            stock.isNotEmpty()
+        }
+        return stock.single()
+    }
 
     private fun merchantByName(name: String): MerchantProfile = runBlocking {
         container.merchantRepository
@@ -164,7 +174,7 @@ class MerchantDraftPreserveRoundtripUiTest {
     fun quickCreate_success_keepsEveryDraftField_andSelectsNewMerchant() {
         openPantryEditor()
 
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("冷冻贝果")
+        composeRule.waitForTag("pantry_name_input").performTextInput("冷冻贝果")
         typeField("pantry_quantity_input", "3")
         typeField("pantry_unit_input", "盒")
         composeRule.onNodeWithTag("pantry_storage_FREEZER").performScrollTo().performClick()
@@ -173,17 +183,12 @@ class MerchantDraftPreserveRoundtripUiTest {
         composeRule.waitForIdle()
 
         startQuickCreateDialog()
-        composeRule.onNodeWithTag("pantry_merchant_new_name").performTextInput("快建品牌")
+        composeRule.waitForTag("pantry_merchant_new_name").performTextInput("快建品牌")
         composeRule.onNodeWithTag("pantry_merchant_new_mode_RETAIL_BRAND").performClick()
         composeRule.onNodeWithTag("pantry_merchant_new_confirm").performClick()
 
         // 新商家自动选中；先等标题回显新商家名，避免读到 Flow 未刷新的旧快照。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("pantry_merchant_selected").fetchSemanticsNodes().any { node ->
-                node.config.contains(SemanticsProperties.Text) &&
-                    node.config[SemanticsProperties.Text].any { it.text.contains("快建品牌") }
-            }
-        }
+        composeRule.waitForNode(hasTestTag("pantry_merchant_selected") and hasText("快建品牌"))
         composeRule.onNodeWithTag("pantry_merchant_selected").assert(hasText("快建品牌"))
 
         // 逐字段核对草稿未被覆盖：品名 / 数量 / 单位 / 存放方式 / 生产日期 / 到期日。
@@ -197,10 +202,7 @@ class MerchantDraftPreserveRoundtripUiTest {
         composeRule.onNodeWithTag("pantry_produced_button").assert(hasText(formattedDate(today)))
         composeRule.onNodeWithTag("pantry_expires_button").assert(hasText(formattedDate(today)))
 
-        composeRule.onNodeWithTag("pantry_save_button").performClick()
-        composeRule.waitForIdle()
-
-        val item = stock().single()
+        val item = savePantryDraft()
         val newMerchant = merchantByName("快建品牌")
         assertThat(item.itemName).isEqualTo("冷冻贝果")
         assertThat(item.quantity).isEqualTo(3)
@@ -215,13 +217,13 @@ class MerchantDraftPreserveRoundtripUiTest {
     fun quickCreate_cancel_keepsOriginalMerchant_andDraft() {
         openPantryEditor()
 
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("囤货木耳")
+        composeRule.waitForTag("pantry_name_input").performTextInput("囤货木耳")
         // 先在面板快捷芯片选回已有商家，作为快建取消前的原选中项。
-        composeRule.onNodeWithTag("pantry_merchant_chip_$existingMerchantId").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitForTag("pantry_merchant_chip_$existingMerchantId").performClick()
+        composeRule.waitForNode(hasTestTag("pantry_merchant_selected") and hasText("面包房"))
 
         startQuickCreateDialog()
-        composeRule.onNodeWithTag("pantry_merchant_new_name").performTextInput("未建成品牌")
+        composeRule.waitForTag("pantry_merchant_new_name").performTextInput("未建成品牌")
         composeRule.onNodeWithTag("pantry_merchant_new_cancel").performClick()
         composeRule.waitForIdle()
 
@@ -230,10 +232,7 @@ class MerchantDraftPreserveRoundtripUiTest {
         composeRule.onNodeWithTag("pantry_merchant_selected").assert(hasText("面包房"))
         composeRule.onNodeWithTag("pantry_name_input").assert(hasText("囤货木耳"))
 
-        composeRule.onNodeWithTag("pantry_save_button").performClick()
-        composeRule.waitForIdle()
-
-        val item = stock().single()
+        val item = savePantryDraft()
         assertThat(item.merchantId).isEqualTo(existingMerchantId)
         assertThat(item.itemName).isEqualTo("囤货木耳")
     }
@@ -242,30 +241,24 @@ class MerchantDraftPreserveRoundtripUiTest {
     fun selectingExistingMerchant_keepsDraftFields() {
         openPantryEditor()
 
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("冷藏酸奶")
+        composeRule.waitForTag("pantry_name_input").performTextInput("冷藏酸奶")
         typeField("pantry_quantity_input", "2")
         typeField("pantry_unit_input", "瓶")
         composeRule.onNodeWithTag("pantry_storage_FRIDGE").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         openMerchantSheet()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("pantry_merchant_row_$existingMerchantId").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("pantry_merchant_row_$existingMerchantId").performScrollTo().performClick()
+        composeRule.waitForTag("pantry_merchant_row_$existingMerchantId").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // 选回已有商家后草稿不丢，选择不被快建空态覆盖。
-        composeRule.onNodeWithTag("pantry_name_input").assert(hasText("冷藏酸奶"))
+        composeRule.waitForTag("pantry_name_input").assert(hasText("冷藏酸奶"))
         composeRule.onNodeWithTag("pantry_quantity_input").assert(hasText("2"))
         composeRule.onNodeWithTag("pantry_unit_input").assert(hasText("瓶"))
         composeRule.onNodeWithTag("pantry_storage_FRIDGE").assertIsSelected()
         composeRule.onNodeWithTag("pantry_merchant_selected").assert(hasText("面包房"))
 
-        composeRule.onNodeWithTag("pantry_save_button").performClick()
-        composeRule.waitForIdle()
-
-        val item = stock().single()
+        val item = savePantryDraft()
         assertThat(item.merchantId).isEqualTo(existingMerchantId)
         assertThat(item.itemName).isEqualTo("冷藏酸奶")
         assertThat(item.storageType).isEqualTo(com.campuseats.storage.PantryStorageType.FRIDGE)
@@ -275,7 +268,7 @@ class MerchantDraftPreserveRoundtripUiTest {
     fun switchingToPrivateSource_keepsDraft() {
         openPantryEditor()
 
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("家里木耳")
+        composeRule.waitForTag("pantry_name_input").performTextInput("家里木耳")
         typeField("pantry_quantity_input", "1")
         typeField("pantry_unit_input", "份")
         composeRule.onNodeWithTag("pantry_private_source_chip").performClick()
@@ -287,10 +280,7 @@ class MerchantDraftPreserveRoundtripUiTest {
         composeRule.onNodeWithTag("pantry_quantity_input").assert(hasText("1"))
         composeRule.onNodeWithTag("pantry_unit_input").assert(hasText("份"))
 
-        composeRule.onNodeWithTag("pantry_save_button").performClick()
-        composeRule.waitForIdle()
-
-        val item = stock().single()
+        val item = savePantryDraft()
         assertThat(item.merchantId).isNull()
         assertThat(item.sourceLabel).isEqualTo("老妈寄的")
         assertThat(item.itemName).isEqualTo("家里木耳")
@@ -301,13 +291,11 @@ class MerchantDraftPreserveRoundtripUiTest {
         openPantryEditor()
 
         startQuickCreateDialog()
-        composeRule.onNodeWithTag("pantry_merchant_new_name").performTextInput("快建面馆")
+        composeRule.waitForTag("pantry_merchant_new_name").performTextInput("快建面馆")
         composeRule.onNodeWithTag("pantry_merchant_new_mode_DELIVERY").performClick()
         composeRule.onNodeWithTag("pantry_merchant_new_confirm").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("pantry_merchant_selected").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForNode(hasTestTag("pantry_merchant_selected") and hasText("快建面馆"))
         val merchant = merchantByName("快建面馆")
 
         // 快建建档：供给形态保留，印象默认待探，别名 / 备注 / 预订窗口为空壳可后续补。
@@ -341,11 +329,8 @@ class MerchantDraftPreserveRoundtripUiTest {
         assertThat(updated.merchant.notes).isEqualTo("量大实惠")
         assertThat(updated.merchant.lunchBookingWindow.openMinuteOfDay).isEqualTo(600)
 
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("面条")
-        composeRule.onNodeWithTag("pantry_save_button").performClick()
-        composeRule.waitForIdle()
-
-        val item = stock().single()
+        composeRule.waitForTag("pantry_name_input").performTextInput("面条")
+        val item = savePantryDraft()
         assertThat(item.merchantId).isEqualTo(merchant.merchant.id)
 
         // 备份往返：全量导出再导入独立内存库，商家与归属囤货条目都存活。

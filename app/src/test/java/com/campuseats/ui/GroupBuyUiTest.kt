@@ -46,6 +46,8 @@ import com.campuseats.storage.PantryItemDraft
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.TimeSource
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.groupbuy.GroupBuyActivityDetailScreen
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
@@ -208,7 +210,7 @@ class GroupBuyUiTest {
 
         composeRule.onNodeWithText("未匹配到商家").assertIsDisplayed()
         composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
-        composeRule.onNodeWithText("绑定到哪个商家？").assertIsDisplayed()
+        composeRule.waitForText("绑定到哪个商家？").assertIsDisplayed()
         composeRule.onNodeWithTag("lead_merchant_picker_row_m-a").performClick()
 
         assertThat(converted?.first).isEqualTo("m-a")
@@ -251,7 +253,7 @@ class GroupBuyUiTest {
 
         // 默认不勾别名：确认后回调 rememberAlias = false
         composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
-        composeRule.onNodeWithTag("lead_alias_checkbox").performScrollTo().assertIsDisplayed()
+        composeRule.waitForTag("lead_alias_checkbox").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("lead_batch_confirm").performClick()
         assertThat(capturedAlias).isFalse()
     }
@@ -331,14 +333,14 @@ class GroupBuyUiTest {
         composeRule.onNodeWithText("2 个候选场次").assertIsDisplayed()
         composeRule.onNodeWithTag("lead_batch_0").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("批量转为开团活动").assertExists()
+        composeRule.waitForText("批量转为开团活动").assertExists()
         // 默认只勾第一场，避免一次误触把整周的场次都建出来
         composeRule.onNodeWithText("生成 1 场").assertExists()
 
         composeRule.onNodeWithTag("lead_slot_checkbox_1").performScrollTo().performClick()
-        composeRule.onNodeWithText("生成 2 场").assertExists()
+        composeRule.waitForText("生成 2 场").assertExists()
         composeRule.onNodeWithTag("lead_slot_checkbox_1").performScrollTo().performClick()
-        composeRule.onNodeWithText("生成 1 场").assertExists()
+        composeRule.waitForText("生成 1 场").assertExists()
         composeRule.onNodeWithTag("lead_slot_open_0").performTextInput("08:30")
         composeRule.onNodeWithTag("lead_batch_confirm").performClick()
 
@@ -524,7 +526,7 @@ class GroupBuyUiTest {
 
         // 提醒与更多设置默认折叠，展开后才出现提醒选项
         composeRule.onNodeWithTag("activity_advanced_toggle_card").performScrollTo().performClick()
-        composeRule.onNodeWithTag("activity_open_lead_default").assertExists()
+        composeRule.waitForTag("activity_open_lead_default").assertExists()
 
         composeRule.onNodeWithTag("activity_pickup_time").performScrollTo().performClick()
         composeRule.onNodeWithTag("activity_time_quick_1800").performClick()
@@ -775,7 +777,7 @@ class GroupBuyUiTest {
         }
 
         composeRule.onNodeWithTag("delete_group_activity_button").performClick()
-        composeRule.onNodeWithText("删除这场活动？").assertIsDisplayed()
+        composeRule.waitForText("删除这场活动？").assertIsDisplayed()
         composeRule.onNodeWithTag("delete_activity_confirm").performClick()
 
         assertThat(deletedId).isEqualTo("a-1")
@@ -941,7 +943,7 @@ class GroupBuyUiTest {
 
         composeRule.onNodeWithTag("detail_import_order_0").performScrollTo().performClick()
 
-        composeRule.onNodeWithTag("import_item_name_0").assert(hasText("原味贝果"))
+        composeRule.waitForTag("import_item_name_0").assert(hasText("原味贝果"))
         composeRule.onNodeWithTag("import_item_qty_0").assert(hasText("2"))
         composeRule.onNodeWithTag("import_item_price_0").assert(hasText("9.00"))
         composeRule.onNodeWithTag("import_item_name_1").assert(hasText("碱水面包"))
@@ -1189,7 +1191,7 @@ class GroupBuyUiTest {
 
         composeRule.onNodeWithTag("quick_record_order").performScrollTo().performClick()
         composeRule.onNodeWithTag("quick_order_pick_activity").performClick()
-        composeRule.onNodeWithTag("quick_activity_sheet").assertIsDisplayed()
+        composeRule.waitForTag("quick_activity_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_activity_row_a-1").performClick()
 
         composeRule.onNodeWithTag("order_item_name_0").performTextInput("贝果")
@@ -1335,7 +1337,7 @@ class GroupBuyUiTest {
 
         composeRule.onNodeWithTag("quick_record_order").performScrollTo().performClick()
         composeRule.onNodeWithTag("quick_order_pick_activity").performClick()
-        composeRule.onNodeWithTag("quick_activity_sheet").assertIsDisplayed()
+        composeRule.waitForTag("quick_activity_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_activity_row_a-1").assertExists()
         composeRule.onNodeWithTag("quick_activity_row_a-2").assertExists()
         composeRule.onNodeWithTag("quick_activity_row_a-3").assertDoesNotExist()
@@ -1414,7 +1416,7 @@ class GroupBuyUiTest {
         }
 
         composeRule.onNodeWithTag("activity_date_other").performScrollTo().performClick()
-        composeRule.onNodeWithTag("activity_date_picker_confirm").assertExists()
+        composeRule.waitForTag("activity_date_picker_confirm").assertExists()
         composeRule.onNodeWithText("取消").performClick()
         composeRule.onNodeWithTag("activity_date_picker_confirm").assertDoesNotExist()
     }
@@ -1470,22 +1472,22 @@ class GroupBuyUiTest {
 
         // 按形态筛选：线上团购不出现，校园团餐两张都在。
         composeRule.onNodeWithTag("filter_mode_CAMPUS_GROUP_MEAL").performScrollTo().performClick()
-        composeRule.onNodeWithText("面包团").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("面包团").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("无标签团").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("饭团团").assertDoesNotExist()
 
         // 叠加标签筛选：无标签旧活动被滤掉，只剩面包团。
         composeRule.onNodeWithTag("filter_tag_0").performScrollTo().performClick()
-        composeRule.onNodeWithText("面包团").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("面包团").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("无标签团").assertDoesNotExist()
 
         // 形态切到线上团购且标签仍是面包：组合条件下无匹配。
         composeRule.onNodeWithTag("filter_mode_ONLINE_GROUP_BUY").performScrollTo().performClick()
-        composeRule.onNodeWithText("当前筛选条件下没有开团活动。").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("当前筛选条件下没有开团活动。").performScrollTo().assertIsDisplayed()
 
         // 取消标签、保留线上团购：饭团团回到列表。
         composeRule.onNodeWithTag("filter_tag_0").performScrollTo().performClick()
-        composeRule.onNodeWithText("饭团团").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("饭团团").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("面包团").assertDoesNotExist()
     }
 
@@ -1544,14 +1546,14 @@ class GroupBuyUiTest {
 
         // 切全部：已截单折叠为分区头，展开后才看到截单团。
         composeRule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
-        composeRule.onNodeWithText("已截单（1）").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("已截单（1）").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("截单团").assertDoesNotExist()
         composeRule.onNodeWithTag("cutoff_section").performScrollTo().performClick()
-        composeRule.onNodeWithText("截单团").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("截单团").performScrollTo().assertIsDisplayed()
 
         // 切历史：看到已结束的场。
         composeRule.onNodeWithTag("segment_HISTORY").performScrollTo().performClick()
-        composeRule.onNodeWithText("结束团").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("结束团").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -1699,17 +1701,17 @@ class GroupBuyUiTest {
 
         // 叠加形态筛选：关键词不被清空，校园团餐里只剩面包那条。
         composeRule.onNodeWithTag("filter_mode_CAMPUS_GROUP_MEAL").performScrollTo().performClick()
-        composeRule.onNodeWithText("海盐面包").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("海盐面包").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("饭团双拼").assertDoesNotExist()
 
         // 叠加标签筛选：形态与标签同时命中，仍只剩面包那条。
         composeRule.onNodeWithTag("filter_tag_0").performScrollTo().performClick()
-        composeRule.onNodeWithText("海盐面包").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("海盐面包").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("饭团双拼").assertDoesNotExist()
 
         // 形态切到线上团购：关键词与标签仍生效，线上面包回到列表。
         composeRule.onNodeWithTag("filter_mode_ONLINE_GROUP_BUY").performScrollTo().performClick()
-        composeRule.onNodeWithText("全麦面包").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("全麦面包").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("海盐面包").assertDoesNotExist()
     }
 

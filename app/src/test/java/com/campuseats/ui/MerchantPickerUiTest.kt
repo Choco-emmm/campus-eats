@@ -16,6 +16,7 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.setScrollableThemedContent
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.google.common.truth.Truth.assertThat
@@ -73,7 +74,7 @@ class MerchantPickerUiTest {
             composeRule.onAllNodesWithTag("activity_merchant_picker_row_m-1").fetchSemanticsNodes()
         ).isEmpty()
         composeRule.onNodeWithTag("activity_merchant_picker_row_m-3").performClick()
-        composeRule.onNodeWithTag("activity_merchant_picker_selected").assertTextEquals("商家3")
+        composeRule.waitForTag("activity_merchant_picker_selected").assertTextEquals("商家3")
 
         composeRule.onNodeWithTag("save_activity_button").performClick()
         assertThat(savedMerchantId).isEqualTo("m-3")

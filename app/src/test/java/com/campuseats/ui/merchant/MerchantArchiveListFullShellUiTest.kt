@@ -25,6 +25,8 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -111,9 +113,7 @@ class MerchantArchiveListFullShellUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Active 0").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("Active 0")
 
         // 从列表进入详情，归档并二次确认，再返回列表。
         composeRule.onNodeWithTag("merchant_card_$targetId").performClick()
@@ -138,9 +138,7 @@ class MerchantArchiveListFullShellUiTest {
             .performClick()
         composeRule.waitForIdle()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("merchant_card_$targetId").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("merchant_card_$targetId")
         // 不允许再用 performScrollTo() 兜底：只切 Chip 之后，被筛选进来的归档商家必须已经在视口内。
         // LazyColumn 会以「当前首个可见项」为锚点保持滚动位置，若筛选变化不回顶，归档项会插到
         // 视口上方，用户看到的就是「点了 Chip 但列表没变」（#178）。
@@ -154,9 +152,7 @@ class MerchantArchiveListFullShellUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Active 0").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("Active 0")
 
         // 先在详情里归档目标商家并返回。
         composeRule.onNodeWithTag("merchant_card_$targetId").performClick()
@@ -170,15 +166,11 @@ class MerchantArchiveListFullShellUiTest {
         composeRule.onNodeWithTag("merchant_filter_include_archived")
             .performScrollTo()
             .performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("merchant_card_$targetId").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("merchant_card_$targetId")
 
         // 对照：Chip 打开后再输入商家名，归档商家仍可见、恢复入口仍在。
         composeRule.onNodeWithTag("merchant_search_input").performTextInput("Arch")
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("merchant_card_$targetId").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("merchant_card_$targetId")
         composeRule.onNodeWithText(targetName).assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_restore_$targetId").assertExists()
     }
