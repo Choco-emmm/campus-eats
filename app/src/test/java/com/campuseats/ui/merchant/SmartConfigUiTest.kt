@@ -1,0 +1,130 @@
+package com.campuseats.ui.merchant
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.core.app.ApplicationProvider
+import com.campuseats.core.AppContainer
+import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.*
+import com.campuseats.testutil.*
+import com.campuseats.ui.CampusEatsApp
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SmartConfigUiTest {
+    private val ui = createComposeRule()
+    private val resources = UiResourceLifecycleRule()
+    private val temp = TemporaryFolder()
+    @get:Rule val rules = uiTestRuleChain(resources, ui, temp)
+    private val client = FakeL2ParserClient()
+    private val secret = FakeSecretStore()
+    private val clock = FakeClock(TestFixtures.DEFAULT_NOW_EPOCH_MILLIS)
+    private val app by lazy {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val db = TestFixtures.newInMemoryDb(ApplicationProvider.getApplicationContext())
+        resources.database = db
+        resources.prefsScope = scope
+        val prefs = UserPreferencesRepository(TestFixtures.newTestDataStore(temp.root, scope))
+        AppContainer(clock, db, prefs, FakeExternalLaunchPort(), secretStoreOverride = secret, l2ClientOverride = client)
+    }
+
+    private fun openDetail(secondGroup: Boolean = false): String {
+        val id = runBlocking {
+            val merchant = app.merchantRepository.createMerchant(
+                MerchantDraft(name = "小馆", supplyMode = SupplyMode.CAMPUS_GROUP_MEAL, channels = emptyList()),
+            ).merchant
+            app.watchSourceRepository.save(merchant.id, "午餐群", WatchSourceType.GROUP_CHAT)
+            if (secondGroup) {
+                app.watchSourceRepository.save(merchant.id, "晚餐群", WatchSourceType.GROUP_CHAT)
+                app.merchantRepository.updateRuleNote(merchant.id, "每天开团")
+                app.durableInboxRepository.enqueue(InboxEnqueueRequest("晚餐群", "eve", "周五开团", clock.nowEpochMillis()))
+            }
+            merchant.id
+        }
+        ui.setContent { CampusEatsApp(container = app) }
+        ui.waitForTag("tab_MERCHANTS")
+        ui.onNodeWithTag("tab_MERCHANTS").performClick()
+        ui.waitForTag("merchant_card_$id")
+        ui.onNodeWithTag("merchant_card_$id").performScrollTo().performClick()
+        return id
+    }
+
+    private fun receive(count: Int) = runBlocking {
+        repeat(count) {
+            app.durableInboxRepository.enqueue(InboxEnqueueRequest("午餐群", "$it", "今日午餐$it", clock.nowEpochMillis()))
+        }
+    }
+
+    @Test fun missingModelStillShowsLiveCountAndDismissibleGuidance() {
+        val id = openDetail()
+        ui.waitForTag("smart_config")
+        ui.onNodeWithTag("smart_config").assertIsNotEnabled()
+        ui.onNodeWithText("配置模型后可用").assertExists()
+        ui.onNodeWithText("只要该群的关键开团消息能弹进系统通知栏", substring = true).assertExists()
+        receive(5)
+        ui.waitForText("近 7 天 5 条通知")
+        ui.waitForTag("smart_ignore")
+        ui.onNodeWithTag("smart_ignore").performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitUntil(5_000) {
+            ui.waitForIdle()
+            ui.onAllNodesWithTag("smart_ignore").fetchSemanticsNodes().isEmpty()
+        }
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.waitForTag("merchant_card_$id")
+        ui.onNodeWithTag("merchant_card_$id").performScrollTo().performClick()
+        ui.waitForText("近 7 天 5 条通知")
+        ui.onNodeWithTag("smart_ignore").assertDoesNotExist()
+    }
+
+    @Test fun previewUsesChosenGroupAndSavesOnlyCheckedChanges() {
+        runBlocking {
+            app.preferencesRepository.updateL2Config("https://example.org", "model")
+            secret.write("test")
+        }
+        client.response = Result.success("""{"ruleNote":"周五开团","addOpenKeywords":["开饭啦"],"addBlockKeywords":["广告推送"]}""")
+        val merchantId = openDetail(secondGroup = true)
+        receive(5)
+        ui.waitForText("近 7 天 6 条通知")
+        ui.onNodeWithText("晚餐群 · 1 条").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithTag("smart_config").assertIsEnabled().performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitForText("应用已选")
+        assertThat(client.calls.single().text).doesNotContain("今日午餐")
+        ui.onNodeWithText("每天开团 → 周五开团").assertIsOff().performScrollTo().performClick()
+        ui.onNodeWithText("广告推送").assertIsOn().performScrollTo().performClick()
+        ui.onNodeWithText("应用已选").performClick()
+        ui.waitForText("已应用 2 项智能配置")
+        ui.waitForText("周五开团")
+        val groups = runBlocking { app.watchSourceRepository.listForMerchant(merchantId) }
+        val words = groups.single { it.sourceName == "晚餐群" }.keywordList
+        assertThat(words.open).contains("开饭啦")
+        assertThat(words.block).doesNotContain("广告推送")
+        assertThat(groups.single { it.sourceName == "午餐群" }.keywordList.open).doesNotContain("开饭啦")
+    }
+
+    @Test fun guidanceCanStartAnalysisAndReportFailureWithoutSaving() {
+        runBlocking {
+            app.preferencesRepository.updateL2Config("https://example.org", "model")
+            secret.write("test")
+        }
+        client.response = Result.success("无效格式")
+        val id = openDetail()
+        receive(5)
+        ui.waitForTag("smart_guide_analyze")
+        ui.onNodeWithTag("smart_guide_analyze").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitForText("模型请求失败或返回格式无效，请重试")
+        ui.onNodeWithText("应用已选").assertDoesNotExist()
+        val merchant = runBlocking { app.merchantRepository.getMerchant(id)!!.merchant }
+        assertThat(merchant.ruleNote).isNull()
+        assertThat(merchant.bookingWindowRules).isEmpty()
+    }
+}

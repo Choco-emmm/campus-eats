@@ -14,7 +14,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.WatchSourceType
+import com.campuseats.storage.WatchSource
 import com.campuseats.storage.BookingRepeat
 import com.campuseats.storage.BookingWindowRule
 import com.campuseats.storage.CampusMealSlot
@@ -184,6 +186,12 @@ class AiRuleEditAndWindowAdjust261Test {
                 onLaunchChannel = {},
                 onLaunchNoteUrl = {},
                 pickupPoints = listOf(point),
+                watchSources = listOf(
+                    WatchSource(
+                        "s", "m-1", "一群", WatchSourceType.GROUP_CHAT, enabled = true,
+                        parseMode = ParseMode.AI_HOSTED, createdAtEpochMillis = 1L,
+                    ),
+                ),
                 suspectedRules = listOf(rule),
                 onEditAndPromoteSuspectedRule = { id, text, pointId ->
                     captured = Triple(id, text, pointId)
@@ -191,6 +199,7 @@ class AiRuleEditAndWindowAdjust261Test {
             )
         }
 
+        composeRule.onNodeWithTag("detail_suspected_rules_section").performScrollTo().performClick()
         composeRule.onNodeWithTag("detail_suspected_edit_sr-1").performScrollTo().performClick()
         composeRule.onNodeWithTag("suspected_rule_edit_input").performTextReplacement("二饭外卖柜")
         composeRule.onNodeWithTag("suspected_rule_pickup_chip_p-1").performClick()

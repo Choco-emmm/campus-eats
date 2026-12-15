@@ -86,6 +86,7 @@ import com.campuseats.storage.onSiteState
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SuspectedRule
 import com.campuseats.storage.SuspectedRuleCategory
+import com.campuseats.storage.SuspectedRuleStatus
 import com.campuseats.storage.WatchSource
 import com.campuseats.capture.IrregularSourceUpgradeHint
 import com.campuseats.capture.LockedRuleEntry
@@ -118,6 +119,7 @@ fun MerchantDetailScreen(
     onLaunchChannel: (ChannelEntry) -> Unit,
     onLaunchNoteUrl: (String) -> Unit,
     watchSources: List<WatchSource> = emptyList(),
+    smartConfig: @Composable (MerchantProfile, List<WatchSource>) -> Unit = { _, _ -> },
     pickupPoints: List<PickupPoint> = emptyList(),
     globalKeywords: StoredKeywordList = StoredKeywordList(),
     onAddWatchSource: (merchantId: String, name: String, type: WatchSourceType, keywordList: StoredKeywordList, pickupPointIds: List<String>) -> Unit = { _, _, _, _, _ -> },
@@ -349,11 +351,15 @@ fun MerchantDetailScreen(
                 }
             }
 
+            smartConfig(profile, watchSources)
+
             // 商家运行画像双区：上方锁定规则（只读、最高权威），下方 AI 推测规律。
             OperatingProfileSection(
                 merchantId = profile.merchant.id,
                 lockedRules = buildLockedRules(profile, watchSources, pickupPoints),
-                suspectedRules = suspectedRules,
+                suspectedRules = if (watchSources.any { it.parseMode == ParseMode.AI_HOSTED }) {
+                    suspectedRules.filter { it.status == SuspectedRuleStatus.ACTIVE }
+                } else emptyList(),
                 pickupPoints = pickupPoints,
                 merchantDefaultPointIds = profile.merchant.defaultPickupPointIds,
                 onUpdateDefaultPickupPoints = onUpdateDefaultPickupPoints,
@@ -763,7 +769,7 @@ fun MerchantDetailScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "专发给 AI 托管与 AI 识图（只读锁定规则，不进入 AI 每日推荐或 AI 采购建议）。",
+                        "用于 AI 托管、AI 识图与智能配置（只读锁定规则，不进入 AI 每日推荐或 AI 采购建议）。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1623,7 +1629,7 @@ private fun WatchSourceEditDialog(
                     OutlinedTextField(
                         value = ruleNoteDraft,
                         onValueChange = { ruleNoteDraft = it },
-                        label = { Text("发团规律说明（专发给 AI 托管与 AI 识图）") },
+                        label = { Text("发团规律说明（用于 AI 托管、AI 识图与智能配置）") },
                         placeholder = { Text("如：每天 11 点截单、周三不发团") },
                         minLines = 2,
                         modifier = Modifier
@@ -1898,49 +1904,33 @@ private fun OperatingProfileSection(
         }
     }
 
+    if (suspectedRules.isEmpty()) return
+    var expanded by remember(merchantId) { mutableStateOf(false) }
+    TextButton(
+        onClick = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth().testTag("detail_suspected_rules_section"),
+    ) {
+        Text("AI 托管 · 已记住 ${suspectedRules.size} 条修正 " + if (expanded) "⌃" else ">")
+    }
+    if (!expanded) return
+
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("detail_suspected_rules_section"),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "AI 推测规律",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "仅供参考 · 可能被锁定规则修正",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (suspectedRules.isNotEmpty()) {
-                    TextButton(
-                        onClick = { showClearActiveConfirm = true },
-                        modifier = Modifier.testTag("detail_suspected_clear_all"),
-                    ) {
-                        Text("清空全部")
-                    }
+                Text("AI 推测规律", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = { showClearActiveConfirm = true },
+                    modifier = Modifier.testTag("detail_suspected_clear_all"),
+                ) {
+                    Text("清空全部")
                 }
             }
-            if (suspectedRules.isEmpty()) {
-                Text(
-                    "暂无 AI 推测规律；提炼结果出现后会先放在这里，确认无误再锁定。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                suspectedRules.forEach { rule ->
-                    SuspectedRuleRow(rule, onPromote, onEdit, onIgnore)
-                }
+            suspectedRules.forEach { rule ->
+                SuspectedRuleRow(rule, onPromote, onEdit, onIgnore)
             }
         }
     }

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
+import com.campuseats.parser.ParseMode
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.PickupPoint
@@ -60,6 +61,11 @@ class MerchantDetailOperatingProfileUiTest {
     @get:Rule
     val ruleChain = uiTestRuleChain(resourceRule, composeRule, tempFolder)
 
+    private val hosted = WatchSource(
+        "ws", "m-1", "一群", WatchSourceType.GROUP_CHAT, enabled = true,
+        parseMode = ParseMode.AI_HOSTED, createdAtEpochMillis = 1L,
+    )
+
     private fun suspectedRule(
         id: String,
         category: SuspectedRuleCategory,
@@ -99,6 +105,7 @@ class MerchantDetailOperatingProfileUiTest {
                 onUpdateBookingWindowRules = {},
                 onLaunchChannel = {},
                 onLaunchNoteUrl = {},
+                watchSources = listOf(hosted),
                 suspectedRules = suspected,
                 onPromoteSuspectedRule = { promoted += it },
                 onIgnoreSuspectedRule = { ignored += it },
@@ -112,6 +119,8 @@ class MerchantDetailOperatingProfileUiTest {
 
         // AI 推测规律区在下：类别标签 + 文本 + 两个动作入口。
         composeRule.onNodeWithTag("detail_suspected_rules_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("周三不出摊").assertDoesNotExist()
+        composeRule.onNodeWithText("AI 托管 · 已记住 2 条修正 >").performScrollTo().performClick()
         composeRule.onNodeWithText("开截团节奏").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("傍晚 6 点截单").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("周三不出摊").performScrollTo().assertIsDisplayed()
@@ -143,6 +152,7 @@ class MerchantDetailOperatingProfileUiTest {
                 onUpdateBookingWindowRules = {},
                 onLaunchChannel = {},
                 onLaunchNoteUrl = {},
+                watchSources = listOf(hosted),
                 suspectedRules = suspected,
                 onPromoteSuspectedRule = {},
                 onIgnoreSuspectedRule = {},
@@ -150,6 +160,7 @@ class MerchantDetailOperatingProfileUiTest {
             )
         }
 
+        composeRule.onNodeWithTag("detail_suspected_rules_section").performScrollTo().performClick()
         composeRule.onNodeWithTag("detail_suspected_clear_all").performScrollTo().performClick()
         composeRule.onNodeWithTag("detail_suspected_clear_confirm").performClick()
 
@@ -157,7 +168,7 @@ class MerchantDetailOperatingProfileUiTest {
     }
 
     @Test
-    fun emptySuspectedZone_showsConciseEmptyState() {
+    fun emptySuspectedZone_staysHidden() {
         val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆")
         val profile = base.copy(
             merchant = base.merchant.copy(ruleNote = "常驻出摊"),
@@ -174,16 +185,14 @@ class MerchantDetailOperatingProfileUiTest {
                 onUpdateBookingWindowRules = {},
                 onLaunchChannel = {},
                 onLaunchNoteUrl = {},
+                watchSources = listOf(hosted),
                 suspectedRules = emptyList(),
                 onPromoteSuspectedRule = {},
                 onIgnoreSuspectedRule = {},
             )
         }
 
-        composeRule.onNodeWithTag("detail_suspected_rules_section").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("暂无 AI 推测规律；提炼结果出现后会先放在这里，确认无误再锁定。")
-            .performScrollTo()
-            .assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_suspected_rules_section").assertDoesNotExist()
     }
 
     private fun point(id: String, name: String) = PickupPoint(

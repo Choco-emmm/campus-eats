@@ -112,6 +112,12 @@ class DurableInboxRepository(
             .asReversed().map { it.toDomain() }
     }
 
+    fun observeRecentCounts(merchantId: String): Flow<Map<String, Int>> =
+        database.invalidationTracker.createFlow("durable_inbox", "watch_sources").map {
+            listRecentForMerchant(merchantId).filter { it.rawBody.isNotBlank() }
+                .groupingBy { BoundSourceMatcher.normalizeName(it.sourceKey) }.eachCount()
+        }
+
     suspend fun countRecentForMerchant(merchantId: String): Int =
         listRecentForMerchant(merchantId).size
 

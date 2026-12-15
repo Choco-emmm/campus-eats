@@ -127,6 +127,7 @@ import com.campuseats.ui.purchase.PurchaseAdviceSheet
 import com.campuseats.ui.purchase.rememberPurchaseAdviceHost
 import com.campuseats.ui.merchant.MerchantActiveActivitiesSection
 import com.campuseats.ui.merchant.MerchantDetailScreen
+import com.campuseats.ui.merchant.SmartConfigSection
 import com.campuseats.ui.merchant.MerchantEditorScreen
 import com.campuseats.ui.merchant.rememberWatchSourceBindingCoordinator
 import com.campuseats.ui.merchant.MerchantManagementTab
@@ -1691,6 +1692,13 @@ fun CampusEatsApp(
                                 showMessage(outcome.message)
                             },
                             watchSources = watchSources.filter { it.merchantId == merchantId },
+                            smartConfig = { detail, sources ->
+                                SmartConfigSection(
+                                    container, detail.merchant, sources, aiCredentialsConfigured,
+                                    onIgnore = { scope.launch { container.preferencesRepository.dismissSmartConfig(merchantId) } },
+                                    showMessage = ::showMessage,
+                                )
+                            },
                             pickupPoints = pickupPoints,
                             suspectedRules = suspectedForMerchant,
                             onPromoteSuspectedRule = { ruleId ->

@@ -125,6 +125,13 @@ class UserPreferencesRepository(
     private val dataStore: DataStore<Preferences>,
     private val clock: Clock = SystemClock(),
 ) : LocalKeywordStore, PersonalPreferencesBackupStore {
+    fun observeSmartConfigDismissed(merchantId: String): Flow<Boolean> =
+        dataStore.data.map { merchantId in it[KEY_SMART_CONFIG_DISMISSED].orEmpty() }
+
+    suspend fun dismissSmartConfig(merchantId: String) {
+        dataStore.edit { it[KEY_SMART_CONFIG_DISMISSED] = it[KEY_SMART_CONFIG_DISMISSED].orEmpty() + merchantId }
+    }
+
     fun observePreferences(): Flow<UserPreferences> = dataStore.data.map { prefs ->
         UserPreferences(
             defaultReminderLeadMinutes = prefs[KEY_REMINDER_LEAD_MINUTES] ?: 10,
@@ -895,6 +902,7 @@ class UserPreferencesRepository(
         private val KEY_L2_MODEL_NAME = stringPreferencesKey("l2_model_name")
         private val KEY_VISION_PROBE_CACHE = stringPreferencesKey("vision_probe_cache")
         private val KEY_VISION_OVERRIDE = stringPreferencesKey("vision_override")
+        private val KEY_SMART_CONFIG_DISMISSED = stringSetPreferencesKey("smart_config_dismissed_merchants")
         private val KEY_IGNORED_SOURCES = stringSetPreferencesKey("ignored_notification_sources")
         // 旧版键名仅用于一次性迁移读取，不再写入。
         private val KEY_CUSTOM_OPEN = stringSetPreferencesKey("custom_open_keywords")
