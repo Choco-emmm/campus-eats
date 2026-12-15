@@ -135,7 +135,7 @@ class SmartCaptureRouter(
                 CaptureKind.GROUP_BUY ->
                     groupBuyService.analyzeImage(uri).map { SmartCapturePayload(groupBuy = it) }
                 CaptureKind.MEAL ->
-                    mealService.analyze(uri).map { SmartCapturePayload(meal = it) }
+                    mealService.analyze(uri).map { SmartCapturePayload(meal = it.copy(fromAi = true)) }
                 CaptureKind.ORDER ->
                     orderService.recognize(uri).map { SmartCapturePayload(order = it) }
                 CaptureKind.FAVORITES ->
@@ -159,7 +159,7 @@ class SmartCaptureRouter(
                 CaptureKind.GROUP_BUY ->
                     groupBuyService.analyzeImage(first).map { SmartCapturePayload(groupBuy = it) }
                 CaptureKind.MEAL ->
-                    mealService.analyze(first).map { SmartCapturePayload(meal = it) }
+                    mealService.analyze(first).map { SmartCapturePayload(meal = it.copy(fromAi = true)) }
                 CaptureKind.ORDER ->
                     orderService.recognize(first).map { SmartCapturePayload(order = it) }
             }
@@ -177,7 +177,7 @@ class SmartCaptureRouter(
                 CaptureKind.GROUP_BUY ->
                     groupBuyService.analyzeText(text).map { SmartCapturePayload(groupBuy = it) }
                 CaptureKind.MEAL ->
-                    mealService.analyzeText(text).map { SmartCapturePayload(meal = it) }
+                    mealService.analyzeText(text).map { SmartCapturePayload(meal = it.copy(fromAi = true)) }
                 CaptureKind.ORDER ->
                     orderService.parseOfflineText(text).map { SmartCapturePayload(order = it) }
                 CaptureKind.FAVORITES ->

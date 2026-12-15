@@ -282,10 +282,8 @@ class GroupBuyRepository(
 
     suspend fun setDisposition(activityId: String, disposition: GroupBuyDisposition): GroupBuyActivity {
         val existing = requireNotNull(activityDao.getById(activityId)) { "开团活动不存在" }
-        // 「本期跳过 / 已跟团」等价于不再打扰，同时把活动标记为已结束。
-        val closed = existing.isClosed ||
-            disposition == GroupBuyDisposition.SKIPPED ||
-            disposition == GroupBuyDisposition.JOINED
+        // 已跟团仅停止提醒，履约和结团独立于个人处置。
+        val closed = existing.isClosed || disposition == GroupBuyDisposition.SKIPPED
         activityDao.updateDisposition(
             activityId = activityId,
             disposition = disposition,

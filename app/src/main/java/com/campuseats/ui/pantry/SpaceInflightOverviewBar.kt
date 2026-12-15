@@ -45,6 +45,7 @@ import com.campuseats.storage.ZoneSpaceSummary
 @Composable
 fun SpaceInflightOverviewBar(
     snapshot: PantrySpaceSnapshot,
+    onOpenActivity: (String) -> Unit,
     onSetStatus: (PantryStorageType, PantrySpaceStatus) -> Unit,
     onSetCap: (PantryStorageType, Int?) -> Unit,
     onSetNote: (PantryStorageType, String?) -> Unit,
@@ -113,7 +114,7 @@ fun SpaceInflightOverviewBar(
                         fontWeight = FontWeight.SemiBold,
                     )
                     snapshot.inflightOrders.forEach { entry ->
-                        InflightOrderCard(entry)
+                        InflightOrderCard(entry) { onOpenActivity(entry.activityId) }
                     }
                 }
             }
@@ -219,12 +220,13 @@ private fun ZoneSpaceRow(
 }
 
 @Composable
-private fun InflightOrderCard(entry: InflightOrderEntry) {
+private fun InflightOrderCard(entry: InflightOrderEntry, onClick: () -> Unit) {
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .testTag("space_inflight_card_${entry.orderId}"),
     ) {
         Column(

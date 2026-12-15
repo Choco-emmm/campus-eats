@@ -120,6 +120,7 @@ fun GroupBuyActivityDetailHost(
     onOpenAiSettings: () -> Unit,
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)?,
     onShowMessage: (String) -> Unit,
+    onSaveOrder: (GroupBuyOrderDraft, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val state by produceState<DetailActivityState>(DetailActivityState.Loading, activityId) {
@@ -233,17 +234,7 @@ fun GroupBuyActivityDetailHost(
         onLogMeal = onLogMeal,
         onSavePantryDraft = onSavePantryDraft,
         onQuickCreateMerchant = onQuickCreateMerchant,
-        onSaveOrder = { draft ->
-            scope.launch {
-                runCatching {
-                    container.groupBuyOrderFulfillmentService.save(draft, merchantName)
-                }.onSuccess {
-                    onShowMessage("已保存跟团订单")
-                }.onFailure {
-                    onShowMessage(it.message ?: "保存跟团订单失败")
-                }
-            }
-        },
+        onSaveOrder = { draft -> onSaveOrder(draft, merchantName) },
         onDeleteOrder = { order ->
             scope.launch {
                 runCatching {
@@ -1139,7 +1130,7 @@ private fun OnlineGroupBuyDetailBlock(
                     )
 
                     StatusPill(
-                        text = if (order.calendarSyncEnabled && order.etaStartEpochDay != null) {
+                        text = if (order.calendarEventId != null) {
                             "已同步日历"
                         } else {
                             "未同步日历"

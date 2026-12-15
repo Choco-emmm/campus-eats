@@ -35,6 +35,7 @@ data class ZoneSpaceSummary(
 
 /** 一笔「已下单、尚未一键入库」的线上团购跟团订单在途排单。 */
 data class InflightOrderEntry(
+    val activityId: String,
     val orderId: String,
     val merchantId: String,
     val merchantName: String?,

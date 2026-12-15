@@ -309,7 +309,7 @@ class GroupBuyRepositoryTest {
         val watchingAfter = repository.setDisposition(watching.id, GroupBuyDisposition.WATCHING)
 
         assertThat(joinedAfter.disposition).isEqualTo(GroupBuyDisposition.JOINED)
-        assertThat(joinedAfter.isClosed).isTrue()
+        assertThat(joinedAfter.isClosed).isFalse()
         assertThat(joinedAfter.acceptsReminders).isFalse()
         assertThat(skippedAfter.isClosed).isTrue()
         assertThat(skippedAfter.acceptsReminders).isFalse()

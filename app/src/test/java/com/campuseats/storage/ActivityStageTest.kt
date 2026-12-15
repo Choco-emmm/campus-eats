@@ -60,6 +60,15 @@ class ActivityStageTest {
     )
 
     @Test
+    fun closedJoinedOnlineOrderStaysOnMerchantUntilImported() {
+        val joined = activity(activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY, isClosed = true,
+            disposition = GroupBuyDisposition.JOINED)
+        val orders = listOf(order("o", joined.id))
+        assertThat(MerchantActiveActivitySummary.isVisible(joined, orders, emptySet(), now)).isTrue()
+        assertThat(MerchantActiveActivitySummary.isVisible(joined, orders, setOf("o"), now)).isFalse()
+    }
+
+    @Test
     fun derive_priorityTable_eachRowMapsToExpectedStage() {
         val future = now + 2 * 3_600_000L
         val past = now - 2 * 3_600_000L
@@ -205,12 +214,14 @@ class ActivityStageTest {
     }
 
     @Test
-    fun receiptConfirm_onlyWhenCutoffAndPickupTimeMissing() {
+    fun receiptConfirm_afterCutoffOrJoinedOnlineWithNoReceiptTime() {
         val past = now - 2 * 3_600_000L
         val future = now + 2 * 3_600_000L
 
         data class Case(val name: String, val activity: GroupBuyActivity, val expected: Boolean)
         val cases = listOf(
+            Case("已跟团线上订单可直接收货", activity(activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                disposition = GroupBuyDisposition.JOINED, openAt = past), true),
             Case("已截单且无收货时刻展示", activity(openAt = past, cutoffAt = past, pickupAt = null), true),
             Case("已截单但已有收货时刻不展示", activity(openAt = past, cutoffAt = past, pickupAt = future), false),
             Case("已结束不展示", activity(isClosed = true, cutoffAt = past, pickupAt = null), false),

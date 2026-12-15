@@ -51,6 +51,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun PurchaseAdviceSheet(
     host: PurchaseAdviceHostState,
+    onOpenActivity: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -71,6 +72,7 @@ fun PurchaseAdviceSheet(
                 fontWeight = FontWeight.Bold,
             )
             SpaceInflightOverviewBar(
+                onOpenActivity = onOpenActivity,
                 snapshot = host.snapshot,
                 onSetStatus = host::setSpaceStatus,
                 onSetCap = host::setSpaceCap,

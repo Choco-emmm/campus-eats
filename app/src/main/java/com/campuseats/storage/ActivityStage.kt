@@ -108,15 +108,17 @@ object ActivityStageRules {
     }
 
     /**
-     * 是否在该行展示「已收到货」：仅当派生阶段为已截单，且收货时刻为空；
-     * 可订中 / 待开订 / 已结束 / 待核实及其余情形均不展示。
+     * 还没有收货时刻时，已截单活动和未结团的线上已跟团活动均可确认收货。
      */
     fun shouldShowReceiptConfirm(
         activity: GroupBuyActivity,
         nowMillis: Long,
         zone: ZoneId = ZoneId.systemDefault(),
     ): Boolean =
-        derive(activity, nowMillis, zone) == ActivityStage.CUTOFF && activity.pickupAtEpochMillis == null
+        activity.pickupAtEpochMillis == null && !activity.isClosed &&
+            (derive(activity, nowMillis, zone) == ActivityStage.CUTOFF ||
+                (activity.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY &&
+                    activity.disposition == GroupBuyDisposition.JOINED))
 
     /**
      * 是否进入历史分区：已结束的活动直接归历史；校园团餐满足归档规则的沉入历史；
@@ -189,7 +191,7 @@ object ActivityListAssembler {
     }
 }
 
-/** 商家详情「正在开的团」区块准入：未归档，且阶段属于可订中 / 临近截单 / 待开订 / 待核实。 */
+/** 商家详情「正在开的团」区块准入：仍有在途跟团订单，或未归档，且阶段属于可订中 / 临近截单 / 待开订 / 待核实。 */
 object MerchantActiveActivitySummary {
     private val visibleStages = setOf(
         ActivityStage.BOOKABLE,
@@ -205,6 +207,10 @@ object MerchantActiveActivitySummary {
         nowMillis: Long,
         zone: ZoneId = ZoneId.systemDefault(),
     ): Boolean {
+        if (activity.activityMode == GroupBuyActivityMode.ONLINE_GROUP_BUY &&
+            activity.disposition == GroupBuyDisposition.JOINED &&
+            orders.any { it.activityId == activity.id && it.id !in importedOrderIds }
+        ) return true
         if (ActivityStageRules.isInHistory(activity, orders, importedOrderIds, nowMillis, zone)) return false
         return ActivityStageRules.derive(activity, nowMillis, zone) in visibleStages
     }

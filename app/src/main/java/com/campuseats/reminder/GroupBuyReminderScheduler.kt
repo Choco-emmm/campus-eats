@@ -31,6 +31,7 @@ class GroupBuyReminderScheduler(
         val all = activities.getAllActivities()
         all.forEach { scheduleAlarmsLocked(it, prefs.defaultReminderLeadMinutes) }
         reconcileCalendarLocked(all, prefs.calendarSyncEnabled)
+        Unit
     }
 
     /** 活动保存后：撤掉旧闹钟按最新状态重排，并对账它自己的日历事件。 */
@@ -43,6 +44,7 @@ class GroupBuyReminderScheduler(
             scheduleAlarmsLocked(activity, prefs.defaultReminderLeadMinutes)
         }
         reconcileCalendarLocked(listOf(activity), prefs.calendarSyncEnabled)
+        Unit
     }
 
     /**
@@ -92,12 +94,16 @@ class GroupBuyReminderScheduler(
         }
     }
 
-    private suspend fun reconcileCalendarLocked(all: List<GroupBuyActivity>, enabled: Boolean) {
+    private suspend fun reconcileCalendarLocked(all: List<GroupBuyActivity>, enabled: Boolean): Boolean {
+        var success = true
         all.forEach { activity ->
             val qualifies = GroupBuyReminderPlanner.qualifiesForCalendarSync(activity) && enabled
             when {
                 qualifies && activity.calendarEventId == null -> {
-                    val eventId = calendarPort.writeEvent(buildEvent(activity)) ?: return@forEach
+                    val eventId = calendarPort.writeEvent(buildEvent(activity)) ?: run {
+                        success = false
+                        return@forEach
+                    }
                     activities.setCalendarEventId(activity.id, eventId)
                 }
                 !qualifies && activity.calendarEventId != null -> {
@@ -106,6 +112,7 @@ class GroupBuyReminderScheduler(
                 }
             }
         }
+        return success
     }
 
     private fun buildEvent(activity: GroupBuyActivity): CalendarEventSync {

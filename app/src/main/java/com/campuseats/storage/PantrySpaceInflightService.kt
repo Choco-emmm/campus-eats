@@ -85,6 +85,7 @@ class PantrySpaceInflightService(
             .map { order ->
                 val activity = activitiesById[order.activityId]!!
                 InflightOrderEntry(
+                    activityId = activity.id,
                     orderId = order.id,
                     merchantId = activity.merchantId,
                     merchantName = namesByMerchant[activity.merchantId],

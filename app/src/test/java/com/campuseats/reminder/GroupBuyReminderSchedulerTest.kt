@@ -117,6 +117,18 @@ class GroupBuyReminderSchedulerTest {
     )
 
     @Test
+    fun calendarToggleReportsFailedWriteAndCanRetry() = runTest {
+        val target = activity(merchant("团餐").merchant.id, openAt = at(12, 0), cutoffAt = at(12, 30),
+            disposition = GroupBuyDisposition.WATCHING)
+        calendarPort.failWrites = true
+        assertThat(scheduler.onCalendarSyncToggled(true)).isFalse()
+        assertThat(activities.getActivity(target.id)!!.calendarEventId).isNull()
+        calendarPort.failWrites = false
+        assertThat(scheduler.onCalendarSyncToggled(true)).isTrue()
+        assertThat(activities.getActivity(target.id)!!.calendarEventId).isNotNull()
+    }
+
+    @Test
     fun schedule_respectsActivityOverrideAndGlobalDefaultLeadMinutes() = runTest {
         val m = merchant("甜品商家A")
         // 单活动覆写：开团前 5 分钟；截单前跟随全局默认 10 分钟。

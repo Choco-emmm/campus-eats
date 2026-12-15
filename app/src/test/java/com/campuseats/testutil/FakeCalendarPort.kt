@@ -9,7 +9,10 @@ class FakeCalendarPort : CalendarPort {
     val deleted = mutableListOf<String>()
     private var nextEventId = 0
 
+    var failWrites = false
+
     override fun writeEvent(event: CalendarEventSync): String? {
+        if (failWrites) return null
         written += event
         return "fake-calendar-event-${nextEventId++}"
     }

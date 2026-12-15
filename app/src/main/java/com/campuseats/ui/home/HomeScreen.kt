@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.campuseats.storage.ActivityListSegment
 import com.campuseats.storage.GroupBuyActivity
+import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.PantryItem
 import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.storage.displayTitle
@@ -93,7 +94,7 @@ data class HomeScreenSlots(
     val eatDecisionContent: (@Composable (List<MerchantProfile>) -> Unit)? = null,
     val priceCheckSection: @Composable () -> Unit = {},
     val groupQuickCapture: @Composable () -> Unit = {},
-    val groupActivityContent: (@Composable (List<MerchantProfile>, ActivityListSegment) -> Unit)? = null,
+    val groupActivityContent: (@Composable (List<MerchantProfile>, ActivityListSegment, GroupBuyActivityMode?) -> Unit)? = null,
     val pantryBody: @Composable (Modifier, PaddingValues) -> Unit = { _, _ -> },
     val pantryPurchaseEntry: @Composable () -> Unit = {},
     val groupPurchaseGuide: @Composable () -> Unit = {},
@@ -141,7 +142,8 @@ fun HomeScreen(
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.TODAY) }
     var groupSubtab by rememberSaveable { mutableStateOf(GroupSubtab.GROUP) }
     // 进入开团 Tab 时分段的预选值：首页兜底直达「待核实」时写入，普通「查看全部」回到可订中。
-    var groupInitialSegment by remember { mutableStateOf(ActivityListSegment.BOOKABLE) }
+    var groupInitialMode by rememberSaveable { mutableStateOf<GroupBuyActivityMode?>(null) }
+    var groupInitialSegment by rememberSaveable { mutableStateOf(ActivityListSegment.BOOKABLE) }
 
     val dailyMerchants = merchants.filter {
         it.merchant.supplyMode.feedsDailyRecommendation &&
@@ -210,7 +212,13 @@ fun HomeScreen(
                 )
                 NavigationBarItem(
                     selected = selectedTab == HomeTab.GROUP_BUYS,
-                    onClick = { selectedTab = HomeTab.GROUP_BUYS },
+                    onClick = {
+                        if (selectedTab != HomeTab.GROUP_BUYS) {
+                            groupInitialMode = null
+                            groupInitialSegment = ActivityListSegment.BOOKABLE
+                        }
+                        selectedTab = HomeTab.GROUP_BUYS
+                    },
                     icon = { Icon(Icons.AutoMirrored.Filled.EventNote, contentDescription = null) },
                     label = { Text(HomeTab.GROUP_BUYS.label) },
                     modifier = Modifier.testTag("tab_GROUP_BUYS"),
@@ -260,10 +268,12 @@ fun HomeScreen(
                 },
                 onOpenAllGroupBuys = {
                     groupInitialSegment = ActivityListSegment.BOOKABLE
+                    groupInitialMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL
                     selectedTab = HomeTab.GROUP_BUYS
                     groupSubtab = GroupSubtab.GROUP
                 },
                 onOpenPendingVerification = {
+                    groupInitialMode = null
                     groupInitialSegment = ActivityListSegment.PENDING_VERIFICATION
                     selectedTab = HomeTab.GROUP_BUYS
                     groupSubtab = GroupSubtab.GROUP
@@ -298,6 +308,7 @@ fun HomeScreen(
                             slots = slots,
                             contentPadding = PaddingValues(0.dp),
                             initialSegment = groupInitialSegment,
+                            initialMode = groupInitialMode,
                             onCreateMerchant = { onCreateMerchant(SupplyMode.ONLINE_BAKERY) },
                             onOpenMerchants = onOpenMerchants,
                             onOpenMerchantDetail = onOpenMerchantDetail,
@@ -503,6 +514,7 @@ private fun GroupBuysAndLeadsTabBody(
     slots: HomeScreenSlots,
     contentPadding: PaddingValues,
     initialSegment: ActivityListSegment,
+    initialMode: GroupBuyActivityMode?,
     onCreateMerchant: () -> Unit,
     onOpenMerchants: () -> Unit,
     onOpenMerchantDetail: (String) -> Unit,
@@ -521,7 +533,7 @@ private fun GroupBuysAndLeadsTabBody(
         item { slots.groupQuickCapture() }
 
         if (slots.groupActivityContent != null) {
-            item { slots.groupActivityContent.invoke(merchants, initialSegment) }
+            item { slots.groupActivityContent.invoke(merchants, initialSegment, initialMode) }
         } else if (merchants.isEmpty()) {
             item {
                 HomeEmptyGuideCard(

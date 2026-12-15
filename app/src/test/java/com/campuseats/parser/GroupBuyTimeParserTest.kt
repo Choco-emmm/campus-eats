@@ -13,6 +13,16 @@ class GroupBuyTimeParserTest {
     private val today = LocalDate.of(2025, 10, 9)
 
     @Test
+    fun deliveryAndCutoffRangesDoNotAnnounceOpening() {
+        val delivery = GroupBuyTimeParser.parse("同学们～12.16午餐接龙开始啦～\n广工配送时间：11:10-11:50", clock).last()
+        assertThat(delivery.openMinuteOfDay).isNull()
+        assertThat(delivery.pickupMinuteOfDay).isEqualTo(710)
+        val cutoff = GroupBuyTimeParser.parse("截单时间 10:00-10:30", clock).single()
+        assertThat(cutoff.openMinuteOfDay).isNull()
+        assertThat(cutoff.cutoffMinuteOfDay).isEqualTo(630)
+    }
+
+    @Test
     fun parsesMonthDayExpression() {
         val slots = GroupBuyTimeParser.parse("12月8日（周二送达）大学城多校区自提", clock)
 
@@ -145,7 +155,7 @@ class GroupBuyTimeParserTest {
         val slots = GroupBuyTimeParser.parse("十二点到十二点半派送到寝", clock)
 
         assertThat(slots).hasSize(1)
-        assertThat(slots.first().openMinuteOfDay).isEqualTo(12 * 60)
+        assertThat(slots.first().openMinuteOfDay).isNull()
         assertThat(slots.first().pickupMinuteOfDay).isEqualTo(12 * 60 + 30)
     }
 
