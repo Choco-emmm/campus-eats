@@ -914,7 +914,6 @@ fun CampusEatsApp(
                     initialSegment = initialSegment,
                     onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource, rememberAlias ->
                         scope.launch {
-                            var manuallyCompleted = false
                             runCatching {
                                 val targetId = merchantIdOverride ?: lead.merchantId
                                     ?: error("请先为这条线索指定商家")
@@ -936,20 +935,14 @@ fun CampusEatsApp(
                                 } else {
                                     container.captureLeadRepository.convert(lead.id, targetId, effectiveSelections, summary)
                                 }
-                                // 学习反馈样本：人工补全了时间 / 场次记核实补全（高权重）；未改动直接确认记正向样本。
-                                manuallyCompleted = effectiveSelections.any { it.manualTimes.isNotEmpty() }
-                                createdActivities.forEach { activity ->
-                                    runCatching {
-                                        if (manuallyCompleted) {
+                                // 仓储会把补全后的时间锁定为 MANUAL，按勾选场次保留补全前的来源。
+                                val chosen = effectiveSelections.filter { it.createActivity }
+                                createdActivities.zip(chosen).forEach { (activity, selection) ->
+                                    if (selection.manualTimes.isNotEmpty() && selection.timeSource == TimeSource.AI) {
+                                        runCatching {
                                             container.merchantLearningService.recordVerifyCompleted(
                                                 activity.merchantId,
-                                                activity.toLearningSnapshot(),
-                                                activity.summary,
-                                            )
-                                        } else {
-                                            container.merchantLearningService.recordVerifyConfirmed(
-                                                activity.merchantId,
-                                                activity.toLearningSnapshot(),
+                                                activity.toLearningSnapshot().copy(timeSource = selection.timeSource.name),
                                                 activity.summary,
                                             )
                                         }
@@ -968,10 +961,7 @@ fun CampusEatsApp(
                             }
                                 .onSuccess {
                                     container.groupBuyReminderScheduler.rescheduleAll()
-                                    showMessage(
-                                        if (manuallyCompleted) "已记住本次核实，下次落团自动参考"
-                                        else "已生成开团活动",
-                                    )
+                                    showMessage("已生成开团活动")
                                 }
                                 .onFailure { showMessage(it.message ?: "转化失败") }
                         }
@@ -1022,7 +1012,7 @@ fun CampusEatsApp(
                     },
                     onDeleteActivity = { activity ->
                         scope.launch {
-                            // 误判删除负样本：仅记录 AI / 本地规则自动落库的活动；人工改过的活动删除不进样本。
+                            // 仅未人工改写的 AI 活动可作为误判删除样本。
                             runCatching {
                                 if (!activity.manuallyEdited) {
                                     container.merchantLearningService.recordFalsePositiveDelete(
@@ -2973,20 +2963,13 @@ fun CampusEatsApp(
                                     val changed = activityChanged(original, draft)
                                     runCatching { container.groupBuyRepository.upsert(draft) }
                                         .onSuccess { saved ->
-                                            // 学习反馈样本：被用户改动记编辑修正（高权重）；未改动直接确认记正向样本。
-                                            runCatching {
-                                                if (changed) {
+                                            if (changed && original.merchantId == draft.merchantId) {
+                                                runCatching {
                                                     container.merchantLearningService.recordEditCorrection(
                                                         merchantId = draft.merchantId,
                                                         original = original.toLearningSnapshot(),
                                                         finalSummary = draft.summary,
                                                         diffSummary = activityDiffSummary(original, draft, container.clock.zoneId()),
-                                                    )
-                                                } else {
-                                                    container.merchantLearningService.recordVerifyConfirmed(
-                                                        merchantId = draft.merchantId,
-                                                        snapshot = original.toLearningSnapshot(),
-                                                        finalSummary = draft.summary,
                                                     )
                                                 }
                                             }
@@ -2994,17 +2977,14 @@ fun CampusEatsApp(
                                             withContext(Dispatchers.Main.immediate) {
                                                 navController.popBackStack()
                                             }
-                                            showMessage(
-                                                if (changed) "已记住本次修正，下次落团自动参考"
-                                                else "已更新开团活动",
-                                            )
+                                            showMessage("已更新开团活动")
                                         }
                                         .onFailure { showMessage(it.message ?: "保存失败") }
                                 },
                                 onDelete = { id ->
                                     scope.launch {
                                         val current = currentActivity!!
-                                        // 误判删除负样本：仅记录 AI / 本地规则自动落库的活动。
+                                        // 仅未人工改写的 AI 活动可作为误判删除样本。
                                         runCatching {
                                             if (!current.manuallyEdited) {
                                                 container.merchantLearningService.recordFalsePositiveDelete(

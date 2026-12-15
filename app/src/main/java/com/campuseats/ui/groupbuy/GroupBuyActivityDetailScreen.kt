@@ -52,7 +52,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campuseats.capture.GroupBuyCaptureOutcome
 import com.campuseats.capture.MealPhotoPort
-import com.campuseats.capture.toLearningSnapshot
 import com.campuseats.core.AppContainer
 import com.campuseats.core.Money
 import com.campuseats.core.VisionDecision
@@ -182,15 +181,8 @@ fun GroupBuyActivityDetailHost(
                 runCatching {
                     val confirmed = container.groupBuyRepository.confirmWithoutEditing(target.id)
                     container.groupBuyReminderScheduler.onActivitySaved(confirmed.id)
-                    runCatching {
-                        container.merchantLearningService.recordVerifyConfirmed(
-                            confirmed.merchantId,
-                            confirmed.toLearningSnapshot(),
-                            confirmed.summary,
-                        )
-                    }
                 }.onSuccess {
-                    onShowMessage("已确认无误，并记入学习样本")
+                    onShowMessage("已确认无误")
                 }.onFailure {
                     onShowMessage(it.message ?: "确认失败")
                 }

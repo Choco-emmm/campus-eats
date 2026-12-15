@@ -11,7 +11,7 @@ import com.campuseats.storage.ActivitySnapshot
 import com.campuseats.storage.LearningSampleEvent
 import com.campuseats.storage.MerchantLearningSample
 import com.campuseats.storage.MerchantLearningSampleRepository
-import com.campuseats.storage.SuspectedRuleCandidate
+import com.campuseats.storage.TimeSource
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.storage.WatchSourceRepository
 import com.campuseats.storage.formatLocalTimeShort
@@ -23,8 +23,7 @@ import kotlinx.coroutines.sync.withLock
  * 商家学习反馈编排（ADR-0017 T4）。
  *
  * 职责边界（照 taste 服务分层，不另发明门控 / 合并规则）：
- * - 样本入队：编辑修正 / 核实补全 / 确认无误 / 误判删除 / 常规落库五类事件落 `merchant_learning_samples`；
- * - 门控：仅当该商家至少有一个启用中的 AI 托管发团来源时才自动提炼；纯本地规则商家保留样本、不消耗 Token；
+ * - 只接受明确纠偏，旧版常规落库、直接确认样本不再提炼。
  * - 未配置模型 / 离线：样本原样保留、不置消费标记、不消耗 Token、不报错；
  * - 提炼结果只能经 [MerchantOperatingProfileService.mergeCandidates] 写入：锁定规则永不被改写，
  *   `IGNORED` 永不复活；合并 / 去重 / 屏蔽防复活由仓储确定性完成。
@@ -45,15 +44,12 @@ class MerchantLearningService(
     private val distillLocks = mutableMapOf<String, Mutex>()
 
     /** 各商家上次高权重提炼时刻，用于短防抖窗口判定（进程内内存态，重启后允许立即触发）。 */
-    private val lastHighWeightDistillAt = mutableMapOf<String, Long>()
+    private val lastHighWeightDistillAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** 提炼触发结果；未消费样本的去留由结果语义决定，界面只做轻提示。 */
     sealed interface DistillOutcome {
         /** 本次提炼成功，候选规律已合并进 AI 推测规律区。 */
         data object Success : DistillOutcome
-
-        /** 普通样本尚未达到水位线（3 条），保留待后续。 */
-        data object DeferredWatermark : DistillOutcome
 
         /** 高权重样本处于短防抖窗口内，保留待窗口结束后的下一次触发。 */
         data object DeferredDebounce : DistillOutcome
@@ -61,7 +57,7 @@ class MerchantLearningService(
         /** BYOK 未配齐或客户端未装配：样本保留、不发请求、不消耗 Token。 */
         data object SkippedNotConfigured : DistillOutcome
 
-        /** 商家没有启用中的 AI 托管发团来源：纯本地识别，不自动调用 AI 提炼。 */
+        /** 缺少 AI 识别依据或已无启用中的 AI 托管来源。 */
         data object SkippedNoHostedSource : DistillOutcome
 
         /** 无未消费样本，无需提炼。 */
@@ -83,7 +79,6 @@ class MerchantLearningService(
         aiSnapshot = original,
         finalSummary = finalSummary,
         diffSummary = diffSummary,
-        highWeight = true,
     )
 
     /** 待核实活动 / 线索核实后补全缺失信息：高权重快速提炼。 */
@@ -97,21 +92,6 @@ class MerchantLearningService(
         aiSnapshot = snapshot,
         finalSummary = finalSummary,
         diffSummary = null,
-        highWeight = true,
-    )
-
-    /** 用户直接确认待核实内容无误（未做改动）：正向普通样本。 */
-    suspend fun recordVerifyConfirmed(
-        merchantId: String,
-        snapshot: ActivitySnapshot,
-        finalSummary: String,
-    ): DistillOutcome = enqueueAndDistill(
-        merchantId = merchantId,
-        eventType = LearningSampleEvent.VERIFY_CONFIRMED,
-        aiSnapshot = snapshot,
-        finalSummary = finalSummary,
-        diffSummary = null,
-        highWeight = false,
     )
 
     /** AI 误判落团后被删除：负样本，高权重提炼，引导后续对同类消息执行 SKIP。 */
@@ -125,57 +105,31 @@ class MerchantLearningService(
         aiSnapshot = snapshot,
         finalSummary = finalSummary,
         diffSummary = null,
-        highWeight = true,
     )
 
-    /** 常规活动落库成功：普通佐证样本，供水位线静默提炼。 */
-    suspend fun recordActivityLanded(
-        merchantId: String,
-        snapshot: ActivitySnapshot,
-        finalSummary: String,
-    ): DistillOutcome = enqueueAndDistill(
-        merchantId = merchantId,
-        eventType = LearningSampleEvent.ACTIVITY_LANDED,
-        aiSnapshot = snapshot,
-        finalSummary = finalSummary,
-        diffSummary = null,
-        highWeight = false,
-    )
-
-    /**
-     * 门控评估入口：界面动作 / 落库后调用。未消费样本为空直接返回；
-     * 无启用中 AI 托管来源保留样本；未配置模型保留样本；高权重走短防抖，普通样本走水位线。
-     */
     suspend fun maybeDistill(merchantId: String): DistillOutcome {
-        val pending = samples.listUnconsumed(merchantId)
-        if (pending.isEmpty()) return DistillOutcome.NoPending
-        if (!hasEnabledHostedSource(merchantId)) return DistillOutcome.SkippedNoHostedSource
-        val config = currentConfig()
-        if (!config.isConfigured || l2Client == null) return DistillOutcome.SkippedNotConfigured
-
-        val highWeightPending = pending.any { it.highWeight }
-        if (highWeightPending) {
-            val now = clock.nowEpochMillis()
-            val last = lastHighWeightDistillAt[merchantId] ?: 0L
-            if (now - last < highWeightDebounceMillis) return DistillOutcome.DeferredDebounce
-        } else if (pending.size < WATERMARK) {
-            return DistillOutcome.DeferredWatermark
-        }
-
         val lock = synchronized(distillLocks) { distillLocks.getOrPut(merchantId) { Mutex() } }
         return lock.withLock {
-            // 临界区内复核：并发爆发时样本可能已被前一笔提炼消费。
-            val fresh = samples.listUnconsumed(merchantId)
-            if (fresh.isEmpty()) return@withLock DistillOutcome.NoPending
-            val freshHighWeight = fresh.any { it.highWeight }
-            if (freshHighWeight) {
-                val now = clock.nowEpochMillis()
-                val last = lastHighWeightDistillAt[merchantId] ?: 0L
-                if (now - last < highWeightDebounceMillis) return@withLock DistillOutcome.DeferredDebounce
-                // 发起模型请求前先预留防抖窗口，避免连发穿透成多笔请求。
-                lastHighWeightDistillAt[merchantId] = now
+            if (!hasEnabledHostedSource(merchantId)) return@withLock DistillOutcome.SkippedNoHostedSource
+            // 旧版队列还可能包含普通落库、直接确认及纯本地纠偏。
+            val pending = samples.listUnconsumed(merchantId).filter { sample ->
+                sample.aiSnapshot.timeSource == TimeSource.AI.name && when (sample.eventType) {
+                    LearningSampleEvent.USER_EDIT_CORRECTION,
+                    LearningSampleEvent.VERIFY_COMPLETED,
+                    LearningSampleEvent.FALSE_POSITIVE_DELETE -> true
+                    LearningSampleEvent.ACTIVITY_LANDED,
+                    LearningSampleEvent.VERIFY_CONFIRMED -> false
+                }
             }
-            runDistill(merchantId, fresh, freshHighWeight)
+            if (pending.isEmpty()) return@withLock DistillOutcome.NoPending
+            if (!currentConfig().isConfigured || l2Client == null) return@withLock DistillOutcome.SkippedNotConfigured
+
+            val now = clock.nowEpochMillis()
+            val last = lastHighWeightDistillAt[merchantId]
+            if (last != null && now - last < highWeightDebounceMillis) return@withLock DistillOutcome.DeferredDebounce
+            // 请求前占用防抖窗口，即使模型失败也不连发。
+            lastHighWeightDistillAt[merchantId] = now
+            runDistill(merchantId, pending)
         }
     }
 
@@ -185,16 +139,17 @@ class MerchantLearningService(
         aiSnapshot: ActivitySnapshot,
         finalSummary: String?,
         diffSummary: String?,
-        highWeight: Boolean,
     ): DistillOutcome {
-        samples.enqueue(merchantId, eventType, aiSnapshot, finalSummary, diffSummary, highWeight)
+        if (aiSnapshot.timeSource != TimeSource.AI.name || !hasEnabledHostedSource(merchantId)) {
+            return DistillOutcome.SkippedNoHostedSource
+        }
+        samples.enqueue(merchantId, eventType, aiSnapshot, finalSummary, diffSummary, highWeight = true)
         return maybeDistill(merchantId)
     }
 
     private suspend fun runDistill(
         merchantId: String,
         pending: List<MerchantLearningSample>,
-        highWeightPending: Boolean,
     ): DistillOutcome {
         val profile = runCatching { operatingProfile.profile(merchantId) }.getOrNull()
         val contextText = operatingProfile.buildContextText(merchantId)
@@ -223,7 +178,7 @@ class MerchantLearningService(
             // 唯一写入出口：锁定规则不改写、IGNORED 不复活由合并器护栏保证。
             operatingProfile.mergeCandidates(merchantId, candidates)
             samples.markConsumed(merchantId, pending.map { it.id })
-            if (highWeightPending) lastHighWeightDistillAt[merchantId] = clock.nowEpochMillis()
+            lastHighWeightDistillAt[merchantId] = clock.nowEpochMillis()
             DistillOutcome.Success
         }.getOrElse { DistillOutcome.Failed(it) }
     }
@@ -262,9 +217,6 @@ class MerchantLearningService(
     }
 
     private companion object {
-        /** 普通样本水位线：未消费样本达到该条数才后台静默提炼。 */
-        const val WATERMARK = 3
-
         /** 高权重样本默认短防抖窗口：3 秒。 */
         const val DEFAULT_DEBOUNCE_MILLIS = 3_000L
 

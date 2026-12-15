@@ -10,10 +10,8 @@ import com.campuseats.capture.DurableInboxConsumerService
 import com.campuseats.capture.L2AssistedParseService
 import com.campuseats.capture.MealPhotoPort
 import com.campuseats.capture.MealCaptureService
-import com.campuseats.capture.MerchantLearningSamplePort
 import com.campuseats.capture.MerchantLearningService
 import com.campuseats.capture.MerchantOperatingProfileService
-import com.campuseats.capture.toLearningSnapshot
 import com.campuseats.capture.MerchantShareImporter
 import com.campuseats.capture.MlKitChineseOcrEngine
 import com.campuseats.capture.NoOpOcrEngine
@@ -86,7 +84,6 @@ import com.campuseats.storage.DurableInboxRepository
 import com.campuseats.storage.AiEgressAuditRepository
 import com.campuseats.storage.AiTokenUsageRepository
 import com.campuseats.storage.CaptureLeadRepository
-import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyOrderRepository
 import com.campuseats.storage.GroupBuyRepository
 import com.campuseats.storage.MealRecordRepository
@@ -254,7 +251,7 @@ open class AppContainer(
         MerchantSuspectedRuleRepository(database, clock)
     }
 
-    /** 商家学习反馈样本仓库（#246 纠偏 / 核实 / 确认 / 误判 / 落库佐证）。 */
+    /** 商家学习反馈样本仓库。 */
     val merchantLearningSampleRepository: MerchantLearningSampleRepository by lazy {
         MerchantLearningSampleRepository(database, clock)
     }
@@ -269,7 +266,7 @@ open class AppContainer(
         )
     }
 
-    /** 商家学习反馈编排：样本入队、高权重快速提炼 / 水位线静默提炼，合并出口走运行画像服务。 */
+    /** 仅 AI 托管纠偏触发提炼，合并出口走运行画像服务。 */
     val merchantLearningService: MerchantLearningService by lazy {
         MerchantLearningService(
             samples = merchantLearningSampleRepository,
@@ -430,15 +427,6 @@ open class AppContainer(
             l2Client = l2Client,
             imageDataUrlProvider = { imageDataUrlProvider(it) },
             operatingProfile = merchantOperatingProfileService,
-            learningSamplePort = object : MerchantLearningSamplePort {
-                override suspend fun onActivityLanded(activity: GroupBuyActivity) {
-                    merchantLearningService.recordActivityLanded(
-                        activity.merchantId,
-                        activity.toLearningSnapshot(),
-                        activity.summary,
-                    )
-                }
-            },
             pickupPoints = pickupPointRepository,
         )
     }

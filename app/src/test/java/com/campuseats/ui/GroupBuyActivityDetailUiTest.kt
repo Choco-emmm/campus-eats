@@ -43,7 +43,6 @@ import com.campuseats.storage.HostedRerunMarker
 import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.HomeGroupSummary
-import com.campuseats.storage.LearningSampleEvent
 import com.campuseats.storage.MealSlot
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantDraft
@@ -261,7 +260,7 @@ class GroupBuyActivityDetailUiTest {
     }
 
     @Test
-    fun pendingVerificationQuickConfirm_exitsPendingAndRecordsLearningSample() {
+    fun pendingVerificationQuickConfirm_exitsPendingWithoutLearning() {
         val merchantId = createCampusMerchant()
         val pending = runBlocking {
             container.groupBuyRepository.upsert(
@@ -280,10 +279,10 @@ class GroupBuyActivityDetailUiTest {
 
         composeRule.waitForTag("activity_detail_pending_bar")
         composeRule.onNodeWithTag("activity_detail_confirm_ok").performClick()
-        composeRule.waitForText("已确认无误，并记入学习样本")
+        composeRule.waitForText("已确认无误")
 
         composeRule.onNodeWithTag("activity_detail_pending_bar").assertDoesNotExist()
-        composeRule.onNodeWithText("已确认无误，并记入学习样本").assertIsDisplayed()
+        composeRule.onNodeWithText("已确认无误").assertIsDisplayed()
 
         val updated = runBlocking { container.groupBuyRepository.getActivity(pending.id)!! }
         assertThat(updated.bookingState).isEqualTo(BookingState.ACCEPTING)
@@ -292,8 +291,7 @@ class GroupBuyActivityDetailUiTest {
         assertThat(ActivityStageRules.derive(updated, now, zone)).isNotEqualTo(ActivityStage.PENDING_VERIFICATION)
 
         val samples = runBlocking { container.merchantLearningSampleRepository.listUnconsumed(merchantId) }
-        assertThat(samples).hasSize(1)
-        assertThat(samples.single().eventType).isEqualTo(LearningSampleEvent.VERIFY_CONFIRMED)
+        assertThat(samples).isEmpty()
     }
 
     @Test
