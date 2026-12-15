@@ -39,7 +39,7 @@ class DurableInboxRepositoryTest {
     @Test
     fun onlyUniquelyBoundSourcesRetainSevenDaysFromReceipt() = runTest {
         bind("A", "A 群", "同名群")
-        bind("B", "同名群")
+        bind("B", "同名 群")
         val time = now - 1000
         val entry = enqueue("a群", time)
         assertThat(entry.expiresAt).isEqualTo(time + 7 * DAY_MILLIS)
