@@ -11,7 +11,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -21,6 +20,8 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -67,18 +68,18 @@ class MerchantListScreen258UiTest {
 
         // 从「更多」菜单触发收藏截图导入
         composeRule.onNodeWithTag("merchant_more_menu_button").performClick()
-        composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed().performClick()
+        composeRule.waitForTag("merchant_import_favorites").assertIsDisplayed().performClick()
         assertThat(favoritesClicks).isEqualTo(1)
 
         // 从「更多」菜单触发群列表导入
         composeRule.onNodeWithTag("merchant_more_menu_button").performClick()
-        composeRule.onNodeWithTag("merchant_import_group_list").assertIsDisplayed().performClick()
+        composeRule.waitForTag("merchant_import_group_list").assertIsDisplayed().performClick()
         assertThat(groupListClicks).isEqualTo(1)
 
         // 从「更多」菜单打开自定义分组管理弹窗
         composeRule.onNodeWithTag("merchant_more_menu_button").performClick()
-        composeRule.onNodeWithTag("merchant_manage_groups").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("管理自定义分组").assertIsDisplayed()
+        composeRule.waitForTag("merchant_manage_groups").assertIsDisplayed().performClick()
+        composeRule.waitForText("管理自定义分组").assertIsDisplayed()
     }
 
     @Test
@@ -106,7 +107,7 @@ class MerchantListScreen258UiTest {
 
         composeRule.onNodeWithTag("merchant_empty_state").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_empty_import_favorites").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("merchant_empty_import_group_list").assertIsDisplayed().performClick()
+        composeRule.waitForTag("merchant_empty_import_group_list").assertIsDisplayed().performClick()
         assertThat(favoritesClicks).isEqualTo(1)
         assertThat(groupListClicks).isEqualTo(1)
     }
@@ -150,7 +151,7 @@ class MerchantListScreen258UiTest {
 
         // 打开底部筛选面板，勾选两项条件
         composeRule.onNodeWithTag("merchant_filter_sheet_button").performClick()
-        composeRule.onNodeWithTag("merchant_filter_bottom_sheet").assertIsDisplayed()
+        composeRule.waitForTag("merchant_filter_bottom_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_sheet_supply_${SupplyMode.CAMPUS_GROUP_MEAL.code}").performClick()
         composeRule.onNodeWithTag("merchant_sheet_include_archived").performScrollTo().performClick()
         composeRule.onNodeWithTag("merchant_filter_sheet_done").performScrollTo().performClick()

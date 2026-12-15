@@ -23,6 +23,7 @@ import com.campuseats.storage.LeadSlot
 import com.campuseats.storage.LeadSlotSelection
 import com.campuseats.storage.SupplyMode
 import com.campuseats.testutil.TestFixtures
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -261,7 +262,7 @@ class GroupBuyLeadL2UiTest {
         }
 
         composeRule.onNodeWithTag("lead_batch_0").performScrollTo().performClick()
-        composeRule.onNodeWithTag("lead_slot_pickup_0").assertIsDisplayed()
+        composeRule.waitForTag("lead_slot_pickup_0").assertIsDisplayed()
     }
 
     @Test

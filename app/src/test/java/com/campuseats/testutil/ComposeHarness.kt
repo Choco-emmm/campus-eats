@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -62,26 +63,47 @@ fun ComposeContentTestRule.waitForNode(
     useUnmergedTree: Boolean = false,
     timeoutMillis: Long = 10_000L,
 ) {
+    waitForCondition(matcher.description, timeoutMillis) {
+        onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes().isNotEmpty()
+    }
+}
+
+/** Wait for a compound postcondition without losing Robolectric's main-loop pumping. */
+fun ComposeContentTestRule.waitForCondition(
+    description: String,
+    timeoutMillis: Long = 10_000L,
+    ready: () -> Boolean,
+) {
     val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
     while (System.nanoTime() < deadline) {
         waitForIdle()
-        if (onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes().isNotEmpty()) {
+        if (ready()) {
             return
         }
         Thread.sleep(25L)
     }
     waitForIdle()
-    check(onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes().isNotEmpty()) {
-        "Timed out after ${timeoutMillis}ms waiting for semantics node: ${matcher.description}"
+    check(ready()) {
+        "Timed out after ${timeoutMillis}ms waiting for $description"
     }
 }
 
 /** [waitForNode] 的 testTag 简写，供「数据驱动的区块晚于点击才渲染」的场景使用。 */
-fun ComposeContentTestRule.waitForTag(tag: String, timeoutMillis: Long = 10_000L) {
-    waitForNode(hasTestTag(tag), timeoutMillis = timeoutMillis)
+fun ComposeContentTestRule.waitForTag(
+    tag: String,
+    timeoutMillis: Long = 10_000L,
+): SemanticsNodeInteraction {
+    val matcher = hasTestTag(tag)
+    waitForNode(matcher, timeoutMillis = timeoutMillis)
+    return onNode(matcher)
 }
 
 /** [waitForNode] 的文本简写。 */
-fun ComposeContentTestRule.waitForText(text: String, timeoutMillis: Long = 10_000L) {
-    waitForNode(hasText(text), timeoutMillis = timeoutMillis)
+fun ComposeContentTestRule.waitForText(
+    text: String,
+    timeoutMillis: Long = 10_000L,
+): SemanticsNodeInteraction {
+    val matcher = hasText(text)
+    waitForNode(matcher, timeoutMillis = timeoutMillis)
+    return onNode(matcher)
 }

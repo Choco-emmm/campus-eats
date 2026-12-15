@@ -13,6 +13,7 @@ import com.campuseats.storage.WatchSource
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.scrollAndClickTag
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -48,7 +49,7 @@ class NoteRouting237UiTest {
         composeRule.onNodeWithText("允许将商家备注用于 AI 推荐与采购").performScrollTo().assertExists()
         composeRule.onNodeWithTag("ai_include_merchant_notes_switch").performScrollTo().assertIsOn()
         composeRule.onNodeWithTag("ai_include_merchant_notes_switch").performClick()
-        composeRule.onNodeWithTag("ai_include_merchant_notes_switch").assertIsOff()
+        composeRule.waitForTag("ai_include_merchant_notes_switch").assertIsOff()
         assertThat(toggles).containsExactly(false)
     }
 

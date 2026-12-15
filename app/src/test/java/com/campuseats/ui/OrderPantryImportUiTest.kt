@@ -27,6 +27,7 @@ import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -143,10 +144,10 @@ class OrderPantryImportUiTest {
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("segment_HISTORY").performScrollTo().performClick()
-        composeRule.onNodeWithText("已跟团 · 1 笔 ¥24.00").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("已跟团 · 1 笔 ¥24.00").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("order_summary_${activityId}_0").assertDoesNotExist()
         composeRule.onNodeWithTag("card_main_joined_$activityId").performScrollTo().performClick()
-        composeRule.onNodeWithText("开团活动详情").assertIsDisplayed()
+        composeRule.waitForText("开团活动详情").assertIsDisplayed()
         composeRule.onNodeWithText("已入库").assertIsDisplayed()
 
         val imported = allPantryItems().single { it.sourceOrderId == orderId }

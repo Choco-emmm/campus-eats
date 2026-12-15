@@ -36,6 +36,7 @@ import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.setThemedContent
 import com.campuseats.testutil.uiTestRuleChain
 import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -121,7 +122,7 @@ class MerchantDetailOperatingProfileUiTest {
         composeRule.onNodeWithTag("detail_suspected_rules_section").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("周三不出摊").assertDoesNotExist()
         composeRule.onNodeWithText("AI 托管 · 已记住 2 条修正 >").performScrollTo().performClick()
-        composeRule.onNodeWithText("开截团节奏").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("开截团节奏").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("傍晚 6 点截单").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("周三不出摊").performScrollTo().assertIsDisplayed()
 
@@ -344,10 +345,9 @@ class MerchantDetailOperatingProfileUiTest {
             CampusEatsApp(container = container)
         }
 
-        composeRule.waitForTag("tab_MERCHANTS")
-        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
+        composeRule.waitForTag("tab_MERCHANTS").performClick()
         composeRule.waitForTag("merchant_card_$merchantId")
-        composeRule.onNodeWithTag("merchant_card_$merchantId").performScrollTo().performClick()
+        composeRule.waitForTag("merchant_card_$merchantId").performScrollTo().performClick()
 
         composeRule.waitForTag("merchant_default_pickup_points")
         composeRule.onNodeWithTag("merchant_default_point_chip_${pp1.id}").performScrollTo().performClick()
@@ -384,7 +384,7 @@ class MerchantDetailOperatingProfileUiTest {
         // 退出再重新进入商家详情页，验证从 Room 重新加载后依然保持勾选状态。
         composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.waitForTag("merchant_card_$merchantId")
-        composeRule.onNodeWithTag("merchant_card_$merchantId").performScrollTo().performClick()
+        composeRule.waitForTag("merchant_card_$merchantId").performScrollTo().performClick()
         composeRule.waitForTag("merchant_default_pickup_points")
 
         composeRule.onNodeWithTag("merchant_default_point_chip_${pp1.id}").performScrollTo().assertIsSelected()

@@ -4,10 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
@@ -36,6 +33,8 @@ import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.setThemedContent
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForCondition
+import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -299,13 +298,13 @@ class PantryScreenshotImportUiTest {
 
         // 分享带入的图片进入表单后直接识别，不要求再次选图。
         // 满负载下离线识别协程可能晚于 5s 才回填，等两条候选同时就位这一真实终态。
-        composeRule.waitUntil(timeoutMillis = 30_000L) {
+        composeRule.waitForCondition("both recognized pantry rows", timeoutMillis = 30_000L) {
             composeRule.onAllNodes(hasTestTag("pantry_import_row_0")).fetchSemanticsNodes().isNotEmpty() &&
                 composeRule.onAllNodes(hasTestTag("pantry_import_row_1")).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("pantry_import_name_0").assertIsDisplayed()
         composeRule.onNodeWithTag("pantry_import_qty_0").assertIsDisplayed()
-        composeRule.onAllNodesWithTag("pantry_import_row_1").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onNodeWithTag("pantry_import_row_1").assertExists()
         assertThat(photoPort.requestedUris).containsExactly("content://demo/order-screenshot.png")
 
         click("pantry_import_merchant_chip_$merchantId")
@@ -351,9 +350,7 @@ class PantryScreenshotImportUiTest {
             )
         }
 
-        composeRule.waitUntil(timeoutMillis = 30_000L) {
-            composeRule.onAllNodesWithText("模拟 OCR 失败").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("模拟 OCR 失败", timeoutMillis = 30_000L)
         assertThat(photoPort.requestedUris).containsExactly("content://demo/order-failed.png")
 
         // 取消不触发确认，也不写入任何囤货条目。

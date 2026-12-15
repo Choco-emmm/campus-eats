@@ -32,6 +32,8 @@ import com.campuseats.storage.WatchSource
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MerchantDraft
@@ -129,10 +131,7 @@ class GroupSourceUiTest {
 
     private fun openMerchantDetail(name: String) {
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText(name).performScrollTo().performClick()
+        composeRule.waitForText(name).performScrollTo().performClick()
     }
 
     @Test
@@ -150,9 +149,7 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("detail_source_name_input").performTextInput("午团群")
         composeRule.onNodeWithTag("detail_source_add_confirm").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("午团群").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("午团群")
         composeRule.onNodeWithText("发团来源（1）").performScrollTo().assertIsDisplayed()
 
         // 卡片开关即时启停：轮询仓储直到启停态落库，避免异步写库未落地时读到旧快照。
@@ -183,9 +180,7 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("detail_source_name_input").performTextInput("午团群")
         composeRule.onNodeWithTag("detail_source_add_confirm").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("午团群").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("午团群")
 
         // 点卡片打开编辑弹窗：改名 + 专属屏蔽词
         composeRule.onNodeWithTag("detail_source_card_0").performScrollTo()
@@ -218,9 +213,7 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("detail_source_name_input").performTextInput("午团群")
         composeRule.onNodeWithTag("detail_source_add_confirm").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("午团群").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("午团群")
 
         composeRule.onNodeWithTag("detail_source_card_0").performScrollTo()
         composeRule.onNodeWithTag("detail_source_card_0").performSemanticsAction(SemanticsActions.OnClick)
@@ -242,15 +235,13 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("detail_add_source_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("detail_source_name_input").performTextInput("午团群")
         composeRule.onNodeWithTag("detail_source_add_confirm").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("午团群").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("午团群")
 
         // 确认新增弹窗已关闭，再返回我的 → 通知监听设置
         composeRule.onNodeWithTag("detail_source_add_confirm").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tab_PROFILE").assertIsDisplayed()
+        composeRule.waitForTag("tab_PROFILE").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
@@ -524,9 +515,7 @@ class GroupSourceUiTest {
             .performClick()
 
         // 总览跳转进入对应商家详情
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("detail_source_section").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("detail_source_section")
         composeRule.onNodeWithText("团餐店").assertIsDisplayed()
     }
 
@@ -545,7 +534,7 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
 
         // 别名勾选默认关闭：绑定商家后不把候选名写进别名
-        composeRule.onNodeWithTag("lead_merchant_picker_bind_alias").assertIsDisplayed()
+        composeRule.waitForTag("lead_merchant_picker_bind_alias").assertIsDisplayed()
         composeRule.onNodeWithTag("lead_merchant_picker_row_$merchantId").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -615,7 +604,7 @@ class GroupSourceUiTest {
         composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
 
         // 别名勾选默认关闭：绑定商家 / 来源不会把客服名写成别名。
-        composeRule.onNodeWithTag("lead_merchant_picker_bind_alias").assertIsDisplayed()
+        composeRule.waitForTag("lead_merchant_picker_bind_alias").assertIsDisplayed()
         composeRule.onNodeWithTag("lead_merchant_picker_row_$merchantId").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {

@@ -37,6 +37,7 @@ import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -297,14 +298,14 @@ class OrderPickupPointSelectionUiTest {
         )
 
         composeRule.onNodeWithTag("record_order_a-lunch").performScrollTo().performClick()
-        composeRule.onNodeWithTag("campus_join_point_pp-1").assertIsSelected()
+        composeRule.waitForTag("campus_join_point_pp-1").assertIsSelected()
         composeRule.onNodeWithTag("campus_join_point_pp-2").performScrollTo().performClick()
         composeRule.onNodeWithTag("campus_join_save").performClick()
         assertThat(selectedPoint).isEqualTo("pp-2")
 
         // 另一场活动仍预选自己来源上次用的点，没有被前一场的手动切换带走。
         composeRule.onNodeWithTag("record_order_a-dinner").performScrollTo().performClick()
-        composeRule.onNodeWithTag("campus_join_point_pp-2").assertIsSelected()
+        composeRule.waitForTag("campus_join_point_pp-2").assertIsSelected()
         composeRule.onNodeWithTag("campus_join_point_pp-1").assertIsNotSelected()
     }
 

@@ -31,6 +31,7 @@ import com.campuseats.storage.TimeSource
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.setScrollableThemedContent
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -147,7 +148,7 @@ class LeadConvertPrefillIntegrationTest {
 
         composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
         // 三个独立字段预填，值与候选 Chip 归一化结果一致。
-        composeRule.onNodeWithTag("lead_slot_open_0").assert(hasText("11:00"))
+        composeRule.waitForTag("lead_slot_open_0").assert(hasText("11:00"))
         composeRule.onNodeWithTag("lead_slot_cutoff_0").assert(hasText("11:40"))
         composeRule.onNodeWithTag("lead_slot_pickup_0").assert(hasText("12:10"))
 
@@ -237,7 +238,7 @@ class LeadConvertPrefillIntegrationTest {
         mount(lead)
         composeRule.onNodeWithTag("lead_convert_0").performScrollTo().performClick()
         // 两个候选场次都保留在弹窗里供确认，默认只勾第一场。
-        composeRule.onNodeWithTag("lead_slot_checkbox_0").assertIsOn()
+        composeRule.waitForTag("lead_slot_checkbox_0").assertIsOn()
         composeRule.onNodeWithTag("lead_slot_checkbox_1").assertIsOff()
 
         composeRule.onNodeWithTag("lead_batch_confirm").performClick()
