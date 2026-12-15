@@ -152,7 +152,22 @@ class DurableInboxRepository(
     /** 删除 `expiresAt <= now` 的过期条目（整行含原文）。 */
     suspend fun purgeExpired(now: Long) {
         dao.deleteExpired(now)
-        dao.overflowingSources(SOURCE_LIMIT).forEach { dao.trimSource(it, SOURCE_LIMIT) }
+        trimBoundSources()
+    }
+
+    /**
+     * 单源 80 条上限：按绑定/读取同一套归一化来源名分组，避免 `Bobo` 与 `BOBO`
+     * 这类大小写 / 空白变体各自占一份额度。行已按接收时间倒序，超出的旧行直接删除。
+     */
+    private suspend fun trimBoundSources() {
+        val overflow = mutableListOf<String>()
+        val seen = mutableMapOf<String, Int>()
+        dao.boundRows().forEach { row ->
+            val key = BoundSourceMatcher.normalizeName(row.sourceKey)
+            if (key.isEmpty()) return@forEach
+            if (seen.merge(key, 1, Int::plus)!! > SOURCE_LIMIT) overflow += row.id
+        }
+        overflow.chunked(500).forEach { dao.deleteByIds(it) }
     }
 
     fun observeAll(): Flow<List<DurableInboxEntry>> =

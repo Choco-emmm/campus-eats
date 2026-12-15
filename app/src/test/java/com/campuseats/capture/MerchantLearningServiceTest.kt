@@ -68,6 +68,7 @@ class MerchantLearningServiceTest {
     private lateinit var service: MerchantLearningService
 
     private val now = 1_760_000_000_000L
+    private val activeImportId = "active-import-1"
 
     @Before
     fun setUp() {
@@ -108,6 +109,7 @@ class MerchantLearningServiceTest {
             l2Client = l2Client,
             clock = clock,
             watchSources = watchSources,
+            isActiveImportActivity = { it == activeImportId },
         )
     }
 
@@ -184,6 +186,24 @@ class MerchantLearningServiceTest {
         assertThat(byType.getValue(LearningSampleEvent.FALSE_POSITIVE_DELETE).highWeight).isTrue()
         pending.forEach { assertThat(it.consumed).isFalse() }
         assertThat(byType.getValue(LearningSampleEvent.USER_EDIT_CORRECTION).diffSummary).contains("截单")
+    }
+
+    @Test
+    fun activeImportActivity_isNotLearnedEvenWithHostedSource() = runTest {
+        val merchantId = seedMerchant()
+        configure()
+
+        val outcome = service.recordEditCorrection(
+            merchantId,
+            snapshot(),
+            "用户最终摘要",
+            "截单时间改为 12:30",
+            activityId = activeImportId,
+        )
+
+        assertThat(outcome).isEqualTo(MerchantLearningService.DistillOutcome.SkippedActiveImport)
+        assertThat(samples.listUnconsumed(merchantId)).isEmpty()
+        assertThat(l2Client.calls).isEmpty()
     }
 
     @Test

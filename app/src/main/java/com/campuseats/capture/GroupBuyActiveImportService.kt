@@ -83,6 +83,8 @@ class GroupBuyActiveImportService(
     private val operatingProfile: MerchantOperatingProfileService? = null,
     private val watchSources: WatchSourceRepository? = null,
     private val pickupPoints: PickupPointRepository? = null,
+    /** 记下主动导入落下的活动 id：后台学习据此跳过非托管通知来源的纠偏。 */
+    private val activeImportRecorder: suspend (String) -> Unit = {},
 ) {
 
     /** 主动识图：图片经三档决策后结构化解析。 */
@@ -238,9 +240,11 @@ class GroupBuyActiveImportService(
     }
 
     private suspend fun upsertActive(draft: GroupBuyActivityDraft): GroupBuyActivity {
-        groupBuys.upsertAutoCaptured(draft)?.let { return it }
-        // 受人工保护 / 一次性抑制等情形下退化为直接写入，保证主动导入活动仍落库。
-        return groupBuys.upsert(draft.copy(autoCaptured = true))
+        val activity = groupBuys.upsertAutoCaptured(draft)
+            // 受人工保护 / 一次性抑制等情形下退化为直接写入，保证主动导入活动仍落库。
+            ?: groupBuys.upsert(draft.copy(autoCaptured = true))
+        activeImportRecorder(activity.id)
+        return activity
     }
 
     private suspend fun buildActivityDraft(

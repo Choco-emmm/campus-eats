@@ -114,20 +114,23 @@ interface DurableInboxDao {
     @Query("UPDATE durable_inbox SET status = 'PENDING', retryCount = 0, nextRetryAt = NULL WHERE status = 'PROCESSING'")
     suspend fun resetInterruptedProcessing()
 
+    /**
+     * 已绑定来源的全部入库行（按接收时间倒序），供仓储按归一化来源名分组裁剪。
+     * SQL 无法复用 Kotlin 的「去空白 + 转小写」口径，分组必须回到仓储层做。
+     */
     @Query(
-        "SELECT sourceKey FROM durable_inbox WHERE merchantId IS NOT NULL " +
-            "GROUP BY sourceKey HAVING COUNT(*) > :limit",
+        "SELECT id, sourceKey FROM durable_inbox WHERE merchantId IS NOT NULL " +
+            "ORDER BY receivedAt DESC, id DESC",
     )
-    suspend fun overflowingSources(limit: Int): List<String>
+    suspend fun boundRows(): List<BoundInboxRow>
 
-    @Query(
-        "DELETE FROM durable_inbox WHERE id IN (" +
-            "SELECT id FROM durable_inbox WHERE sourceKey = :key AND merchantId IS NOT NULL " +
-            "ORDER BY receivedAt DESC, id DESC LIMIT -1 OFFSET :limit)",
-    )
-    suspend fun trimSource(key: String, limit: Int)
+    @Query("DELETE FROM durable_inbox WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     /** 过期原文清理：整行删除（含原始正文）；既有脱敏审计摘要不在本表，不受影响。 */
     @Query("DELETE FROM durable_inbox WHERE expiresAt <= :now")
     suspend fun deleteExpired(now: Long)
 }
+
+/** 已绑定来源的轻量行视图：只取裁剪所需的 id 与来源名。 */
+data class BoundInboxRow(val id: String, val sourceKey: String)

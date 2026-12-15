@@ -41,7 +41,9 @@ class SourceSmartConfigApplier(
             val adopted = (windows.map { it.describeRule() } + listOfNotNull(note) + open + block)
                 .map { normalize(it) }.toSet()
             if (adopted.isNotEmpty()) {
-                suspected.listActive(id).filter { normalize(it.text) in adopted }.forEach { suspected.remove(id, it.id) }
+                suspected.listActive(id).filter { rule ->
+                    normalize(rule.text) in adopted || coveredByAdoptedWindow(rule.text, windows)
+                }.forEach { suspected.remove(id, it.id) }
             }
 
             val next = if (settings == null) current else current.copy(
@@ -57,4 +59,34 @@ class SourceSmartConfigApplier(
     }
 
     private fun normalize(text: String) = text.filterNot { it.isWhitespace() }.trimEnd('。', '.').lowercase()
+
+    /**
+     * 结构化覆盖判定：采纳了某餐段的预订窗口后，提到同餐段且命中窗口任一时刻
+     * （开订 / 截单 / 取餐）的推测规律视为已被覆盖，例如「午餐通常 10 点截单」。
+     * 只认完整时:分与「N 点」写法，避免误删仅共享词语的其他规律。
+     */
+    private fun coveredByAdoptedWindow(
+        ruleText: String,
+        windows: List<com.campuseats.storage.BookingWindowRule>,
+    ): Boolean = windows.any { window ->
+        val slot = window.slot.displayName
+        val minutes = listOfNotNull(
+            window.openMinuteOfDay,
+            window.cutoffMinuteOfDay,
+            window.pickupMinuteOfDay,
+        )
+        ruleText.contains(slot) &&
+            minutes.any { ruleText.containsTime(it) } &&
+            listOf("开订", "开团", "截单", "截团", "取餐", "开售").any { ruleText.contains(it) }
+    }
+
+    private fun String.containsTime(minuteOfDay: Int): Boolean {
+        val hour = minuteOfDay / 60
+        val minute = minuteOfDay % 60
+        val compact = filterNot { it.isWhitespace() }
+        val padded = "%02d:%02d".format(hour, minute)
+        val plain = "$hour:$minute"
+        val hourTexts = listOf("$hour 点", "${hour}点", "%02d 点".format(hour), "%02d点".format(hour))
+        return compact.contains(padded) || compact.contains(plain) || hourTexts.any { contains(it) }
+    }
 }

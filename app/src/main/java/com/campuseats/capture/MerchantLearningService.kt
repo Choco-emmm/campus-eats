@@ -36,6 +36,8 @@ class MerchantLearningService(
     private val l2Client: L2ParserClient?,
     private val clock: Clock,
     private val watchSources: WatchSourceRepository,
+    /** 主动识图 / 主动文本导入的活动：时刻虽为 AI，但不是托管通知纠偏，不进入学习。 */
+    private val isActiveImportActivity: suspend (String) -> Boolean = { false },
     /** 高权重样本短防抖窗口：窗口内连发合并为一次提炼，毫秒。 */
     private val highWeightDebounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
 ) {
@@ -60,6 +62,9 @@ class MerchantLearningService(
         /** 缺少 AI 识别依据或已无启用中的 AI 托管来源。 */
         data object SkippedNoHostedSource : DistillOutcome
 
+        /** 主动识图 / 主动文本导入的活动：不属于 AI 托管通知纠偏，不入队、不外发。 */
+        data object SkippedActiveImport : DistillOutcome
+
         /** 无未消费样本，无需提炼。 */
         data object NoPending : DistillOutcome
 
@@ -73,12 +78,14 @@ class MerchantLearningService(
         original: ActivitySnapshot,
         finalSummary: String,
         diffSummary: String,
+        activityId: String? = null,
     ): DistillOutcome = enqueueAndDistill(
         merchantId = merchantId,
         eventType = LearningSampleEvent.USER_EDIT_CORRECTION,
         aiSnapshot = original,
         finalSummary = finalSummary,
         diffSummary = diffSummary,
+        activityId = activityId,
     )
 
     /** 待核实活动 / 线索核实后补全缺失信息：高权重快速提炼。 */
@@ -86,12 +93,14 @@ class MerchantLearningService(
         merchantId: String,
         snapshot: ActivitySnapshot,
         finalSummary: String,
+        activityId: String? = null,
     ): DistillOutcome = enqueueAndDistill(
         merchantId = merchantId,
         eventType = LearningSampleEvent.VERIFY_COMPLETED,
         aiSnapshot = snapshot,
         finalSummary = finalSummary,
         diffSummary = null,
+        activityId = activityId,
     )
 
     /** AI 误判落团后被删除：负样本，高权重提炼，引导后续对同类消息执行 SKIP。 */
@@ -99,12 +108,14 @@ class MerchantLearningService(
         merchantId: String,
         snapshot: ActivitySnapshot,
         finalSummary: String,
+        activityId: String? = null,
     ): DistillOutcome = enqueueAndDistill(
         merchantId = merchantId,
         eventType = LearningSampleEvent.FALSE_POSITIVE_DELETE,
         aiSnapshot = snapshot,
         finalSummary = finalSummary,
         diffSummary = null,
+        activityId = activityId,
     )
 
     suspend fun maybeDistill(merchantId: String): DistillOutcome {
@@ -139,9 +150,13 @@ class MerchantLearningService(
         aiSnapshot: ActivitySnapshot,
         finalSummary: String?,
         diffSummary: String?,
+        activityId: String?,
     ): DistillOutcome {
         if (aiSnapshot.timeSource != TimeSource.AI.name || !hasEnabledHostedSource(merchantId)) {
             return DistillOutcome.SkippedNoHostedSource
+        }
+        if (activityId != null && isActiveImportActivity(activityId)) {
+            return DistillOutcome.SkippedActiveImport
         }
         samples.enqueue(merchantId, eventType, aiSnapshot, finalSummary, diffSummary, highWeight = true)
         return maybeDistill(merchantId)

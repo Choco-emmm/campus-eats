@@ -132,6 +132,25 @@ class UserPreferencesRepository(
         dataStore.edit { it[KEY_SMART_CONFIG_DISMISSED] = it[KEY_SMART_CONFIG_DISMISSED].orEmpty() + merchantId }
     }
 
+    /**
+     * 记录主动识图 / 主动文本导入落下的活动 id：这类活动的时刻虽由 AI 产出，但不是
+     * AI 托管通知的纠偏，后台学习必须跳过，避免把截图导入内容外发提炼。
+     * 只保留最近 [ACTIVE_IMPORT_MEMORY] 个 id，超限丢最旧的。
+     */
+    suspend fun markActiveImportActivity(activityId: String) {
+        if (activityId.isBlank()) return
+        dataStore.edit { prefs ->
+            val kept = prefs[KEY_ACTIVE_IMPORT_ACTIVITIES].orEmpty()
+                .lineSequence().filter { it.isNotBlank() && it != activityId }.toMutableList()
+            kept += activityId
+            prefs[KEY_ACTIVE_IMPORT_ACTIVITIES] = kept.takeLast(ACTIVE_IMPORT_MEMORY).joinToString("\n")
+        }
+    }
+
+    suspend fun isActiveImportActivity(activityId: String): Boolean =
+        dataStore.data.first()[KEY_ACTIVE_IMPORT_ACTIVITIES].orEmpty()
+            .lineSequence().any { it == activityId }
+
     fun observePreferences(): Flow<UserPreferences> = dataStore.data.map { prefs ->
         UserPreferences(
             defaultReminderLeadMinutes = prefs[KEY_REMINDER_LEAD_MINUTES] ?: 10,
@@ -903,6 +922,9 @@ class UserPreferencesRepository(
         private val KEY_VISION_PROBE_CACHE = stringPreferencesKey("vision_probe_cache")
         private val KEY_VISION_OVERRIDE = stringPreferencesKey("vision_override")
         private val KEY_SMART_CONFIG_DISMISSED = stringSetPreferencesKey("smart_config_dismissed_merchants")
+        private val KEY_ACTIVE_IMPORT_ACTIVITIES = stringPreferencesKey("active_import_activity_ids")
+        /** 主动导入活动 id 的记忆上限；超出后最旧记录自然失效。 */
+        private const val ACTIVE_IMPORT_MEMORY = 200
         private val KEY_IGNORED_SOURCES = stringSetPreferencesKey("ignored_notification_sources")
         // 旧版键名仅用于一次性迁移读取，不再写入。
         private val KEY_CUSTOM_OPEN = stringSetPreferencesKey("custom_open_keywords")

@@ -153,6 +153,24 @@ class SourceSmartConfigTest {
         assertThat(rules.listAll(id).single().status).isEqualTo(SuspectedRuleStatus.IGNORED)
     }
 
+    @Test fun adoptedWindowClearsSameSlotRuleInDifferentWording() = runBlocking<Unit> {
+        val source = prepare()
+        val id = source.merchantId
+        app.merchantSuspectedRuleRepository.mergeCandidates(
+            id,
+            listOf(
+                SuspectedRuleCandidate(SuspectedRuleCategory.OPEN_CUTOFF_PACE, "午餐通常 10 点截单"),
+                SuspectedRuleCandidate(SuspectedRuleCategory.COMMAND_NOISE, "周三不出摊"),
+            ),
+        )
+        val plan = analyze(source)
+        app.sourceSmartConfigApplier.apply(plan, plan.items.map { it.id }.toSet())
+        // 采纳午餐窗口后，「午餐通常 10 点截单」被同餐段同时刻的结构化事实覆盖，
+        // 只共享词语但不指向同一字段的规律仍然保留。
+        assertThat(app.merchantSuspectedRuleRepository.listActive(id).map { it.text })
+            .containsExactly("周三不出摊")
+    }
+
     @Test fun changedRuleAfterPreviewAbortsEntireApply() = runBlocking {
         val source = prepare()
         val plan = analyze(source)

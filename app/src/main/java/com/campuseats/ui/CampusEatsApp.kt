@@ -105,6 +105,7 @@ import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
 import com.campuseats.ui.groupbuy.activityPickupMemory
+import com.campuseats.ui.groupbuy.recordLeadConversionLearning
 import com.campuseats.ui.groupbuy.supportedPickupPointsFor
 import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.ui.home.HomeScreen
@@ -937,18 +938,6 @@ fun CampusEatsApp(
                                     container.captureLeadRepository.convert(lead.id, targetId, effectiveSelections, summary)
                                 }
                                 // 仓储会把补全后的时间锁定为 MANUAL，按勾选场次保留补全前的来源。
-                                val chosen = effectiveSelections.filter { it.createActivity }
-                                createdActivities.zip(chosen).forEach { (activity, selection) ->
-                                    if (selection.manualTimes.isNotEmpty() && selection.timeSource == TimeSource.AI) {
-                                        runCatching {
-                                            container.merchantLearningService.recordVerifyCompleted(
-                                                activity.merchantId,
-                                                activity.toLearningSnapshot().copy(timeSource = selection.timeSource.name),
-                                                activity.summary,
-                                            )
-                                        }
-                                    }
-                                }
                                 if (bindAsSource) {
                                     val sourceName = leadSourceNames[lead.id]?.takeIf { it.isNotBlank() }
                                     if (!sourceName.isNullOrBlank()) {
@@ -959,6 +948,8 @@ fun CampusEatsApp(
                                         )
                                     }
                                 }
+                                // 学习是旁路：放在绑定来源之后，避免慢请求拖住配置生效。
+                                recordLeadConversionLearning(container, lead, createdActivities, effectiveSelections)
                             }
                                 .onSuccess {
                                     container.groupBuyReminderScheduler.rescheduleAll()
@@ -1020,6 +1011,7 @@ fun CampusEatsApp(
                                         activity.merchantId,
                                         activity.toLearningSnapshot(),
                                         activity.summary,
+                                        activityId = activity.id,
                                     )
                                 }
                             }
@@ -1695,7 +1687,12 @@ fun CampusEatsApp(
                             smartConfig = { detail, sources ->
                                 SmartConfigSection(
                                     container, detail.merchant, sources, aiCredentialsConfigured,
-                                    onIgnore = { scope.launch { container.preferencesRepository.dismissSmartConfig(merchantId) } },
+                                    onIgnore = {
+                                        scope.launch {
+                                            runCatching { container.preferencesRepository.dismissSmartConfig(merchantId) }
+                                                .onFailure { showMessage("忽略引导失败，请重试") }
+                                        }
+                                    },
                                     showMessage = ::showMessage,
                                 )
                             },
@@ -2978,6 +2975,7 @@ fun CampusEatsApp(
                                                         original = original.toLearningSnapshot(),
                                                         finalSummary = draft.summary,
                                                         diffSummary = activityDiffSummary(original, draft, container.clock.zoneId()),
+                                                        activityId = original.id,
                                                     )
                                                 }
                                             }
@@ -2999,6 +2997,7 @@ fun CampusEatsApp(
                                                     current.merchantId,
                                                     current.toLearningSnapshot(),
                                                     current.summary,
+                                                    activityId = current.id,
                                                 )
                                             }
                                         }

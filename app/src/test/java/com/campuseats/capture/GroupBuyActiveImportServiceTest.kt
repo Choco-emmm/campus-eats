@@ -40,6 +40,7 @@ class GroupBuyActiveImportServiceTest {
     private lateinit var groupBuys: GroupBuyRepository
     private lateinit var leadRepository: CaptureLeadRepository
     private lateinit var ocrEngine: FakeOcrEngine
+    private val recordedActiveImports = mutableListOf<String>()
 
     @Before
     fun setUp() {
@@ -78,6 +79,7 @@ class GroupBuyActiveImportServiceTest {
         resolveVision = { env },
         l2Client = l2,
         imageDataUrlProvider = { "data:image/jpeg;base64,TEST" },
+        activeImportRecorder = { recordedActiveImports += it },
     )
 
     private suspend fun seedMerchant(
@@ -140,6 +142,7 @@ class GroupBuyActiveImportServiceTest {
         val landed = outcome as GroupBuyActiveOutcome.ActivityLanded
         assertThat(landed.activity.merchantId).isEqualTo(seeded.merchant.id)
         assertThat(landed.activity.timeSource).isEqualTo(TimeSource.AI)
+        assertThat(recordedActiveImports).containsExactly(landed.activity.id)
         assertThat(landed.origin.label).isEqualTo("AI 解析")
         val activities = groupBuys.observeActivities().first()
         assertThat(activities).hasSize(1)

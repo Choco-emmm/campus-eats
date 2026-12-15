@@ -41,12 +41,16 @@ internal fun SmartConfigSection(
     val samples = counts ?: return
     fun count(source: WatchSource) = samples[BoundSourceMatcher.normalizeName(source.sourceName)] ?: 0
     val total = samples.values.sum()
-    val eligible = sources.filter { count(it) >= 5 && it.keywordList.block.isEmpty() && it.ignoredKeywords.isEmpty() }
-    val guide = dismissed == false && merchant.bookingWindowRules.isEmpty() && eligible.isNotEmpty()
+    // 引导只看「该商家近 7 天累计样本」：绑定新群时会复制含内置屏蔽词的全局词表，
+    // 若要求屏蔽词为空、或要求单群各自满 5 条，都会让刚绑定的新群永远看不到引导。
+    val eligible = sources.filter { count(it) > 0 }
+    val guide = dismissed == false && merchant.bookingWindowRules.isEmpty() &&
+        total >= GUIDE_MIN_SAMPLES && eligible.isNotEmpty()
 
     var targetId by remember(merchant.id) { mutableStateOf<String?>(null) }
     val target = sources.find { it.id == targetId } ?: sources.singleOrNull()
-    val suggested = target?.takeIf { it in eligible } ?: eligible.singleOrNull()?.takeIf { target == null }
+    // 引导条优先指向样本最多的群；用户已显式选群时尊重其选择。
+    val suggested = target?.takeIf { count(it) > 0 } ?: eligible.maxByOrNull(::count)
     var busy by remember(merchant.id) { mutableStateOf(false) }
     var preview by remember(merchant.id) { mutableStateOf<SourceSmartConfigPlan?>(null) }
 
@@ -88,14 +92,14 @@ internal fun SmartConfigSection(
                         TextButton(
                             onClick = { analyze(suggested) },
                             enabled = !busy,
-                            modifier = Modifier.weight(1f).testTag("smart_guide_analyze"),
+                            modifier = Modifier.weight(1f).testTag(SmartConfigTags.GUIDE_ANALYZE),
                         ) { Text("通知已攒够，立即分析「${suggested.sourceName}」") }
                     } else {
                         Text("通知已攒够，试试生成发团规律与群词表", Modifier.weight(1f))
                     }
                     TextButton(
                         onClick = onIgnore,
-                        modifier = Modifier.testTag("smart_ignore"),
+                        modifier = Modifier.testTag(SmartConfigTags.IGNORE),
                     ) { Text("忽略") }
                 }
             }
@@ -121,7 +125,7 @@ internal fun SmartConfigSection(
             Button(
                 onClick = { target?.let(::analyze) },
                 enabled = !busy && configured && target != null && count(target) > 0,
-                modifier = Modifier.fillMaxWidth().testTag("smart_config"),
+                modifier = Modifier.fillMaxWidth().testTag(SmartConfigTags.ANALYZE),
             ) { Text(if (busy && preview == null) "正在分析近期通知…" else "✨ 从近期通知智能配置") }
         }
     }
@@ -152,6 +156,16 @@ internal fun SmartConfigSection(
         )
     }
 }
+
+/** 智能配置区跨测试共用的语义标签。 */
+internal object SmartConfigTags {
+    const val ANALYZE = "smart_config"
+    const val GUIDE_ANALYZE = "smart_guide_analyze"
+    const val IGNORE = "smart_ignore"
+}
+
+/** 冷启动引导所需的最少累计样本数。 */
+private const val GUIDE_MIN_SAMPLES = 5
 
 @Composable
 private fun SmartConfigPreview(

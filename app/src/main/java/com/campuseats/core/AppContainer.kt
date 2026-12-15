@@ -292,6 +292,7 @@ open class AppContainer(
             l2Client = l2Client,
             clock = clock,
             watchSources = watchSourceRepository,
+            isActiveImportActivity = { preferencesRepository.isActiveImportActivity(it) },
         )
     }
 
@@ -465,6 +466,7 @@ open class AppContainer(
             operatingProfile = merchantOperatingProfileService,
             watchSources = watchSourceRepository,
             pickupPoints = pickupPointRepository,
+            activeImportRecorder = { preferencesRepository.markActiveImportActivity(it) },
         )
     }
 

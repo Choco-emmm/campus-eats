@@ -50,15 +50,15 @@ class DurableInboxRepositoryTest {
 
     @Test
     fun recoveryTrimsOnlyOverflowingBoundSourcesByReceiptTime() = runTest {
-        bind("A", "大群", "小群")
+        bind("A", "Bobo", "小群")
         val small = enqueue("小群", now - 1000)
         repeat(82) {
-            enqueue("大群", now - it)
+            enqueue(if (it % 2 == 0) "Bobo" else " BO BO ", now - it)
             enqueue("未绑定", now - it)
         }
         inbox.recover()
         val rows = inbox.observeAll().first()
-        assertThat(rows.filter { it.sourceKey == "大群" }.map { it.receivedAt })
+        assertThat(rows.filter { it.sourceKey in setOf("Bobo", " BO BO ") }.map { it.receivedAt })
             .containsExactlyElementsIn((0..79).map { now - it })
         assertThat(rows).contains(small)
         assertThat(rows.count { it.sourceKey == "未绑定" }).isEqualTo(82)
