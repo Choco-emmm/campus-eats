@@ -33,6 +33,8 @@ import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.groupbuy.GroupBuyActivityDetailScreen
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
@@ -157,7 +159,7 @@ class GroupBuyActivityPolishUiTest {
         // 无时刻的线上团购归待核实，落在「全部」分区；切过去再核对履约文案。
         composeRule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
 
-        composeRule.onNodeWithText("线上团购·快递派送").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("线上团购·快递派送").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("线上团购·自提").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("线上团购·其他").performScrollTo().assertIsDisplayed()
     }
@@ -188,7 +190,7 @@ class GroupBuyActivityPolishUiTest {
         // 无时刻活动归待核实，落在「全部」分区；切过去再核对缺截单的兜底文案。
         composeRule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
 
-        composeRule.onNodeWithText("截单以群通知为准").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("截单以群通知为准").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -288,7 +290,7 @@ class GroupBuyActivityPolishUiTest {
         }
 
         composeRule.onNodeWithTag("detail_add_order").performScrollTo().performClick()
-        composeRule.onNodeWithTag("order_save").assertIsDisplayed()
+        composeRule.waitForTag("order_save").assertIsDisplayed()
         assertThat(savedDraft).isNull()
     }
 
@@ -313,7 +315,7 @@ class GroupBuyActivityPolishUiTest {
 
         composeRule.onNodeWithTag("activity_slot_LUNCH").performScrollTo().performClick()
 
-        composeRule.onNodeWithText("10:00").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("10:00").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("12:00").performScrollTo().assertIsDisplayed()
     }
 
@@ -333,7 +335,7 @@ class GroupBuyActivityPolishUiTest {
 
         composeRule.onNodeWithTag("activity_slot_DINNER").performScrollTo().performClick()
 
-        composeRule.onNodeWithText("16:00").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("16:00").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("17:30").performScrollTo().assertIsDisplayed()
     }
 
@@ -377,7 +379,7 @@ class GroupBuyActivityPolishUiTest {
 
         // 一键顺延 12 小时：取餐 10:30 -> 22:30。
         composeRule.onNodeWithTag("activity_time_correct_pickup").performClick()
-        composeRule.onNodeWithText("22:30").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("22:30").performScrollTo().assertIsDisplayed()
 
         // 软纠偏不阻断保存；修正后的时刻随草稿回写。
         composeRule.onNodeWithTag("save_activity_button").performClick()

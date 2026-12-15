@@ -3,7 +3,6 @@ package com.campuseats.ui.meal
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.campuseats.storage.MealRecord
@@ -13,6 +12,7 @@ import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -63,7 +63,7 @@ class MealRecordExcludeTasteUiTest {
         }
 
         composeRule.onNodeWithTag("meal_more_options_toggle").performScrollTo().performClick()
-        composeRule.onNodeWithText("不计入饮食偏好").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("不计入饮食偏好").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("meal_exclude_taste_switch").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("meal_exclude_taste_switch").performClick()
         composeRule.onNodeWithTag("save_meal_button").performScrollTo().performClick()

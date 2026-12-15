@@ -14,6 +14,7 @@ import com.campuseats.storage.MerchantFilter
 import com.campuseats.storage.MerchantStance
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -105,7 +106,7 @@ class MerchantDetailArchiveUiTest {
         composeRule.onNodeWithTag("detail_archive_button").performClick()
 
         // 二次确认弹窗出现，此时尚未归档。
-        composeRule.onNodeWithTag("merchant_archive_confirm_dialog").assertIsDisplayed()
+        composeRule.waitForTag("merchant_archive_confirm_dialog").assertIsDisplayed()
         assertThat(toggles).isEmpty()
 
         composeRule.onNodeWithTag("merchant_archive_confirm_button").performClick()
@@ -259,7 +260,7 @@ class MerchantDetailArchiveUiTest {
             }
         }
 
-        composeRule.onNodeWithTag("merchant_card_${target.merchant.id}").performClick()
+        composeRule.waitForTag("merchant_card_${target.merchant.id}").performClick()
         composeRule.waitForIdle()
 
         // 顶栏入口归档（含二次确认）后返回列表。
@@ -276,7 +277,7 @@ class MerchantDetailArchiveUiTest {
         // 「含已归档」里可见，并能从列表当场恢复。
         composeRule.onNodeWithTag("merchant_filter_include_archived").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("merchant_card_${target.merchant.id}").assertIsDisplayed()
+        composeRule.waitForTag("merchant_card_${target.merchant.id}").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_restore_${target.merchant.id}").performScrollTo().performClick()
         composeRule.waitForIdle()
 

@@ -3,12 +3,9 @@ package com.campuseats.ui
 import android.content.Context
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
@@ -26,6 +23,8 @@ import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -127,16 +126,13 @@ class PantryEndToEndUiTest {
 
         // 首页囤货卡的数据来自 Room Flow 首帧，慢机上首帧晚于 setContent：
         // 等真实终态出现再断言，避免在负载高的 runner 上把「还没渲染」读成「没显示」。
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodes(hasTestTag("home_pantry_card")).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("home_pantry_card").assertIsDisplayed()
+        composeRule.waitForTag("home_pantry_card").assertIsDisplayed()
         composeRule.onNodeWithTag("home_pantry_card").assert(hasText("现货 1"))
 
         composeRule.onNodeWithTag("home_pantry_card").performClick()
 
-        composeRule.onNodeWithTag("group_subtab_PANTRY").assertIsDisplayed()
-        composeRule.onNodeWithTag("pantry_card_$ITEM_ID").assertIsDisplayed()
+        composeRule.waitForTag("group_subtab_PANTRY").assertIsDisplayed()
+        composeRule.waitForTag("pantry_card_$ITEM_ID").assertIsDisplayed()
     }
 
     @Test
@@ -150,11 +146,11 @@ class PantryEndToEndUiTest {
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
 
         // 顶部双页签：开团 / 囤货。
-        composeRule.onNodeWithTag("group_subtab_GROUP").assertIsDisplayed()
+        composeRule.waitForTag("group_subtab_GROUP").assertIsDisplayed()
         composeRule.onNodeWithTag("group_subtab_PANTRY").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
-        composeRule.onNodeWithTag("pantry_card_$ITEM_ID").assertIsDisplayed()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("pantry_card_$ITEM_ID").assertIsDisplayed()
 
         composeRule.onNodeWithTag("group_subtab_GROUP").performClick()
         composeRule.onNodeWithTag("pantry_card_$ITEM_ID").assertDoesNotExist()
@@ -165,11 +161,11 @@ class PantryEndToEndUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
-        composeRule.onNodeWithTag("pantry_merchant_$ITEM_ID").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("pantry_merchant_$ITEM_ID").performClick()
 
-        composeRule.onNodeWithTag("detail_pantry_section").assertIsDisplayed()
-        composeRule.onNodeWithTag("detail_pantry_card_$ITEM_ID").assertIsDisplayed()
+        composeRule.waitForTag("detail_pantry_section").assertIsDisplayed()
+        composeRule.waitForTag("detail_pantry_card_$ITEM_ID").assertIsDisplayed()
         composeRule.onNodeWithTag("detail_pantry_add").assertIsDisplayed()
     }
 
@@ -178,10 +174,10 @@ class PantryEndToEndUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
 
-        composeRule.onNodeWithTag("pantry_consume_$ITEM_ID").performClick()
-        composeRule.onNodeWithTag("pantry_consume_notice").assertIsDisplayed()
+        composeRule.waitForTag("pantry_consume_$ITEM_ID").performClick()
+        composeRule.waitForTag("pantry_consume_notice").assertIsDisplayed()
 
         // 持久化状态：归零并写入耗尽时间，移出现货。
         composeRule.waitForIdle()
@@ -203,17 +199,14 @@ class PantryEndToEndUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
-        composeRule.onNodeWithTag("pantry_consume_$ITEM_ID").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("pantry_consume_$ITEM_ID").performClick()
 
-        composeRule.onNodeWithTag("pantry_notice_log").performClick()
+        composeRule.waitForTag("pantry_notice_log").performClick()
 
         // 记一餐页的品名来自跨页传参 + 草稿初始化，慢机上渲染晚于点击：
         // 先等品名节点出现，再断言预填结果。
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodesWithText(ITEM_NAME).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText(ITEM_NAME).assertIsDisplayed()
+        composeRule.waitForText(ITEM_NAME).assertIsDisplayed()
         composeRule.onNodeWithTag("meal_price_input").assert(hasText("12.00"))
     }
 }

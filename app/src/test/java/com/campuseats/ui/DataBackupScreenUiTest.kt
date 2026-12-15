@@ -10,6 +10,7 @@ import com.campuseats.storage.backup.BackupMode
 import com.campuseats.storage.backup.ExportSummary
 import com.campuseats.storage.backup.ImportSummary
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.settings.DataBackupScreen
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -65,7 +66,7 @@ class DataBackupScreenUiTest {
 
         // 点回滚先弹二次确认；取消不触发回滚。
         composeRule.onNodeWithTag("snapshot_rollback_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("snapshot_rollback_confirm_dialog").assertIsDisplayed()
+        composeRule.waitForTag("snapshot_rollback_confirm_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("snapshot_rollback_cancel_button").performClick()
         composeRule.onNodeWithTag("snapshot_rollback_confirm_dialog").assertDoesNotExist()
         assertThat(rollbackCalls).isEmpty()
@@ -152,7 +153,7 @@ class DataBackupScreenUiTest {
         composeRule.onNodeWithText("AI 推测规律", substring = true).assertIsDisplayed()
 
         composeRule.onNodeWithTag("export_full_button").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("export_full_json_button").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForTag("export_full_json_button").performScrollTo().assertIsDisplayed().performClick()
 
         assertThat(zipClicks).isEqualTo(1)
         assertThat(jsonClicks).isEqualTo(1)

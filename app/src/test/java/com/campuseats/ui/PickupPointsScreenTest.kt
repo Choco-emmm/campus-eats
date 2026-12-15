@@ -16,6 +16,7 @@ import com.campuseats.storage.PickupPointRepository
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.settings.PickupPointsScreen
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
@@ -83,7 +84,7 @@ class PickupPointsScreenTest {
         host()
 
         composeRule.onNodeWithTag("pickup_points_add").performClick()
-        composeRule.onNodeWithTag("pickup_point_name_input").assertIsDisplayed()
+        composeRule.waitForTag("pickup_point_name_input").assertIsDisplayed()
         composeRule.onNodeWithTag("pickup_point_name_input").performTextInput("三饭")
         composeRule.onNodeWithTag("pickup_point_alias_input").performTextInput("三饭自提点")
         composeRule.onNodeWithTag("pickup_point_save_button").performClick()
@@ -103,7 +104,7 @@ class PickupPointsScreenTest {
         val existing = current().single()
 
         composeRule.onNodeWithTag("pickup_point_edit_${existing.id}").performClick()
-        composeRule.onNodeWithTag("pickup_point_name_input").assertIsDisplayed()
+        composeRule.waitForTag("pickup_point_name_input").assertIsDisplayed()
         composeRule.onNodeWithTag("pickup_point_alias_input").performTextClearance()
         composeRule.onNodeWithTag("pickup_point_alias_input").performTextInput("南区宿舍")
         composeRule.onNodeWithTag("pickup_point_save_button").performClick()

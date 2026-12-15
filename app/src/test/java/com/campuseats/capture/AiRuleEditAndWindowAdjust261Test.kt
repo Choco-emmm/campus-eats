@@ -35,6 +35,7 @@ import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.merchant.MerchantDetailScreen
 import com.google.common.truth.Truth.assertThat
@@ -252,9 +253,9 @@ class AiRuleEditAndWindowAdjust261Test {
 
         // 1. 点击「调整后采纳」拉起预填编辑器；点取消后建议条仍在、未应用
         composeRule.onNodeWithTag("booking_window_suggestion_adjust").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("rule_dialog_preview").performScrollTo().assertIsDisplayed()
+        composeRule.waitForTag("rule_dialog_preview").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("取消").performClick()
-        composeRule.onNodeWithTag("booking_window_suggestion_bar").assertIsDisplayed()
+        composeRule.waitForTag("booking_window_suggestion_bar").assertIsDisplayed()
         assertThat(applied).isNull()
 
         // 2. 再次点「调整后采纳」，改选「当天开订」并保存 -> 应用微调后的规则并消隐建议条

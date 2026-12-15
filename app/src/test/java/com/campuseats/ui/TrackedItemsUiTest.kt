@@ -2,11 +2,9 @@ package com.campuseats.ui
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -34,6 +32,7 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
 import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -147,18 +146,12 @@ class TrackedItemsUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
 
         // 囤货子页的待补货卡片来自 Room Flow 首帧，慢机上晚于点击渲染：
         // 等真实终态出现再断言，避免把「还没渲染」读成「没显示」。
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodes(hasTestTag("replenishment_header")).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("replenishment_header").assertIsDisplayed()
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodesWithText(WISH_NAME).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText(WISH_NAME).performScrollTo().assertIsDisplayed()
+        composeRule.waitForTag("replenishment_header").assertIsDisplayed()
+        composeRule.waitForText(WISH_NAME).performScrollTo().assertIsDisplayed()
 
         composeRule.onAllNodesWithText("去购买").onFirst().performClick()
 
@@ -170,13 +163,10 @@ class TrackedItemsUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.onNodeWithText("辛拉面品牌").performScrollTo().performClick()
+        composeRule.waitForText("辛拉面品牌").performScrollTo().performClick()
 
         // 商家详情与关注单品区块同样依赖异步加载：等区块真实出现再滚动断言。
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodes(hasTestTag("detail_tracked_section")).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("detail_tracked_section").performScrollTo().assertIsDisplayed()
+        composeRule.waitForTag("detail_tracked_section").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("detail_tracked_add").performScrollTo().performClick()
         composeRule.waitForTag("tracked_name_input")
 

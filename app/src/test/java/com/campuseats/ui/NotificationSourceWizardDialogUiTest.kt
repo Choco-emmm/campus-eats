@@ -14,6 +14,7 @@ import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.merchant.NotificationSourceWizardDialog
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -121,7 +122,7 @@ class NotificationSourceWizardDialogUiTest {
         composeRule.onNodeWithTag("wizard_confirm").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("请至少勾选一个会话").assertIsDisplayed()
+        composeRule.waitForText("请至少勾选一个会话").assertIsDisplayed()
         assertThat(drafts).isEmpty()
     }
 

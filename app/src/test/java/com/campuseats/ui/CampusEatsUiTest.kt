@@ -6,7 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -38,6 +37,8 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.FakeOcrEngine
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -119,17 +120,17 @@ class CampusEatsUiTest {
 
         // 入口一：今日页顶栏右上角图标 → 完整列表 + 记一餐
         composeRule.onNodeWithTag("topbar_meal_ledger").performClick()
-        composeRule.onNodeWithTag("meal_tab_summary").assertIsDisplayed()
+        composeRule.waitForTag("meal_tab_summary").assertIsDisplayed()
         composeRule.onNodeWithTag("meal_tab_add").assertIsDisplayed()
         composeRule.onNodeWithTag("ledger_back").performClick()
 
         // 商家 Tab：顶部收拢为单行紧凑搜索栏 + 更多菜单（含收藏截图导入），无账本切换栏（#258）
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.onNodeWithTag("merchant_search_input").assertIsDisplayed()
+        composeRule.waitForTag("merchant_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_more_menu_button").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
+        composeRule.waitForTag("merchant_import_favorites").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.onNodeWithTag("fab_create_merchant").assertIsDisplayed()
+        composeRule.waitForTag("fab_create_merchant").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_section_LEDGER").assertDoesNotExist()
 
         // 我的 Tab：用餐复盘卡片作为第二入口；只保留设置类入口，不再有商家管理
@@ -142,17 +143,17 @@ class CampusEatsUiTest {
 
         // 入口二：我的页「用餐复盘」卡片 → 完整列表
         composeRule.onNodeWithTag("profile_meal_ledger").performClick()
-        composeRule.onNodeWithTag("meal_tab_summary").assertIsDisplayed()
+        composeRule.waitForTag("meal_tab_summary").assertIsDisplayed()
         composeRule.onNodeWithTag("meal_tab_add").assertIsDisplayed()
         composeRule.onNodeWithTag("ledger_back").performClick()
 
         // 开团 Tab
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithText("捕获线索收件箱").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("捕获线索收件箱").performScrollTo().assertIsDisplayed()
 
         // 回到今日
         composeRule.onNodeWithTag("tab_TODAY").performClick()
-        composeRule.onNodeWithTag("topbar_meal_ledger").assertIsDisplayed()
+        composeRule.waitForTag("topbar_meal_ledger").assertIsDisplayed()
     }
 
     @Test
@@ -164,7 +165,7 @@ class CampusEatsUiTest {
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
         // #258：商家页将收藏截图导入与微信群列表截图导入收拢至顶栏「更多」菜单，互不遮蔽。
         composeRule.onNodeWithTag("merchant_more_menu_button").performClick()
-        composeRule.onNodeWithTag("merchant_import_favorites").assertIsDisplayed()
+        composeRule.waitForTag("merchant_import_favorites").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_import_group_list").assertIsDisplayed()
     }
 
@@ -196,9 +197,7 @@ class CampusEatsUiTest {
 
         // Save merchant and wait for async Room insert + popBackStack to Home
         composeRule.onNodeWithTag("save_merchant_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("tab_PROFILE")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("tab_PROFILE")
         // 让保存成功的 Snackbar 消失，避免遮住底部导航栏
         composeRule.mainClock.advanceTimeBy(5_000L)
         composeRule.waitForIdle()
@@ -207,10 +206,7 @@ class CampusEatsUiTest {
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
 
         // Wait for Room Flow emission and verify merchant is displayed
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("测试餐馆A").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText("测试餐馆A").assertIsDisplayed()
+        composeRule.waitForText("测试餐馆A").assertIsDisplayed()
         composeRule.onNodeWithTag("launch_preferred_button").performSemanticsAction(SemanticsActions.OnClick)
 
         // Assert thin ExternalLaunchPort received clipboard copy + Taobao launch
@@ -231,9 +227,7 @@ class CampusEatsUiTest {
             .performTextInput("#小程序://面包店/demoC")
 
         composeRule.onNodeWithTag("save_merchant_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("tab_PROFILE")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("tab_PROFILE")
         // 让保存成功的 Snackbar 消失，避免遮住底部导航栏
         composeRule.mainClock.advanceTimeBy(5_000L)
         composeRule.waitForIdle()
@@ -245,9 +239,7 @@ class CampusEatsUiTest {
             .isEqualTo("#小程序://面包店/demoC")
 
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("小程序面包C").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("小程序面包C")
         composeRule.onNodeWithTag("launch_preferred_button").performSemanticsAction(SemanticsActions.OnClick)
 
         assertThat(launchPort.clipboardCopies.map { it.text }).contains("#小程序://面包店/demoC")
@@ -272,9 +264,7 @@ class CampusEatsUiTest {
             .performTextInput(taobaoSample)
 
         composeRule.onNodeWithTag("save_merchant_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("tab_PROFILE")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("tab_PROFILE")
         composeRule.mainClock.advanceTimeBy(5_000L)
         composeRule.waitForIdle()
 
@@ -289,9 +279,7 @@ class CampusEatsUiTest {
             .contains("我分享给你了一个超赞的内容，快来看看吧")
 
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("整段分享商家").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("整段分享商家")
         composeRule.onNodeWithTag("launch_preferred_button").performSemanticsAction(SemanticsActions.OnClick)
 
         assertThat(launchPort.clipboardCopies.map { it.text }).contains(taobaoSample)
@@ -318,14 +306,10 @@ class CampusEatsUiTest {
         sharedImages = listOf("content://demo/meal-order.png")
 
         // 离线 / 无先验：不弹 4 选 1 前置弹窗，显示紧凑类型切换条。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("capture_kind_picker")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("capture_kind_picker")
         composeRule.onNodeWithTag("capture_kind_meal").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("capture_no_orders")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("capture_no_orders")
         assertThat(ocr.requestedUris).containsExactly("content://demo/meal-order.png")
         assertThat(composeRule.onAllNodesWithText("导入分享的商家").fetchSemanticsNodes()).isEmpty()
     }
@@ -349,14 +333,10 @@ class CampusEatsUiTest {
 
         sharedImages = listOf("content://demo/fav-1.png", "content://demo/fav-2.png")
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("capture_kind_picker")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("capture_kind_picker")
         composeRule.onNodeWithTag("capture_kind_favorites").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 8_000L) {
-            composeRule.onAllNodes(hasTestTag("favorites_summary")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("favorites_summary")
         composeRule.onNodeWithText("导入收藏商家").assertIsDisplayed()
         composeRule.onNodeWithText("识别到 1 家候选商家，默认按待探入库。").assertExists()
         composeRule.onNodeWithTag("favorites_save").assertExists()
@@ -382,14 +362,10 @@ class CampusEatsUiTest {
 
         sharedImages = listOf("content://demo/paid-order.png")
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("capture_kind_picker")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("capture_kind_picker")
         composeRule.onNodeWithTag("capture_kind_order").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("还没有进行中的开团活动").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("还没有进行中的开团活动")
     }
 
     @Test
@@ -400,7 +376,7 @@ class CampusEatsUiTest {
 
         // 顶栏常驻全局「+」：选图 / 拍照 / 粘贴群文本，不再走 4 选 1 前置弹窗。
         composeRule.onNodeWithTag("topbar_smart_capture").performClick()
-        composeRule.onNodeWithTag("smart_capture_pick").assertIsDisplayed()
+        composeRule.waitForTag("smart_capture_pick").assertIsDisplayed()
         composeRule.onNodeWithTag("smart_capture_camera").assertIsDisplayed()
         composeRule.onNodeWithTag("smart_capture_paste").assertIsDisplayed()
     }
@@ -439,16 +415,10 @@ class CampusEatsUiTest {
 
         // 「商家」Tab 直达商家库后点击商家详情
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("测试面包B").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText("测试面包B").performScrollTo().performClick()
+        composeRule.waitForText("测试面包B").performScrollTo().performClick()
 
         // Wait for detail load, verify both channels are displayed and launch preferred Weidian URL
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("微店 · 微店主店").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText("微店 · 微店主店").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("微店 · 微店主店").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("小程序 · 快团团备用").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("detail_launch_channel_0").performScrollTo().performClick()
 
@@ -456,17 +426,13 @@ class CampusEatsUiTest {
             .contains("https://weidian.com/?userid=20002")
 
         // Verify feedback snackbar appears and dismisses after short duration
-        composeRule.waitUntil(timeoutMillis = 3_000L) {
-            composeRule.onAllNodesWithText("正在打开微店").fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("正在打开微店")
         composeRule.mainClock.advanceTimeBy(4_500L)
         composeRule.waitForIdle()
 
         // Soft delete the merchant
         composeRule.onNodeWithTag("detail_delete_button").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000L) {
-            composeRule.onAllNodes(hasText("确认删除")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForText("确认删除")
         composeRule.onNodeWithTag("confirm_delete_button").performClick()
 
         // Wait for return to list and verify merchant is no longer shown
@@ -495,9 +461,7 @@ class CampusEatsUiTest {
         // 「我的」进入「定时与提醒」：查价计划列表、新建入口、启停开关都在。
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
         composeRule.onNodeWithTag("profile_schedule_reminder").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("plan_list_create_button")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("plan_list_create_button")
         composeRule.onNodeWithText("查价计划").assertIsDisplayed()
         composeRule.onNodeWithTag("plan_row_${saved.id}").assertIsDisplayed()
         composeRule.onNodeWithTag("plan_toggle_${saved.id}").performClick()

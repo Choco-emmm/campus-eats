@@ -26,6 +26,7 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.setScrollableThemedContent
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.pantry.PantryPrivateSourceSection
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -133,15 +134,15 @@ class PrivatePantryUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
 
-        composeRule.onNodeWithTag("pantry_card_$LABELED_ID").assertIsDisplayed()
+        composeRule.waitForTag("pantry_card_$LABELED_ID").assertIsDisplayed()
         composeRule.onNodeWithTag("pantry_merchant_$LABELED_ID")
             .assert(hasText("老妈寄的", substring = true))
         composeRule.onNodeWithTag("pantry_merchant_$LABELED_ID")
             .assert(!hasClickAction())
 
-        composeRule.onNodeWithTag("pantry_card_$PLAIN_ID").assertIsDisplayed()
+        composeRule.waitForTag("pantry_card_$PLAIN_ID").assertIsDisplayed()
         composeRule.onNodeWithTag("pantry_merchant_$PLAIN_ID")
             .assert(hasText("私人来源", substring = true))
         composeRule.onNodeWithTag("pantry_merchant_$PLAIN_ID")
@@ -195,6 +196,6 @@ class PrivatePantryUiTest {
         }
 
         composeRule.onNodeWithTag("pantry_private_source_chip").performClick()
-        composeRule.onNodeWithTag("pantry_source_label_input").assertIsDisplayed()
+        composeRule.waitForTag("pantry_source_label_input").assertIsDisplayed()
     }
 }

@@ -18,6 +18,7 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.testutil.setScrollableThemedContent
+import com.campuseats.testutil.waitForText
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -137,7 +138,7 @@ class PendingVerificationSegmentUiTest {
         )
 
         rule.onNodeWithTag("segment_PENDING_VERIFICATION").performScrollTo().performClick()
-        rule.onNodeWithText("AI 推测·待核实：缺时间团").performScrollTo().assertIsDisplayed()
+        rule.waitForText("AI 推测·待核实：缺时间团").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("可订贝果").assertDoesNotExist()
     }
 

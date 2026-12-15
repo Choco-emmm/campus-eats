@@ -12,6 +12,7 @@ import com.campuseats.capture.ParsedBillOrder
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.L2Draft
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.capture.MealCaptureScreen
 import com.campuseats.ui.capture.MealCaptureUiState
 import com.campuseats.ui.capture.MealL2AssistUi
@@ -112,7 +113,7 @@ class MealCaptureL2UiTest {
         composeRule.onNodeWithText("品名：招牌菜A、番茄辣松").assertIsDisplayed()
 
         composeRule.onNodeWithTag("capture_l2_preview").performScrollTo().performClick()
-        composeRule.onNodeWithTag("capture_l2_preview_text").assertIsDisplayed()
+        composeRule.waitForTag("capture_l2_preview_text").assertIsDisplayed()
 
         composeRule.onNodeWithTag("capture_l2_apply").performScrollTo().performClick()
         assertThat(applied?.merchantName).isEqualTo("甜品商家A")

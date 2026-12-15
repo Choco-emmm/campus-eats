@@ -21,6 +21,8 @@ import com.campuseats.storage.MealRecordDraft
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.testutil.TestFixtures
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -86,11 +88,11 @@ class MealPhotoPreviewUiTest {
 
         composeRule.onNodeWithTag("photo_preview_next").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("第 2 / 2 张").assertIsDisplayed()
+        composeRule.waitForText("第 2 / 2 张").assertIsDisplayed()
 
         composeRule.onNodeWithTag("photo_preview_prev").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("第 1 / 2 张").assertIsDisplayed()
+        composeRule.waitForText("第 1 / 2 张").assertIsDisplayed()
 
         composeRule.onNodeWithTag("photo_preview_close").performClick()
         composeRule.onNodeWithTag("photo_preview_dialog").assertDoesNotExist()
@@ -117,9 +119,9 @@ class MealPhotoPreviewUiTest {
         }
 
         composeRule.onNodeWithTag("meal_photo_delete_0").performScrollTo().performClick()
-        composeRule.onNodeWithTag("meal_photo_delete_dialog").assertIsDisplayed()
+        composeRule.waitForTag("meal_photo_delete_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("meal_photo_delete_cancel").performClick()
-        composeRule.onNodeWithTag("meal_photo_0").assertIsDisplayed()
+        composeRule.waitForTag("meal_photo_0").assertIsDisplayed()
         composeRule.onNodeWithTag("meal_photo_1").assertIsDisplayed()
 
         composeRule.onNodeWithTag("meal_photo_delete_0").performClick()
@@ -149,11 +151,11 @@ class MealPhotoPreviewUiTest {
         }
 
         composeRule.onNodeWithTag("ledger_photo_r-ledger_0").performScrollTo().performClick()
-        composeRule.onNodeWithTag("photo_preview_dialog").assertIsDisplayed()
+        composeRule.waitForTag("photo_preview_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("第 1 / 2 张").assertIsDisplayed()
         composeRule.onNodeWithTag("photo_preview_next").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("第 2 / 2 张").assertIsDisplayed()
+        composeRule.waitForText("第 2 / 2 张").assertIsDisplayed()
     }
 
     @Test
@@ -185,7 +187,7 @@ class MealPhotoPreviewUiTest {
         }
 
         composeRule.onNodeWithTag("merchant_record_photo_0_0").performScrollTo().performClick()
-        composeRule.onNodeWithTag("photo_preview_dialog").assertIsDisplayed()
+        composeRule.waitForTag("photo_preview_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("第 1 / 1 张").assertIsDisplayed()
     }
 

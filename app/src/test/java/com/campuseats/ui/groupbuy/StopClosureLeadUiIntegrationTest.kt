@@ -31,6 +31,7 @@ import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.setScrollableThemedContent
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -186,7 +187,7 @@ class StopClosureLeadUiIntegrationTest {
 
         // AC2：确认归属后只关闭所选午餐场次，晚餐保持可订。
         composeRule.onNodeWithTag("lead_stop_confirm_0").performScrollTo().performClick()
-        composeRule.onNodeWithTag("quick_activity_sheet").assertIsDisplayed()
+        composeRule.waitForTag("quick_activity_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_activity_row_${lunch.id}").performClick()
 
         val closedLunch = activities.getActivity(lunch.id)!!

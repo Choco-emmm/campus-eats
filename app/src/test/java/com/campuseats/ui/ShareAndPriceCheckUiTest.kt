@@ -24,6 +24,7 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.PriceCheckPlanDraft
 import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.pricecheck.PriceCheckPlanEditorScreen
 import com.campuseats.ui.pricecheck.PriceCheckSection
 import com.campuseats.ui.share.ShareImportScreen
@@ -321,7 +322,7 @@ class ShareAndPriceCheckUiTest {
         composeRule.onNodeWithTag("plan_time").performTextInput("25:99")
         composeRule.onNodeWithTag("save_plan_button").performScrollTo().performClick()
 
-        composeRule.onNodeWithText("请按 HH:mm 填写，如 11:30").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("请按 HH:mm 填写，如 11:30").performScrollTo().assertIsDisplayed()
         assertThat(saved).isNull()
     }
 }

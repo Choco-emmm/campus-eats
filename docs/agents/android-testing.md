@@ -5,7 +5,7 @@
 Check `app/src/test/java/com/campuseats/testutil/` before writing boilerplate:
 
 - **`TestFixtures.kt`**: `merchantProfile(...)`, `mealRecord(...)`, `newInMemoryDb(context)`, `newTestDataStore(dir, scope)`.
-- **`ComposeHarness.kt`**: `setThemedContent { ... }`, `setScrollableThemedContent { ... }`, `waitForNode(...)`, `scrollAndClickTag(...)`.
+- **`ComposeHarness.kt`**: `setThemedContent { ... }`, `setScrollableThemedContent { ... }`, `waitForTag(...).assertIsDisplayed()`, `scrollAndClickTag(...)`.
 - **Port fakes**: `FakeClock`, `FakeExternalLaunchPort`, `FakeReminderPort`, `FakeGroupBuyReminderPort`, `FakeCalendarPort`, `FakeNotificationGateway`, `FakeOcrEngine`, `FakeL2ParserClient`, `FakeL2Transport`, `FakeSecretStore`.
 - **High-frequency entry signatures** (read target constructors and a sibling test first so tests compile on the first run):
   - `MerchantRepository.createMerchant(MerchantDraft(..., channels = emptyList()))`
@@ -23,7 +23,7 @@ When a test fails, narrow immediately with `--tests "com.campuseats.<pkg>.<TestC
 |---|---|---|
 | **DataStore on Windows** | Use `TestFixtures.newTestDataStore(...)` (`OkioStorage`) | `FileStorage` / default `PreferenceDataStoreFactory.create` (throws `IOException` on Windows atomic rename) |
 | **Scrollable screens** | Mount `Scaffold` / already-scrollable screens with `setThemedContent`; use `setScrollableThemedContent` only for bare sections | Wrapping a `Scaffold` or `LazyColumn` screen in `Modifier.verticalScroll(...)` (crashes with infinite max height) |
-| **Async state in Robolectric** | Drive coroutines / flows and settle with `composeRule.waitForIdle()` or `ComposeHarness.waitForNode(...)` | Relying on `composeRule.waitUntil` alone (Robolectric does not always pump the main Looper while polling) |
+| **Async state in Robolectric** | Drive coroutines / flows and wait for the target tag/text with `composeRule.waitForTag(...)` or `waitForText(...)` before asserting. For existing nodes changing state use `waitForNode(hasTestTag(...) and hasText(...))`. For simultaneous conditions use `waitForCondition(description) { ... }` | Relying on `composeRule.waitUntil` alone (Robolectric does not always pump the main Looper while polling) |
 | **Node matching** | Prefer `testTag`, or disambiguate duplicate text with `onAllNodesWithText(...).onFirst()` | Bare `onNodeWithText(...)` when header + card share the same label |
 | **Off-screen & dialogs** | Call `performScrollTo()` + `assertIsDisplayed()` before clicking off-screen nodes (`performClick()` on a clipped node fails silently without throwing or firing); use `assertExists()` on `AlertDialog` nodes if `assertIsDisplayed()` flakes; give `ModalBottomSheet` `rememberModalBottomSheetState(skipPartiallyExpanded = true)` + `verticalScroll` | Assuming off-screen Compose nodes or bottom-sheet buttons are visible without scrolling |
 | **Merged semantics** | Pass `useUnmergedTree = true` when asserting `testTag`s inside clickable `Card`s or `BadgedBox` / `Badge` children | Calling `onNodeWithTag(...)` with default merged tree on nested card/badge tags |
@@ -44,7 +44,9 @@ When a test fails, narrow immediately with `--tests "com.campuseats.<pkg>.<TestC
 
 ## Flake handling & targeted reruns
 
-`org.gradle.test-retry` is applied to every `Test` task (`maxRetries=1`, `maxFailures=5` per class, `failOnPassedAfterRetry=false`): a class that fails once and passes on retry stays green, while a real regression fails both attempts. Do not disable it to "make CI pass"; inspect the flaky class instead.
+The app uses one Gradle test worker (`maxParallelForks = 1`, also the Gradle default) to keep Robolectric classes serial even on CI. The existing Gradle and Kotlin heap settings cover build processes. Keep test heap defaults unless there is evidence of test-worker memory pressure.
+
+`org.gradle.test-retry` allows one retry for Robolectric Compose classes only. Reserve the `UiTest` suffix for these classes. Existing exceptions are listed by full class name in `app/build.gradle.kts`. Keep other tests out of that filter. Five or more failures in a round stop retries for the task, and a successful retry stays green. Do not stack a JUnit retry rule on top. Inspect first-attempt failures and wait for observable UI outcomes before changing timeouts.
 
 After a red run, rerun only the failed classes:
 
