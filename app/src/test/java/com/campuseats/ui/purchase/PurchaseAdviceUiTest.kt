@@ -240,7 +240,7 @@ class PurchaseAdviceUiTest {
         // 预告决策卡片展示待开团状态，并保留建议生成时间。
         composeRule.onNodeWithTag("decision_state_${preview.id}").assertIsDisplayed()
         composeRule.onNodeWithText("待开团预告").assertIsDisplayed()
-        composeRule.onNodeWithTag("purchase_advice_generated_at").assertIsDisplayed()
+        composeRule.waitForTag("purchase_advice_generated_at").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -310,6 +310,7 @@ class PurchaseAdviceUiTest {
         composeRule.waitForTag("purchase_entry_pantry").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) { transport.requests.isNotEmpty() }
 
+        composeRule.waitForTag("purchase_advice_generated_at")
         composeRule.onNodeWithTag("purchase_demand_input").performTextInput("想补点燕麦")
         composeRule.onNodeWithTag("purchase_regenerate").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -317,10 +318,11 @@ class PurchaseAdviceUiTest {
         }
         assertThat(transport.requests.any { it.userText.contains("想补点燕麦") }).isTrue()
 
-        // 建议视图展示生成时间与本次一次性需求快照。
-        composeRule.onNodeWithTag("purchase_advice_generated_at").assertIsDisplayed()
-        composeRule.waitForTag("purchase_advice_demand").assertIsDisplayed()
+        // 首次自动请求也有生成时间，先等本次需求回显，才能确定看到的是重新生成的建议。
+        composeRule.waitForNode(hasTestTag("purchase_advice_demand") and hasText("本次需求：想补点燕麦"))
+        composeRule.onNodeWithTag("purchase_advice_demand").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("本次需求：想补点燕麦").assertIsDisplayed()
+        composeRule.waitForTag("purchase_advice_generated_at").performScrollTo().assertIsDisplayed()
     }
 
     private fun openPurchaseSheet() {
