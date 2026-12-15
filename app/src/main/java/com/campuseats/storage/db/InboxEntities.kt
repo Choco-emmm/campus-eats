@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.Flow
 /**
  * 持久化通知短期收件箱（ADR-0017 两段式落团管线）：命中白名单的通知在采集段毫秒级入队，
  * 消费段由可恢复调度拉取执行。状态机 `PENDING → PROCESSING → DONE / FAILED`；
- * 原始正文保留 48 小时（`expiresAt = receivedAt + 48h`），过期后原文删除，仅保留既有脱敏审计摘要。
+ * 已绑定来源原文保留 7 天，其他来源保留 48 小时，过期后原文删除，仅保留既有脱敏审计摘要。
  */
 @Entity(
     tableName = "durable_inbox",
@@ -26,9 +26,9 @@ data class DurableInboxEntity(
     @PrimaryKey val id: String,
     /** 发团来源会话键（群 / 客服 / 小程序标识），与既有捕获链路 `groupKey` 同口径。 */
     val sourceKey: String,
-    /** 归属商家 id；采集段未解析，消费段归属后回填，未归属为 null。 */
+    /** 入队时唯一绑定的商家 id，未绑定或重名为 null。 */
     val merchantId: String?,
-    /** 通知原始正文；48h TTL 到期后随整行删除。 */
+    /** 通知原始正文；TTL 到期后随整行删除。 */
     val rawBody: String,
     val receivedAt: Long,
     /** 见 [com.campuseats.storage.InboxStatus] 枚举名。 */
@@ -36,7 +36,7 @@ data class DurableInboxEntity(
     val retryCount: Int,
     /** 下次允许重试的时刻；无排队等待为 null。 */
     val nextRetryAt: Long?,
-    /** 原文过期时刻：`receivedAt + 48h`。 */
+    /** 原文过期时刻。 */
     val expiresAt: Long,
     /** 渠道目标（小程序 / 群链接原始标识），可空。 */
     val channelTarget: String?,
@@ -44,11 +44,23 @@ data class DurableInboxEntity(
     val isOwnMessage: Boolean,
 )
 
+data class InboxBinding(val sourceName: String, val merchantId: String)
+
 @Dao
 interface DurableInboxDao {
 
+    @Query("SELECT sourceName, merchantId FROM watch_sources")
+    suspend fun listBindings(): List<InboxBinding>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: DurableInboxEntity)
+
+    @Query(
+        "SELECT * FROM durable_inbox WHERE merchantId = :merchantId " +
+            "AND receivedAt BETWEEN :since AND :now AND expiresAt > :now " +
+            "ORDER BY receivedAt DESC, id DESC",
+    )
+    suspend fun recentForMerchant(merchantId: String, since: Long, now: Long): List<DurableInboxEntity>
 
     @Query("SELECT * FROM durable_inbox WHERE id = :id")
     suspend fun findById(id: String): DurableInboxEntity?
@@ -101,6 +113,19 @@ interface DurableInboxDao {
     /** 进程重启恢复：上次崩溃时悬挂在 `PROCESSING` 的条目回到 `PENDING` 待续跑。 */
     @Query("UPDATE durable_inbox SET status = 'PENDING', retryCount = 0, nextRetryAt = NULL WHERE status = 'PROCESSING'")
     suspend fun resetInterruptedProcessing()
+
+    @Query(
+        "SELECT sourceKey FROM durable_inbox WHERE merchantId IS NOT NULL " +
+            "GROUP BY sourceKey HAVING COUNT(*) > :limit",
+    )
+    suspend fun overflowingSources(limit: Int): List<String>
+
+    @Query(
+        "DELETE FROM durable_inbox WHERE id IN (" +
+            "SELECT id FROM durable_inbox WHERE sourceKey = :key AND merchantId IS NOT NULL " +
+            "ORDER BY receivedAt DESC, id DESC LIMIT -1 OFFSET :limit)",
+    )
+    suspend fun trimSource(key: String, limit: Int)
 
     /** 过期原文清理：整行删除（含原始正文）；既有脱敏审计摘要不在本表，不受影响。 */
     @Query("DELETE FROM durable_inbox WHERE expiresAt <= :now")

@@ -43,7 +43,7 @@ data class DurableInboxEntry(
 )
 
 /**
- * 持久化短期队列仓储：入队 / 到点拉取 / 状态回写 / 退避重试 / 48h TTL 原文清理。
+ * 持久化短期队列仓储：入队 / 到点拉取 / 状态回写 / 退避重试 / 按来源清理原文。
  * 仓储只做持久化与状态机，不触碰网络、模型与系统调度；失败分类与退避策略在消费段编排。
  */
 class DurableInboxRepository(
@@ -52,20 +52,24 @@ class DurableInboxRepository(
 ) {
     private val dao: DurableInboxDao = database.durableInboxDao()
 
-    /** 入队：`PENDING`，`expiresAt = receivedAt + 48h`，无退避等待。 */
+    /** 仅唯一绑定的来源延长保留期。停用自动解析不解除绑定。 */
     suspend fun enqueue(request: InboxEnqueueRequest): DurableInboxEntry {
         val now = clock.nowEpochMillis()
         val receivedAt = request.epochMillis.takeIf { it > 0 } ?: now
+        val key = BoundSourceMatcher.normalizeName(request.sourceKey)
+        val merchantId = dao.listBindings().singleOrNull {
+            key.isNotEmpty() && BoundSourceMatcher.normalizeName(it.sourceName) == key
+        }?.merchantId
         val entity = DurableInboxEntity(
             id = UUID.randomUUID().toString(),
             sourceKey = request.sourceKey,
-            merchantId = null,
+            merchantId = merchantId,
             rawBody = request.text,
             receivedAt = receivedAt,
             status = InboxStatus.PENDING.name,
             retryCount = 0,
             nextRetryAt = null,
-            expiresAt = receivedAt + INBOX_TTL_MILLIS,
+            expiresAt = receivedAt + if (merchantId != null) BOUND_TTL_MILLIS else INBOX_TTL_MILLIS,
             channelTarget = request.channelTarget,
             isOwnMessage = request.isOwnMessage,
         )
@@ -91,6 +95,25 @@ class DurableInboxRepository(
         limit: Int = CONTEXT_MAX_MESSAGES,
     ): List<DurableInboxEntry> =
         dao.listRecentBySource(sourceKey, now - windowMillis, now, limit).map { it.toDomain() }
+
+    /** 只读采集。重新核对当前绑定，避免已解绑或改绑的群继续出现在智能配置中。 */
+    suspend fun listRecentForMerchant(merchantId: String): List<DurableInboxEntry> {
+        val now = clock.nowEpochMillis()
+        val keys = dao.listBindings().filter { it.merchantId == merchantId }
+            .map { BoundSourceMatcher.normalizeName(it.sourceName) }.toSet()
+        if (keys.isEmpty()) return emptyList()
+        // 清理前也只采集各来源最新 80 条。
+        val counts = mutableMapOf<String, Int>()
+        return dao.recentForMerchant(merchantId, now - BOUND_TTL_MILLIS, now)
+            .filter { row ->
+                val key = BoundSourceMatcher.normalizeName(row.sourceKey)
+                key in keys && counts.merge(key, 1, Int::plus)!! <= SOURCE_LIMIT
+            }
+            .asReversed().map { it.toDomain() }
+    }
+
+    suspend fun countRecentForMerchant(merchantId: String): Int =
+        listRecentForMerchant(merchantId).size
 
     suspend fun markProcessing(id: String) {
         dao.updateStatus(id, InboxStatus.PROCESSING.name, 0, null)
@@ -123,6 +146,7 @@ class DurableInboxRepository(
     /** 删除 `expiresAt <= now` 的过期条目（整行含原文）。 */
     suspend fun purgeExpired(now: Long) {
         dao.deleteExpired(now)
+        dao.overflowingSources(SOURCE_LIMIT).forEach { dao.trimSource(it, SOURCE_LIMIT) }
     }
 
     fun observeAll(): Flow<List<DurableInboxEntry>> =
@@ -143,7 +167,9 @@ class DurableInboxRepository(
     )
 
     companion object {
-        /** 原始正文保留 48 小时（2 天）；过期整行删除，脱敏审计摘要另存不受影响。 */
+        private const val SOURCE_LIMIT = 80
+        private const val BOUND_TTL_MILLIS = 7 * DAY_MILLIS
+        /** 未绑定或归属不明的通知原文只保留 48 小时。 */
         const val INBOX_TTL_MILLIS: Long = 2 * DAY_MILLIS
         const val BATCH_LIMIT = 20
 
