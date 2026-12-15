@@ -165,29 +165,23 @@ class MerchantLearningServiceTest {
     )
 
     @Test
-    fun allFiveEventTypes_enqueueWithWeightFlagsAndStayUnconsumed() = runTest {
+    fun explicitCorrections_enqueueWithWeightFlagsAndStayUnconsumed() = runTest {
         val merchantId = seedMerchant()
 
         service.recordEditCorrection(merchantId, snapshot(), "用户最终摘要", "截单时间改为 12:30")
         service.recordVerifyCompleted(merchantId, snapshot(), "补全午餐场次")
-        service.recordVerifyConfirmed(merchantId, snapshot(), "确认无误")
         service.recordFalsePositiveDelete(merchantId, snapshot(), "误判删除")
-        service.recordActivityLanded(merchantId, snapshot(), "常规落团")
 
         val pending = samples.listUnconsumed(merchantId)
         assertThat(pending.map { it.eventType }).containsExactly(
             LearningSampleEvent.USER_EDIT_CORRECTION,
             LearningSampleEvent.VERIFY_COMPLETED,
-            LearningSampleEvent.VERIFY_CONFIRMED,
             LearningSampleEvent.FALSE_POSITIVE_DELETE,
-            LearningSampleEvent.ACTIVITY_LANDED,
         )
         val byType = pending.associateBy { it.eventType }
         assertThat(byType.getValue(LearningSampleEvent.USER_EDIT_CORRECTION).highWeight).isTrue()
         assertThat(byType.getValue(LearningSampleEvent.VERIFY_COMPLETED).highWeight).isTrue()
-        assertThat(byType.getValue(LearningSampleEvent.VERIFY_CONFIRMED).highWeight).isFalse()
         assertThat(byType.getValue(LearningSampleEvent.FALSE_POSITIVE_DELETE).highWeight).isTrue()
-        assertThat(byType.getValue(LearningSampleEvent.ACTIVITY_LANDED).highWeight).isFalse()
         pending.forEach { assertThat(it.consumed).isFalse() }
         assertThat(byType.getValue(LearningSampleEvent.USER_EDIT_CORRECTION).diffSummary).contains("截单")
     }
@@ -209,34 +203,21 @@ class MerchantLearningServiceTest {
     }
 
     @Test
-    fun normalSamples_belowWatermark_doNotCallClient() = runTest {
+    fun legacyLandingsAndConfirmations_neverTriggerOrJoinLearning() = runTest {
         val merchantId = seedMerchant()
         configure()
-
-        service.recordActivityLanded(merchantId, snapshot(), "落团 1")
-        val second = service.recordActivityLanded(merchantId, snapshot(), "落团 2")
-
-        assertThat(second).isEqualTo(MerchantLearningService.DistillOutcome.DeferredWatermark)
+        repeat(3) {
+            samples.enqueue(merchantId, LearningSampleEvent.ACTIVITY_LANDED, snapshot(), "常规落团", null, false)
+            samples.enqueue(merchantId, LearningSampleEvent.VERIFY_CONFIRMED, snapshot(), "确认无误", null, false)
+        }
+        service.maybeDistill(merchantId)
         assertThat(l2Client.callCount).isEqualTo(0)
-        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(2)
-    }
 
-    @Test
-    fun normalSamples_reachThirdWatermark_triggerDistill() = runTest {
-        val merchantId = seedMerchant()
-        configure()
-        l2Client.response = Result.success(
-            """{"rules":[{"category":"PICKUP_POINT","text":"三饭天台自取"}]}""",
-        )
-
-        service.recordActivityLanded(merchantId, snapshot(), "落团 1")
-        service.recordActivityLanded(merchantId, snapshot(), "落团 2")
-        val third = service.recordActivityLanded(merchantId, snapshot(), "落团 3")
-
-        assertThat(third).isEqualTo(MerchantLearningService.DistillOutcome.Success)
-        assertThat(l2Client.callCount).isEqualTo(1)
-        assertThat(suspected.listActive(merchantId).map { it.text }).contains("三饭天台自取")
-        assertThat(samples.listUnconsumed(merchantId)).isEmpty()
+        service.recordFalsePositiveDelete(merchantId, snapshot(), "误判删除")
+        val outbound = l2Client.calls.single().text
+        assertThat(outbound).contains("误判删除")
+        assertThat(outbound).doesNotContain("常规落团")
+        assertThat(outbound).doesNotContain("确认无误")
     }
 
     @Test
@@ -360,6 +341,31 @@ class MerchantLearningServiceTest {
     }
 
     @Test
+    fun mixedSources_localAndManualCorrectionsNeverEnterHostedRequest() = runTest {
+        val merchantId = seedMerchant()
+        watchSources.save(
+            merchantId = merchantId,
+            sourceType = WatchSourceType.GROUP_CHAT,
+            sourceName = "本地规则群",
+            parseMode = ParseMode.LOCAL_ONLY,
+        )
+        configure()
+        val local = snapshot("本地内容").copy(timeSource = "LOCAL_RULE")
+        service.recordEditCorrection(merchantId, local, "本地", "改时间")
+        service.recordVerifyCompleted(merchantId, local, "补全")
+        service.recordFalsePositiveDelete(merchantId, snapshot().copy(timeSource = "MANUAL"), "手动")
+        assertThat(l2Client.callCount).isEqualTo(0)
+        assertThat(samples.listUnconsumed(merchantId)).isEmpty()
+
+        // 旧版未消费的纯本地纠偏也必须隔离。
+        samples.enqueue(merchantId, LearningSampleEvent.USER_EDIT_CORRECTION, local, "本地", null, true)
+        service.recordVerifyCompleted(merchantId, snapshot(), "补全 AI")
+        val outbound = l2Client.calls.single().text
+        assertThat(outbound).contains("补全 AI")
+        assertThat(outbound).doesNotContain("本地内容")
+    }
+
+    @Test
     fun localOnlySource_doesNotTriggerModelRequest() = runTest {
         val merchantId = seedMerchant()
         disableHostedSources(merchantId)
@@ -375,7 +381,7 @@ class MerchantLearningServiceTest {
 
         assertThat(outcome).isEqualTo(MerchantLearningService.DistillOutcome.SkippedNoHostedSource)
         assertThat(l2Client.callCount).isEqualTo(0)
-        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(1)
+        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(0)
     }
 
     @Test
@@ -388,7 +394,7 @@ class MerchantLearningServiceTest {
 
         assertThat(outcome).isEqualTo(MerchantLearningService.DistillOutcome.SkippedNoHostedSource)
         assertThat(l2Client.callCount).isEqualTo(0)
-        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(1)
+        assertThat(samples.unconsumedCount(merchantId)).isEqualTo(0)
     }
 
     @Test

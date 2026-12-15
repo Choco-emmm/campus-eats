@@ -1727,7 +1727,9 @@ private fun LeadBatchConvertDialog(
     val draftSlots = l2Draft?.slots?.takeIf { it.isNotEmpty() }?.map { it.toLeadSlot() }
     // 必须用 SnapshotStateList：原地改 MutableList 不会触发重组，勾选与时间微调会静默失效。
     val selections = remember(lead.id, draftSlots) {
-        LeadSlotSelection.defaultsOf(draftSlots ?: lead.slots).toMutableStateList()
+        LeadSlotSelection.defaultsOf(draftSlots ?: lead.slots).map {
+            if (draftSlots == null) it else it.copy(timeSource = TimeSource.AI)
+        }.toMutableStateList()
     }
     var summary by remember(lead.id, l2Draft?.summary) {
         mutableStateOf(l2Draft?.summary ?: lead.rawText?.lineSequence()?.firstOrNull().orEmpty())

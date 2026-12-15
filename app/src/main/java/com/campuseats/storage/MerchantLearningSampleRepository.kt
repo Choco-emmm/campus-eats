@@ -21,7 +21,7 @@ class MerchantLearningSampleRepository(
     private val dao = database.merchantLearningSampleDao()
     private val json = ModelResponseCleaner.LenientJson
 
-    /** 入队一条反馈 / 落库佐证样本，返回落盘后的样本。 */
+    /** 入队一条反馈样本，返回落盘后的样本。 */
     suspend fun enqueue(
         merchantId: String,
         eventType: LearningSampleEvent,
@@ -51,7 +51,7 @@ class MerchantLearningSampleRepository(
     suspend fun listUnconsumed(merchantId: String): List<MerchantLearningSample> =
         dao.listUnconsumed(merchantId).map { it.toDomain() }
 
-    /** 未消费样本条数（水位线门控）。 */
+    /** 未消费样本条数。 */
     suspend fun unconsumedCount(merchantId: String): Int = dao.unconsumedCount(merchantId)
 
     /** 响应式读取某商家全部样本。 */
