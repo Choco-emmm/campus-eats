@@ -1,5 +1,7 @@
 ## Agent navigation
 
+- **Windows cleanup**: use `pwsh -File .\scripts\clean-build.ps1` from the main checkout. Read `docs/agents/android-dev.md` before cleaning or retiring a worktree. Target only idle, authorized checkouts. Use the script's `-Worktree NAME -RemoveWorktree` workflow for managed worktrees. Never send build outputs to the Recycle Bin or force-remove a dirty worktree.
+
 - **Issue tracker** (reading, claiming, linking, or closing GitHub issues/specs in `Choco-emmm/jinchi`): see `docs/agents/issue-tracker.md`.
 - **Domain vocabulary & ADRs** (before exploring or naming domain concepts): read `GLOSSARY.md`, `docs/adr/`, and `docs/agents/domain.md`.
 - **Architecture & seams** (locating packages, `AppContainer` ports, UI routes, or bumping Room schema versions): see `docs/architecture.md`.

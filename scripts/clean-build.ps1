@@ -1,84 +1,106 @@
-<#
-.SYNOPSIS
-    Reclaim disk space from Campus Eats build outputs (dry-run by default).
-.DESCRIPTION
-    The Android build tree and the per-spec APKs are the two things this repo grows
-    without bound: every worktree keeps its own `app\build` (several hundred MB), and
-    every merged spec leaves a ~110 MB debug APK behind.
-
-    Deletes nothing unless -Apply is passed. Only regenerable outputs are targeted:
-      * `build`, `app\build`, `release-tools\build` in the main checkout and in every
-        worktree under ..\campus-eats-worktrees
-      * debug APKs in `dist\apk` beyond the newest -KeepApk (release APKs matching
-        `jinchi-v*.apk` are never touched)
-
-    Never touches source, git metadata, screenshots, or user files.
-.EXAMPLE
-    .\scripts\clean-build.ps1
-    .\scripts\clean-build.ps1 -Apply
-    .\scripts\clean-build.ps1 -Apply -KeepApk 1
-#>
-[CmdletBinding()]
+#requires -Version 7.2
+# Preview by default. See docs/agents/android-dev.md for scope and retirement.
+[CmdletBinding(DefaultParameterSetName='Current')]
 param(
     [switch]$Apply,
-    [int]$KeepApk = 2,
-    [switch]$IncludeWorktreeSources
+    [switch]$IncludeCaches,
+    [Parameter(ParameterSetName='Current')][ValidateRange(0,2147483647)][int]$KeepApk,
+    [Parameter(ParameterSetName='One',Mandatory)][ValidatePattern('^[^\\/:*?"<>|]+$')][string]$Worktree,
+    [Parameter(ParameterSetName='One')][switch]$RemoveWorktree,
+    [Parameter(ParameterSetName='All',Mandatory)][switch]$AllWorktrees
 )
-
-$ErrorActionPreference = "Stop"
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$worktreeRoot = Join-Path (Split-Path $repoRoot -Parent) "campus-eats-worktrees"
-
-function Get-DirSize([string]$path) {
-    if (-not (Test-Path $path)) { return 0 }
-    (Get-ChildItem $path -Recurse -File -Force -ErrorAction SilentlyContinue |
-        Measure-Object Length -Sum).Sum
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$pool = Join-Path (Split-Path -Parent $root) 'campus-eats-worktrees'
+function Invoke-CheckedGit([string]$At, [string[]]$Arguments) {
+    $result = & git -C $At -c core.quotePath=false @Arguments
+    if ($LASTEXITCODE) { throw "Git failed in $At ($Arguments)" }
+    $result
 }
-
-$targets = @()
-foreach ($name in @("build", "app\build", "release-tools\build")) {
-    $targets += (Join-Path $repoRoot $name)
+function Assert-NoLink([string]$Path) {
+    for ($dir = [IO.DirectoryInfo]::new($Path); $dir; $dir = $dir.Parent) {
+        if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Missing path or link: $dir" }
+    }
 }
-if (Test-Path $worktreeRoot) {
-    Get-ChildItem $worktreeRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-        foreach ($name in @("build", "app\build", "release-tools\build")) {
-            $targets += (Join-Path $_.FullName $name)
+function Assert-Clean([string]$Path) {
+    if (Invoke-CheckedGit $Path @('status','--porcelain','--untracked-files=all')) {
+        throw "Dirty worktree, refusing removal: $Path"
+    }
+}
+Assert-NoLink $root
+$records = (Invoke-CheckedGit $root @('worktree','list','--porcelain')) -join [Environment]::NewLine
+$trees = foreach ($record in ($records -split '\r?\n\r?\n')) {
+    if ($record -match '^worktree ([^\r\n]+)') {
+        [pscustomobject]@{ Path = [IO.Path]::GetFullPath($Matches[1]); Locked = $record -match '(?m)^locked\b' }
+    }
+}
+$trees = @($trees)
+$targets = @($trees | Where-Object Path -eq $root)
+if ($targets.Count -ne 1) { throw 'Run from a registered checkout' }
+if ($AllWorktrees -or $Worktree) {
+    if ($trees[0].Path -ne $root) { throw 'Use the main checkout for worktree operations' }
+    $managed = @($trees | Where-Object { (Split-Path -Parent $_.Path) -eq $pool -and $_.Path -ne $root })
+    if ($AllWorktrees) { $targets += $managed }
+    else {
+        $targets = @($managed | Where-Object { (Split-Path -Leaf $_.Path) -eq $Worktree })
+        if ($targets.Count -ne 1) { throw "Unknown managed worktree: $Worktree" }
+    }
+}
+if (-not ('BuildCleanup' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'BuildCleanup.cs') }
+$names = @('build','app/build','release-tools/build')
+if ($IncludeCaches) { $names += '.gradle','.kotlin' }
+$plan = [Collections.Generic.List[IO.FileSystemInfo]]::new()
+foreach ($tree in $targets) {
+    $path = $tree.Path
+    if ($tree.Locked) {
+        if ($AllWorktrees) { Write-Warning "Skipping locked $path"; continue }
+        throw "Locked worktree: $path"
+    }
+    Assert-NoLink $path
+    $top = Invoke-CheckedGit $path @('rev-parse','--show-toplevel')
+    if ([IO.Path]::GetFullPath($top) -ne $path) { throw "Unexpected repository: $path" }
+    $common = Invoke-CheckedGit $path @('rev-parse','--path-format=absolute','--git-common-dir')
+    if ($common -ne (Invoke-CheckedGit $root @('rev-parse','--path-format=absolute','--git-common-dir'))) {
+        throw "Foreign checkout: $path"
+    }
+    if ($RemoveWorktree) { Assert-Clean $path }
+    if (Invoke-CheckedGit $path (@('ls-files','--') + $names)) { throw "Tracked build files in $path" }
+    foreach ($name in $names) {
+        $candidate = Join-Path $path $name
+        if (Test-Path -LiteralPath $candidate -PathType Container) {
+            Assert-NoLink $candidate
+            $plan.Add([IO.DirectoryInfo]::new($candidate))
         }
     }
 }
-
-Write-Host "=== Build outputs ==="
-$totalBuild = 0
-foreach ($target in ($targets | Where-Object { Test-Path $_ })) {
-    $size = Get-DirSize $target
-    $totalBuild += $size
-    "{0,-70} {1,8:N0} MB" -f ([System.IO.Path]::GetRelativePath($repoRoot, $target)), ($size / 1MB)
-    if ($Apply) { Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue }
-}
-
-Write-Host "`n=== Debug APKs in dist\apk ==="
-$apkDir = Join-Path $repoRoot "dist\apk"
-$totalApk = 0
-if (Test-Path $apkDir) {
-    $debugApks = Get-ChildItem $apkDir -Filter "*.apk" -File |
-        Where-Object { $_.Name -notlike "jinchi-v*" } |
-        Sort-Object LastWriteTime -Descending
-    $stale = $debugApks | Select-Object -Skip $KeepApk
-    $debugApks | Select-Object -First $KeepApk | ForEach-Object {
-        "keep   {0,-52} {1,7:N1} MB" -f $_.Name, ($_.Length / 1MB)
-    }
-    foreach ($apk in $stale) {
-        $totalApk += $apk.Length
-        "delete {0,-52} {1,7:N1} MB" -f $apk.Name, ($apk.Length / 1MB)
-        if ($Apply) { Remove-Item $apk.FullName -Force }
+if ($PSBoundParameters.ContainsKey('KeepApk')) {
+    $apkDir = Join-Path $root 'dist/apk'
+    if (Test-Path -LiteralPath $apkDir -PathType Container) {
+        Assert-NoLink $apkDir
+        if (Invoke-CheckedGit $root @('ls-files','--','dist/apk')) { throw 'Tracked APK directory' }
+        Get-ChildItem -LiteralPath $apkDir -File -Filter '*.apk' |
+            Where-Object { $_.Name -notlike 'jinchi-v*' -and $_.BaseName -match 'debug' } |
+            Sort-Object LastWriteTime -Descending | Select-Object -Skip $KeepApk |
+            ForEach-Object { $plan.Add($_) }
     }
 }
-
-$freed = ($totalBuild + $totalApk) / 1GB
-Write-Host ""
-if ($Apply) {
-    Write-Host ("已释放约 {0:N2} GB（下次构建会重新生成）。" -f $freed) -ForegroundColor Green
-} else {
-    Write-Host ("可释放约 {0:N2} GB。确认后加 -Apply 再执行一次。" -f $freed) -ForegroundColor Yellow
+$total = 0L
+foreach ($item in $plan) {
+    $bytes = [BuildCleanup]::Walk($item, $false)
+    $total += $bytes
+    '{0:N2} MiB  {1}' -f ($bytes / 1MB), $item.FullName
 }
-Write-Host "回收站与 D:\tmp 等与本仓库无关的内容不在本脚本范围内，需手动处理。"
+'Planned: {0:N2} MiB' -f ($total / 1MB)
+if ($RemoveWorktree) { Write-Warning "Remove checkout including ignored files: $($targets[0].Path)" }
+if (!$Apply) { Write-Output 'Preview only. Use -Apply to proceed.'; return }
+foreach ($item in $plan) {
+    $deleted = [BuildCleanup]::Walk($item, $true)
+    if (Test-Path -LiteralPath $item.FullName) { throw "Still present: $item" }
+    'Deleted {0:N2} MiB  {1}' -f ($deleted / 1MB), $item.FullName
+}
+if ($RemoveWorktree) {
+    $target = $targets[0].Path
+    Assert-Clean $target
+    Invoke-CheckedGit $root @('worktree','remove','--',$target)
+    "Removed checkout: $target"
+}

@@ -31,6 +31,19 @@ For a pure network retry, add `--no-verify` **only** after `.\scripts\gradle.ps1
 
 ## Worktrees
 
+Run these commands from the main checkout with PowerShell 7. Each command previews by default. Append `-Apply` only for an authorized cleanup after builds have stopped.
+
+```powershell
+pwsh -File .\scripts\clean-build.ps1
+pwsh -File .\scripts\clean-build.ps1 -Worktree ticket-123
+pwsh -File .\scripts\clean-build.ps1 -Worktree ticket-123 -RemoveWorktree
+pwsh -File .\scripts\clean-build.ps1 -AllWorktrees
+```
+
+The default target is the current checkout. Managed names are registered Git worktrees directly under the sibling `campus-eats-worktrees` directory. Bulk mode includes the main checkout and skips locked worktrees. Only use it when all targets are idle. The script permanently deletes `build`, `app/build` and `release-tools/build`. Add `-IncludeCaches` for local `.gradle` and `.kotlin` after stopping Gradle. Old debug APKs are now opt-in with `-KeepApk 2` (current checkout only).
+
+Retirement also checks Git status, cleans generated outputs and calls `git worktree remove` without force. Check for ignored personal files first, especially `local.properties` and signing material. Git removes ignored files with the checkout. The branch stays intact. This workflow only runs through the script. Plain Git has no pre-removal step installed here. If a lock persists, close the reported owner and retry. A failed cleanup may have removed some generated files.
+
 Building several worktrees at once contends over their own `app/build` intermediates. On a file-lock error such as `classes.jar` in use, wait a few seconds and retry; do not change build configuration to work around it.
 
 ## Windows PowerShell 5.1 conventions
