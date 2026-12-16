@@ -165,8 +165,8 @@ class NotificationSourceWizardDialogUiTest {
 
         // 候选模型只携带群名 / 来源 / 时间；聊天正文不出现在向导界面。
         composeRule.onNodeWithText("明天 11:40 开团").assertDoesNotExist()
-        composeRule.onNodeWithText("一号食堂团购群").assertIsDisplayed()
-        composeRule.onNodeWithText("二号食堂团购群").assertIsDisplayed()
+        composeRule.onNodeWithText("一号食堂团购群").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("二号食堂团购群").performScrollTo().assertIsDisplayed()
     }
 
     @Test
