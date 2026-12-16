@@ -55,7 +55,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w411dp-h1100dp")
+@Config(sdk = [35])
 class NavigationSaveUiTest {
     private val composeRule = createComposeRule()
     private val resources = UiResourceLifecycleRule()
