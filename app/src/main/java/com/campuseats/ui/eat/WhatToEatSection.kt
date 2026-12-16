@@ -26,6 +26,7 @@ import com.campuseats.storage.MerchantProfile
  */
 @Composable
 fun WhatToEatSection(
+    targetLabel: String = "下一顿",
     recommendations: List<Recommendation>,
     groups: List<CustomGroup>,
     filters: RecommendationFilters,
@@ -50,7 +51,7 @@ fun WhatToEatSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "下一顿吃什么",
+                text = "$targetLabel 吃什么",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )

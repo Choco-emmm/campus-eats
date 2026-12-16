@@ -113,7 +113,7 @@ fun EatDecisionSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (recommendations.isEmpty()) {
             EatEmptyCard(
-                title = "今天没有可推荐的商家",
+                title = "当前餐次暂无可推荐的商家",
                 description = if (filters.stance == null && filters.groupId == null) {
                     "候选商家都在 3 天避腻期内，或都被标记为「避雷」。可以放宽筛选，或去商家管理里补充新店。"
                 } else {
@@ -141,7 +141,7 @@ fun EatDecisionSection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "今日翻牌",
+                        text = "翻牌选店",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

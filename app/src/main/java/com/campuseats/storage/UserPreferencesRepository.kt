@@ -115,6 +115,8 @@ data class UserPreferences(
     val lastBalanceRefreshEpochMillis: Long? = null,
     /** 推荐候选池规则（ADR-0017 §5）：来源开关与校园团餐取餐窗口；旧偏好缺键时回落出厂默认。 */
     val poolPolicy: RecommendationPoolPolicy = RecommendationPoolPolicy.DEFAULT,
+    /** 长期选餐习惯，与候选池准入和记餐餐段彼此独立。 */
+    val mealPlanning: MealPlanningPreferences = MealPlanningPreferences(),
     /** 已一键屏蔽的未绑定群名；命中群的通知在捕获入口静默丢弃，恢复监听后重新可被发现。 */
     val mutedUnboundGroups: List<String> = emptyList(),
     /** 待重跑的 AI 托管降级上下文：键为活动 id；空表示无待重跑活动。 */
@@ -221,6 +223,34 @@ class UserPreferencesRepository(
                 tomorrowLunch = prefs[KEY_POOL_TOMORROW_LUNCH] ?: true,
                 tomorrowDinner = prefs[KEY_POOL_TOMORROW_DINNER] ?: true,
             ),
+            mealPlanning = MealPlanningPreferences(
+                enabledScenes = if (prefs[KEY_MEAL_PREFERENCES_INITIALIZED] == true) {
+                    prefs[KEY_MEAL_SCENES].orEmpty().mapNotNullTo(mutableSetOf()) {
+                        runCatching { MealPlanningScene.valueOf(it) }.getOrNull()
+                    }
+                } else MealPlanningScene.entries.toSet(),
+                homeSections = if (prefs[KEY_MEAL_PREFERENCES_INITIALIZED] == true) {
+                    prefs[KEY_MEAL_HOME_SECTIONS].orEmpty().mapNotNullTo(mutableSetOf()) {
+                        runCatching { MealHomeSection.valueOf(it) }.getOrNull()
+                    }
+                } else MealHomeSection.entries.toSet(),
+                usualMealSlots = if (prefs[KEY_MEAL_PREFERENCES_INITIALIZED] == true) {
+                    prefs[KEY_USUAL_MEAL_SLOTS].orEmpty().mapNotNullTo(mutableSetOf()) { MealSlot.fromRaw(it) }
+                } else setOf(MealSlot.BREAKFAST, MealSlot.LUNCH, MealSlot.DINNER),
+                decisionTimes = prefs[KEY_MEAL_DECISION_TIMES].orEmpty().mapNotNull { encoded ->
+                    val parts = encoded.split('=', limit = 2)
+                    val slot = MealSlot.fromRaw(parts.getOrNull(0))
+                    val time = parts.getOrNull(1)
+                    if (slot != null && time?.matches(Regex("""(?:[01]\d|2[0-3]):[0-5]\d""")) == true) slot to time else null
+                }.toMap(),
+                preferredSources = if (prefs[KEY_MEAL_PREFERENCES_INITIALIZED] == true) {
+                    prefs[KEY_MEAL_PREFERRED_SOURCES].orEmpty().mapNotNullTo(mutableSetOf()) {
+                        runCatching { MealPlanningSource.valueOf(it) }.getOrNull()
+                    }
+                } else MealPlanningSource.entries.toSet(),
+                onboardingCompleted = prefs[KEY_MEAL_ONBOARDING_COMPLETED]
+                    ?: prefs.asMap().keys.any { it.name !in NEW_MEAL_PREFERENCE_KEYS },
+            ),
         )
     }
 
@@ -239,6 +269,24 @@ class UserPreferencesRepository(
             prefs[KEY_POOL_PICKUP_WINDOW] = policy.campusPickupWindow.code
             prefs[KEY_POOL_TOMORROW_LUNCH] = policy.tomorrowLunch
             prefs[KEY_POOL_TOMORROW_DINNER] = policy.tomorrowDinner
+        }
+    }
+
+    /** 保存个人选餐习惯，不改变候选池规则、记餐、团餐活动或提醒设置。 */
+    suspend fun updateMealPlanningPreferences(preferences: MealPlanningPreferences) {
+        require(preferences.decisionTimes.values.all { it.matches(Regex("""(?:[01]\d|2[0-3]):[0-5]\d""")) }) {
+            "用餐决策时间需使用 HH:mm 格式"
+        }
+        dataStore.edit { prefs ->
+            prefs[KEY_MEAL_SCENES] = preferences.enabledScenes.mapTo(mutableSetOf()) { it.name }
+            prefs[KEY_MEAL_HOME_SECTIONS] = preferences.homeSections.mapTo(mutableSetOf()) { it.name }
+            prefs[KEY_USUAL_MEAL_SLOTS] = preferences.usualMealSlots.mapTo(mutableSetOf()) { it.name }
+            prefs[KEY_MEAL_DECISION_TIMES] = preferences.decisionTimes.mapTo(mutableSetOf()) { (slot, time) ->
+                "${slot.name}=$time"
+            }
+            prefs[KEY_MEAL_PREFERRED_SOURCES] = preferences.preferredSources.mapTo(mutableSetOf()) { it.name }
+            prefs[KEY_MEAL_ONBOARDING_COMPLETED] = preferences.onboardingCompleted
+            prefs[KEY_MEAL_PREFERENCES_INITIALIZED] = true
         }
     }
 
@@ -1001,6 +1049,22 @@ class UserPreferencesRepository(
         private val KEY_POOL_PICKUP_WINDOW = stringPreferencesKey("pool_pickup_window")
         private val KEY_POOL_TOMORROW_LUNCH = booleanPreferencesKey("pool_tomorrow_lunch")
         private val KEY_POOL_TOMORROW_DINNER = booleanPreferencesKey("pool_tomorrow_dinner")
+        private val KEY_MEAL_SCENES = stringSetPreferencesKey("meal_planning_scenes")
+        private val KEY_MEAL_HOME_SECTIONS = stringSetPreferencesKey("meal_home_sections")
+        private val KEY_USUAL_MEAL_SLOTS = stringSetPreferencesKey("usual_meal_slots")
+        private val KEY_MEAL_DECISION_TIMES = stringSetPreferencesKey("meal_decision_times")
+        private val KEY_MEAL_PREFERRED_SOURCES = stringSetPreferencesKey("meal_preferred_sources")
+        private val KEY_MEAL_ONBOARDING_COMPLETED = booleanPreferencesKey("meal_onboarding_completed")
+        private val KEY_MEAL_PREFERENCES_INITIALIZED = booleanPreferencesKey("meal_preferences_initialized")
+        private val NEW_MEAL_PREFERENCE_KEYS = setOf(
+            "meal_planning_scenes",
+            "meal_home_sections",
+            "usual_meal_slots",
+            "meal_decision_times",
+            "meal_preferred_sources",
+            "meal_onboarding_completed",
+            "meal_preferences_initialized",
+        )
 
         /** 未绑定群丢弃事件保留窗口：近 7 天，超出窗口的事件不参与降噪引导计数。 */
         const val UNBOUND_DISCARD_WINDOW_MILLIS: Long = 7 * DAY_MILLIS

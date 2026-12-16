@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.datastore.core.DataStoreFactory
@@ -256,7 +257,8 @@ class GroupSourceUiTest {
     @Test
     fun editorPlainGroupChannelDefaultsCheckedAndBindsOnSave() {
         composeRule.setContent { CampusEatsApp(container = container) }
-        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
+        composeRule.onNodeWithTag("home_today_action_list").performScrollToNode(hasText("添加第一家商家"))
+        composeRule.onNodeWithText("添加第一家商家").performClick()
         composeRule.onNodeWithTag("merchant_name_input").performTextInput("新店团餐")
 
         composeRule.onNodeWithTag("channel_0_platform_WECHAT_GROUP").performScrollTo().performClick()
@@ -282,7 +284,8 @@ class GroupSourceUiTest {
     @Test
     fun editorMiniProgramTokenIsNotAutoChecked() {
         composeRule.setContent { CampusEatsApp(container = container) }
-        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
+        composeRule.onNodeWithTag("home_today_action_list").performScrollToNode(hasText("添加第一家商家"))
+        composeRule.onNodeWithText("添加第一家商家").performClick()
         composeRule.onNodeWithTag("merchant_name_input").performTextInput("口令面包店")
 
         composeRule.onNodeWithTag("channel_0_platform_WECHAT_GROUP").performScrollTo().performClick()
@@ -301,7 +304,8 @@ class GroupSourceUiTest {
     @Test
     fun editorHttpUrlIsNotAutoChecked() {
         composeRule.setContent { CampusEatsApp(container = container) }
-        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
+        composeRule.onNodeWithTag("home_today_action_list").performScrollToNode(hasText("添加第一家商家"))
+        composeRule.onNodeWithText("添加第一家商家").performClick()
         composeRule.onNodeWithTag("merchant_name_input").performTextInput("网址面包店")
 
         composeRule.onNodeWithTag("channel_0_platform_WECHAT_GROUP").performScrollTo().performClick()

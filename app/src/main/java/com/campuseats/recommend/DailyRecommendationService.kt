@@ -64,11 +64,16 @@ class DailyRecommendationService(
         oneShotDemand: String?,
         forceRefresh: Boolean = false,
         manual: Boolean = false,
+        targetEpochDay: Long = clock.today().toEpochDay(),
     ): DailyRecommendationResult {
         val demand = oneShotDemand?.takeIf { it.isNotBlank() }
 
         if (!forceRefresh) {
-            val cached = if (demand != null) cache.oneShot(slot) else cache.regular(slot)
+            val cached = if (demand != null) {
+                cache.oneShot(slot, targetEpochDay)
+            } else {
+                cache.regular(slot, targetEpochDay)
+            }
             if (cached != null) return cached
         }
 
@@ -98,7 +103,7 @@ class DailyRecommendationService(
             oneShotDemand = demand,
             slot = slot,
             now = clock.nowEpochMillis(),
-            todayEpochDay = todayEpochDay,
+            todayEpochDay = targetEpochDay.toInt(),
             budget = profile.userLocked.budget,
             policy = policy,
             bookableMeals = bookableMeals,
@@ -106,7 +111,7 @@ class DailyRecommendationService(
 
         val config = configResolver.resolve()
         if (!config.isConfigured) {
-            return localFallback(profiles, records, urgent, slot, demand, profile.userLocked.budget)
+            return localFallback(profiles, records, urgent, slot, demand, profile.userLocked.budget, targetEpochDay)
         }
 
         return runCatching {
@@ -145,12 +150,12 @@ class DailyRecommendationService(
 
             noteShownBatch(slot, items.map { it.profile.merchant.id })
             val result = DailyRecommendationResult(items, RecommendationSource.AI, null)
-            persistCache(slot, demand, result)
+            persistCache(slot, demand, result, targetEpochDay)
             // 仅用户手动发起且 AI 成功的结果写入跨日回看快照；自动加载 / 失败 / 降级都不落盘。
             if (manual) lastAiStore?.saveSuccess(demand, slot, result)
             result
         }.getOrElse {
-            localFallback(profiles, records, urgent, slot, demand, profile.userLocked.budget)
+            localFallback(profiles, records, urgent, slot, demand, profile.userLocked.budget, targetEpochDay)
         }
     }
 
@@ -158,12 +163,15 @@ class DailyRecommendationService(
      * 纯本地离线翻牌：不触发 AI 请求，沿用候选与商家印象筛选，72 小时内吃过降权排后。
      * 结果只留会话内缓存，不写入上次 AI 成功回看快照。
      */
-    suspend fun localFlip(slot: MealSlot?): DailyRecommendationResult {
+    suspend fun localFlip(
+        slot: MealSlot?,
+        targetEpochDay: Long = clock.today().toEpochDay(),
+    ): DailyRecommendationResult {
         val profiles = merchantRepository.observeMerchants().first()
         val records = mealRecordRepository.observeAllRecords().first()
         val urgent = urgentProvider.observeUrgentCutoffs().first()
         val budget = tasteProfileRepository.profile().userLocked.budget
-        return localFallback(profiles, records, urgent, slot, null, budget)
+        return localFallback(profiles, records, urgent, slot, null, budget, targetEpochDay)
     }
 
     /** 画像 / 记录 / 避雷变更：仅把本地缓存标脏，不立即触发后台 API 请求。 */
@@ -266,6 +274,7 @@ class DailyRecommendationService(
         slot: MealSlot?,
         demand: String?,
         budget: TasteBudget?,
+        targetEpochDay: Long,
     ): DailyRecommendationResult {
         val policy = preferencesRepository.observePoolPolicy().first()
         val bookableMeals = bookableProvider.observeBookableMeals().first()
@@ -275,7 +284,7 @@ class DailyRecommendationService(
             urgentCutoffs = urgent,
             filters = RecommendationFilters(),
             nowEpochMillis = clock.nowEpochMillis(),
-            todayEpochDay = clock.today().toEpochDay().toInt(),
+            todayEpochDay = targetEpochDay.toInt(),
             antiRepeatMode = AntiRepeatMode.DOWNGRAGE,
             policy = policy,
             bookableMeals = bookableMeals,
@@ -318,7 +327,7 @@ class DailyRecommendationService(
             fallbackNotice = "当前为本地离线推荐，配置 AI 助手后可获得个性化建议",
         )
         // 单次需求兜底只写临时槽位，不覆盖同餐段常规缓存。
-        persistCache(slot, demand, result)
+        persistCache(slot, demand, result, targetEpochDay)
         return result
     }
 
@@ -326,8 +335,13 @@ class DailyRecommendationService(
         slot: MealSlot?,
         demand: String?,
         result: DailyRecommendationResult,
+        targetEpochDay: Long,
     ) {
-        if (demand != null) cache.storeOneShot(slot, result) else cache.storeRegular(slot, result)
+        if (demand != null) {
+            cache.storeOneShot(slot, targetEpochDay, result)
+        } else {
+            cache.storeRegular(slot, targetEpochDay, result)
+        }
     }
 
     private fun recentRecords(records: List<MealRecord>): List<MealRecord> {

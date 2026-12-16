@@ -3,6 +3,8 @@ package com.campuseats.storage
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
 import com.campuseats.core.VisionSupport
 import com.campuseats.parser.LocalKeywordCategory
 import com.campuseats.storage.CampusPickupWindow
@@ -99,6 +101,61 @@ class UserPreferencesRepositoryTest {
         assertThat(CampusPickupWindow.fromCode("NO_SUCH_WINDOW"))
             .isEqualTo(CampusPickupWindow.TODAY_AND_TOMORROW)
 
+        scope.cancel()
+    }
+
+    @Test
+    fun mealPlanningPreferences_defaultSafelyAndPersistWithoutChangingPoolPolicy() = runTest {
+        val (repository, scope) = buildRepository()
+        val defaults = repository.observePreferences().first()
+        assertThat(defaults.mealPlanning.usualMealSlots)
+            .containsExactly(MealSlot.BREAKFAST, MealSlot.LUNCH, MealSlot.DINNER)
+        assertThat(defaults.mealPlanning.onboardingCompleted).isFalse()
+
+        val updated = MealPlanningPreferences(
+            enabledScenes = setOf(MealPlanningScene.CAMPUS_GROUP_MEALS),
+            homeSections = setOf(MealHomeSection.GROUP_OVERVIEW),
+            usualMealSlots = setOf(MealSlot.LUNCH, MealSlot.DINNER),
+            decisionTimes = mapOf(MealSlot.LUNCH to "08:30", MealSlot.DINNER to "17:00"),
+            preferredSources = setOf(MealPlanningSource.CAMPUS_GROUP_MEAL, MealPlanningSource.PANTRY),
+            onboardingCompleted = false,
+        )
+        repository.updateMealPlanningPreferences(updated)
+
+        val persisted = repository.observePreferences().first()
+        assertThat(persisted.mealPlanning).isEqualTo(updated)
+        assertThat(persisted.poolPolicy).isEqualTo(defaults.poolPolicy)
+
+        val emptyChoices = updated.copy(enabledScenes = emptySet(), homeSections = emptySet())
+        repository.updateMealPlanningPreferences(emptyChoices)
+        assertThat(repository.observePreferences().first().mealPlanning).isEqualTo(emptyChoices)
+        scope.cancel()
+    }
+
+    @Test
+    fun existingPreferencesSilentlySkipMealPlanningOnboarding() = runTest {
+        val prefsDir = tempFolder.newFolder("legacy_meal_prefs")
+        val dataStoreScope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val dataStore = DataStoreFactory.create(
+            storage = OkioStorage(
+                fileSystem = FileSystem.SYSTEM,
+                serializer = PreferencesSerializer,
+                producePath = { File(prefsDir, "campus_eats.preferences_pb").toOkioPath() },
+            ),
+            scope = dataStoreScope,
+        )
+        dataStore.edit { it[booleanPreferencesKey("calendar_sync_enabled")] = true }
+        val repository = UserPreferencesRepository(dataStore)
+
+        assertThat(repository.observePreferences().first().mealPlanning.onboardingCompleted).isTrue()
+        dataStoreScope.cancel()
+    }
+
+    @Test
+    fun mealPlanningPreferences_rejectInvalidDecisionTime() = runTest {
+        val (repository, scope) = buildRepository()
+        val invalid = MealPlanningPreferences(decisionTimes = mapOf(MealSlot.LUNCH to "8:30"))
+        assertThat(runCatching { repository.updateMealPlanningPreferences(invalid) }.isFailure).isTrue()
         scope.cancel()
     }
 

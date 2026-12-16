@@ -18,6 +18,7 @@ import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
 import com.campuseats.storage.CustomGroup
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.PriceCheckPlan
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferences
@@ -54,6 +55,8 @@ internal fun rememberDefaultHomeSlots(
     visionDecision: VisionDecision?,
     merchantNames: Map<String, String>,
     todayEpochDay: Int,
+    mealTargetEpochDay: Long,
+    mealTargetSlot: MealSlot,
     pantryTracked: PantryTrackedHost,
     quickCreateMerchant: suspend (String, SupplyMode) -> String?,
     groupSlots: GroupBuyHomeSlots,
@@ -180,8 +183,9 @@ internal fun rememberDefaultHomeSlots(
                 },
             )
         },
-        eatDecisionContent = { merchants ->
+        eatDecisionContent = { merchants, targetEpochDay, targetSlot ->
             WhatToEatSection(
+                targetLabel = "${java.time.LocalDate.ofEpochDay(targetEpochDay).let { it.monthValue.toString() + "月" + it.dayOfMonth + "日" }} ${targetSlot.displayName}",
                 recommendations = recommendations,
                 groups = groups,
                 filters = eatFilters,

@@ -26,6 +26,7 @@ class DailyRecommendationHost(
 fun rememberDailyRecommendationHost(
     container: AppContainer,
     slot: MealSlot? = null,
+    targetEpochDay: Long = container.clock.today().toEpochDay(),
 ): DailyRecommendationHost {
     val tasteProfile by container.tasteProfileRepository.observeProfile()
         .collectAsState(initial = TasteProfile())
@@ -34,14 +35,20 @@ fun rememberDailyRecommendationHost(
     }
     val coordinator = rememberDailyRecommendationCoordinator(
         runner = { s, demand, force, manual ->
-            container.dailyRecommendationService.recommend(s, demand, force, manual = manual)
+            container.dailyRecommendationService.recommend(
+                slot = s,
+                oneShotDemand = demand,
+                forceRefresh = force,
+                manual = manual,
+                targetEpochDay = targetEpochDay,
+            )
         },
-        localRunner = { s -> container.dailyRecommendationService.localFlip(s) },
+        localRunner = { s -> container.dailyRecommendationService.localFlip(s, targetEpochDay) },
         onDirty = { container.dailyRecommendationService.markCacheDirty() },
         slot = slot,
         recallSnapshot = { container.lastAiRecommendationStore.recall() },
     )
-    LaunchedEffect(Unit) {
+    LaunchedEffect(coordinator, slot, targetEpochDay) {
         val config = container.dailyRecommendationService.currentConfig()
         coordinator.aiAvailable = config.isConfigured && container.networkAvailabilityPort.isOnline()
         coordinator.recallLastAi(container.lastAiRecommendationStore.recall())

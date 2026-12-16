@@ -40,6 +40,7 @@ private val baseline = listOf(
     Destination("share/order"),
     required("pantry/import?uri={uri}", "uri"),
     Destination("group-list/import?uri={uri}", mapOf("uri" to Argument(hasDefault = true, value = ""))),
+    Destination("settings/meal-planning"),
     Destination("settings/backup"),
     Destination("taste/profile"),
     Destination("settings/l2"),
