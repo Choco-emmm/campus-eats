@@ -32,16 +32,13 @@ All external side effects are injected through `AppContainer` constructor parame
 ## UI routing & slots
 
 - `ui/CampusEatsApp.kt` owns `AppRoutes` and the `NavHost`, passing `HomeScreenSlots` into `ui/home/HomeScreen.kt`.
-- Navigation baseline. A single `NavHost` uses one shared back stack, starts at the home destination, and covers 29 destinations in total.
-- The four files own 28 destinations, the root owns the home destination.
-- `ui/groupbuy/GroupBuyNavGraph.kt` (5)
-- `ui/merchant/MerchantNavGraph.kt` (7)
-- `ui/settings/SettingsNavGraph.kt` (10)
-- `ui/meal/MealAndPantryNavGraph.kt` (6)
-- This ownership list does not define a registration order.
-- The actual registration order interleaves across the four files.
-- The same file may register destinations in multiple segments.
-- `NavigationBaselineUiTest` and `NavigationBaseline.kt` verify the actual assembled order and arguments, so do not reconstruct navigation by concatenating the files.
+- A single `NavHost` uses one shared back stack. The root registers home as the start destination. Four feature graphs own the remaining 28 of 29 destinations.
+  - `ui/groupbuy/GroupBuyNavGraph.kt` (5)
+  - `ui/merchant/MerchantNavGraph.kt` (7)
+  - `ui/settings/SettingsNavGraph.kt` (10)
+  - `ui/meal/MealAndPantryNavGraph.kt` (6)
+- Registration interleaves segments from these files. Follow `registerDestinations` in the root for the actual order. `NavigationBaselineUiTest` checks it and the arguments against `NavigationBaseline.kt`.
+- `ui/home/DefaultHomeSlots.kt` assembles default tab content with `ui/groupbuy/GroupBuyHomeSlots.kt`. Keep both in the app composition so filters and lead drafts survive navigation. The root retains external input handling, shared state, calendar permission, insets and messages, with a 1,200-line limit.
 - Root navigation is the four first-level tabs `今日` / `开团·囤货` / `商家` / `我的` (`HomeTab` in `ui/home/HomeScreen.kt`; ADR-0017 替代 ADR-0008 五 Tab). 用餐记录不再独占底部 Tab，经今日顶栏图标与我的页「用餐复盘」卡片双入口进入 `AppRoutes.MEAL_LEDGER`。The `商家` tab body is mounted through the `merchantManagementBody` slot and owned by `ui/merchant/MerchantManagementTab.kt` (filter state stays in the merchant feature package); the `MERCHANTS` sub-route reuses the same tab composable for entries reached from home / group-buy banners.
 - Keep new feature state and route subgraphs extracted into their feature packages rather than growing `CampusEatsApp.kt`.
 - Incoming `ACTION_SEND` / `ACTION_SEND_MULTIPLE` images 与顶栏常驻「+」、各 Tab 快捷识图统一交给 `capture/SmartCaptureRouter`（意图判定 + `ContextHint` 先验），再由它分派到 `capture/`（开团活动 / 用餐记录）、`order/` 或 `favorites/import`；UI 侧状态由 `ui/capture/SmartCaptureHost` 持有。`ui/share/ShareImportScreen.kt` 与 `ShareOrderPickScreen.kt` 仅作旧系统分享链路/测试直挂保留，生产不再直接绑定某个 OCR 流程。

@@ -38,9 +38,10 @@ When a test fails, narrow immediately with `--tests "com.campuseats.<pkg>.<TestC
 - Production code outside `core/PlatformLaunchSpecs.kt` duplicates third-party package names (`com.tencent.mm`, `com.sankuai.meituan`, `com.taobao.taobao`, `com.koudai.weidian.buyer`, `com.tencent.wework`) or deep-link URI schemes (`imeituan://`, `meituanwaimai://`, `tbopen://`, `weidian://`).
 - Compose UI outside `ui/theme/` hardcodes colors (`Color(0x…)` or `Color.White`/`Black`/`Gray`/primaries) instead of `MaterialTheme.colorScheme` / `LocalSemanticColors`, which silently breaks the dark scheme.
 - New `Android*Port` implementations lack a dedicated Robolectric/JVM test file (`*Test.kt`).
-- `CampusEatsApp.kt` declares a parameterized `composable(AppRoutes.*)` route before a static/more-specific route it silently shadows (e.g., `merchant/{merchantId}` before `merchant/new`).
 - Nested `Scaffold(...)` screens accepting `showTopBar: Boolean` omit `contentWindowInsets` (causes double status-bar gap on real devices).
-- `CampusEatsApp.kt` exceeds its line-count ratchet (`3200` lines), forcing new feature orchestration into `ui/<feature>/`.
+- `CampusEatsApp.kt` exceeds its line-count ratchet (`1200` lines), forcing new feature orchestration into `ui/<feature>/`.
+
+`NavigationBaselineUiTest` checks the assembled graph against `NavigationBaseline.kt`, including registration order, duplicate destinations, argument contracts and static routes shadowed by parameterized paths.
 
 ## Flake handling & targeted reruns
 
