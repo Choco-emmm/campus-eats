@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.navigation.NavDestination
@@ -232,6 +233,44 @@ class NavigationBaselineUiTest {
         composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.waitForTag("plan_row_${saved.id}").assertExists()
         assertThat(runBlocking { plans.observePlans().first() }).containsExactly(saved)
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        assertHome()
+    }
+
+    @Test
+    fun priceCheck_saveEditReturnsToScheduleAndUpdatesOnlyExistingPlan() {
+        val plans = container.priceCheckPlanRepository
+        val saved = runBlocking {
+            plans.upsert(
+                PriceCheckPlanDraft(
+                    name = "晚饭前比价",
+                    triggerMinuteOfDay = 18 * 60
+                )
+            )
+        }
+
+        launch()
+
+        composeRule.waitForTag("tab_PROFILE").performClick()
+        composeRule.waitForTag("profile_schedule_reminder").performScrollTo().performClick()
+        composeRule.waitForTag("plan_row_${saved.id}").performScrollTo().performClick()
+
+        composeRule.waitForNode(hasTestTag("plan_name") and hasText("晚饭前比价"))
+        composeRule.onNodeWithTag("plan_name").performTextReplacement("午饭前比价")
+
+        composeRule.onNodeWithTag("plan_time").performTextClearance()
+        composeRule.onNodeWithTag("plan_time").performTextInput("11:45")
+
+        composeRule.onNodeWithTag("save_plan_button").performScrollTo().performClick()
+
+        composeRule.waitForTag("plan_row_${saved.id}")
+        composeRule.onNodeWithTag("plan_name").assertDoesNotExist()
+
+        val updated = runBlocking { plans.observePlans().first() }.single()
+        assertThat(updated.id).isEqualTo(saved.id)
+        assertThat(updated.name).isEqualTo("午饭前比价")
+        assertThat(updated.triggerMinuteOfDay).isEqualTo(11 * 60 + 45)
+
         composeRule.onNodeWithContentDescription("返回").performClick()
         assertHome()
     }
