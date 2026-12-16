@@ -107,6 +107,15 @@ class MealCaptureUiTest {
     }
 
     @Test
+    fun singleVisionOrderOmitsNextAndAiRetry() {
+        val result = MealCaptureResult("", listOf(MealCaptureCandidate(order("食堂"), null)), emptyList(), fromAi = true)
+        render(MealCaptureUiState.Ready(result))
+        composeRule.onNodeWithTag("capture_next").assertDoesNotExist()
+        composeRule.onNodeWithText("用 AI 辅助解析").assertDoesNotExist()
+        composeRule.onNodeWithTag("capture_create_merchant").assertExists()
+    }
+
+    @Test
     fun loadingAndFailureStatesOfferRetry() {
         var retried = 0
         render(MealCaptureUiState.Failed("OCR 崩了"), onRetry = { retried += 1 })
@@ -165,6 +174,8 @@ class MealCaptureUiTest {
             used = Triple(o, id, remember)
         })
 
+        composeRule.onNodeWithTag("capture_next").assertDoesNotExist()
+        composeRule.onNodeWithText("用 AI 辅助解析").assertExists()
         composeRule.onNodeWithText("匹配到已有商家「甜品商家A」").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("记住「甜品商家A(分店A)」为别名").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("capture_use_matched").performScrollTo().performClick()

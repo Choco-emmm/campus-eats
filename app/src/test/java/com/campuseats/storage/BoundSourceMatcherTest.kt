@@ -27,6 +27,16 @@ class BoundSourceMatcherTest {
     )
 
     @Test
+    fun wechatPlaceholdersMatchDecoratedNamesButNeverEmptyKeys() {
+        val cake = source("1", "m", "豆丁🍰广工👩‍🍳群")
+        val bread = source("2", "m", "广东）阿星的吃包群🥖")
+        val sources = listOf(cake, bread, source("3", "m", "🍰"))
+        assertThat(BoundSourceMatcher.resolve("豆丁[表情]广工[图片]群", sources)).isEqualTo(BoundSourceMatch.Bound(cake))
+        assertThat(BoundSourceMatcher.resolve("广东）阿星的吃包群[表情]", sources)).isEqualTo(BoundSourceMatch.Bound(bread))
+        assertThat(BoundSourceMatcher.resolve("[表情]❤️", sources)).isEqualTo(BoundSourceMatch.Unbound)
+    }
+
+    @Test
     fun exactMatch_afterCaseSpaceNormalization_resolvesToBound() {
         val sources = listOf(source("ws-1", "m-1", " 甜品商家A 团购 群 "))
 

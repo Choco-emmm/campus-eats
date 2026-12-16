@@ -25,7 +25,7 @@ import com.campuseats.ui.components.StatusPill
 
 /**
  * 商家详情「正在开的团」区块：展示该商家可订中 / 临近截单 / 待开订 / 待核实的活动；
- * 无在开活动时整区隐藏。点击条目进入活动编辑 / 详情。
+ * 已跟团且仍有在途订单的线上团购也保留详情入口。
  */
 @Composable
 fun MerchantActiveActivitiesSection(
@@ -33,6 +33,7 @@ fun MerchantActiveActivitiesSection(
     activities: List<GroupBuyActivity>,
     ordersByActivity: Map<String, List<GroupBuyOrder>>,
     nowEpochMillis: Long,
+    importedOrderIds: Set<String> = emptySet(),
     onOpenActivity: (GroupBuyActivity) -> Unit,
 ) {
     val visible = activities.filter { activity ->
@@ -40,7 +41,7 @@ fun MerchantActiveActivitiesSection(
             MerchantActiveActivitySummary.isVisible(
                 activity = activity,
                 orders = ordersByActivity[activity.id].orEmpty(),
-                importedOrderIds = emptySet(),
+                importedOrderIds = importedOrderIds,
                 nowMillis = nowEpochMillis,
             )
     }
@@ -76,6 +77,10 @@ fun MerchantActiveActivitiesSection(
 
             visible.forEachIndexed { index, activity ->
                 val stage = ActivityStageRules.derive(activity, nowEpochMillis)
+                val orders = ordersByActivity[activity.id].orEmpty()
+                val inflight = if (activity.activityMode == com.campuseats.storage.GroupBuyActivityMode.ONLINE_GROUP_BUY) {
+                    orders.filterNot { it.id in importedOrderIds }.sumOf { it.itemCount }
+                } else 0
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -86,18 +91,18 @@ fun MerchantActiveActivitiesSection(
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = activity.summary.ifBlank { activity.title(ordersByActivity[activity.id].orEmpty()) },
+                            text = activity.summary.ifBlank { activity.title(orders) },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = activity.title(ordersByActivity[activity.id].orEmpty()),
+                            text = activity.title(orders),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     StatusPill(
-                        text = stage.displayName,
+                        text = if (inflight > 0) "在途 $inflight 件" else stage.displayName,
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     )

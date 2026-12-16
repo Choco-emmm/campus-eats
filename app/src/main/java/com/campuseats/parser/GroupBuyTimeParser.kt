@@ -161,14 +161,17 @@ object GroupBuyTimeParser {
             val secondStart = range.groups[3]?.range?.first ?: range.range.first
             val second = minuteOf(range.groupValues[3], range.groupValues[4], clause, secondStart, sendMinuteOfDay)
             if (first != null && second != null) {
-                // `11:30—11:45` 这类区间：前段记为开团时刻，后段记为取餐时刻。
+                val cutoff = containsAny(clause, *CUTOFF_KEYWORDS)
+                val pickup = containsAny(clause, "配送", "派送", "送达", "取餐", "自取", "自提", "拿餐", "取货")
+                val opening = containsAny(clause, "开团", "开订", "开售", "开始接龙")
                 val bucket = resolveBucket(clause, first)
                 return listOf(
                     ClauseSlot(
                         ParsedSlot(
                             dateEpochDay = date.toEpochDay(),
-                            openMinuteOfDay = first,
-                            pickupMinuteOfDay = second,
+                            openMinuteOfDay = first.takeIf { opening || (!cutoff && !pickup) },
+                            cutoffMinuteOfDay = second.takeIf { cutoff },
+                            pickupMinuteOfDay = second.takeUnless { cutoff },
                             bucket = bucket,
                             hasExplicitDate = explicitDate,
                             hasSpecificTime = true,
@@ -210,7 +213,7 @@ object GroupBuyTimeParser {
         when {
             containsAny(clause, *CUTOFF_KEYWORDS) -> cutoffMinute = minute
             containsAny(clause, "取餐", "自取", "自提", "拿餐", "取货") -> pickupMinute = minute
-            containsAny(clause, "开团", "开啦", "下单", "报名", "参团", "开售") -> openMinute = minute
+            containsAny(clause, "开团", "开订", "开啦", "下单", "报名", "参团", "开售") -> openMinute = minute
             else -> pickupMinute = minute
         }
         val bucket = resolveBucket(clause, openMinute ?: cutoffMinute ?: pickupMinute)
@@ -275,7 +278,7 @@ object GroupBuyTimeParser {
             return DateResolution(today.plusDays(delta.toLong()), explicit = true)
         }
         when {
-            containsAny(line, "明天", "明日") -> return DateResolution(today.plusDays(1), explicit = true)
+            containsAny(line, "明天", "明日", "明晚", "明早") -> return DateResolution(today.plusDays(1), explicit = true)
             containsAny(line, "后天") -> return DateResolution(today.plusDays(2), explicit = true)
             containsAny(line, "今天", "今日", "今晚") -> return DateResolution(today, explicit = true)
         }

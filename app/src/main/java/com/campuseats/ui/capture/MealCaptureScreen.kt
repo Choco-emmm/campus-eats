@@ -346,7 +346,7 @@ private fun BillCaptureContent(
         if (orderKey(candidate, index) in selectedKeys) candidate to index else null
     }
 
-    Button(
+    if (result.needsSelection) Button(
         onClick = {},
         enabled = selected.isNotEmpty(),
         modifier = Modifier
@@ -379,7 +379,7 @@ private fun BillCaptureContent(
     }
 
     Spacer(Modifier.height(16.dp))
-    L2AssistantSection(
+    if (!result.fromAi) L2AssistantSection(
         state = l2State,
         onRequestL2 = onRequestL2,
         onApplyDraft = onApplyL2Draft,
@@ -459,13 +459,12 @@ private fun OrderBindingSection(
             .fillMaxWidth()
             .testTag("capture_new_name$suffix"),
     )
-    Button(
-        onClick = { onCreateMerchant(order, newName, rememberAlias) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("capture_create_merchant$suffix"),
-    ) {
-        Text("新建商家并记一餐")
+    val create = { onCreateMerchant(order, newName, rememberAlias) }
+    val createModifier = Modifier.fillMaxWidth().testTag("capture_create_merchant$suffix")
+    if (candidate.matchedMerchant != null || selectedBindId != null) {
+        OutlinedButton(onClick = create, modifier = createModifier) { Text("新建商家并记一餐") }
+    } else {
+        Button(onClick = create, modifier = createModifier) { Text("新建商家并记一餐") }
     }
 }
 

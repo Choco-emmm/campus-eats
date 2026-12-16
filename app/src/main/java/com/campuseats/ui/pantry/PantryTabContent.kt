@@ -75,6 +75,7 @@ fun PantryTabContent(
     onUndo: (String) -> Unit,
     onSaveDraft: (PantryItemDraft) -> Unit,
     onOpenMerchant: (String) -> Unit,
+    onOpenActivity: (String) -> Unit = {},
     onLogMeal: (PantryItem) -> Unit,
     onLaunchReplenishment: (ReplenishmentEntry) -> Unit,
     onStapleFromPantry: (PantryItem) -> Unit,
@@ -121,6 +122,7 @@ fun PantryTabContent(
         ) {
             item {
                 SpaceInflightOverviewBar(
+                    onOpenActivity = onOpenActivity,
                     snapshot = spaceSnapshot,
                     onSetStatus = onSetSpaceStatus,
                     onSetCap = onSetSpaceCap,

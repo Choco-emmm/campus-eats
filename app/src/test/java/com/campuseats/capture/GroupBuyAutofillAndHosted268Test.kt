@@ -139,6 +139,60 @@ class GroupBuyAutofillAndHosted268Test {
     )
 
     @Test
+    fun localDeliveryRangeUsesWindowCutoffAndOpensImmediately() = runTest {
+        configureLunch(ParseMode.LOCAL_ONLY)
+        clock.setMillis(epochMillis(dec14.plusDays(1), 18, 20))
+        service().ingestNotification(
+            groupKey = "幸福小院群", messageId = "delivery",
+            text = "同学们～12.16午餐接龙开始啦～\n广工配送时间：11:10-11:50",
+            epochMillis = clock.nowEpochMillis(),
+        )
+        val saved = groupBuys.getAllActivities().single()
+        assertThat(saved.openAtEpochMillis).isEqualTo(clock.nowEpochMillis())
+        assertThat(saved.cutoffAtEpochMillis).isEqualTo(epochMillis(dec14.plusDays(2), 11, 0))
+        assertThat(saved.pickupAtEpochMillis).isEqualTo(epochMillis(dec14.plusDays(2), 11, 50))
+        assertThat(ActivityStageRules.derive(saved, clock.nowEpochMillis(), zone)).isEqualTo(ActivityStage.BOOKABLE)
+    }
+
+    @Test
+    fun hostedEarlyRelayDoesNotWaitForRoutineOpening() = runTest {
+        val id = configureLunch(ParseMode.AI_HOSTED)
+        clock.setMillis(epochMillis(dec14.plusDays(1), 18, 20))
+        merchants.updateBookingWindowRules(id, listOf(
+            BookingWindowRule(id = "lunch", slot = CampusMealSlot.LUNCH, repeat = BookingRepeat.DAILY,
+                openMinuteOfDay = 19 * 60, openDayOffset = 1, cutoffMinuteOfDay = 660),
+        ))
+        val transport = FakeL2Transport(Result.success(
+            """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"CREATE\",\"openAt\":\"2026-12-15 19:00\",\"cutoffAt\":\"2026-12-16 11:00\",\"summary\":\"午餐接龙\"}]}"}}]}""",
+        ))
+        service(transport).ingestHostedBatch(HostedBatchRequest(
+            sourceKey = "幸福小院群",
+            current = listOf(HostedBatchMessage("m1", "周三午餐接龙", clock.nowEpochMillis(), null, false)),
+            history = emptyList(),
+        ))
+        val saved = groupBuys.getAllActivities().single()
+        assertThat(saved.openAtEpochMillis).isEqualTo(clock.nowEpochMillis())
+        assertThat(ActivityStageRules.derive(saved, clock.nowEpochMillis(), zone)).isEqualTo(ActivityStage.BOOKABLE)
+    }
+
+    @Test
+    fun hostedExplicitFutureOpeningKeepsRoutineTime() = runTest {
+        configureLunch(ParseMode.AI_HOSTED)
+        clock.setMillis(epochMillis(dec14, 8, 0))
+        val transport = FakeL2Transport(Result.success(
+            """{"choices":[{"message":{"content":"{\"actions\":[{\"action\":\"CREATE\",\"openAt\":\"2026-12-14 09:00\",\"cutoffAt\":\"2026-12-14 11:00\",\"summary\":\"午餐预告\"}]}"}}]}""",
+        ))
+        service(transport).ingestHostedBatch(HostedBatchRequest(
+            sourceKey = "幸福小院群",
+            current = listOf(HostedBatchMessage("preview", "今天午餐 9:00 开团", clock.nowEpochMillis(), null, false)),
+            history = emptyList(),
+        ))
+        val saved = groupBuys.getAllActivities().single()
+        assertThat(saved.openAtEpochMillis).isEqualTo(epochMillis(dec14, 9, 0))
+        assertThat(ActivityStageRules.derive(saved, clock.nowEpochMillis(), zone)).isEqualTo(ActivityStage.UPCOMING)
+    }
+
+    @Test
     fun hostedShortMessage_usesMatchedWindowAndSendsOnlyRecentLunchesInOneRequest() = runTest {
         val id = configureLunch(ParseMode.AI_HOSTED)
         for (daysAgo in 1L..5L) {

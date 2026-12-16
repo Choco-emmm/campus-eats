@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,8 +40,8 @@ import com.campuseats.storage.HomeGroupSummary
 import kotlinx.coroutines.delay
 import java.time.ZoneId
 
-/** 首页「现在可订」最多直接预览的场次；超出后由「查看全部」进入开团囤货页。 */
-private const val PREVIEW_LIMIT = 2
+/** 首页「现在可订」最多直接预览的场次；超出后就地展开。 */
+private const val PREVIEW_LIMIT = 3
 
 /** 活动阶段不依赖数据库写入。回到前台立即刷新，前台仅等到下一次阶段变化或跨日。 */
 @Composable
@@ -92,6 +94,7 @@ fun HomeBookableMealsSection(
             { it.mealSlot?.ordinal ?: Int.MAX_VALUE },
         ),
     )
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val hasMore = visible.size > PREVIEW_LIMIT
 
     Card(
@@ -118,10 +121,10 @@ fun HomeBookableMealsSection(
                 )
                 if (hasMore) {
                     TextButton(
-                        onClick = onOpenAll,
+                        onClick = { expanded = !expanded },
                         modifier = Modifier.testTag("home_bookable_view_all"),
                     ) {
-                        Text("查看全部")
+                        Text(if (expanded) "收起" else "展开全部（共 ${visible.size} 场）")
                     }
                 } else {
                     Text(
@@ -131,7 +134,7 @@ fun HomeBookableMealsSection(
                     )
                 }
             }
-            visible.take(PREVIEW_LIMIT).forEach { activity ->
+            visible.take(if (expanded) visible.size else PREVIEW_LIMIT).forEach { activity ->
                 BookableMealRow(
                     activity = activity,
                     merchantName = merchantNames[activity.merchantId] ?: "商家已删除",
@@ -139,6 +142,9 @@ fun HomeBookableMealsSection(
                     zoneId = zoneId,
                     onClick = { onOpenActivity(activity) },
                 )
+            }
+            if (expanded && hasMore) {
+                TextButton(onClick = onOpenAll) { Text("去开团页管理 >") }
             }
         }
     }

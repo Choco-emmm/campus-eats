@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import com.campuseats.storage.BookingState
 import com.campuseats.storage.CampusMealSlot
@@ -122,11 +123,12 @@ class HomeBookableMealsUiTest {
         names: Map<String, String>,
         onOpenActivity: (GroupBuyActivity) -> Unit = {},
         onCompleteCampusActivity: (String) -> Unit = {},
+        slots: HomeScreenSlots = HomeScreenSlots(),
     ) {
         composeRule.setContent {
             HomeScreen(
                 merchants = emptyList(),
-                slots = HomeScreenSlots(),
+                slots = slots,
                 todayEpochDay = todayEpochDay.toInt(),
                 zoneId = zone,
                 bookableActivities = bookable,
@@ -238,8 +240,26 @@ class HomeBookableMealsUiTest {
     }
 
     @Test
+    fun manageExpandedMealsOpensBookableCampusFilter() {
+        val activities = (1..4).map {
+            activity("a-$it", "m-$it", today, CampusMealSlot.LUNCH, cutoffAt = now + 3_600_000L)
+        }
+        mountHome(
+            bookable = activities,
+            pending = emptyList(),
+            names = emptyMap(),
+            slots = HomeScreenSlots(groupActivityContent = { _, segment, mode ->
+                androidx.compose.material3.Text("${segment.name} / ${mode?.name}")
+            }),
+        )
+        composeRule.onNodeWithTag("home_bookable_view_all").performScrollTo().performClick()
+        composeRule.onNodeWithText("去开团页管理 >").performScrollTo().performClick()
+        composeRule.onNodeWithText("BOOKABLE / CAMPUS_GROUP_MEAL").assertExists()
+    }
+
+    @Test
     fun bookable_moreThanPreviewLimitShowsViewAllEntry() {
-        val activities = (0..2).map { index ->
+        val activities = (0..3).map { index ->
             activity(
                 "act-$index",
                 "m-$index",
@@ -265,6 +285,12 @@ class HomeBookableMealsUiTest {
 
         composeRule.onNodeWithTag("home_bookable_view_all").assertIsDisplayed()
         composeRule.onNodeWithTag("home_bookable_view_all").performClick()
+        assertThat(openedAll).isFalse()
+        composeRule.onNodeWithTag("home_bookable_meal_act-3").assertExists()
+        composeRule.onNodeWithText("收起").performClick()
+        composeRule.onNodeWithTag("home_bookable_meal_act-3").assertDoesNotExist()
+        composeRule.onNodeWithText("展开全部（共 4 场）").performClick()
+        composeRule.onNodeWithText("去开团页管理 >").performScrollTo().performClick()
         assertThat(openedAll).isTrue()
     }
 

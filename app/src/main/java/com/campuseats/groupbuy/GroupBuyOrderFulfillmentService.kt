@@ -62,6 +62,7 @@ class GroupBuyOrderFulfillmentService(
             GroupBuyActivityDraft(
                 merchantId = targetMerchant,
                 summary = "",
+                openAtEpochMillis = clock.nowEpochMillis(),
                 disposition = GroupBuyDisposition.JOINED,
             )
         )

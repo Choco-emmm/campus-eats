@@ -187,7 +187,7 @@ class GroupBuyOrderFulfillmentServiceTest {
 
         val reloaded = requireNotNull(activities.getActivity(pending.id))
         assertThat(reloaded.disposition).isEqualTo(GroupBuyDisposition.JOINED)
-        assertThat(reloaded.isClosed).isTrue()
+        assertThat(reloaded.isClosed).isFalse()
         val order = orders.observeOrders().first().single()
         assertThat(order.activityId).isEqualTo(pending.id)
     }
@@ -201,6 +201,8 @@ class GroupBuyOrderFulfillmentServiceTest {
         )
 
         val activity = requireNotNull(activities.getActivity(saved.activityId))
+        assertThat(activity.openAtEpochMillis).isEqualTo(clock.nowEpochMillis())
+        assertThat(activity.isClosed).isFalse()
         assertThat(activity.merchantId).isEqualTo(onlineMerchantId)
         assertThat(activity.disposition).isEqualTo(GroupBuyDisposition.JOINED)
         assertThat(activity.activityMode).isEqualTo(GroupBuyActivityMode.ONLINE_GROUP_BUY)
