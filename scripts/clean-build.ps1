@@ -7,11 +7,14 @@ param(
     [Parameter(ParameterSetName='Current')][ValidateRange(0,2147483647)][int]$KeepApk,
     [Parameter(ParameterSetName='One',Mandatory)][ValidatePattern('^[^\\/:*?"<>|]+$')][string]$Worktree,
     [Parameter(ParameterSetName='One')][switch]$RemoveWorktree,
+    [Parameter(ParameterSetName='One')][string]$MergedInto = 'HEAD',
     [Parameter(ParameterSetName='All',Mandatory)][switch]$AllWorktrees
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pool = Join-Path (Split-Path -Parent $root) 'campus-eats-worktrees'
+$codexPool = Join-Path $env:USERPROFILE '.codex/worktrees'
+. "$PSScriptRoot/build-lock.ps1"
 function Invoke-CheckedGit([string]$At, [string[]]$Arguments) {
     $result = & git -C $At -c core.quotePath=false @Arguments
     if ($LASTEXITCODE) { throw "Git failed in $At ($Arguments)" }
@@ -26,8 +29,21 @@ function Assert-Clean([string]$Path) {
     if (Invoke-CheckedGit $Path @('status','--porcelain','--untracked-files=all')) {
         throw "Dirty worktree, refusing removal: $Path"
     }
+    $ignored = Invoke-CheckedGit $Path @('ls-files','--others','--ignored','--exclude-standard')
+    foreach ($file in $ignored) {
+        if ($file -notmatch '^(?:(?:app/|release-tools/)?build|\.gradle|\.kotlin)/') {
+            throw "Ignored personal file or directory, refusing removal: $file"
+        }
+    }
+    $commit = Invoke-CheckedGit $root @('rev-parse','--verify','--end-of-options',"$MergedInto^{commit}")
+    git -C $Path merge-base --is-ancestor HEAD $commit
+    if ($LASTEXITCODE) { throw "Worktree is not merged into $MergedInto" }
 }
 Assert-NoLink $root
+$directory = Get-BuildDirectory $root
+$handle = Enter-BuildLock $directory -NoWait
+try {
+Set-Content -LiteralPath (Join-Path $directory 'owner.txt') -Value "Cleanup $root pid=$PID"
 $records = (Invoke-CheckedGit $root @('worktree','list','--porcelain')) -join [Environment]::NewLine
 $trees = foreach ($record in ($records -split '\r?\n\r?\n')) {
     if ($record -match '^worktree ([^\r\n]+)') {
@@ -39,11 +55,22 @@ $targets = @($trees | Where-Object Path -eq $root)
 if ($targets.Count -ne 1) { throw 'Run from a registered checkout' }
 if ($AllWorktrees -or $Worktree) {
     if ($trees[0].Path -ne $root) { throw 'Use the main checkout for worktree operations' }
-    $managed = @($trees | Where-Object { (Split-Path -Parent $_.Path) -eq $pool -and $_.Path -ne $root })
+    $managed = @(foreach ($candidate in $trees) {
+        if ($candidate.Path -eq $root) { continue }
+        $parent = Split-Path -Parent $candidate.Path
+        if ($parent -eq $pool) {
+            $name = Split-Path -Leaf $candidate.Path
+        } elseif ((Split-Path -Parent $parent) -eq $codexPool -and
+                  (Split-Path -Leaf $candidate.Path) -eq (Split-Path -Leaf $root)) {
+            $name = Split-Path -Leaf $parent
+        } else { continue }
+        $candidate | Add-Member -NotePropertyName ManagedName -NotePropertyValue $name -PassThru
+    })
     if ($AllWorktrees) { $targets += $managed }
     else {
-        $targets = @($managed | Where-Object { (Split-Path -Leaf $_.Path) -eq $Worktree })
-        if ($targets.Count -ne 1) { throw "Unknown managed worktree: $Worktree" }
+        $targets = @($managed | Where-Object ManagedName -eq $Worktree)
+        if (!$targets.Count) { throw "Unknown managed worktree: $Worktree" }
+        if ($targets.Count -ne 1) { throw "Ambiguous worktree: $Worktree" }
     }
 }
 if (-not ('BuildCleanup' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'BuildCleanup.cs') }
@@ -63,7 +90,10 @@ foreach ($tree in $targets) {
     if ($common -ne (Invoke-CheckedGit $root @('rev-parse','--path-format=absolute','--git-common-dir'))) {
         throw "Foreign checkout: $path"
     }
-    if ($RemoveWorktree) { Assert-Clean $path }
+    if ($RemoveWorktree) {
+        Assert-Clean $path
+        [void][BuildCleanup]::Walk([IO.DirectoryInfo]::new($path), $false)
+    }
     if (Invoke-CheckedGit $path (@('ls-files','--') + $names)) { throw "Tracked build files in $path" }
     foreach ($name in $names) {
         $candidate = Join-Path $path $name
@@ -104,3 +134,4 @@ if ($RemoveWorktree) {
     Invoke-CheckedGit $root @('worktree','remove','--',$target)
     "Removed checkout: $target"
 }
+} finally { Exit-BuildLock $handle $directory }

@@ -4,12 +4,32 @@
 
 Always invoke Gradle through `.\scripts\gradle.ps1` on Windows. It automatically resolves a Gradle 8.13-compatible JDK (17/21, bypassing system JDK 25) and `ANDROID_HOME`, works from any git worktree, and prints a concise JUnit failure summary when tests fail.
 
-- **Full verification (CI parity)**: `.\scripts\gradle.ps1` (runs `testDebugUnitTest lintDebug assembleDebug`)
+- **Full verification (CI parity)**: `.\scripts\gradle.ps1`. The default, pre-push and CI invoke the root task `verifyCampus`. Specify the task explicitly when adding Gradle flags.
 - **Single test class (fast loop)**: `.\scripts\gradle.ps1 testDebugUnitTest --tests "com.campuseats.ui.MealCaptureUiTest"`
 - **Android Lint only**: `.\scripts\gradle.ps1 lintDebug`
 - **Debug APK only**: `.\scripts\gradle.ps1 assembleDebug`
 
 After adding or bumping any dependency in `gradle/libs.versions.toml`, run once **without** `--offline` so artifact transforms resolve cleanly. If `:app:kspDebugKotlin` reports `Storage corrupted ... kspCaches` after switching JDK versions, delete `app\build\kspCaches` and re-run.
+
+## Concurrent builds and recovery
+
+Linked worktrees queue on an exclusive file lock in the common Git directory. Waiting displays the owner, checkout, tasks and elapsed time. Cleanup fails fast on the same lock. Separate clones run independently. After forced termination, check for surviving Gradle processes before cleanup. Direct Gradle and IDE builds do not take this lock.
+
+`.\scripts\gradle.ps1 -Constrained` uses two workers, build cache and in-process Kotlin with one 5500 MiB Gradle heap. Concurrent cold builds previously exhausted the shared 4096 MiB Kotlin heap. On the Windows development host this profile completed verification in 66 s with 28 cache hits and a warm rerun forcing both test tasks in 114 s. These workloads differ. Use the profile for memory contention, not as a speed guarantee.
+
+The wrapper prints the progress log path. The latest 30 runs under `campus-builds` in the common Git directory retain checkout, task events, times, commits and exit status. Read console output for compiler diagnostics. Changing HEAD invalidates success (exit 2). Avoid editing sources during a run.
+
+### Resume an integration
+
+From the intended repository in PowerShell 7.2+, record ticket progress after commits and remote actions. Supply the real log filename from verification.
+
+```powershell
+.\scripts\task-state.ps1 -Task batch1 -Record -Base HEAD -Integration codex/batch1 -Issue 123 -Branch codex/t123 -Pending merge,push,comment,close
+.\scripts\task-state.ps1 -Task batch1 -Record -Issue 123 -Pending push,comment,close -BuildLog run-yyyyMMdd-HHmmss-fff-PID.log
+.\scripts\task-state.ps1 -Task batch1 -Remote
+```
+
+Snapshots are shared across worktrees. Compare recorded and actual commits, build log, remote SHA, issue state and candidate resolution links. Read matching comments before deciding whether to post. Omit `-Remote` for offline inspection. Recovery never replays actions. For missing or invalid snapshots, reconstruct progress from Git and GitHub under a new task name.
 
 ## Git hooks
 
@@ -36,11 +56,13 @@ Run these commands from the main checkout with PowerShell 7. Each command previe
 ```powershell
 pwsh -File .\scripts\clean-build.ps1
 pwsh -File .\scripts\clean-build.ps1 -Worktree ticket-123
-pwsh -File .\scripts\clean-build.ps1 -Worktree ticket-123 -RemoveWorktree
+pwsh -File .\scripts\clean-build.ps1 -Worktree ticket-123 -RemoveWorktree -MergedInto codex/batch1
 pwsh -File .\scripts\clean-build.ps1 -AllWorktrees
 ```
 
-The default target is the current checkout. Managed names are registered Git worktrees directly under the sibling `campus-eats-worktrees` directory. Bulk mode includes the main checkout and skips locked worktrees. Only use it when all targets are idle. The script permanently deletes `build`, `app/build` and `release-tools/build`. Add `-IncludeCaches` for local `.gradle` and `.kotlin` after stopping Gradle. Old debug APKs are now opt-in with `-KeepApk 2` (current checkout only).
+The default target is the current checkout. Managed names identify registered siblings under `campus-eats-worktrees/<name>` or `%USERPROFILE%/.codex/worktrees/<name>/<repo>` with the main checkout's leaf name. Duplicate names across layouts are rejected. Retirement requires HEAD merged into `-MergedInto` (default main checkout HEAD) and rejects ignored files outside build and cache directories.
+
+Bulk mode includes the main checkout and skips locked worktrees. Only use it when all targets are idle. The script permanently deletes `build`, `app/build` and `release-tools/build`. Add `-IncludeCaches` for local `.gradle` and `.kotlin` after stopping Gradle. Old debug APKs are now opt-in with `-KeepApk 2` (current checkout only).
 
 Retirement also checks Git status, cleans generated outputs and calls `git worktree remove` without force. Check for ignored personal files first, especially `local.properties` and signing material. Git removes ignored files with the checkout. The branch stays intact. This workflow only runs through the script. Plain Git has no pre-removal step installed here. If a lock persists, close the reported owner and retry. A failed cleanup may have removed some generated files.
 

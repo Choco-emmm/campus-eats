@@ -1,9 +1,8 @@
 #!/usr/bin/env sh
 set -eu
 
-# Run the repository verification suite before pushing.
 if command -v powershell.exe >/dev/null 2>&1; then
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "./scripts/gradle.ps1" testDebugUnitTest lintDebug assembleDebug
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "./scripts/gradle.ps1"
 else
-  ./gradlew testDebugUnitTest lintDebug assembleDebug --console=plain
+  ./gradlew verifyCampus --console=plain
 fi
