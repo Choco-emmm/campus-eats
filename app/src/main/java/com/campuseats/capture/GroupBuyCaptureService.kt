@@ -147,6 +147,7 @@ private val HOSTED_ACTION_PROMPT = """
   "pickupPointRaw": "原文取餐点描述",
   "summary": "面向用户的简短活动内容（如「周一午餐接龙」「新品司康开团」），严禁写入推理过程、动作名称、锁定规则说明或「未明确取餐点」等元描述，不要加「AI 推测·待核实：」前缀"
 }
+校园团餐消息本身就是已发接龙或开团、原文没有明确未来开订时刻时，openAt 使用消息收到时刻，不要照抄预订窗口的常规开订时刻。线上团购预告和明确的未来开订时间按原文保留。
 只要开订或截单时间已明确（含依据商家预订窗口推算），即使消息未写取餐点或取餐时间，confidence 仍标 HIGH；仅在开订与截单都无法推算，或无法确认该消息是否为开团通知时标 LOW；只能依据消息、历史上下文与已知事实，不要编造价格、时间或商家名；无法判定就 SKIP。
 若今日某场次已在「今日已截团/已结束活动」中，且本次是无日期的新开团通知，请结合商家的「预订窗口」与「发团规律说明」判断归入明日对应场次还是当日加开场次（动作 CREATE）；若仅为纯取餐提醒/到货通知则输出 SKIP。
 未来截单预告（通知中给出晚于当前时刻的截单/截团/截止时刻）：返回 MERGE_UPDATE，在目标既有活动上更新 cutoffAt；这类消息仍在接单，绝不返回 STOP_CLOSE。
@@ -826,6 +827,7 @@ class GroupBuyCaptureService(
             actions = actions,
             profile = profile,
             mergedText = mergedCurrent,
+            receivedAt = current.maxOfOrNull { it.epochMillis } ?: clock.nowEpochMillis(),
             sourceKey = sourceKey,
             openActivities = openActivities,
             fallback = fallback,
@@ -1086,6 +1088,7 @@ class GroupBuyCaptureService(
         actions: List<HostedAction>,
         profile: MerchantProfile,
         mergedText: String,
+        receivedAt: Long,
         sourceKey: String?,
         openActivities: List<GroupBuyActivity>,
         fallback: suspend () -> GroupBuyCaptureOutcome,
@@ -1121,6 +1124,7 @@ class GroupBuyCaptureService(
                         profile = profile,
                         action = action,
                         rawText = mergedText,
+                        receivedAt = receivedAt,
                         verificationPending = verificationPending,
                         effectiveDefaultPointIds = effectiveDefaultPointIds,
                         allPoints = allPoints,
@@ -1173,6 +1177,7 @@ class GroupBuyCaptureService(
         profile: MerchantProfile,
         action: HostedAction,
         rawText: String,
+        receivedAt: Long,
         verificationPending: Boolean = false,
         effectiveDefaultPointIds: List<String> = profile.merchant.defaultPickupPointIds,
         allPoints: List<PickupPoint> = emptyList(),
@@ -1251,12 +1256,23 @@ class GroupBuyCaptureService(
             ?: rawText.lineSequence().firstOrNull().orEmpty()
         // 不再往摘要正文拼接「AI 推测·待核实：」前缀，界面以独立轻量徽章展示。
         val summary = sanitizeHostedSummary(rawSummary)
+        val opening = action.openAtEpochMillis?.let { proposed ->
+            val local = Instant.ofEpochMilli(proposed).atZone(zone)
+            val copiedWindow = proposed > receivedAt && configuredRules.any { rule ->
+                rule.slot == mealSlot && rule.openMinuteOfDay == local.hour * 60 + local.minute &&
+                    BookingWindowResolver.resolve(proposed, zone, listOf(rule))?.mealDateEpochDay == mealDate
+            }
+            if (copiedWindow && com.campuseats.parser.GroupBuyTimeParser.parse(rawText, clock).none { slot ->
+                    slot.openMinuteOfDay?.let { slot.millis(zone, it) > receivedAt } == true
+                }
+            ) receivedAt else proposed
+        }
         return GroupBuyActivityDraft(
             id = action.targetActivityId,
             merchantId = profile.merchant.id,
             activityMode = mode,
             channelEntryId = profile.preferredChannel?.id,
-            openAtEpochMillis = action.openAtEpochMillis,
+            openAtEpochMillis = opening,
             cutoffAtEpochMillis = action.cutoffAtEpochMillis,
             cutoffIsEstimated = false,
             pickupAtEpochMillis = if (isCampusMeal) autofill.pickupAtEpochMillis else action.pickupAtEpochMillis,
@@ -1625,7 +1641,9 @@ class GroupBuyCaptureService(
             configuredRules.size == 1 -> configuredRules.single()
             else -> configuredRules.firstOrNull { it.slot == rawMealSlot }
         }
-        val matchedBookingRule = matchedRule?.takeIf { reuse }
+        val matchedBookingRule = matchedRule?.takeIf {
+            slot?.openMinuteOfDay == null && slot?.cutoffMinuteOfDay == null
+        }
         val inferredMealSlot = matchedRule?.slot ?: rawMealSlot
         // 历史模板回填：原文未明示凌晨 / 半夜时，拒绝沿用落在 00:00–06:00 的倒挂早段时刻；
         // 取餐时刻与餐段倒挂（午餐过晚 / 晚餐过早）的历史模板同样拒绝沿用。
@@ -1676,7 +1694,10 @@ class GroupBuyCaptureService(
         // 不再照抄上次开订时刻拖成未来的「待开订」。
         val explicitParsedOpenAt = at(slot?.openMinuteOfDay)
         val provisionalOpenAt = explicitParsedOpenAt ?: clock.nowEpochMillis()
-        val ruleCutoffAt = matchedBookingRule?.cutoffMinuteOfDay?.let(::at)?.takeIf { it > provisionalOpenAt }
+        val explicitPickupAt = if (isCampusMeal) at(slot?.pickupMinuteOfDay) else null
+        val ruleCutoffAt = matchedBookingRule?.cutoffMinuteOfDay?.let(::at)?.takeIf { cutoff ->
+            cutoff > provisionalOpenAt && (explicitPickupAt == null || cutoff <= explicitPickupAt)
+        }
         val explicitOrRuleCutoffAt = at(slot?.cutoffMinuteOfDay)
             ?: ruleCutoffAt
             ?: if (reuse) at(reusedCutoff)?.takeIf { it > provisionalOpenAt } else null
@@ -1701,7 +1722,6 @@ class GroupBuyCaptureService(
             else -> merchant.defaultPickupPointIds
         }
 
-        val explicitPickupAt = if (isCampusMeal) at(slot?.pickupMinuteOfDay) else null
         val autofill = GroupBuyAutofillResolver.resolve(
             explicitPickupAt = explicitPickupAt,
             explicitPointIds = explicitPointIds,

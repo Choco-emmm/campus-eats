@@ -131,6 +131,7 @@ fun GroupBuyOrderEditorDialog(
     var etaStartEpochDay by remember(existing?.id) { mutableStateOf(existing?.etaStartEpochDay) }
     var etaEndEpochDay by remember(existing?.id) { mutableStateOf(existing?.etaEndEpochDay) }
     var etaManual by remember(existing?.id) { mutableStateOf(existing?.etaManuallyOverridden ?: false) }
+    val requestCalendar = rememberCalendarPermission()
     var calendarSyncEnabled by remember(existing?.id) { mutableStateOf(existing?.calendarSyncEnabled ?: true) }
     var showEtaPicker by remember { mutableStateOf(false) }
     var notes by remember(existing?.id) { mutableStateOf(existing?.notes.orEmpty()) }
@@ -515,7 +516,13 @@ fun GroupBuyOrderEditorDialog(
                     Text("同步预计收货到系统日历", style = MaterialTheme.typography.bodySmall)
                     Switch(
                         checked = calendarSyncEnabled,
-                        onCheckedChange = { calendarSyncEnabled = it },
+                        onCheckedChange = { enabled ->
+                            if (!enabled) calendarSyncEnabled = false
+                            else requestCalendar { granted ->
+                                calendarSyncEnabled = granted
+                                error = if (granted) null else CALENDAR_FAILURE
+                            }
+                        },
                         modifier = Modifier.testTag("order_calendar_sync"),
                     )
                 }

@@ -15,9 +15,9 @@ sealed interface BoundSourceMatch {
 
 object BoundSourceMatcher {
 
-    /** 归一化：去首尾空白、转小写、删除所有空白字符；判定只允许归一化后精确相等。 */
+    /** 归一化：忽略微信占位符、表情、大小写和空白；判定只允许归一化后精确相等。 */
     fun normalizeName(raw: String): String =
-        raw.trim().lowercase().replace(WHITESPACE_REGEX, "")
+        raw.lowercase().replace(DECORATION, "")
 
     fun resolve(groupKey: String, sources: List<WatchSource>): BoundSourceMatch {
         val key = normalizeName(groupKey)
@@ -30,5 +30,8 @@ object BoundSourceMatcher {
         }
     }
 
-    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val DECORATION = Regex(
+        """\s+|\[(?:表情|图片|动画表情|微笑|玫瑰|爱心|呲牙|捂脸|强|抱拳|庆祝)\]|[0-9#*]\uFE0F?\u20E3|""" +
+            """[\x{1F000}-\x{1FAFF}\u2600-\u27BF\uFE0E\uFE0F\u200D\x{E0020}-\x{E007F}]""",
+    )
 }

@@ -120,6 +120,7 @@ fun GroupBuyActivityDetailHost(
     onOpenAiSettings: () -> Unit,
     onQuickCreateMerchant: (suspend (String, SupplyMode) -> String?)?,
     onShowMessage: (String) -> Unit,
+    onSaveOrder: (GroupBuyOrderDraft, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val state by produceState<DetailActivityState>(DetailActivityState.Loading, activityId) {
@@ -138,7 +139,17 @@ fun GroupBuyActivityDetailHost(
         !it.isClosed && preferences.hostedReruns[it.id] != null
     } ?: false
 
+    val reason by produceState<String?>(null, activity) {
+        value = activity?.takeUnless { it.manuallyEdited }
+            ?.let { container.captureAuditLogRepository.findLatestByActivityId(it.id) }
+            ?.let { audit ->
+                audit.title?.let { name ->
+                    "来源：$name" + (audit.hitKeyword?.let { " · 命中开团词「$it」" } ?: "")
+                }
+            }
+    }
     GroupBuyActivityDetailScreen(
+        captureReason = reason,
         activity = activity,
         isLoading = state is DetailActivityState.Loading,
         merchants = merchants,
@@ -233,17 +244,7 @@ fun GroupBuyActivityDetailHost(
         onLogMeal = onLogMeal,
         onSavePantryDraft = onSavePantryDraft,
         onQuickCreateMerchant = onQuickCreateMerchant,
-        onSaveOrder = { draft ->
-            scope.launch {
-                runCatching {
-                    container.groupBuyOrderFulfillmentService.save(draft, merchantName)
-                }.onSuccess {
-                    onShowMessage("已保存跟团订单")
-                }.onFailure {
-                    onShowMessage(it.message ?: "保存跟团订单失败")
-                }
-            }
-        },
+        onSaveOrder = { draft -> onSaveOrder(draft, merchantName) },
         onDeleteOrder = { order ->
             scope.launch {
                 runCatching {
@@ -324,6 +325,7 @@ fun GroupBuyActivityDetailScreen(
     onImportOrder: (GroupBuyOrder, List<PantryItemDraft>) -> Unit = { _, _ -> },
     onConfirmReceipt: () -> Unit = {},
     onOpenAiSettings: () -> Unit = {},
+    captureReason: String? = null,
 ) {
     var joinDialogOpen by remember(activity?.id) { mutableStateOf(false) }
     var pantryDialogOpen by remember(activity?.id) { mutableStateOf(false) }
@@ -435,6 +437,9 @@ fun GroupBuyActivityDetailScreen(
                         zoneId = zoneId,
                         onLaunchChannel = onLaunchChannel,
                     )
+                    captureReason?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
 
                     if (isCampus) {
                         CampusMealDetailBlock(
@@ -1139,7 +1144,7 @@ private fun OnlineGroupBuyDetailBlock(
                     )
 
                     StatusPill(
-                        text = if (order.calendarSyncEnabled && order.etaStartEpochDay != null) {
+                        text = if (order.calendarEventId != null) {
                             "已同步日历"
                         } else {
                             "未同步日历"

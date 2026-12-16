@@ -122,6 +122,7 @@ fun GroupBuysAndLeadsSection(
     nowEpochMillis: Long,
     /** 进入区段时默认选中的分段；首页兜底直达时可指定「待核实」。 */
     initialSegment: ActivityListSegment = ActivityListSegment.BOOKABLE,
+    initialMode: GroupBuyActivityMode? = null,
     onConvertLead: (CaptureLead, String?, List<LeadSlotSelection>, String?, Boolean, Boolean) -> Unit,
     onConfirmStopClosure: (CaptureLead, GroupBuyActivity) -> Unit = { _, _ -> },
     onDiscardLead: (CaptureLead) -> Unit,
@@ -197,7 +198,7 @@ fun GroupBuysAndLeadsSection(
     var quickMerchantPickerOpen by remember { mutableStateOf(false) }
     var quickEditor by remember { mutableStateOf<QuickOrderTarget?>(null) }
 
-    var selectedMode by remember { mutableStateOf<GroupBuyActivityMode?>(null) }
+    var selectedMode by remember(initialMode) { mutableStateOf(initialMode) }
     var selectedTag by remember { mutableStateOf<String?>(null) }
     var segment by remember { mutableStateOf(initialSegment) }
     // 外部预选值变化时（首页兜底再次直达）同步分段，避免沿用上次手动选择。

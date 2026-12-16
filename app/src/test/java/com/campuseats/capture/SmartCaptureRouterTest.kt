@@ -273,6 +273,6 @@ class SmartCaptureRouterTest {
         )
         val mealRouted = mealResult as SmartCaptureResult.Routed
         assertThat(mealRouted.kind).isEqualTo(CaptureKind.MEAL)
-        assertThat(mealRouted.payload?.meal).isNotNull()
+        assertThat(mealRouted.payload?.meal?.fromAi).isTrue()
     }
 }

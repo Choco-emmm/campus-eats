@@ -50,10 +50,13 @@ class SpaceInflightOverviewBarUiTest {
         inflightOrders = inflight,
     )
 
+    private var opened: String? = null
+
     private fun mount(snapshot: PantrySpaceSnapshot) {
         composeRule.setScrollableThemedContent {
             SpaceInflightOverviewBar(
                 snapshot = snapshot,
+                onOpenActivity = { opened = it },
                 onSetStatus = { type, status -> statusCalls += type to status },
                 onSetCap = { type, cap -> capCalls += type to cap },
                 onSetNote = { type, note -> noteCalls += type to note },
@@ -121,6 +124,7 @@ class SpaceInflightOverviewBarUiTest {
         val inflight = listOf(
             InflightOrderEntry(
                 orderId = "o-1",
+                activityId = "a-1",
                 merchantId = "m-1",
                 merchantName = "线上面包房",
                 itemNames = listOf("原味贝果", "碱水面包"),
@@ -135,7 +139,8 @@ class SpaceInflightOverviewBarUiTest {
         composeRule.waitForTag("space_zone_ROOM_TEMP").assertIsDisplayed()
         composeRule.onNodeWithTag("space_zone_FRIDGE").assertIsDisplayed()
         composeRule.onNodeWithTag("space_zone_FREEZER").assertIsDisplayed()
-        composeRule.onNodeWithTag("space_inflight_card_o-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("space_inflight_card_o-1").assertIsDisplayed().performClick()
+        assertThat(opened).isEqualTo("a-1")
         composeRule.onNodeWithText("线上面包房").assertIsDisplayed()
         composeRule.onNodeWithText("原味贝果、碱水面包").assertIsDisplayed()
         composeRule.onNodeWithText("5 件").assertIsDisplayed()

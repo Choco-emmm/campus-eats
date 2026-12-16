@@ -272,7 +272,7 @@ open class AppContainer(
         SourceSmartConfigService(
             ByokConfigResolver(preferencesRepository, l2SecretStore), durableInboxRepository,
             merchantRepository, watchSourceRepository, merchantSuspectedRuleRepository,
-            preferencesRepository, l2Client, clock,
+            preferencesRepository, l2Client, clock, groupBuyRepository,
         )
     }
 

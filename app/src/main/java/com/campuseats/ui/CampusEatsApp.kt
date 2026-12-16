@@ -97,10 +97,15 @@ import com.campuseats.ui.groupbuy.ActivityPickupMemory
 import com.campuseats.ui.groupbuy.activityChanged
 import com.campuseats.ui.groupbuy.activityDiffSummary
 import com.campuseats.ui.groupbuy.GroupBuyActivityDetailHost
+import com.campuseats.ui.groupbuy.activityDeletionHandler
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
 import com.campuseats.ui.groupbuy.GroupBuyOrderEditorDialog
+import com.campuseats.ui.groupbuy.CALENDAR_FAILURE
+import com.campuseats.ui.groupbuy.rememberCalendarPermission
+import com.campuseats.ui.groupbuy.saveMessage
+import com.campuseats.storage.GroupBuyOrderDraft
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
@@ -264,6 +269,27 @@ fun CampusEatsApp(
             }
         }
 
+        val requestCalendar = rememberCalendarPermission()
+        fun saveOrder(
+            draft: GroupBuyOrderDraft,
+            merchantName: String,
+            merchantId: String? = null,
+            afterSave: () -> Unit = {},
+        ) {
+            fun persist(granted: Boolean) {
+                scope.launch {
+                    val order = if (granted) draft else draft.copy(calendarSyncEnabled = false)
+                    runCatching { container.groupBuyOrderFulfillmentService.save(order, merchantName, merchantId) }
+                        .onSuccess {
+                            afterSave()
+                            showMessage(if (granted) it.saveMessage() else "已保存跟团订单。$CALENDAR_FAILURE")
+                        }
+                        .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
+                }
+            }
+            if (draft.calendarSyncEnabled) requestCalendar(::persist) else persist(true)
+        }
+
         // 智能捕获协调：分桶预填 / 纠偏条 / 类型选择条 / 面板与相机状态由宿主持有。
         val captureHost = rememberSmartCaptureHost(
             container = container,
@@ -360,8 +386,12 @@ fun CampusEatsApp(
         var dismissedUpgradeSourceIds by remember { mutableStateOf(emptySet<String>()) }
         val aiCredentialsConfigured = preferences.l2BaseUrl.isNotBlank() &&
             preferences.l2ModelName.isNotBlank() &&
-            container.l2SecretStore.read() != null
+            !container.l2SecretStore.read().isNullOrBlank()
+        val deleteCounts by remember(container) {
+            container.preferencesRepository.observeFalsePositiveDeleteCounts()
+        }.collectAsState(initial = emptyMap())
         val irregularSourceHints = remember(
+            deleteCounts,
             watchSources,
             groupBuyActivities,
             aiCredentialsConfigured,
@@ -373,6 +403,7 @@ fun CampusEatsApp(
                 nowMillis = container.clock.nowEpochMillis(),
                 aiConfigured = aiCredentialsConfigured,
                 dismissedSourceIds = dismissedUpgradeSourceIds,
+                deleteCounts = deleteCounts,
             )
         }
         val upgradeSourceToAiHosted: (com.campuseats.storage.WatchSource) -> Unit = { source ->
@@ -383,6 +414,9 @@ fun CampusEatsApp(
                     .onSuccess { showMessage("已为「${source.sourceName}」开启 AI 托管") }
             }
         }
+        val deleteActivity = activityDeletionHandler(
+            container, snackbarHostState, irregularSourceHints, upgradeSourceToAiHosted,
+        ) { dismissedUpgradeSourceIds = dismissedUpgradeSourceIds + it }
         val pickupPoints by remember {
             container.pickupPointRepository.observeAll()
         }.collectAsState(initial = emptyList())
@@ -904,7 +938,7 @@ fun CampusEatsApp(
                     },
                 )
             },
-            groupActivityContent = { merchants, initialSegment ->
+            groupActivityContent = { merchants, initialSegment, initialMode ->
                 GroupBuysAndLeadsSection(
                     activities = groupBuyActivities,
                     leads = pendingLeads,
@@ -914,6 +948,7 @@ fun CampusEatsApp(
                     zoneId = container.clock.zoneId(),
                     nowEpochMillis = stageTime,
                     initialSegment = initialSegment,
+                    initialMode = initialMode,
                     onConvertLead = { lead, merchantIdOverride, selections, summary, bindAsSource, rememberAlias ->
                         scope.launch {
                             runCatching {
@@ -1003,22 +1038,7 @@ fun CampusEatsApp(
                         }
                     },
                     onDeleteActivity = { activity ->
-                        scope.launch {
-                            // 仅未人工改写的 AI 活动可作为误判删除样本。
-                            runCatching {
-                                if (!activity.manuallyEdited) {
-                                    container.merchantLearningService.recordFalsePositiveDelete(
-                                        activity.merchantId,
-                                        activity.toLearningSnapshot(),
-                                        activity.summary,
-                                        activityId = activity.id,
-                                    )
-                                }
-                            }
-                            container.groupBuyReminderScheduler.onActivityDeleted(activity)
-                            container.groupBuyRepository.delete(activity.id)
-                            showMessage("已记录误判，后续同类消息会跳过")
-                        }
+                        scope.launch { deleteActivity(activity) {} }
                     },
                     onFollow = { activity, followed ->
                         scope.launch {
@@ -1054,10 +1074,16 @@ fun CampusEatsApp(
                         }
                     },
                     onToggleCalendarSync = { enabled ->
-                        scope.launch {
-                            container.preferencesRepository.setCalendarSyncEnabled(enabled)
-                            container.groupBuyReminderScheduler.onCalendarSyncToggled(enabled)
+                        fun toggle(granted: Boolean) {
+                            if (!granted) return showMessage(CALENDAR_FAILURE)
+                            scope.launch {
+                                container.preferencesRepository.setCalendarSyncEnabled(enabled)
+                                if (!container.groupBuyReminderScheduler.onCalendarSyncToggled(enabled)) {
+                                    showMessage(CALENDAR_FAILURE)
+                                }
+                            }
                         }
+                        if (enabled) requestCalendar(::toggle) else toggle(true)
                     },
                     onAssistLead = { lead -> requestLeadL2(lead) },
                     leadL2Outcomes = leadL2Outcomes,
@@ -1096,27 +1122,11 @@ fun CampusEatsApp(
                     visionDecision = visionDecision,
                     onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                     onSaveOrder = { draft ->
-                        scope.launch {
-                            val activity = groupBuyActivities.firstOrNull { it.id == draft.activityId }
-                            val merchantName = activity?.merchantId?.let { merchantNames[it] } ?: "商家"
-                            runCatching {
-                                container.groupBuyOrderFulfillmentService.save(draft, merchantName)
-                            }
-                                .onSuccess {
-                                    showMessage("已保存跟团订单")
-                                }
-                                .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
-                        }
+                        val activity = groupBuyActivities.firstOrNull { it.id == draft.activityId }
+                        saveOrder(draft, activity?.merchantId?.let { merchantNames[it] } ?: "商家")
                     },
                     onSaveQuickOrder = { draft, merchantId ->
-                        scope.launch {
-                            val merchantName = merchantNames[merchantId] ?: "商家"
-                            runCatching {
-                                container.groupBuyOrderFulfillmentService.save(draft, merchantName, merchantId)
-                            }
-                                .onSuccess { showMessage("已保存跟团订单") }
-                                .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
-                        }
+                        saveOrder(draft, merchantNames[merchantId] ?: "商家", merchantId)
                     },
                     onDeleteOrder = { order ->
                         scope.launch {
@@ -1171,6 +1181,7 @@ fun CampusEatsApp(
             },
             pantryBody = { bodyModifier, contentPadding ->
                 PantryTabContent(
+                    onOpenActivity = { id -> navController.navigate(AppRoutes.groupActivityDetail(id)) },
                     stock = pantryTracked.stock,
                     depleted = pantryTracked.depleted,
                     merchants = activeMerchants,
@@ -1325,6 +1336,10 @@ fun CampusEatsApp(
         if (purchaseHost.dialogOpen) {
             PurchaseAdviceSheet(
                 host = purchaseHost,
+                onOpenActivity = { id ->
+                    purchaseHost.dismiss()
+                    navController.navigate(AppRoutes.groupActivityDetail(id))
+                },
                 onDismiss = { purchaseHost.dismiss() },
             )
         }
@@ -1782,6 +1797,7 @@ fun CampusEatsApp(
                             recordsSlot = merchantRecordsSlot ?: defaultRecordsSlot,
                             activitiesSlot = { mid ->
                                 MerchantActiveActivitiesSection(
+                                    importedOrderIds = pantryTracked.importedOrderIds,
                                     merchantId = mid,
                                     activities = groupBuyActivities,
                                     ordersByActivity = ordersByActivity,
@@ -2275,19 +2291,9 @@ fun CampusEatsApp(
                                     captureHost.clearPrefillOrder()
                                 },
                                 onSave = { draft ->
-                                    scope.launch {
-                                        val merchantName = merchantNames[activity.merchantId] ?: "商家"
-                                        runCatching {
-                                            container.groupBuyOrderFulfillmentService.save(draft, merchantName)
-                                        }
-                                            .onSuccess {
-                                                pickedActivity = null
-                                                withContext(Dispatchers.Main.immediate) {
-                                                    navController.popBackStack()
-                                                }
-                                                showMessage("已保存跟团订单")
-                                            }
-                                            .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
+                                    saveOrder(draft, merchantNames[activity.merchantId] ?: "商家") {
+                                        pickedActivity = null
+                                        navController.popBackStack()
                                     }
                                 },
                             )
@@ -2929,6 +2935,7 @@ fun CampusEatsApp(
                             onLogMeal = { draft -> mealPrefill = draft; draft.merchantId?.let { navController.navigate(AppRoutes.newMealRecord(it)) } },
                             onSavePantryDraft = pantryTracked::savePantryDraft,
                             onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
+                            onSaveOrder = { draft, name -> saveOrder(draft, name) },
                             onQuickCreateMerchant = quickCreateMerchant, onShowMessage = ::showMessage,
                         )
                     }
@@ -2988,27 +2995,8 @@ fun CampusEatsApp(
                                         }
                                         .onFailure { showMessage(it.message ?: "保存失败") }
                                 },
-                                onDelete = { id ->
-                                    scope.launch {
-                                        val current = currentActivity!!
-                                        // 仅未人工改写的 AI 活动可作为误判删除样本。
-                                        runCatching {
-                                            if (!current.manuallyEdited) {
-                                                container.merchantLearningService.recordFalsePositiveDelete(
-                                                    current.merchantId,
-                                                    current.toLearningSnapshot(),
-                                                    current.summary,
-                                                    activityId = current.id,
-                                                )
-                                            }
-                                        }
-                                        container.groupBuyReminderScheduler.onActivityDeleted(current)
-                                        container.groupBuyRepository.delete(id)
-                                        withContext(Dispatchers.Main.immediate) {
-                                            navController.popBackStack()
-                                        }
-                                        showMessage("已记录误判，后续同类消息会跳过")
-                                    }
+                                onDelete = {
+                                    scope.launch { deleteActivity(currentActivity) { navController.popBackStack() } }
                                 },
                             )
                         }

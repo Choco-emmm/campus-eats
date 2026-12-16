@@ -37,6 +37,11 @@ class CaptureAuditLogRepository(
 ) {
     private val dao = database.captureAuditLogDao()
 
+    suspend fun findLatestByActivityId(activityId: String): CaptureAuditLog? =
+        dao.findLatestByActivityId(activityId)
+            ?.takeIf { it.createdAtEpochMillis >= clock.nowEpochMillis() - RETENTION_DAYS * DAY_MILLIS }
+            ?.toDomain()
+
     /**
      * 捕获日志只展示真正落库的结果；旧版本写入的 `Rejected` 行不再展示，
      * 避免升级后把已被策略丢弃的私聊正文重新翻出来（随 7 天保留窗口自然过期）。

@@ -31,6 +31,7 @@ data class MealCaptureResult(
     val warnings: List<String>,
     /** AI 不可用后回退离线识别的用户可见提示；直传成功时为空。 */
     val fallbackHint: String? = null,
+    val fromAi: Boolean = false,
 ) {
     val selectable: List<MealCaptureCandidate> get() = candidates.filter { it.order.selectable }
     val needsSelection: Boolean get() = selectable.size > 1
@@ -122,7 +123,7 @@ class MealCaptureService(
             MealCaptureCandidate(order = order, matchedMerchant = matchMerchant(order.merchantName, all))
         }
         return Result.success(
-            MealCaptureResult(rawText = "", candidates = candidates, warnings = parsed.warnings),
+            MealCaptureResult(fromAi = true, rawText = "", candidates = candidates, warnings = parsed.warnings),
         )
     }
 
