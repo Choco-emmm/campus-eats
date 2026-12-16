@@ -93,15 +93,20 @@ fun NotificationSourceWizardDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "勾选要建为发团来源的会话，关联已有商家或新建；只读取群名与来源，不保存聊天正文。",
+                    "已绑定或已屏蔽的来源不会显示在此列表中",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-
                 if (rows.isEmpty()) {
                     Text(
-                        "当前没有可导入的群聊：通知栏没有活跃会话，近 7 天也没有未绑定的群消息。",
+                        "当前没有可新建的来源。你可以去「发团来源」列表管理已有来源，也可以上传微信群列表截图导入。",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        "勾选会话并关联已有商家或新建商家。只读取群名与来源，不保存聊天正文。",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
