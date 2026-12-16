@@ -556,7 +556,7 @@ class ArchitectureGuardrailTest {
     fun campusEatsApp_lineCountRatchet() {
         val appFile = File(resolveAppDir(), "src/main/java/com/campuseats/ui/CampusEatsApp.kt")
         val lineCount = appFile.readLines().size
-        val maxLines = 3200
+        val maxLines = 1200
         assertWithMessage(
             "CampusEatsApp.kt 当前 $lineCount 行，超过棘轮上限 $maxLines 行；" +
                 "新功能的状态编排与回调请提取到对应 ui/<feature>/ 协调器，不要继续内联膨胀根壳层。",
