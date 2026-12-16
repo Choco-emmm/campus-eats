@@ -44,6 +44,7 @@ class SmartConfigUiTest {
             ).merchant
             app.watchSourceRepository.save(merchant.id, "午餐群", WatchSourceType.GROUP_CHAT)
             if (secondGroup) {
+                clock.advanceByMillis(1) // 来源按创建时间升序展示，保证午餐群在前。
                 app.watchSourceRepository.save(merchant.id, "晚餐群", WatchSourceType.GROUP_CHAT)
                 app.merchantRepository.updateRuleNote(merchant.id, "每天开团")
                 app.durableInboxRepository.enqueue(InboxEnqueueRequest("晚餐群", "eve", "周五开团", clock.nowEpochMillis()))
@@ -123,6 +124,43 @@ class SmartConfigUiTest {
         ui.waitForText("近 7 天 5 条通知")
         // 纯本地来源的历史不能展示成 AI 学习成果。
         ui.onNodeWithTag("detail_suspected_rules_section").assertDoesNotExist()
+    }
+
+    @Test fun guidanceAppearsAtCombinedThresholdAndAnalyzesLargerSecondGroup() {
+        runBlocking {
+            app.preferencesRepository.updateL2Config("https://example.org", "model")
+            secret.write("test")
+        }
+        client.response = Result.success("""{"ruleNote":"周五开团"}""")
+        openDetail(secondGroup = true) // 已收到 1 条晚餐群通知。
+        val lunchCount = 2
+        val dinnerCount = GUIDE_MIN_SAMPLES - lunchCount
+        receive(lunchCount)
+        runBlocking {
+            repeat(dinnerCount - 2) {
+                app.durableInboxRepository.enqueue(
+                    InboxEnqueueRequest("晚餐群", "eve-$it", "今日晚餐$it", clock.nowEpochMillis()),
+                )
+            }
+        }
+        ui.waitForText("近 7 天 ${GUIDE_MIN_SAMPLES - 1} 条通知")
+        ui.onNodeWithText("午餐群 · $lunchCount 条").assertExists()
+        ui.onNodeWithText("晚餐群 · ${dinnerCount - 1} 条").assertExists()
+        ui.onNodeWithTag(SmartConfigTags.IGNORE).assertDoesNotExist()
+        ui.onNodeWithTag(SmartConfigTags.GUIDE_ANALYZE).assertDoesNotExist()
+
+        runBlocking {
+            app.durableInboxRepository.enqueue(
+                InboxEnqueueRequest("晚餐群", "extra", "周五晚餐加场", clock.nowEpochMillis()),
+            )
+        }
+        ui.waitForText("近 7 天 $GUIDE_MIN_SAMPLES 条通知")
+        ui.onNodeWithText("晚餐群 · $dinnerCount 条").assertExists()
+        ui.waitForTag(SmartConfigTags.GUIDE_ANALYZE).assertTextContains("晚餐群", substring = true)
+            .performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitForText("应用已选")
+        assertThat(client.calls.single().text).contains("晚餐群")
+        assertThat(client.calls.single().text).doesNotContain("午餐群")
     }
 
     @Test fun guidanceCountsSamplesAcrossGroupsAndIgnoresSeedBlockWords() {
