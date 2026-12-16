@@ -8,6 +8,17 @@ on:
   pull_request:
 
 jobs:
+  windows-tooling:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check build coordination, reports, recovery and cleanup in isolated repositories
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/test-build-tools.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File scripts/test-clean-build.ps1
+
   verify:
     name: Unit tests, Lint, and Debug APK
     runs-on: ubuntu-latest
@@ -38,6 +49,13 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      - name: Check verification task graph
+        run: |
+          ./gradlew verifyCampus --dry-run --console=plain > "$RUNNER_TEMP/verification-plan.txt"
+          for task in :app:testDebugUnitTest :release-tools:test :app:lintDebug :app:assembleDebug; do
+            grep -F "$task SKIPPED" "$RUNNER_TEMP/verification-plan.txt"
+          done
+
       - name: Run unit tests, Android Lint, and debug assemble
         run: ./gradlew verifyCampus --console=plain
 
@@ -46,7 +64,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-report
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            release-tools/build/reports/tests/test/
 
       - name: Upload lint report
         if: failure()
