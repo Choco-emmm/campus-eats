@@ -40,7 +40,7 @@ data class CaptureAuditLogEntity(
 @Dao
 interface CaptureAuditLogDao {
 
-    @Query("SELECT * FROM capture_audit_logs WHERE activityId = :activityId ORDER BY createdAtEpochMillis DESC, rowid DESC LIMIT 1")
+    @Query("SELECT * FROM capture_audit_logs WHERE activityId = :activityId AND outcome = 'AutoPromoted' ORDER BY createdAtEpochMillis DESC, rowid DESC LIMIT 1")
     suspend fun findLatestByActivityId(activityId: String): CaptureAuditLogEntity?
 
     @Query("SELECT * FROM capture_audit_logs ORDER BY createdAtEpochMillis DESC")

@@ -37,6 +37,7 @@ class CaptureAuditLogRepository(
 ) {
     private val dao = database.captureAuditLogDao()
 
+    /** 只追溯自动开团，后续截单和结团日志不是创建来源。 */
     suspend fun findLatestByActivityId(activityId: String): CaptureAuditLog? =
         dao.findLatestByActivityId(activityId)
             ?.takeIf { it.createdAtEpochMillis >= clock.nowEpochMillis() - RETENTION_DAYS * DAY_MILLIS }

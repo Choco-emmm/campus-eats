@@ -131,7 +131,7 @@ fun GroupBuyOrderEditorDialog(
     var etaStartEpochDay by remember(existing?.id) { mutableStateOf(existing?.etaStartEpochDay) }
     var etaEndEpochDay by remember(existing?.id) { mutableStateOf(existing?.etaEndEpochDay) }
     var etaManual by remember(existing?.id) { mutableStateOf(existing?.etaManuallyOverridden ?: false) }
-    val requestCalendar = rememberCalendarPermission()
+    val requestCalendar = LocalCalendarPermission.current.rememberRequest()
     var calendarSyncEnabled by remember(existing?.id) { mutableStateOf(existing?.calendarSyncEnabled ?: true) }
     var showEtaPicker by remember { mutableStateOf(false) }
     var notes by remember(existing?.id) { mutableStateOf(existing?.notes.orEmpty()) }

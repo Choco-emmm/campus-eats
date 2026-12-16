@@ -202,6 +202,7 @@ class GroupBuyActivityDetailUiTest {
                     merchantId = merchantId,
                     activityMode = GroupBuyActivityMode.CAMPUS_GROUP_MEAL,
                     summary = "已跟团待取餐",
+                    autoCaptured = true,
                     openAtEpochMillis = now - 3_600_000L,
                     cutoffAtEpochMillis = now + 3_600_000L,
                     pickupAtEpochMillis = now + 7_200_000L,
@@ -210,6 +211,12 @@ class GroupBuyActivityDetailUiTest {
                     bookingState = BookingState.ACCEPTING,
                 ),
             )
+            container.captureAuditLogRepository.record(
+                null, null, "午餐群", "下单", "AutoPromoted", false, activityId = act.id, hitKeyword = "下单",
+            )
+            container.captureAuditLogRepository.record(
+                null, null, "午餐群", "更新截单", "CutoffUpdated", false, activityId = act.id,
+            )
             container.groupBuyRepository.joinCampusActivity(act.id, null, "窗口取餐")
         }
 
@@ -217,6 +224,7 @@ class GroupBuyActivityDetailUiTest {
             CampusEatsApp(container = container, openGroupActivityId = joined.id)
         }
 
+        composeRule.waitForText("来源：午餐群 · 命中开团词「下单」")
         // 启动直达开团活动 ID 进入详情页而非编辑页
         composeRule.onNodeWithText("开团活动详情").assertIsDisplayed()
         composeRule.onNodeWithText("编辑开团活动").assertDoesNotExist()

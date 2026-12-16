@@ -140,7 +140,7 @@ fun GroupBuyActivityDetailHost(
     } ?: false
 
     val reason by produceState<String?>(null, activity) {
-        value = activity?.takeUnless { it.manuallyEdited }
+        value = activity?.takeUnless { container.preferencesRepository.isActiveImportActivity(it.id) }
             ?.let { container.captureAuditLogRepository.findLatestByActivityId(it.id) }
             ?.let { audit ->
                 audit.title?.let { name ->

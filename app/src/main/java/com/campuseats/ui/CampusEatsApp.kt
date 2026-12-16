@@ -59,7 +59,7 @@ import com.campuseats.core.ChannelLaunchStatus
 import com.campuseats.parser.L2AssistOutcome
 import com.campuseats.parser.TokenUsage
 import com.campuseats.parser.L2Draft
-import com.campuseats.parser.ParseMode
+import com.campuseats.ui.groupbuy.rememberSourceUpgrades
 import com.campuseats.parser.WatchSourceType
 import com.campuseats.recommend.RecommendationFilters
 import com.campuseats.reminder.PriceCheckChainLauncher
@@ -102,10 +102,9 @@ import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
 import com.campuseats.ui.groupbuy.GroupBuyOrderEditorDialog
-import com.campuseats.ui.groupbuy.CALENDAR_FAILURE
-import com.campuseats.ui.groupbuy.rememberCalendarPermission
-import com.campuseats.ui.groupbuy.saveMessage
-import com.campuseats.storage.GroupBuyOrderDraft
+import androidx.compose.runtime.CompositionLocalProvider
+import com.campuseats.ui.groupbuy.LocalCalendarPermission
+import com.campuseats.ui.groupbuy.rememberCalendarCoordinator
 import com.campuseats.ui.groupbuy.GroupBuysAndLeadsSection
 import com.campuseats.ui.groupbuy.GroupQuickCaptureBar
 import com.campuseats.ui.groupbuy.UrgentGroupMealBanner
@@ -245,6 +244,22 @@ fun CampusEatsApp(
     openGroupActivityId: String? = null,
     openPurchaseAdvice: Boolean = false,
 ) {
+    CompositionLocalProvider(LocalCalendarPermission provides container.calendarPermissionPort) {
+        CampusEatsContent(container, homeSlots, merchantRecordsSlot, sharedText, sharedImageUris,
+            openGroupActivityId, openPurchaseAdvice)
+    }
+}
+
+@Composable
+private fun CampusEatsContent(
+    container: AppContainer,
+    homeSlots: HomeScreenSlots?,
+    merchantRecordsSlot: (@Composable (String) -> Unit)?,
+    sharedText: String?,
+    sharedImageUris: List<String>,
+    openGroupActivityId: String?,
+    openPurchaseAdvice: Boolean,
+) {
     CampusEatsTheme {
         val navController = rememberNavController()
         val snackbarHostState = remember { SnackbarHostState() }
@@ -269,26 +284,7 @@ fun CampusEatsApp(
             }
         }
 
-        val requestCalendar = rememberCalendarPermission()
-        fun saveOrder(
-            draft: GroupBuyOrderDraft,
-            merchantName: String,
-            merchantId: String? = null,
-            afterSave: () -> Unit = {},
-        ) {
-            fun persist(granted: Boolean) {
-                scope.launch {
-                    val order = if (granted) draft else draft.copy(calendarSyncEnabled = false)
-                    runCatching { container.groupBuyOrderFulfillmentService.save(order, merchantName, merchantId) }
-                        .onSuccess {
-                            afterSave()
-                            showMessage(if (granted) it.saveMessage() else "已保存跟团订单。$CALENDAR_FAILURE")
-                        }
-                        .onFailure { showMessage(it.message ?: "保存跟团订单失败") }
-                }
-            }
-            if (draft.calendarSyncEnabled) requestCalendar(::persist) else persist(true)
-        }
+        val calendar = rememberCalendarCoordinator(container, ::showMessage)
 
         // 智能捕获协调：分桶预填 / 纠偏条 / 类型选择条 / 面板与相机状态由宿主持有。
         val captureHost = rememberSmartCaptureHost(
@@ -383,40 +379,15 @@ fun CampusEatsApp(
         val watchSources by remember {
             container.watchSourceRepository.observeAll()
         }.collectAsState(initial = emptyList())
-        var dismissedUpgradeSourceIds by remember { mutableStateOf(emptySet<String>()) }
         val aiCredentialsConfigured = preferences.l2BaseUrl.isNotBlank() &&
             preferences.l2ModelName.isNotBlank() &&
             !container.l2SecretStore.read().isNullOrBlank()
-        val deleteCounts by remember(container) {
-            container.preferencesRepository.observeFalsePositiveDeleteCounts()
-        }.collectAsState(initial = emptyMap())
-        val irregularSourceHints = remember(
-            deleteCounts,
-            watchSources,
-            groupBuyActivities,
-            aiCredentialsConfigured,
-            dismissedUpgradeSourceIds,
-        ) {
-            IrregularSourceUpgradeEvaluator.evaluate(
-                watchSources = watchSources,
-                activities = groupBuyActivities,
-                nowMillis = container.clock.nowEpochMillis(),
-                aiConfigured = aiCredentialsConfigured,
-                dismissedSourceIds = dismissedUpgradeSourceIds,
-                deleteCounts = deleteCounts,
-            )
-        }
-        val upgradeSourceToAiHosted: (com.campuseats.storage.WatchSource) -> Unit = { source ->
-            scope.launch {
-                runCatching {
-                    container.watchSourceRepository.setParseMode(source.id, ParseMode.AI_HOSTED)
-                }.onFailure { showMessage(it.message ?: "切换 AI 托管失败") }
-                    .onSuccess { showMessage("已为「${source.sourceName}」开启 AI 托管") }
-            }
-        }
+        val upgrades = rememberSourceUpgrades(
+            container, watchSources, groupBuyActivities, aiCredentialsConfigured, ::showMessage,
+        )
         val deleteActivity = activityDeletionHandler(
-            container, snackbarHostState, irregularSourceHints, upgradeSourceToAiHosted,
-        ) { dismissedUpgradeSourceIds = dismissedUpgradeSourceIds + it }
+            container, snackbarHostState, upgrades.hints, upgrades.upgrade, upgrades.dismiss,
+        )
         val pickupPoints by remember {
             container.pickupPointRepository.observeAll()
         }.collectAsState(initial = emptyList())
@@ -1073,18 +1044,7 @@ fun CampusEatsApp(
                             container.preferencesRepository.updateDefaultReminderLeadMinutes(minutes)
                         }
                     },
-                    onToggleCalendarSync = { enabled ->
-                        fun toggle(granted: Boolean) {
-                            if (!granted) return showMessage(CALENDAR_FAILURE)
-                            scope.launch {
-                                container.preferencesRepository.setCalendarSyncEnabled(enabled)
-                                if (!container.groupBuyReminderScheduler.onCalendarSyncToggled(enabled)) {
-                                    showMessage(CALENDAR_FAILURE)
-                                }
-                            }
-                        }
-                        if (enabled) requestCalendar(::toggle) else toggle(true)
-                    },
+                    onToggleCalendarSync = calendar::toggle,
                     onAssistLead = { lead -> requestLeadL2(lead) },
                     leadL2Outcomes = leadL2Outcomes,
                     leadL2Errors = leadL2Errors,
@@ -1123,10 +1083,10 @@ fun CampusEatsApp(
                     onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
                     onSaveOrder = { draft ->
                         val activity = groupBuyActivities.firstOrNull { it.id == draft.activityId }
-                        saveOrder(draft, activity?.merchantId?.let { merchantNames[it] } ?: "商家")
+                        calendar.saveOrder(draft, activity?.merchantId?.let { merchantNames[it] } ?: "商家")
                     },
                     onSaveQuickOrder = { draft, merchantId ->
-                        saveOrder(draft, merchantNames[merchantId] ?: "商家", merchantId)
+                        calendar.saveOrder(draft, merchantNames[merchantId] ?: "商家", merchantId)
                     },
                     onDeleteOrder = { order ->
                         scope.launch {
@@ -1171,12 +1131,10 @@ fun CampusEatsApp(
                     },
                     pickupPointName = { id -> pickupPoints.find { it.id == id }?.name },
                     upgradeHintForActivity = { activity ->
-                        IrregularSourceUpgradeEvaluator.hintForMerchant(irregularSourceHints, activity.merchantId)
+                        IrregularSourceUpgradeEvaluator.hintForMerchant(upgrades.hints, activity.merchantId)
                     },
-                    onUpgradeSourceToAiHosted = upgradeSourceToAiHosted,
-                    onDismissUpgradeHint = { sourceId ->
-                        dismissedUpgradeSourceIds = dismissedUpgradeSourceIds + sourceId
-                    },
+                    onUpgradeSourceToAiHosted = upgrades.upgrade,
+                    onDismissUpgradeHint = upgrades.dismiss,
                 )
             },
             pantryBody = { bodyModifier, contentPadding ->
@@ -1766,11 +1724,9 @@ fun CampusEatsApp(
                                     }.onFailure { showMessage(it.message ?: "更新发团来源失败") }
                                 }
                             },
-                            irregularSourceHints = irregularSourceHints,
-                            onUpgradeSourceToAiHosted = upgradeSourceToAiHosted,
-                            onDismissUpgradeHint = { sourceId ->
-                                dismissedUpgradeSourceIds = dismissedUpgradeSourceIds + sourceId
-                            },
+                            irregularSourceHints = upgrades.hints,
+                            onUpgradeSourceToAiHosted = upgrades.upgrade,
+                            onDismissUpgradeHint = upgrades.dismiss,
                             onToggleSignalCreatesActivity = { id, enabled ->
                                 scope.launch {
                                     runCatching {
@@ -2291,7 +2247,7 @@ fun CampusEatsApp(
                                     captureHost.clearPrefillOrder()
                                 },
                                 onSave = { draft ->
-                                    saveOrder(draft, merchantNames[activity.merchantId] ?: "商家") {
+                                    calendar.saveOrder(draft, merchantNames[activity.merchantId] ?: "商家") {
                                         pickedActivity = null
                                         navController.popBackStack()
                                     }
@@ -2935,7 +2891,7 @@ fun CampusEatsApp(
                             onLogMeal = { draft -> mealPrefill = draft; draft.merchantId?.let { navController.navigate(AppRoutes.newMealRecord(it)) } },
                             onSavePantryDraft = pantryTracked::savePantryDraft,
                             onOpenAiSettings = { navController.navigate(AppRoutes.BYOK_SETTINGS) },
-                            onSaveOrder = { draft, name -> saveOrder(draft, name) },
+                            onSaveOrder = { draft, name -> calendar.saveOrder(draft, name) },
                             onQuickCreateMerchant = quickCreateMerchant, onShowMessage = ::showMessage,
                         )
                     }

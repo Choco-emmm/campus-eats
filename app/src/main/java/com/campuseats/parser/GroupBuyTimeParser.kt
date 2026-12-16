@@ -49,6 +49,7 @@ object GroupBuyTimeParser {
 
     /** 餐段复合名词含「下午 / 午」字样，判断 12 小时制时段移位时需先屏蔽，避免把上午截团误移到夜间。 */
     private val MEAL_SLOT_NOUNS = Regex("""下午餐|下午茶""")
+    private val OPEN_KEYWORDS = arrayOf("开团", "开订", "开啦", "下单", "报名", "参团", "开售", "开始接龙")
     private val CUTOFF_KEYWORDS = arrayOf(
         "截团", "截单", "截止", "停接",
         "停止接龙", "停止接单", "停止报名", "截止报名",
@@ -163,7 +164,7 @@ object GroupBuyTimeParser {
             if (first != null && second != null) {
                 val cutoff = containsAny(clause, *CUTOFF_KEYWORDS)
                 val pickup = containsAny(clause, "配送", "派送", "送达", "取餐", "自取", "自提", "拿餐", "取货")
-                val opening = containsAny(clause, "开团", "开订", "开售", "开始接龙")
+                val opening = containsAny(clause, *OPEN_KEYWORDS)
                 val bucket = resolveBucket(clause, first)
                 return listOf(
                     ClauseSlot(
@@ -213,7 +214,7 @@ object GroupBuyTimeParser {
         when {
             containsAny(clause, *CUTOFF_KEYWORDS) -> cutoffMinute = minute
             containsAny(clause, "取餐", "自取", "自提", "拿餐", "取货") -> pickupMinute = minute
-            containsAny(clause, "开团", "开订", "开啦", "下单", "报名", "参团", "开售") -> openMinute = minute
+            containsAny(clause, *OPEN_KEYWORDS) -> openMinute = minute
             else -> pickupMinute = minute
         }
         val bucket = resolveBucket(clause, openMinute ?: cutoffMinute ?: pickupMinute)
