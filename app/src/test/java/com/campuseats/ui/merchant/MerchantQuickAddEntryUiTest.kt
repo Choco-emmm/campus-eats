@@ -6,7 +6,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -23,6 +22,9 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForCondition
+import com.campuseats.testutil.waitForNode
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.CampusEatsApp
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -101,18 +103,12 @@ class MerchantQuickAddEntryUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("merchant_card_$existingMerchantId").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("merchant_card_$existingMerchantId").assertIsDisplayed()
+        composeRule.waitForTag("merchant_card_$existingMerchantId").assertIsDisplayed()
 
         // 已有商家列表时「新增商家」入口仍可见可用：点击后打开同一建档表单。
         composeRule.onNodeWithTag("fab_create_merchant").assertIsDisplayed()
         composeRule.onNodeWithTag("fab_create_merchant").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("merchant_name_input").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("merchant_name_input").assertIsDisplayed()
+        composeRule.waitForTag("merchant_name_input").assertIsDisplayed()
         composeRule.onNodeWithTag("merchant_name_input").performTextInput("新开店")
     }
 
@@ -121,28 +117,27 @@ class MerchantQuickAddEntryUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
-        composeRule.onNodeWithTag("pantry_add_button").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("pantry_add_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("囤货贝果")
+        composeRule.waitForTag("pantry_name_input").performTextInput("囤货贝果")
 
-        composeRule.onNodeWithTag("pantry_merchant_open").performClick()
+        composeRule.waitForTag("pantry_merchant_open").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("pantry_merchant_quick_create").performClick()
-        composeRule.onNodeWithTag("pantry_merchant_new_name").performTextInput("快建品牌")
+        composeRule.waitForTag("pantry_merchant_quick_create").performClick()
+        composeRule.waitForTag("pantry_merchant_new_name").performTextInput("快建品牌")
         composeRule.onNodeWithTag("pantry_merchant_new_confirm").performClick()
         composeRule.waitForIdle()
 
         // 快建成功后新商家被选中，选择器标题回显新商家名。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("pantry_merchant_selected").and(hasText("快建品牌")))
-                .fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForNode(hasTestTag("pantry_merchant_selected") and hasText("快建品牌"))
         composeRule.onNodeWithTag("pantry_merchant_selected").assertTextEquals("快建品牌")
 
         composeRule.onNodeWithTag("pantry_save_button").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitForCondition("saved pantry draft") {
+            runBlocking { container.pantryRepository.observeStock().first().isNotEmpty() }
+        }
 
         val stock = runBlocking { container.pantryRepository.observeStock().first() }
         assertThat(stock).hasSize(1)

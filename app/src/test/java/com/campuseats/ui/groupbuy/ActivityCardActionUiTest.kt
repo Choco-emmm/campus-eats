@@ -3,7 +3,6 @@ package com.campuseats.ui.groupbuy
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.campuseats.storage.BookingState
@@ -17,6 +16,8 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.SupplyMode
 import com.campuseats.testutil.setScrollableThemedContent
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -132,7 +133,7 @@ class ActivityCardActionUiTest {
         rule.onNodeWithTag("delete_activity_a-preview").assertDoesNotExist()
 
         rule.onNodeWithTag("activity_overflow_a-preview").performClick()
-        rule.onNodeWithTag("delete_activity_a-preview").assertIsDisplayed()
+        rule.waitForTag("delete_activity_a-preview").assertIsDisplayed()
         rule.onNodeWithTag("delete_activity_a-preview").performClick()
         assertThat(deletedIds).containsExactly("a-preview")
     }
@@ -206,7 +207,7 @@ class ActivityCardActionUiTest {
         // 切全部并展开已截单分区：只有缺收货时刻的截单团出现按钮。
         rule.onNodeWithTag("segment_ALL").performScrollTo().performClick()
         rule.onNodeWithTag("cutoff_section").performScrollTo().performClick()
-        rule.onNodeWithTag("confirm_receipt_a-cut-nopick").performScrollTo().assertIsDisplayed()
+        rule.waitForTag("confirm_receipt_a-cut-nopick").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("confirm_receipt_a-cut-pick").assertDoesNotExist()
 
         rule.onNodeWithTag("confirm_receipt_a-cut-nopick").performClick()
@@ -247,7 +248,7 @@ class ActivityCardActionUiTest {
         // 已结束的场归入历史分区，收货按钮不再出现。
         rule.onNodeWithTag("confirm_receipt_a-cut-nopick").assertDoesNotExist()
         rule.onNodeWithTag("segment_HISTORY").performScrollTo().performClick()
-        rule.onNodeWithText("线上吐司").performScrollTo().assertIsDisplayed()
+        rule.waitForText("线上吐司").performScrollTo().assertIsDisplayed()
     }
 
     @Test

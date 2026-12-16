@@ -2,11 +2,8 @@ package com.campuseats.ui
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -33,6 +30,7 @@ import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -146,12 +144,12 @@ class TrackedPantryStapleUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
-        composeRule.onNodeWithTag("pantry_consume_$PANTRY_ID").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("pantry_consume_$PANTRY_ID").performClick()
 
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
         composeRule.onNodeWithTag("pantry_toggle_depleted").performClick()
-        composeRule.onNodeWithTag("pantry_staple_$PANTRY_ID").performClick()
+        composeRule.waitForTag("pantry_staple_$PANTRY_ID").performClick()
 
         // 等待转常回购写库落地：轮询仓储直到该囤货单品进入常回购标记。
         var pantryEntry: TrackedItem? = null

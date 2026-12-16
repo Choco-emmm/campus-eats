@@ -19,6 +19,7 @@ import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.MerchantStance
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -59,7 +60,7 @@ class MerchantDetailBookingWindowUiTest {
         composeRule.onNodeWithTag("rule_dialog_offset_input").assertDoesNotExist()
 
         composeRule.onNodeWithTag("rule_dialog_preset_lunch_prev_evening").performClick()
-        composeRule.onNodeWithTag("rule_dialog_offset_prev_day").assertIsSelected()
+        composeRule.waitForTag("rule_dialog_offset_prev_day").assertIsSelected()
         composeRule.onNodeWithTag("rule_dialog_preview")
             .assertTextContains("每天：前一天 20:00 开订 → 当天 11:00 截单")
 
@@ -95,11 +96,11 @@ class MerchantDetailBookingWindowUiTest {
 
         composeRule.onNodeWithTag("detail_booking_rules_add").performScrollTo().performClick()
         // Default is 09:00 -> 11:00 same day.
-        composeRule.onNodeWithTag("rule_dialog_offset_same_day").assertIsSelected()
+        composeRule.waitForTag("rule_dialog_offset_same_day").assertIsSelected()
 
         // Open time picker -> switch to keyboard TimeInput -> set 20:00 -> confirm.
         composeRule.onNodeWithTag("rule_dialog_open_time").performScrollTo().performClick()
-        composeRule.onNodeWithTag("rule_dialog_time_picker").assertIsDisplayed()
+        composeRule.waitForTag("rule_dialog_time_picker").assertIsDisplayed()
         composeRule.onNodeWithTag("rule_dialog_time_picker_toggle_input").performClick()
         composeRule.waitForIdle()
         val timeInputs = composeRule.onAllNodes(hasSetTextAction(), useUnmergedTree = true)
@@ -108,7 +109,7 @@ class MerchantDetailBookingWindowUiTest {
         composeRule.onNodeWithTag("rule_dialog_time_picker_confirm").performClick()
 
         // Automatically switched to 前一天开订 (offset = 1) because 20:00 > 11:00.
-        composeRule.onNodeWithTag("rule_dialog_offset_prev_day").assertIsSelected()
+        composeRule.waitForTag("rule_dialog_offset_prev_day").assertIsSelected()
         composeRule.onNodeWithTag("rule_dialog_preview")
             .assertTextContains("每天：前一天 20:00 开订 → 当天 11:00 截单")
 
@@ -220,7 +221,7 @@ class MerchantDetailBookingWindowUiTest {
         composeRule.onNodeWithTag("rule_dialog_cutoff_clear").performScrollTo().performClick()
 
         composeRule.onNodeWithTag("booking_rule_pickup_time").performScrollTo().performClick()
-        composeRule.onNodeWithTag("rule_dialog_time_picker").assertIsDisplayed()
+        composeRule.waitForTag("rule_dialog_time_picker").assertIsDisplayed()
         composeRule.onNodeWithTag("rule_dialog_time_picker_toggle_input").performClick()
         composeRule.waitForIdle()
         val timeInputs = composeRule.onAllNodes(hasSetTextAction(), useUnmergedTree = true)

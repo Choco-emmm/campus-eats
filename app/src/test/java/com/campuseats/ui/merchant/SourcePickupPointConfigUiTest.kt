@@ -25,6 +25,8 @@ import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.scrollAndClickTag
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CompletableDeferred
@@ -131,9 +133,9 @@ class SourcePickupPointConfigUiTest {
         composeRule.onNodeWithText("未单独指定时继承商家默认（2 个）").assertIsDisplayed()
 
         composeRule.onNodeWithTag("detail_source_edit_point_pp-3").performClick()
-        composeRule.onNodeWithTag("detail_source_edit_restore_default").assertIsDisplayed()
+        composeRule.waitForTag("detail_source_edit_restore_default").assertIsDisplayed()
         composeRule.onNodeWithTag("detail_source_edit_restore_default").performClick()
-        composeRule.onNodeWithText("未单独指定时继承商家默认（2 个）").assertIsDisplayed()
+        composeRule.waitForText("未单独指定时继承商家默认（2 个）").assertIsDisplayed()
 
         composeRule.onNodeWithTag("detail_source_edit_point_pp-3").performClick()
         composeRule.onNodeWithTag("detail_source_edit_save").performClick()
@@ -170,7 +172,7 @@ class SourcePickupPointConfigUiTest {
         composeRule.onNodeWithText("未单独指定时继承商家默认（2 个）").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("watch_points_${inheriting.id.hashCode()}").performScrollTo().performClick()
-        composeRule.onNodeWithTag("watch_points_inherit_hint").assertIsDisplayed()
+        composeRule.waitForTag("watch_points_inherit_hint").assertIsDisplayed()
         composeRule.onNodeWithTag("watch_point_edit_${"pp-3".hashCode()}").performClick()
         composeRule.onNodeWithTag("watch_points_save").performClick()
         assertThat(updatedPoints.last()).containsExactly("pp-3")

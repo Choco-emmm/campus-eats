@@ -137,10 +137,25 @@ ksp {
     arg("room.generateKotlin", "true")
 }
 
-// 偶发失败先重跑一次再判红：真回归仍会连续失败，纯抖动不再占用一整轮 CI。
-// maxFailures 是「单个测试类最多重试数」的上限，避免大面积红时把一轮测试拖成两轮。
+// Robolectric Compose tests share one worker on CI. Keep non-UI failures visible on the first run.
 tasks.withType<Test>().configureEach {
+    maxParallelForks = 1
     retry {
+        filter {
+            includeClasses.addAll(
+                "com.campuseats.*UiTest",
+                "com.campuseats.capture.AiRuleEditAndWindowAdjust261Test",
+                "com.campuseats.capture.HostedSummaryAndGate260Test",
+                "com.campuseats.capture.IrregularSourceUpgrade262Test",
+                "com.campuseats.ui.eat.DailyRecommendationHostIntegrationTest",
+                "com.campuseats.ui.groupbuy.LeadConvertPrefillIntegrationTest",
+                "com.campuseats.ui.groupbuy.StopClosureLeadUiIntegrationTest",
+                "com.campuseats.ui.ModelSettingsScreenTest",
+                "com.campuseats.ui.PickupPointsScreenTest",
+                "com.campuseats.ui.TrackedItemsSectionDirectTest",
+                "com.campuseats.ui.theme.CampusEatsThemeTest",
+            )
+        }
         maxRetries.set(1)
         maxFailures.set(5)
         failOnPassedAfterRetry.set(false)

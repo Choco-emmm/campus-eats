@@ -22,6 +22,7 @@ import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.setThemedContent
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.merchant.MerchantListScreen
 import com.campuseats.ui.pantry.PantryEditorDialog
 import com.google.common.truth.Truth.assertThat
@@ -89,8 +90,8 @@ class PantryMerchantQuickCreateUiTest {
     private fun openPantryEditor() {
         composeRule.setContent { CampusEatsApp(container = container) }
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
-        composeRule.onNodeWithTag("pantry_add_button").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("pantry_add_button").performClick()
         composeRule.waitForIdle()
     }
 
@@ -113,12 +114,12 @@ class PantryMerchantQuickCreateUiTest {
         }
 
         // 先填品名，验证快建返回后草稿不丢。
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("囤货贝果")
+        composeRule.waitForTag("pantry_name_input").performTextInput("囤货贝果")
 
-        composeRule.onNodeWithTag("pantry_merchant_open").performClick()
+        composeRule.waitForTag("pantry_merchant_open").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("pantry_merchant_quick_create").performClick()
-        composeRule.onNodeWithTag("pantry_merchant_new_name").performTextInput("快建品牌")
+        composeRule.waitForTag("pantry_merchant_quick_create").performClick()
+        composeRule.waitForTag("pantry_merchant_new_name").performTextInput("快建品牌")
         composeRule.onNodeWithTag("pantry_merchant_new_mode_RETAIL_BRAND").performClick()
         composeRule.onNodeWithTag("pantry_merchant_new_confirm").performClick()
         composeRule.waitForIdle()
@@ -149,12 +150,12 @@ class PantryMerchantQuickCreateUiTest {
             )
         }
 
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("囤货木耳")
+        composeRule.waitForTag("pantry_name_input").performTextInput("囤货木耳")
 
-        composeRule.onNodeWithTag("pantry_merchant_open").performClick()
+        composeRule.waitForTag("pantry_merchant_open").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("pantry_merchant_quick_create").performClick()
-        composeRule.onNodeWithTag("pantry_merchant_new_name").performTextInput("未建成品牌")
+        composeRule.waitForTag("pantry_merchant_quick_create").performClick()
+        composeRule.waitForTag("pantry_merchant_new_name").performTextInput("未建成品牌")
         composeRule.onNodeWithTag("pantry_merchant_new_cancel").performClick()
         composeRule.waitForIdle()
 
@@ -199,8 +200,8 @@ class PantryMerchantQuickCreateUiTest {
     fun pantrySave_existingMerchant_persistsBoundItem() {
         openPantryEditor()
 
-        composeRule.onNodeWithTag("pantry_merchant_chip_$existingMerchantId").performClick()
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("贝果")
+        composeRule.waitForTag("pantry_merchant_chip_$existingMerchantId").performClick()
+        composeRule.waitForTag("pantry_name_input").performTextInput("贝果")
         composeRule.onNodeWithTag("pantry_save_button").performClick()
         composeRule.waitForIdle()
 
@@ -216,7 +217,7 @@ class PantryMerchantQuickCreateUiTest {
         openPantryEditor()
 
         composeRule.onNodeWithTag("pantry_source_label_input").performTextInput("老妈寄的")
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("木耳")
+        composeRule.waitForTag("pantry_name_input").performTextInput("木耳")
         composeRule.onNodeWithTag("pantry_save_button").performClick()
         composeRule.waitForIdle()
 

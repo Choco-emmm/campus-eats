@@ -23,6 +23,7 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.FakeNotificationGateway
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.settings.NotifyCaptureSettingsScreen
 import com.campuseats.ui.settings.keywordLexiconSummary
 import com.google.common.truth.Truth.assertThat
@@ -175,7 +176,7 @@ class NotifySettingsUiTest {
         composeRule.onNodeWithTag("tab_PROFILE").performClick()
         composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
 
-        composeRule.onNodeWithText("明天 11:40 开团").performScrollTo().assertIsDisplayed()
+        composeRule.waitForText("明天 11:40 开团").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("已捕获线索", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("notify_clear_audit_button").performScrollTo().performClick()
         waitLogsEmpty()

@@ -3,6 +3,7 @@ package com.campuseats.ui
 import android.content.Context
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +25,9 @@ import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForNode
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -119,6 +123,7 @@ class PantryNavRestockUiTest {
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
 
+        composeRule.waitForNode(hasTestTag("home_top_bar_title") and hasText("开团·囤货"))
         composeRule.onNodeWithTag("home_top_bar_title").assert(hasText("开团·囤货"))
         // 页内两个切换项：开团 / 囤货。
         composeRule.onNodeWithTag("group_subtab_GROUP").assertIsDisplayed()
@@ -132,19 +137,19 @@ class PantryNavRestockUiTest {
         composeRule.setContent { CampusEatsApp(container = container) }
 
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
-        composeRule.onNodeWithTag("group_subtab_PANTRY").performClick()
+        composeRule.waitForTag("group_subtab_PANTRY").performClick()
 
         // 默认展示现货。
-        composeRule.onNodeWithTag("pantry_card_$ITEM_ID").assertIsDisplayed()
+        composeRule.waitForTag("pantry_card_$ITEM_ID").assertIsDisplayed()
 
         // 消耗至耗尽：耗尽信号保留，批次进入历史。
-        composeRule.onNodeWithTag("pantry_consume_$ITEM_ID").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitForTag("pantry_consume_$ITEM_ID").performClick()
+        composeRule.waitForText("历史批次 1")
 
         composeRule.onNodeWithTag("pantry_toggle_depleted").performClick()
-        composeRule.onNodeWithTag("pantry_card_$ITEM_ID").assertIsDisplayed()
+        composeRule.waitForTag("pantry_card_$ITEM_ID").assertIsDisplayed()
         // 历史批次可加入常回购，也可发起补货。
-        composeRule.onNodeWithTag("pantry_staple_$ITEM_ID").assertIsDisplayed()
+        composeRule.waitForTag("pantry_staple_$ITEM_ID").assertIsDisplayed()
         composeRule.onNodeWithTag("pantry_restock_$ITEM_ID").assertIsDisplayed()
     }
 }

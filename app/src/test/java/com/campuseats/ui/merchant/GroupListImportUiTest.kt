@@ -2,7 +2,6 @@ package com.campuseats.ui.merchant
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -32,6 +31,7 @@ import com.campuseats.testutil.TestFixtures
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.setThemedContent
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -149,9 +149,7 @@ class GroupListImportUiTest {
         )
 
         // 带入图片直接识别，不要求二次选图。
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("group_list_row_0")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("group_list_row_0")
         composeRule.onNodeWithTag("group_list_name_0").assertIsDisplayed()
         composeRule.onAllNodesWithTag("group_list_row_1").fetchSemanticsNodes().isNotEmpty()
         assertThat(photoPort.requestedUris).containsExactly("content://demo/group-list.png")
@@ -196,9 +194,7 @@ class GroupListImportUiTest {
 
         mount(onConfirm = { saved = it }, photoPort = RecordingPhotoPort())
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodes(hasTestTag("group_list_row_0")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForTag("group_list_row_0")
 
         composeRule.onNodeWithTag("group_list_cancel").performClick()
         composeRule.waitForIdle()

@@ -14,6 +14,7 @@ import com.campuseats.capture.FavoritesImportPreviewItem
 import com.campuseats.capture.FavoritesPlatform
 import com.campuseats.storage.MerchantStance
 import com.campuseats.testutil.setThemedContent
+import com.campuseats.testutil.waitForTag
 import com.campuseats.ui.merchant.FavoritesImportScreen
 import com.campuseats.ui.merchant.FavoritesImportUiState
 import com.google.common.truth.Truth.assertThat
@@ -107,7 +108,7 @@ class FavoritesImportUiTest {
         composeRule.onNodeWithTag("favorites_delete_0").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("favorites_name_0").assertTextContains("半糖烘焙")
+        composeRule.waitForTag("favorites_name_0").assertTextContains("半糖烘焙")
     }
 
     @Test

@@ -23,6 +23,8 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.FakeNotificationGateway
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForTag
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.settings.KeywordLexiconScreen
 import com.campuseats.ui.settings.keywordLexiconSummary
 import com.google.common.truth.Truth.assertThat
@@ -204,7 +206,7 @@ class KeywordLexiconUiTest {
         composeRule.onNodeWithTag("profile_notify").performScrollTo().performClick()
         composeRule.onNodeWithTag("keyword_lexicon_entry").performScrollTo().performClick()
 
-        composeRule.onNodeWithText("全局词表").assertIsDisplayed()
+        composeRule.waitForText("全局词表").assertIsDisplayed()
         composeRule.onNodeWithTag("lexicon_input").performScrollTo().performTextInput("出炉")
         composeRule.onNodeWithTag("lexicon_add").performClick()
 
@@ -230,7 +232,7 @@ class KeywordLexiconUiTest {
         composeRule.onNodeWithTag("keyword_lexicon_entry").performScrollTo().performClick()
 
         // 全新安装未记录种子指纹：一次性提示横幅可见。
-        composeRule.onNodeWithTag("lexicon_new_seed_hint").assertIsDisplayed()
+        composeRule.waitForTag("lexicon_new_seed_hint").assertIsDisplayed()
 
         composeRule.onNodeWithTag("lexicon_new_seed_hint_ack")
             .performScrollTo()

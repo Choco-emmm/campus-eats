@@ -169,19 +169,19 @@ class GroupBuyActivityDetailUiTest {
 
         // 1. 首页「现在可订」点击进入详情页而非直接编辑页
         composeRule.onNodeWithTag("home_bookable_meal_${activity.id}").performScrollTo().performClick()
-        composeRule.onNodeWithText("开团活动详情").assertIsDisplayed()
+        composeRule.waitForText("开团活动详情").assertIsDisplayed()
         composeRule.onNodeWithText("编辑开团活动").assertDoesNotExist()
         composeRule.onNodeWithTag("activity_detail_edit").performClick()
-        composeRule.onNodeWithText("编辑开团活动").assertIsDisplayed()
+        composeRule.waitForText("编辑开团活动").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.onNodeWithTag("activity_detail_back").performClick()
 
         // 2. 商家详情「正在开的团」点击进入详情页
         composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("merchant_card_$merchantId").performScrollTo().performClick()
+        composeRule.waitForTag("merchant_card_$merchantId").performScrollTo().performClick()
         composeRule.onNodeWithTag("merchant_active_activity_0").performScrollTo().performClick()
-        composeRule.onNodeWithText("开团活动详情").assertIsDisplayed()
+        composeRule.waitForText("开团活动详情").assertIsDisplayed()
         composeRule.onNodeWithTag("activity_detail_back").performClick()
         composeRule.onNodeWithContentDescription("返回").performClick()
 
@@ -189,7 +189,7 @@ class GroupBuyActivityDetailUiTest {
         composeRule.onNodeWithTag("tab_GROUP_BUYS").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("activity_card_0").performScrollTo().performClick()
-        composeRule.onNodeWithText("开团活动详情").assertIsDisplayed()
+        composeRule.waitForText("开团活动详情").assertIsDisplayed()
         composeRule.onNodeWithTag("activity_detail_back").performClick()
     }
 
@@ -224,7 +224,7 @@ class GroupBuyActivityDetailUiTest {
 
         // 首页「待取餐」点击进入详情页
         composeRule.onNodeWithTag("home_pending_pickup_${joined.id}").performScrollTo().performClick()
-        composeRule.onNodeWithText("开团活动详情").assertIsDisplayed()
+        composeRule.waitForText("开团活动详情").assertIsDisplayed()
     }
 
     @Test
@@ -256,7 +256,7 @@ class GroupBuyActivityDetailUiTest {
         composeRule.onNodeWithText("该开团活动已删除或不存在").assertIsDisplayed()
         composeRule.onNodeWithTag("activity_detail_missing_back").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tab_TODAY").assertIsDisplayed()
+        composeRule.waitForTag("tab_TODAY").assertIsDisplayed()
     }
 
     @Test
@@ -323,17 +323,16 @@ class GroupBuyActivityDetailUiTest {
         composeRule.onAllNodesWithText("快递", substring = true).assertCountEquals(0)
 
         composeRule.onNodeWithTag("activity_detail_log_meal").performScrollTo().performClick()
-        composeRule.onNodeWithTag("meal_slot_DINNER").performScrollTo().assertIsSelected()
+        composeRule.waitForTag("meal_slot_DINNER").performScrollTo().assertIsSelected()
         composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.waitForText("开团活动详情")
 
         // 返回首页再进同一商家手动新记一餐，确认不携带过期 mealPrefill
         composeRule.onNodeWithTag("activity_detail_back").performClick()
-        composeRule.waitForTag("tab_MERCHANTS")
-        composeRule.onNodeWithTag("tab_MERCHANTS").performClick()
-        composeRule.onNodeWithTag("merchant_card_$merchantId").performScrollTo().performClick()
+        composeRule.waitForTag("tab_MERCHANTS").performClick()
+        composeRule.waitForTag("merchant_card_$merchantId").performScrollTo().performClick()
         composeRule.onNodeWithTag("add_meal_record_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("meal_slot_DINNER").performScrollTo().assertIsNotSelected()
+        composeRule.waitForTag("meal_slot_DINNER").performScrollTo().assertIsNotSelected()
         composeRule.onNodeWithTag("meal_slot_${MealSlot.SNACK.name}").performScrollTo().assertIsSelected()
     }
 
@@ -359,7 +358,7 @@ class GroupBuyActivityDetailUiTest {
 
         composeRule.waitForText("打抛饭")
         composeRule.onNodeWithTag("activity_detail_add_pantry").performScrollTo().performClick()
-        composeRule.onNodeWithTag("pantry_name_input").performTextInput("冷冻打抛酱")
+        composeRule.waitForTag("pantry_name_input").performTextInput("冷冻打抛酱")
         composeRule.onNodeWithTag("pantry_save_button").performClick()
         composeRule.waitForText("已入库「冷冻打抛酱」")
         val pantryItems = runBlocking { database.pantryItemDao().getAll() }
@@ -481,7 +480,7 @@ class GroupBuyActivityDetailUiTest {
 
         // 点击订单截图缩略图打开全屏预览，关闭后不删图
         composeRule.onNodeWithTag("detail_order_0_photo_0").performScrollTo().performClick()
-        composeRule.onNodeWithTag("photo_preview_dialog").assertIsDisplayed()
+        composeRule.waitForTag("photo_preview_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("第 1 / 1 张").assertIsDisplayed()
         composeRule.onNodeWithTag("photo_preview_close").performClick()
         composeRule.onNodeWithTag("photo_preview_dialog").assertDoesNotExist()
@@ -659,7 +658,7 @@ class GroupBuyActivityDetailUiTest {
         }
         composeRule.waitForTag("activity_detail_pending_bar")
         composeRule.onNodeWithTag("activity_detail_edit_complete").performClick()
-        composeRule.onNodeWithText("编辑开团活动").assertIsDisplayed()
+        composeRule.waitForText("编辑开团活动").assertIsDisplayed()
         composeRule.onNodeWithTag("activity_summary").performScrollTo()
         composeRule.onNodeWithText("待编辑补全的活动").assertIsDisplayed()
     }

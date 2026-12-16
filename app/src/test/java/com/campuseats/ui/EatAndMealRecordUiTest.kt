@@ -36,6 +36,7 @@ import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.MerchantStance
 import com.campuseats.storage.StanceSuggestion
 import com.campuseats.storage.SupplyMode
+import com.campuseats.testutil.waitForText
 import com.campuseats.ui.eat.EatDecisionSection
 import com.campuseats.ui.meal.MealRecordEditorScreen
 import com.campuseats.ui.meal.MerchantRecordsSection
@@ -147,7 +148,7 @@ class EatAndMealRecordUiTest {
 
         // 「换下一家」翻牌
         composeRule.onNodeWithTag("eat_next_button").performScrollTo().performClick()
-        composeRule.onNodeWithText("翻牌商家B").assertIsDisplayed()
+        composeRule.waitForText("翻牌商家B").assertIsDisplayed()
         composeRule.onNodeWithText("· 还没打过卡，正好试试").assertIsDisplayed()
 
         // 「就吃它」把当前商家交给上层 ChannelLauncher
