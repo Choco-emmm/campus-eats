@@ -59,3 +59,11 @@ val DarkAccentBlue = Color(0xFF9ECBFF)
 val DarkAccentBlueContainer = Color(0xFF14405F)
 val DarkAccentPurple = Color(0xFFD9B8F0)
 val DarkAccentPurpleContainer = Color(0xFF3E1F55)
+
+// Flip-card illustration accents, blended over the active surface for each theme.
+val WarmDeckPaper = Color(0xFFFFC35B)
+val WarmDeckBackLeft = Color(0xFFFFBD47)
+val WarmDeckBackRight = Color(0xFFFF8465)
+val DarkDeckPaper = Color(0xFFFFC35B)
+val DarkDeckBackLeft = Color(0xFFFFBD47)
+val DarkDeckBackRight = Color(0xFFFF8465)

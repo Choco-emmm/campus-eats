@@ -10,14 +10,20 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,12 +48,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.campuseats.R
 import com.campuseats.core.Money
 import com.campuseats.recommend.Recommendation
 import com.campuseats.recommend.RecommendationFilters
@@ -57,7 +69,13 @@ import com.campuseats.storage.MerchantStance
 import com.campuseats.ui.components.StancePill
 import com.campuseats.ui.components.StatusPill
 import com.campuseats.ui.components.SupplyModePill
+import com.campuseats.ui.theme.DarkDeckBackLeft
+import com.campuseats.ui.theme.DarkDeckBackRight
+import com.campuseats.ui.theme.DarkDeckPaper
 import com.campuseats.ui.theme.TABULAR_NUMERALS
+import com.campuseats.ui.theme.WarmDeckBackLeft
+import com.campuseats.ui.theme.WarmDeckBackRight
+import com.campuseats.ui.theme.WarmDeckPaper
 import com.campuseats.ui.theme.tabularNumerals
 
 private const val FLIP_TRANSITION_MILLIS = 180
@@ -112,17 +130,9 @@ fun EatDecisionSection(
         val current = recommendations[index]
         val haptics = LocalHapticFeedback.current
 
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("eat_recommendation_card"),
-        ) {
+        MerchantDeck(recommendations.size) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -143,43 +153,49 @@ fun EatDecisionSection(
                 }
 
                 AnimatedContent(
-                    targetState = index,
-                    transitionSpec = { flipTransition(targetState > initialState) },
+                    targetState = current,
+                    transitionSpec = { flipTransition() },
                     label = "eat_recommendation_flip",
-                ) { shownIndex ->
-                    RecommendationBody(recommendation = recommendations[shownIndex])
+                ) { shown ->
+                    RecommendationBody(recommendation = shown)
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                            cursor = (index + 1) % recommendations.size
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("eat_next_button"),
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val stacked = maxWidth < 236.dp || LocalDensity.current.fontScale > 1.25f
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        maxItemsInEachRow = if (stacked) 1 else 2,
                     ) {
-                        Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("换下一家")
-                    }
-                    Button(
-                        onClick = { onLaunch(current.profile) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("eat_choose_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("就吃它")
+                        OutlinedButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                cursor = (index + 1) % recommendations.size
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("eat_next_button"),
+                        ) {
+                            Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("换下一家")
+                        }
+                        Button(
+                            onClick = { onLaunch(current.profile) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("eat_choose_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("就吃它")
+                        }
                     }
                 }
 
@@ -201,27 +217,68 @@ fun EatDecisionSection(
 }
 
 /**
- * 翻牌过渡：约 180ms 的轻滑淡入，方向跟随翻阅方向。
+ * 翻牌过渡：约 180ms 的轻滑淡入。
  * 使用标准 Compose 动画管线，系统「移除动画」把时长缩放为 0 时自动退化为瞬时切换。
  */
-private fun flipTransition(forward: Boolean): ContentTransform {
-    val direction = if (forward) 1 else -1
+private fun flipTransition(): ContentTransform {
     val slideSpec = tween<IntOffset>(durationMillis = FLIP_TRANSITION_MILLIS, easing = FastOutSlowInEasing)
     val fadeSpec = tween<Float>(durationMillis = FLIP_TRANSITION_MILLIS, easing = FastOutSlowInEasing)
-    return (slideInHorizontally(slideSpec) { width -> width / 8 * direction } + fadeIn(fadeSpec))
-        .togetherWith(fadeOut(fadeSpec) + slideOutHorizontally(slideSpec) { width -> -width / 8 * direction })
+    return (slideInHorizontally(slideSpec) { width -> width / 8 } + fadeIn(fadeSpec))
+        .togetherWith(fadeOut(fadeSpec) + slideOutHorizontally(slideSpec) { width -> -width / 8 })
+}
+
+@Composable
+private fun MerchantDeck(candidateCount: Int, content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < 0.5f
+    val paper = lerp(colors.surface, if (dark) DarkDeckPaper else WarmDeckPaper, if (dark) 0.07f else 0.10f)
+    val shape = RoundedCornerShape(24.dp)
+    val layers = deckBackLayerCount(candidateCount)
+    Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = if (layers > 0) 12.dp else 0.dp)) {
+        repeat(layers) { layer ->
+            val left = layer == 0
+            val tint = when {
+                dark && left -> DarkDeckBackLeft
+                dark -> DarkDeckBackRight
+                left -> WarmDeckBackLeft
+                else -> WarmDeckBackRight
+            }
+            Box(
+                Modifier.matchParentSize()
+                    .offset(x = if (left) (-4).dp else 4.dp, y = (-5).dp)
+                    .rotate(if (left) -1.8f else 1.8f)
+                    .background(lerp(colors.surface, tint, if (dark) 0.45f else 0.72f), shape)
+                    .testTag("eat_back_layer_$layer"),
+            )
+        }
+        Card(
+            shape = shape,
+            colors = CardDefaults.cardColors(containerColor = paper, contentColor = colors.onSurface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            modifier = Modifier.fillMaxWidth().testTag("eat_recommendation_card"),
+        ) { content() }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecommendationBody(recommendation: Recommendation) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = recommendation.profile.merchant.name,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.testTag("eat_recommendation_name"),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val merchant = recommendation.profile.merchant
+            Text(
+                text = merchant.name,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f).testTag("eat_recommendation_name"),
+            )
+            Image(
+                painter = painterResource(if (merchant.id.hashCode() % 2 == 0) R.drawable.deck_bowl else R.drawable.deck_roll),
+                contentDescription = null,
+                modifier = Modifier.size(if (LocalDensity.current.fontScale > 1.25f) 48.dp else 72.dp),
+            )
+        }
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
