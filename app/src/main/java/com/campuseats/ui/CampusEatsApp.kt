@@ -39,6 +39,9 @@ import androidx.core.content.ContextCompat
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.campuseats.capture.ShareTextParser
@@ -234,6 +237,9 @@ object AppRoutes {
     fun groupListImport(uri: String): String = "group-list/import?uri=${Uri.encode(uri)}"
 }
 
+// Tests observe the completed DSL before NavGraph indexes destinations by ID.
+internal val LocalGraphObserver = staticCompositionLocalOf<((NavGraphBuilder, NavHostController) -> Unit)?> { null }
+
 @Composable
 fun CampusEatsApp(
     container: AppContainer,
@@ -262,6 +268,7 @@ private fun CampusEatsContent(
 ) {
     CampusEatsTheme {
         val navController = rememberNavController()
+        val graphObserver = LocalGraphObserver.current
         val snackbarHostState = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val context = LocalContext.current
@@ -2957,6 +2964,7 @@ private fun CampusEatsContent(
                             )
                         }
                     }
+                    graphObserver?.invoke(this, navController)
                 }
             }
 
