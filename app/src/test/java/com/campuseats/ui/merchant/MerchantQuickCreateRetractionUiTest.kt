@@ -115,7 +115,10 @@ class MerchantQuickCreateRetractionUiTest {
         composeRule.onNodeWithTag("pantry_merchant_new_confirm").performClick()
         // 快建走真实 IO 协程（创建商家 → 回传 id → 关弹窗 → 选中），waitForIdle 不等别的调度器，
         // 必须等真正落地的终态再断言，否则全量负载下会抢在回传之前。
-        composeRule.waitForTag("pantry_merchant_selected")
+        composeRule.waitForCondition("quick create dialog closed and merchant selected") {
+            composeRule.onAllNodesWithTag("pantry_merchant_new_name").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("pantry_merchant_selected").fetchSemanticsNodes().isNotEmpty()
+        }
 
         // 快建结束后没有阻塞式对话框，表单流程照常继续：快建弹窗关闭、新商家已选中、品名草稿还在。
         assertThat(
