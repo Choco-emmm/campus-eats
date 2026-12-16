@@ -45,6 +45,9 @@ import com.campuseats.notify.NotificationGateway
 import com.campuseats.notify.NotificationListenerConnectionController
 import com.campuseats.notify.NotificationReconnectPort
 import com.campuseats.notify.WakeLockPort
+import com.campuseats.reminder.AndroidCalendarPermission
+import com.campuseats.reminder.CalendarPermissionPort
+import com.campuseats.reminder.NoCalendarPermission
 import com.campuseats.reminder.AndroidCalendarPort
 import com.campuseats.reminder.AndroidExpiryAlarmPort
 import com.campuseats.reminder.AndroidGroupBuyReminderPort
@@ -117,6 +120,7 @@ open class AppContainer(
     private val mealPhotoFilePort: com.campuseats.capture.MealPhotoFilePort? = null,
     val reminderPort: ReminderPort = NoOpReminderPort,
     val groupBuyReminderPort: GroupBuyReminderPort = NoOpGroupBuyReminderPort,
+    val calendarPermissionPort: CalendarPermissionPort = NoCalendarPermission,
     val calendarPort: CalendarPort = NoOpCalendarPort,
     val expiryAlarmPort: ExpiryAlarmPort = NoOpExpiryAlarmPort,
     val adviceAlarmPort: AdviceAlarmPort = NoOpAdviceAlarmPort,
@@ -763,6 +767,7 @@ open class AppContainer(
                 ),
                 reminderPort = AndroidReminderPort(appContext),
                 groupBuyReminderPort = AndroidGroupBuyReminderPort(appContext),
+                calendarPermissionPort = AndroidCalendarPermission,
                 calendarPort = AndroidCalendarPort(appContext, clock),
                 expiryAlarmPort = AndroidExpiryAlarmPort(appContext),
                 adviceAlarmPort = AndroidAdviceAlarmPort(appContext),

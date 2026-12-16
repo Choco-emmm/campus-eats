@@ -13,6 +13,12 @@ class GroupBuyTimeParserTest {
     private val today = LocalDate.of(2025, 10, 9)
 
     @Test
+    fun explicitOpeningKeywordsWorkForBothSingleTimeAndRange() {
+        assertThat(GroupBuyTimeParser.parse("10:30开始接龙", clock).single().openMinuteOfDay).isEqualTo(630)
+        assertThat(GroupBuyTimeParser.parse("下单10:30-11:30截单", clock).single().openMinuteOfDay).isEqualTo(630)
+    }
+
+    @Test
     fun deliveryAndCutoffRangesDoNotAnnounceOpening() {
         val delivery = GroupBuyTimeParser.parse("同学们～12.16午餐接龙开始啦～\n广工配送时间：11:10-11:50", clock).last()
         assertThat(delivery.openMinuteOfDay).isNull()

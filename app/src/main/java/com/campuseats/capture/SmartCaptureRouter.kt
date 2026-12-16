@@ -125,24 +125,11 @@ class SmartCaptureRouter(
 ) {
 
     /** 图片输入路由：选图 / 拍照 / 系统分享图片统一经此入口。 */
-    suspend fun routeImage(uri: String, hint: ContextHint = ContextHint.NONE): SmartCaptureResult {
-        val env = resolveVision()
-        val decision = VisionRecognitionPolicy.decide(env.mode, env.configured, env.support, env.isOnline)
-        val aiAllowed = decision is VisionDecision.DirectUpload
-        val classified = if (aiAllowed) classify(uri = uri, text = null) else null
-        return resolveTarget(aiAllowed, classified, hint) { kind ->
-            when (kind) {
-                CaptureKind.GROUP_BUY ->
-                    groupBuyService.analyzeImage(uri).map { SmartCapturePayload(groupBuy = it) }
-                CaptureKind.MEAL ->
-                    mealService.analyze(uri).map { SmartCapturePayload(meal = it.copy(fromAi = true)) }
-                CaptureKind.ORDER ->
-                    orderService.recognize(uri).map { SmartCapturePayload(order = it) }
-                CaptureKind.FAVORITES ->
-                    favoritesService.analyze(listOf(uri)).map { SmartCapturePayload(favorites = it) }
-            }
-        }
-    }
+    suspend fun routeImage(uri: String, hint: ContextHint = ContextHint.NONE): SmartCaptureResult =
+        routeImages(listOf(uri), hint)
+
+    private fun mealPayload(result: MealCaptureResult): SmartCapturePayload =
+        SmartCapturePayload(meal = result.copy(fromAi = true))
 
     /** 多图输入路由：店铺收藏清单一次可选多张截图；其余类型取首图识别。 */
     suspend fun routeImages(uris: List<String>, hint: ContextHint = ContextHint.NONE): SmartCaptureResult {
@@ -159,7 +146,7 @@ class SmartCaptureRouter(
                 CaptureKind.GROUP_BUY ->
                     groupBuyService.analyzeImage(first).map { SmartCapturePayload(groupBuy = it) }
                 CaptureKind.MEAL ->
-                    mealService.analyze(first).map { SmartCapturePayload(meal = it.copy(fromAi = true)) }
+                    mealService.analyze(first).map(::mealPayload)
                 CaptureKind.ORDER ->
                     orderService.recognize(first).map { SmartCapturePayload(order = it) }
             }
@@ -177,7 +164,7 @@ class SmartCaptureRouter(
                 CaptureKind.GROUP_BUY ->
                     groupBuyService.analyzeText(text).map { SmartCapturePayload(groupBuy = it) }
                 CaptureKind.MEAL ->
-                    mealService.analyzeText(text).map { SmartCapturePayload(meal = it.copy(fromAi = true)) }
+                    mealService.analyzeText(text).map(::mealPayload)
                 CaptureKind.ORDER ->
                     orderService.parseOfflineText(text).map { SmartCapturePayload(order = it) }
                 CaptureKind.FAVORITES ->

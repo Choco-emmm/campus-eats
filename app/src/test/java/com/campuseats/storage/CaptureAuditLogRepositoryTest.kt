@@ -49,6 +49,10 @@ class CaptureAuditLogRepositoryTest {
         record("one", "接龙")
         val latest = record("one", "下单")
         record("two", "开团")
+        for (outcome in listOf("CutoffUpdated", "ClosedExisting")) {
+            repository.record(null, null, "甜品群", "截单", outcome, false, activityId = "one")
+            assertThat(repository.findLatestByActivityId("one")).isEqualTo(latest)
+        }
         assertThat(repository.findLatestByActivityId("one")).isEqualTo(latest)
         clock.advanceByMillis(8 * dayMillis)
         assertThat(repository.findLatestByActivityId("one")).isNull()

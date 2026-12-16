@@ -27,6 +27,15 @@ class BoundSourceMatcherTest {
     )
 
     @Test
+    fun commonDecorationsMatchWithoutResolvingDuplicateGroups() {
+        val first = source("1", "m", "⭐午餐群⏰")
+        val second = source("2", "n", "午餐群⭕")
+        assertThat(BoundSourceMatcher.resolve("午餐群", listOf(first))).isEqualTo(BoundSourceMatch.Bound(first))
+        assertThat(BoundSourceMatcher.resolve("午餐群", listOf(first, second)))
+            .isInstanceOf(BoundSourceMatch.Ambiguous::class.java)
+    }
+
+    @Test
     fun wechatPlaceholdersMatchDecoratedNamesButNeverEmptyKeys() {
         val cake = source("1", "m", "豆丁🍰广工👩‍🍳群")
         val bread = source("2", "m", "广东）阿星的吃包群🥖")

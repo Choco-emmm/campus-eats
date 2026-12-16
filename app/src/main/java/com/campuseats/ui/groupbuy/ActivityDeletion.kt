@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.campuseats.capture.IrregularSourceUpgradeHint
+import com.campuseats.capture.MerchantLearningService.DistillOutcome
 import com.campuseats.capture.toLearningSnapshot
 import com.campuseats.core.AppContainer
 import com.campuseats.parser.ParseMode
@@ -42,7 +43,7 @@ internal fun activityDeletionHandler(
         app.groupBuyReminderScheduler.onActivityDeleted(activity)
         app.groupBuyRepository.delete(activity.id)
         afterDelete()
-        val audit = if (activity.manuallyEdited || app.preferencesRepository.isActiveImportActivity(activity.id)) {
+        val audit = if (app.preferencesRepository.isActiveImportActivity(activity.id)) {
             null
         } else {
             app.captureAuditLogRepository.findLatestByActivityId(activity.id)
@@ -68,14 +69,23 @@ internal fun activityDeletionHandler(
             }
             source?.parseMode == ParseMode.AI_HOSTED && activity.timeSource == TimeSource.AI &&
                 app.sourceSmartConfigService.isConfigured() -> {
-                scope.launch {
-                    runCatching {
-                        app.merchantLearningService.recordFalsePositiveDelete(
-                            activity.merchantId, activity.toLearningSnapshot(), activity.summary, activity.id,
-                        )
-                    }
+                val outcome = try {
+                    app.merchantLearningService.recordFalsePositiveDelete(
+                        activity.merchantId, activity.toLearningSnapshot(), activity.summary, activity.id,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    DistillOutcome.Failed(e)
                 }
-                host.showSnackbar("已记住误判，AI 托管后续将跳过同类")
+                val feedback = when (outcome) {
+                    DistillOutcome.Success -> "已记住误判，AI 托管后续将跳过同类"
+                    DistillOutcome.DeferredDebounce -> "已删除，误判已记录，等待 AI 托管学习"
+                    is DistillOutcome.Failed -> "已删除，AI 托管暂未能学习这次误判"
+                    DistillOutcome.NoPending, DistillOutcome.SkippedActiveImport,
+                    DistillOutcome.SkippedNoHostedSource, DistillOutcome.SkippedNotConfigured -> "已删除"
+                }
+                host.showSnackbar(feedback)
             }
             else -> host.showSnackbar("已删除")
         }
