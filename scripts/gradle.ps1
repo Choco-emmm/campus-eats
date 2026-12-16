@@ -12,6 +12,7 @@
 #>
 [CmdletBinding()]
 param(
+    [switch]$Constrained,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$GradleArgs
 )
@@ -96,100 +97,61 @@ if (-not $env:ANDROID_HOME -or -not (Test-Path $env:ANDROID_HOME)) {
     }
 }
 
-if (-not $GradleArgs -or $GradleArgs.Count -eq 0) {
-    $GradleArgs = @("testDebugUnitTest", ":release-tools:test", "lintDebug", "assembleDebug")
-}
-if ($GradleArgs -notcontains "--console=plain") {
-    $GradleArgs += "--console=plain"
-}
+. "$PSScriptRoot/build-lock.ps1"
+. "$PSScriptRoot/test-evidence.ps1"
 
-# 调用前记录启动时间：成功分支据此判断测试结果是否真的在本次运行中重新生成。
-$startTime = Get-Date
-# 仅当参数里确实含测试任务（任务名含 test，如 testDebugUnitTest、:release-tools:test）才做测试统计。
-$isTestRun = $GradleArgs | Where-Object { $_ -notlike "-*" -and $_ -match "test" }
+if (!$GradleArgs) { $GradleArgs = @('verifyCampus') }
+if ($Constrained) {
+    $GradleArgs += @('--max-workers=2','--build-cache','-Pkotlin.compiler.execution.strategy=in-process',
+        '-Dorg.gradle.jvmargs=-Xmx5500m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8')
+}
+if ($GradleArgs -notcontains '--console=plain') { $GradleArgs += '--console=plain' }
 
-Push-Location $repoRoot
-$prevEap = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
+$dir = Get-BuildDirectory $repoRoot
+$lock = Enter-BuildLock $dir
 try {
-    & (Join-Path $repoRoot "gradlew.bat") @GradleArgs
-    $exitCode = $LASTEXITCODE
-} finally {
-    $ErrorActionPreference = $prevEap
-    Pop-Location
-}
-
-# 2. On success, surface aggregated test evidence when the run includes a test task.
-if ($exitCode -eq 0) {
-    if ($isTestRun) {
-        $resultsDir = Join-Path $repoRoot "app\build\test-results\testDebugUnitTest"
-        Write-Host "`n=== Gradle 测试证据 ==="
-        Write-Host ("命令启动时间: {0}" -f $startTime.ToString("yyyy-MM-dd HH:mm:ss"))
-
-        $xmlFiles = @()
-        if (Test-Path $resultsDir) {
-            $xmlFiles = Get-ChildItem $resultsDir -Filter "TEST-*.xml" -ErrorAction SilentlyContinue
+    Push-Location $repoRoot
+    try {
+        $started = Get-Date
+        $head = git rev-parse --verify HEAD
+        if ($LASTEXITCODE) { throw 'Cannot identify starting commit' }
+        # Store task progress only. Raw command lines and build output can include private settings.
+        $requested = @()
+        foreach ($arg in $GradleArgs) {
+            if ($arg.StartsWith('-')) { break }
+            if ($arg -match '^[:\w-]+$') { $requested += $arg }
         }
-        $tests = 0; $failCount = 0; $errCount = 0; $skipCount = 0
-        foreach ($xmlFile in $xmlFiles) {
-            try {
-                [xml]$doc = Get-Content $xmlFile.FullName -Raw -Encoding UTF8
-                $suite = $doc.testsuite
-                $tests += [int]$suite.tests
-                $failCount += [int]$suite.failures
-                $errCount += [int]$suite.errors
-                $skipCount += [int]$suite.skipped
-            } catch {
-                # 忽略无法解析的临时 XML
-            }
-        }
-        Write-Host ("用例合计: {0} | 失败: {1} | 错误: {2} | 跳过: {3}" -f $tests, $failCount, $errCount, $skipCount)
-
-        $latest = $xmlFiles | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($null -ne $latest -and $latest.LastWriteTime -lt $startTime) {
-            Write-Host "警告: 测试结果早于本次启动时间，测试未真正重跑，建议加 --rerun-tasks" -ForegroundColor Red
-        }
-    } else {
-        Write-Host "Gradle 任务成功完成（未包含测试任务）"
-    }
-}
-
-# 3. On failure, surface concise JUnit failure details automatically
-if ($exitCode -ne 0) {
-    $resultsDir = Join-Path $repoRoot "app\build\test-results\testDebugUnitTest"
-    if (Test-Path $resultsDir) {
-        $xmlFiles = Get-ChildItem $resultsDir -Filter "TEST-*.xml" -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime -Descending
-        $failures = @()
-        foreach ($xmlFile in $xmlFiles) {
-            try {
-                [xml]$doc = Get-Content $xmlFile.FullName -Raw -Encoding UTF8
-                $suite = $doc.testsuite
-                if ([int]$suite.failures -gt 0 -or [int]$suite.errors -gt 0) {
-                    foreach ($tc in $suite.testcase) {
-                        $failNode = if ($tc.failure) { $tc.failure } elseif ($tc.error) { $tc.error } else { $null }
-                        if ($failNode) {
-                            $body = if ($failNode.'#text') { $failNode.'#text' } else { [string]$failNode.message }
-                            $excerpt = ($body -split "`r?`n" | Select-Object -First 12) -join "`n"
-                            $failures += [PSCustomObject]@{
-                                Test = "$($tc.classname)#$($tc.name)"
-                                Excerpt = $excerpt
-                            }
-                        }
-                    }
+        $owner = "$repoRoot pid=$PID tasks=$($requested -join ',') started=$($started.ToString('o'))"
+        Set-Content -LiteralPath (Join-Path $dir 'owner.txt') -Encoding UTF8 -Value $owner
+        $log = Join-Path $dir ("run-{0:yyyyMMdd-HHmmss-fff}-$PID.log" -f $started)
+        Write-Host "Build log: $log"
+        Set-Content -LiteralPath $log -Encoding UTF8 -Value "$owner head=$head constrained=$Constrained"
+        Get-ChildItem -LiteralPath $dir -File -Filter 'run-*.log' |
+            Sort-Object Name -Descending | Select-Object -Skip 30 |
+            Where-Object { $_.Name -match '^run-\d{8}-\d{6}-\d{3}-\d+\.log$' } |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+        $tasks = @{}
+        $exitCode = 130
+        try {
+            & (Join-Path $repoRoot 'gradlew.bat') @GradleArgs | ForEach-Object {
+                if ($_ -match '^> Task (:[\w:-]+)(?: (FAILED|NO-SOURCE|UP-TO-DATE|SKIPPED|FROM-CACHE))?\s*$') {
+                    $task = $Matches[1]
+                    $tasks[$task] = if ($Matches[2]) { $Matches[2] } else { 'executed' }
+                    Add-Content -LiteralPath $log -Encoding UTF8 -Value "$(Get-Date -Format o) $task $($tasks[$task])"
                 }
-            } catch {
-                # Ignore malformed or partial XML
+                Write-Output $_
             }
-        }
-        if ($failures.Count -gt 0) {
-            Write-Host "`n=== JUnit Failure Summary ($($failures.Count)) ===" -ForegroundColor Red
-            foreach ($f in $failures) {
-                Write-Host "`n--- $($f.Test) ---" -ForegroundColor Yellow
-                Write-Host $f.Excerpt
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $endHead = git rev-parse --verify HEAD
+            if (!$endHead -or $head -ne $endHead) {
+                Write-Warning "HEAD changed during build ($head -> $endHead). Re-run verification."
+                if (!$exitCode) { $exitCode = 2 }
             }
+            Add-Content -LiteralPath $log -Encoding UTF8 -Value "ended=$(Get-Date -Format o) head=$endHead exit=$exitCode"
         }
-    }
-}
-
+        try { Show-TestEvidence $repoRoot $tasks $started }
+        catch { Write-Warning "Test evidence unavailable: $_" }
+    } finally { Pop-Location }
+} finally { Exit-BuildLock $lock $dir }
 exit $exitCode

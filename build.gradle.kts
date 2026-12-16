@@ -6,3 +6,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ksp) apply false
 }
+
+tasks.register("verifyCampus") {
+    group = "verification"
+    description = "Run application and release tooling checks and build the debug APK."
+    dependsOn(":app:testDebugUnitTest", ":release-tools:test", ":app:lintDebug", ":app:assembleDebug")
+}

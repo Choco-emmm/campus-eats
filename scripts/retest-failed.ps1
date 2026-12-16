@@ -14,17 +14,9 @@ if (-not $Tests -or $Tests.Count -eq 0) {
         exit 1
     }
 
-    $failed = Get-ChildItem $resultsDir -Filter 'TEST-*.xml' | ForEach-Object {
-        try {
-            $suite = ([xml](Get-Content -LiteralPath $_.FullName -Raw)).testsuite
-            $failures = [int]$suite.failures
-            $errors = [int]$suite.errors
-            if ($failures -gt 0 -or $errors -gt 0) { [string]$suite.name }
-        } catch {
-            Write-Warning "Skipping unreadable result $($_.Name): $($_.Exception.Message)"
-        }
-    } | Where-Object { $_ } | Sort-Object -Unique
-
+    . "$PSScriptRoot/test-evidence.ps1"
+    $failed = Get-TestResults $resultsDir | Where-Object Result -eq 'Failed' |
+        Select-Object -ExpandProperty Class | Sort-Object -Unique
     if (-not $failed -or $failed.Count -eq 0) {
         Write-Host 'Last test run is green; nothing to retry.' -ForegroundColor Green
         exit 0
