@@ -11,7 +11,8 @@ import java.time.LocalDate
 class RecommendationCache(private val clock: Clock) {
 
     private data class Entry(
-        val date: LocalDate,
+        val storedOn: LocalDate,
+        val targetEpochDay: Long,
         var regularResult: DailyRecommendationResult?,
         var oneShotResult: DailyRecommendationResult?,
         var dirty: Boolean,
@@ -19,31 +20,45 @@ class RecommendationCache(private val clock: Clock) {
 
     private val entries = mutableMapOf<String, Entry>()
 
-    fun regular(slot: MealSlot?): DailyRecommendationResult? = entry(slot)?.let {
-        if (it.dirty || it.date != clock.today()) null else it.regularResult
+    fun regular(
+        slot: MealSlot?,
+        targetEpochDay: Long = clock.today().toEpochDay(),
+    ): DailyRecommendationResult? = entry(slot, targetEpochDay)?.let {
+        if (it.dirty || it.storedOn != clock.today()) null else it.regularResult
     }
 
-    fun oneShot(slot: MealSlot?): DailyRecommendationResult? = entry(slot)?.let {
-        if (it.date != clock.today()) null else it.oneShotResult
+    fun oneShot(
+        slot: MealSlot?,
+        targetEpochDay: Long = clock.today().toEpochDay(),
+    ): DailyRecommendationResult? = entry(slot, targetEpochDay)?.let {
+        if (it.storedOn != clock.today()) null else it.oneShotResult
     }
 
-    fun storeRegular(slot: MealSlot?, result: DailyRecommendationResult) {
-        val existing = entry(slot)
+    fun storeRegular(
+        slot: MealSlot?,
+        targetEpochDay: Long = clock.today().toEpochDay(),
+        result: DailyRecommendationResult,
+    ) {
+        val existing = entry(slot, targetEpochDay)
         if (existing != null) {
             existing.regularResult = result
             existing.dirty = false
         } else {
-            entries[key(slot)] = Entry(clock.today(), result, null, dirty = false)
+            entries[key(slot, targetEpochDay)] = Entry(clock.today(), targetEpochDay, result, null, dirty = false)
         }
     }
 
     /** 单次当下需求结果只写临时槽位，不覆盖常规自动缓存。 */
-    fun storeOneShot(slot: MealSlot?, result: DailyRecommendationResult) {
-        val existing = entry(slot)
+    fun storeOneShot(
+        slot: MealSlot?,
+        targetEpochDay: Long = clock.today().toEpochDay(),
+        result: DailyRecommendationResult,
+    ) {
+        val existing = entry(slot, targetEpochDay)
         if (existing != null) {
             existing.oneShotResult = result
         } else {
-            entries[key(slot)] = Entry(clock.today(), null, result, dirty = false)
+            entries[key(slot, targetEpochDay)] = Entry(clock.today(), targetEpochDay, null, result, dirty = false)
         }
     }
 
@@ -52,7 +67,8 @@ class RecommendationCache(private val clock: Clock) {
         entries.values.forEach { it.dirty = true }
     }
 
-    private fun entry(slot: MealSlot?): Entry? = entries[key(slot)]
+    private fun entry(slot: MealSlot?, targetEpochDay: Long): Entry? = entries[key(slot, targetEpochDay)]
 
-    private fun key(slot: MealSlot?): String = slot?.name ?: "ANY"
+    private fun key(slot: MealSlot?, targetEpochDay: Long): String =
+        "${slot?.name ?: "ANY"}|$targetEpochDay"
 }

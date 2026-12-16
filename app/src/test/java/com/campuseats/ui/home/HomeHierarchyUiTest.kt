@@ -23,6 +23,8 @@ import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.MealHomeSection
+import com.campuseats.storage.MealPlanningPreferences
 import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.storage.SupplyMode
 import com.campuseats.ui.eat.EatDecisionSection
@@ -150,7 +152,8 @@ class HomeHierarchyUiTest {
         bookable: List<GroupBuyActivity> = emptyList(),
         pending: List<PendingPickupEntry> = emptyList(),
         withUrgentCutoff: Boolean = false,
-        decisionContent: (@Composable (List<MerchantProfile>) -> Unit)? = { pool ->
+        mealPlanningPreferences: MealPlanningPreferences = MealPlanningPreferences(),
+        decisionContent: (@Composable (List<MerchantProfile>, Long, com.campuseats.storage.MealSlot) -> Unit)? = { pool, _, _ ->
             EatDecisionSection(
                 recommendations = pool.map(::recommendation),
                 groups = emptyList(),
@@ -167,6 +170,10 @@ class HomeHierarchyUiTest {
         composeRule.setContent {
             HomeScreen(
                 merchants = merchants,
+                todayEpochDay = (now / 86_400_000L).toInt(),
+                mealTargetEpochDay = now / 86_400_000L,
+                mealTargetSlot = com.campuseats.storage.MealSlot.DINNER,
+                mealPlanningPreferences = mealPlanningPreferences,
                 slots = HomeScreenSlots(
                     urgentBanner = if (withUrgentCutoff) {
                         {
@@ -219,6 +226,20 @@ class HomeHierarchyUiTest {
         composeRule.onNodeWithTag("eat_recommendation_card").assertIsDisplayed()
         assertRenderedAbove("home_bookable_meals", "home_today_todos")
         assertRenderedAbove("home_today_todos", "eat_recommendation_card")
+    }
+
+    @Test
+    fun homeDisplayPreferencesHideSelectedSectionsAndKeepOperationalTodos() {
+        mountHome(
+            merchants = listOf(profile("m-a", "一号食堂")),
+            bookable = listOf(bookableActivity("act-1", "m-a")),
+            pending = listOf(pendingEntry("m-a", "一号食堂")),
+            mealPlanningPreferences = MealPlanningPreferences(homeSections = emptySet()),
+        )
+
+        composeRule.onNodeWithTag("home_bookable_meals").assertDoesNotExist()
+        composeRule.onNodeWithTag("eat_recommendation_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_today_todos").assertIsDisplayed()
     }
 
     @Test

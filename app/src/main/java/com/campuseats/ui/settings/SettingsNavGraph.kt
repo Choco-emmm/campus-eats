@@ -44,6 +44,19 @@ internal fun NavGraphBuilder.settingsDestinations(
     currentTodayUsage: () -> Map<AiModule, TokenUsage>,
     currentMonthUsage: () -> Map<AiModule, TokenUsage>,
 ) {
+    composable(AppRoutes.MEAL_PLANNING_PREFERENCES) {
+        MealPlanningPreferencesScreen(
+            initial = currentPreferences().mealPlanning,
+            onUpdate = { value ->
+                scope.launch {
+                    runCatching { container.preferencesRepository.updateMealPlanningPreferences(value) }
+                        .onFailure { showMessage(it.message ?: "保存选餐习惯失败") }
+                }
+            },
+            onBack = { navController.popBackStack() },
+        )
+    }
+
     composable(AppRoutes.BACKUP) {
         DataBackupHost(
             container = container,

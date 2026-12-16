@@ -37,6 +37,7 @@ fun ProfileTabBody(
     onOpenByokSettings: () -> Unit,
     onOpenPickupPoints: () -> Unit = {},
     onOpenScheduleReminder: () -> Unit = {},
+    onOpenMealPlanningPreferences: () -> Unit = {},
     onOpenMealLedger: () -> Unit = {},
     onOpenPoolRules: () -> Unit = {},
     updateEntry: (@Composable () -> Unit)? = null,
@@ -89,6 +90,17 @@ fun ProfileTabBody(
             description = "开关外卖 / 校园团餐 / 无活动常驻团餐 / 囤货现货，设定团餐取餐窗口。",
             tag = "profile_pool_rules",
             onClick = onOpenPoolRules,
+        )
+        Text(
+            "选餐习惯",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ProfileEntryCard(
+            title = "选餐习惯与首页展示",
+            description = "选择常吃餐次、首页区块和优先来源。设置只影响推荐与展示，不改变记餐、团餐或提醒。",
+            tag = "profile_meal_planning",
+            onClick = onOpenMealPlanningPreferences,
         )
         Text(
             "自动捕获与解析",

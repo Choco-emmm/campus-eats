@@ -86,6 +86,7 @@ fun HomeBookableMealsSection(
     zoneId: ZoneId,
     onOpenActivity: (GroupBuyActivity) -> Unit,
     onOpenAll: () -> Unit,
+    targetLabel: String = "现在",
 ) {
     if (activities.isEmpty()) return
     val visible = activities.sortedWith(
@@ -115,7 +116,7 @@ fun HomeBookableMealsSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "现在可订",
+                    text = "$targetLabel 可订团餐",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )

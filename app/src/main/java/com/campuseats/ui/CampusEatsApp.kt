@@ -42,6 +42,7 @@ import com.campuseats.notify.NotificationHealthStatus
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.HomeGroupSummary
 import com.campuseats.storage.MealRecordDraft
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.PickupPoint
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferences
@@ -119,6 +120,7 @@ object AppRoutes {
     const val SETTINGS_NOTIFY = "settings/notify"
     const val SETTINGS_SCHEDULE = "settings/schedule"
     const val SETTINGS_PICKUP_POINTS = "settings/pickup-points"
+    const val MEAL_PLANNING_PREFERENCES = "settings/meal-planning"
     const val SETTINGS_KEYWORDS = "settings/keywords"
     const val UPDATE = "settings/update"
     const val GROUP_CAPTURE = "capture/groupbuy?uri={uri}"
@@ -261,6 +263,17 @@ private fun CampusEatsContent(
         val preferences by remember {
             container.preferencesRepository.observePreferences()
         }.collectAsState(initial = UserPreferences())
+        var mealTargetDayOffset by rememberSaveable { mutableStateOf(0) }
+        var mealTargetSlot by rememberSaveable { mutableStateOf(MealSlot.LUNCH) }
+        val availableMealSlots = remember(preferences.mealPlanning.usualMealSlots) {
+            (preferences.mealPlanning.usualMealSlots + MealSlot.LATE_NIGHT).sortedBy { it.ordinal }
+        }
+        LaunchedEffect(availableMealSlots) {
+            if (mealTargetSlot !in availableMealSlots) {
+                mealTargetSlot = availableMealSlots.firstOrNull() ?: MealSlot.LATE_NIGHT
+            }
+        }
+        val mealTargetEpochDay = todayEpochDay.toLong() + mealTargetDayOffset.coerceIn(0, 6)
         // 升级后种子新增默认词的一次性提示；确认后记录指纹，不再静默写入任何词表。
         var seedHintAcknowledged by remember { mutableStateOf(false) }
         val showNewSeedHint by produceState(
@@ -339,7 +352,11 @@ private fun CampusEatsContent(
             (quickImportText ?: sharedText)?.let { ShareTextParser.parse(it) } ?: emptyList()
         }
 
-        val dailyHost = rememberDailyRecommendationHost(container)
+        val dailyHost = rememberDailyRecommendationHost(
+            container = container,
+            slot = mealTargetSlot,
+            targetEpochDay = mealTargetEpochDay,
+        )
 
         var showPoolRules by rememberSaveable { mutableStateOf(false) }
 
@@ -501,6 +518,8 @@ private fun CampusEatsContent(
             visionDecision = visionDecision,
             merchantNames = merchantNames,
             todayEpochDay = todayEpochDay,
+            mealTargetEpochDay = mealTargetEpochDay,
+            mealTargetSlot = mealTargetSlot,
             pantryTracked = pantryTracked,
             quickCreateMerchant = quickCreateMerchant,
             groupSlots = groupSlots,
@@ -571,6 +590,29 @@ private fun CampusEatsContent(
                     onOpenNotifySettings = { navController.navigate(AppRoutes.SETTINGS_NOTIFY) },
                     onOpenPickupPoints = { navController.navigate(AppRoutes.SETTINGS_PICKUP_POINTS) },
                     onOpenScheduleReminder = { navController.navigate(AppRoutes.SETTINGS_SCHEDULE) },
+                    mealPlanningPreferences = preferences.mealPlanning,
+                    mealTargetEpochDay = mealTargetEpochDay,
+                    mealTargetSlot = mealTargetSlot,
+                    onMealTargetDateChange = { selected ->
+                        mealTargetDayOffset = (selected - todayEpochDay.toLong()).toInt().coerceIn(0, 6)
+                    },
+                    onMealTargetSlotChange = { mealTargetSlot = it },
+                    mealPlanningOnboardingPending = !preferences.mealPlanning.onboardingCompleted,
+                    onOpenMealPlanningPreferences = {
+                        scope.launch {
+                            container.preferencesRepository.updateMealPlanningPreferences(
+                                preferences.mealPlanning.copy(onboardingCompleted = true),
+                            )
+                        }
+                        navController.navigate(AppRoutes.MEAL_PLANNING_PREFERENCES)
+                    },
+                    onSkipMealPlanningOnboarding = {
+                        scope.launch {
+                            container.preferencesRepository.updateMealPlanningPreferences(
+                                preferences.mealPlanning.copy(onboardingCompleted = true),
+                            )
+                        }
+                    },
                     keepAlivePending = keepAlivePending,
                     defaultProvince = preferences.defaultProvince,
                     copyGuideDirectJump = preferences.copyGuideDirectJump,

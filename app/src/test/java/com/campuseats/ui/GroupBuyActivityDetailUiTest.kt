@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.datastore.core.DataStoreFactory
@@ -167,8 +169,10 @@ class GroupBuyActivityDetailUiTest {
 
         composeRule.setContent { CampusEatsApp(container = container) }
 
-        // 1. 首页「现在可订」点击进入详情页而非直接编辑页
-        composeRule.onNodeWithTag("home_bookable_meal_${activity.id}").performScrollTo().performClick()
+        // 1. 首页选中活动的餐段后，「现在可订」进入详情页而非直接编辑页
+        composeRule.onNodeWithTag("meal_target_slot_dinner").performScrollTo().performClick()
+        composeRule.onNodeWithTag("home_today_action_list").performScrollToNode(hasTestTag("home_bookable_meal_${activity.id}"))
+        composeRule.onNodeWithTag("home_bookable_meal_${activity.id}").performClick()
         composeRule.waitForText("开团活动详情").assertIsDisplayed()
         composeRule.onNodeWithText("编辑开团活动").assertDoesNotExist()
         composeRule.onNodeWithTag("activity_detail_edit").performClick()
@@ -231,7 +235,8 @@ class GroupBuyActivityDetailUiTest {
         composeRule.onNodeWithTag("activity_detail_back").performClick()
 
         // 首页「待取餐」点击进入详情页
-        composeRule.onNodeWithTag("home_pending_pickup_${joined.id}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("home_today_action_list").performScrollToNode(hasTestTag("home_pending_pickup_${joined.id}"))
+        composeRule.onNodeWithTag("home_pending_pickup_${joined.id}").performClick()
         composeRule.waitForText("开团活动详情").assertIsDisplayed()
     }
 
