@@ -2474,15 +2474,16 @@ fun CampusEatsApp(
                                 }
                             },
                             onBack = { navController.popBackStack() },
-                            onSave = { url, model, key ->
+                            onSave = { url, model, key, onResult ->
                                 scope.launch {
-                                    runCatching {
+                                    val result = runCatching {
                                         container.preferencesRepository.updateL2Config(url, model)
                                         if (key.isNotBlank()) container.l2SecretStore.write(key)
                                     }.onSuccess {
                                         keyConfigured = true
                                         showMessage("AI 模型设置已保存")
-                                    }.onFailure { showMessage(it.message ?: "保存失败") }
+                                    }
+                                    onResult(result.isSuccess)
                                 }
                             },
                             onClearKey = {

@@ -38,7 +38,7 @@ class NoteRouting237UiTest {
                 initialModelName = "",
                 initialKeyConfigured = false,
                 onBack = {},
-                onSave = { _, _, _ -> },
+                onSave = { _, _, _, _ -> },
                 onClearKey = {},
                 onTestConnection = { _, _, _, _ -> },
                 initialAiIncludeMerchantNotes = true,
