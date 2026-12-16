@@ -146,6 +146,21 @@ internal fun NavGraphBuilder.mealDestinations(
         )
     }
 
+    fun saveNewMeal(draft: MealRecordDraft) {
+        scope.launch {
+            runCatching { container.mealRecordRepository.upsert(draft) }
+                .onSuccess {
+                    mealPrefill = null
+                    dailyHost.markDirty()
+                    withContext(Dispatchers.Main.immediate) {
+                        navController.popBackStack()
+                    }
+                    showMessage("已记录这一餐")
+                }
+                .onFailure { showMessage(it.message ?: "保存失败") }
+        }
+    }
+
     composable(
         route = AppRoutes.MEAL_NEW,
         arguments = listOf(navArgument("merchantId") { type = NavType.StringType }),
@@ -186,20 +201,7 @@ internal fun NavGraphBuilder.mealDestinations(
                 onCreateMealMerchant = createMealMerchant,
                 onQuickCreateMealMerchant = quickCreateMealMerchant,
                 onBack = { mealPrefill = null; navController.popBackStack() },
-                onSave = { draft ->
-                    scope.launch {
-                        runCatching { container.mealRecordRepository.upsert(draft) }
-                            .onSuccess {
-                                mealPrefill = null
-                                dailyHost.markDirty()
-                                withContext(Dispatchers.Main.immediate) {
-                                    navController.popBackStack()
-                                }
-                                showMessage("已记录这一餐")
-                            }
-                            .onFailure { showMessage(it.message ?: "保存失败") }
-                    }
-                },
+                onSave = ::saveNewMeal,
             )
         }
     }
@@ -229,20 +231,7 @@ internal fun NavGraphBuilder.mealDestinations(
             onCreateMealMerchant = createMealMerchant,
             onQuickCreateMealMerchant = quickCreateMealMerchant,
             onBack = { mealPrefill = null; navController.popBackStack() },
-            onSave = { draft ->
-                scope.launch {
-                    runCatching { container.mealRecordRepository.upsert(draft) }
-                        .onSuccess {
-                            mealPrefill = null
-                            dailyHost.markDirty()
-                            withContext(Dispatchers.Main.immediate) {
-                                navController.popBackStack()
-                            }
-                            showMessage("已记录这一餐")
-                        }
-                        .onFailure { showMessage(it.message ?: "保存失败") }
-                }
-            },
+            onSave = ::saveNewMeal,
         )
     }
 
