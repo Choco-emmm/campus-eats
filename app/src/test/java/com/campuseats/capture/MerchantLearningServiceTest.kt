@@ -516,8 +516,35 @@ class MerchantLearningServiceTest {
             async { service.recordEditCorrection(merchantId, snapshot(), "摘要二", "差值二") },
         ).awaitAll()
 
-        assertThat(outcomes.any { it == MerchantLearningService.DistillOutcome.Success }).isTrue()
+        // 两条并发调用经 Room 后台线程交错，第二条样本可能晚于首次待处理快照才入队：
+        // 无论哪种合法调度，同一爆发都只能外发一次模型请求；晚到样本按防抖语义保留，
+        // 窗口结束后由下一次触发正常消费。
+        assertThat(outcomes.count { it == MerchantLearningService.DistillOutcome.Success }).isEqualTo(1)
+        assertThat(
+            outcomes.all {
+                it == MerchantLearningService.DistillOutcome.Success ||
+                    it == MerchantLearningService.DistillOutcome.NoPending ||
+                    it == MerchantLearningService.DistillOutcome.DeferredDebounce
+            },
+        ).isTrue()
         assertThat(l2Client.callCount).isEqualTo(1)
-        assertThat(samples.listUnconsumed(merchantId)).isEmpty()
+
+        val pending = samples.listUnconsumed(merchantId)
+        if (outcomes.contains(MerchantLearningService.DistillOutcome.DeferredDebounce)) {
+            val deferred = pending.single()
+            assertThat(deferred.finalSummary).isAnyOf("摘要一", "摘要二")
+            clock.advanceByMillis(4_000L)
+            assertThat(service.maybeDistill(merchantId))
+                .isEqualTo(MerchantLearningService.DistillOutcome.Success)
+            assertThat(l2Client.callCount).isEqualTo(2)
+            assertThat(l2Client.calls.last().text).contains(deferred.finalSummary.orEmpty())
+            assertThat(samples.listUnconsumed(merchantId)).isEmpty()
+        } else {
+            assertThat(outcomes).containsExactly(
+                MerchantLearningService.DistillOutcome.Success,
+                MerchantLearningService.DistillOutcome.NoPending,
+            )
+            assertThat(pending).isEmpty()
+        }
     }
 }
