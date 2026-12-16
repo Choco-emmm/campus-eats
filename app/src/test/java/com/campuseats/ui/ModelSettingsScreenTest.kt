@@ -47,7 +47,8 @@ class ModelSettingsScreenTest {
         initialVisionOverride: VisionSupport? = null,
         initialVisionMode: VisionMode = VisionMode.AUTO,
         visionPrivacyAcknowledged: Boolean = true,
-        onSave: (url: String, model: String, key: String) -> Unit = { _, _, _ -> },
+        onSave: (url: String, model: String, key: String, done: (Boolean) -> Unit) -> Unit =
+            { _, _, _, done -> done(true) },
         onClearKey: () -> Unit = {},
         onSetVisionMode: (VisionMode) -> Unit = {},
         onAcknowledgePrivacy: () -> Unit = {},
@@ -110,7 +111,7 @@ class ModelSettingsScreenTest {
     @Test
     fun presetSelectionFillsUrlAndModel_withoutPrefillingKey() {
         var saved: Triple<String, String, String>? = null
-        render(onSave = { url, model, key -> saved = Triple(url, model, key) })
+        render(onSave = { url, model, key, _ -> saved = Triple(url, model, key) })
 
         val deepseek = ModelServicePresets.ALL.first { it.id == "deepseek" }
         composeRule.onNodeWithTag("model_preset_${deepseek.id}").performScrollTo().performClick()
@@ -144,6 +145,60 @@ class ModelSettingsScreenTest {
             Triple("https://unsaved.example/v1", "unsaved-model", "sk-unsaved"),
         )
         composeRule.onNodeWithTag("model_connection_result").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun successfulConnection_promptsUntilSaved_andEditingInvalidatesResult() {
+        render(
+            initialBaseUrl = "https://example.com/v1",
+            initialModelName = "demo",
+            onTestConnection = { _, _, _, done -> done(ConnectionTestResult.Success(494L)) },
+        )
+        composeRule.onNodeWithTag("model_key").performTextInput("test-key")
+        composeRule.onNodeWithTag("model_test_connection").performScrollTo().performClick()
+        val prompt = composeRule.onNodeWithText("连接成功，请点击保存配置")
+        val saved = composeRule.onNodeWithText("配置已保存")
+        prompt.performScrollTo().assertIsDisplayed()
+        saved.assertDoesNotExist()
+
+        composeRule.onNodeWithTag("model_save").performScrollTo().performClick()
+        saved.performScrollTo().assertIsDisplayed()
+        prompt.assertDoesNotExist()
+
+        composeRule.onNodeWithTag("model_model").performScrollTo().performTextInput("-new")
+        saved.assertDoesNotExist()
+        composeRule.onNodeWithTag("model_connection_result").assertDoesNotExist()
+    }
+
+    @Test
+    fun delayedCallbacks_doNotConfirmNewerEdits_orFailedSaves() {
+        lateinit var finishTest: (ConnectionTestResult) -> Unit
+        lateinit var finishSave: (Boolean) -> Unit
+        render(
+            initialBaseUrl = "https://example.com/v1",
+            initialModelName = "demo",
+            initialKeyConfigured = true,
+            onTestConnection = { _, _, _, done -> finishTest = done },
+            onSave = { _, _, _, done -> finishSave = done },
+        )
+        val saved = composeRule.onNodeWithText("配置已保存")
+        saved.assertExists()
+        composeRule.onNodeWithTag("model_test_connection").performScrollTo().performClick()
+        composeRule.onNodeWithTag("model_model").performScrollTo().performTextInput("-new")
+        composeRule.runOnIdle { finishTest(ConnectionTestResult.Success(494L)) }
+        composeRule.onNodeWithTag("model_connection_result").assertDoesNotExist()
+
+        val save = composeRule.onNodeWithTag("model_save")
+        save.performScrollTo().performClick()
+        saved.assertDoesNotExist()
+        composeRule.runOnIdle { finishSave(false) }
+        composeRule.onNodeWithTag("model_error").assertExists()
+        saved.assertDoesNotExist()
+
+        save.performScrollTo().performClick()
+        composeRule.onNodeWithTag("model_key").performScrollTo().performTextInput("replacement")
+        composeRule.runOnIdle { finishSave(true) }
+        saved.assertDoesNotExist()
     }
 
     @Test
@@ -232,7 +287,7 @@ class ModelSettingsScreenTest {
     @Test
     fun save_collectsUrlModelAndKey() {
         var saved: Triple<String, String, String>? = null
-        render(onSave = { url, model, key -> saved = Triple(url, model, key) })
+        render(onSave = { url, model, key, _ -> saved = Triple(url, model, key) })
 
         composeRule.onNodeWithTag("model_url").performTextInput("https://api.example.com/v1")
         composeRule.onNodeWithTag("model_model").performTextInput("demo-model")
@@ -259,7 +314,7 @@ class ModelSettingsScreenTest {
     @Test
     fun blankUrlOrModel_showsErrorAndDoesNotSave() {
         var saved: Triple<String, String, String>? = null
-        render(onSave = { url, model, key -> saved = Triple(url, model, key) })
+        render(onSave = { url, model, key, _ -> saved = Triple(url, model, key) })
 
         composeRule.onNodeWithTag("model_save").performScrollTo().performClick()
         composeRule.waitForTag("model_error").assertIsDisplayed()

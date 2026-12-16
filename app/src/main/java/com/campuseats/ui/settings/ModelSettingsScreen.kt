@@ -80,7 +80,7 @@ fun ModelSettingsScreen(
     onSetVisionMode: (VisionMode) -> Unit = {},
     onAcknowledgePrivacy: () -> Unit = {},
     onBack: () -> Unit,
-    onSave: (baseUrl: String, modelName: String, apiKey: String) -> Unit,
+    onSave: (baseUrl: String, modelName: String, apiKey: String, onResult: (Boolean) -> Unit) -> Unit,
     onClearKey: () -> Unit,
     onTestConnection: (
         baseUrl: String,
@@ -120,8 +120,21 @@ fun ModelSettingsScreen(
     var modelName by remember { mutableStateOf(initialModelName) }
     var apiKey by remember { mutableStateOf("") }
     var keyConfigured by remember { mutableStateOf(initialKeyConfigured) }
+    var savedUrl by remember { mutableStateOf<String?>(initialBaseUrl) }
+    var savedModel by remember { mutableStateOf(initialModelName) }
+    var saving by remember { mutableStateOf(false) }
+    val isSaved = keyConfigured && apiKey.isBlank() && baseUrl.isNotBlank() && modelName.isNotBlank() &&
+        baseUrl.trim() == savedUrl && modelName.trim() == savedModel
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var connectionResult by remember { mutableStateOf<ConnectionTestResult?>(null) }
+    var connectionRequest by remember { mutableStateOf(0) }
+
+    fun resetConnection() {
+        connectionRequest++
+        connectionResult = null
+        errorMessage = null
+    }
+
     var visionOutcome by remember { mutableStateOf<VisionProbeOutcome?>(null) }
     var visionOverride by remember { mutableStateOf(initialVisionOverride) }
     var visionMode by remember { mutableStateOf(initialVisionMode) }
@@ -328,7 +341,7 @@ fun ModelSettingsScreen(
                                     selectedPresetId = preset.id
                                     baseUrl = preset.baseUrl
                                     modelName = preset.defaultModel
-                                    errorMessage = null
+                                    resetConnection()
                                 },
                                 label = { Text(preset.label) },
                                 modifier = Modifier.testTag("model_preset_${preset.id}"),
@@ -420,6 +433,7 @@ fun ModelSettingsScreen(
                 value = baseUrl,
                 onValueChange = {
                     baseUrl = it
+                    resetConnection()
                     selectedPresetId = ModelServicePresets.CUSTOM_ID
                 },
                 label = { Text("接口地址 URL") },
@@ -434,6 +448,7 @@ fun ModelSettingsScreen(
                 value = modelName,
                 onValueChange = {
                     modelName = it
+                    resetConnection()
                     selectedPresetId = ModelServicePresets.CUSTOM_ID
                 },
                 label = { Text("模型名") },
@@ -446,7 +461,10 @@ fun ModelSettingsScreen(
 
             OutlinedTextField(
                 value = apiKey,
-                onValueChange = { apiKey = it },
+                onValueChange = {
+                    apiKey = it
+                    resetConnection()
+                },
                 label = { Text(if (keyConfigured) "API Key（已保存，留空则不覆盖）" else "API Key") },
                 placeholder = { Text("sk-…，仅本次填写，不预填真实 Key") },
                 singleLine = true,
@@ -463,14 +481,17 @@ fun ModelSettingsScreen(
                             errorMessage = "请填写接口地址与模型名"
                             return@OutlinedButton
                         }
-                        errorMessage = null
-                        connectionResult = null
+                        resetConnection()
+                        val request = connectionRequest
                         onTestConnection(
                             baseUrl.trim(),
                             modelName.trim(),
                             apiKey.trim().ifBlank { null },
-                        ) { result -> connectionResult = result }
+                        ) { result ->
+                            if (request == connectionRequest) connectionResult = result
+                        }
                     },
+                    enabled = !saving,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("model_test_connection"),
@@ -511,6 +532,9 @@ fun ModelSettingsScreen(
                     },
                     modifier = Modifier.testTag("model_connection_result"),
                 )
+                if (result is ConnectionTestResult.Success && !isSaved && !saving) {
+                    Text("连接成功，请点击保存配置", color = MaterialTheme.colorScheme.primary)
+                }
             }
 
             Card(
@@ -641,6 +665,9 @@ fun ModelSettingsScreen(
                 }
             }
 
+            if (isSaved && !saving) {
+                Text("配置已保存", color = MaterialTheme.colorScheme.primary)
+            }
             errorMessage?.let { message ->
                 Text(
                     text = message,
@@ -661,25 +688,43 @@ fun ModelSettingsScreen(
                         return@Button
                     }
                     errorMessage = null
-                    onSave(baseUrl.trim(), modelName.trim(), apiKey.trim())
-                    if (apiKey.isNotBlank()) keyConfigured = true
+                    saving = true
+                    val url = baseUrl.trim()
+                    val model = modelName.trim()
+                    val key = apiKey.trim()
+                    onSave(url, model, key) { success ->
+                        saving = false
+                        if (success) {
+                            savedUrl = url
+                            savedModel = model
+                            keyConfigured = true
+                            if (apiKey.trim() == key) apiKey = ""
+                        } else {
+                            // Preferences may already have changed before the key write failed.
+                            savedUrl = null
+                            errorMessage = "配置保存失败，请重试"
+                        }
+                    }
                 },
+                enabled = !saving,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("model_save"),
             ) {
                 Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.height(18.dp))
                 Spacer(Modifier.height(0.dp))
-                Text("保存配置")
+                Text(if (saving) "保存中…" else "保存配置")
             }
 
             if (keyConfigured) {
                 OutlinedButton(
                     onClick = {
                         onClearKey()
+                        resetConnection()
                         keyConfigured = false
                         apiKey = ""
                     },
+                    enabled = !saving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("model_clear_key"),
