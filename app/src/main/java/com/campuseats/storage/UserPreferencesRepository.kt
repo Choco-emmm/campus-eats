@@ -495,6 +495,25 @@ class UserPreferencesRepository(
                 .filterValues { it > 0 }
         }
 
+    private fun recentFalsePositives(prefs: Preferences, now: Long): Map<String, List<Long>> =
+        decodeDiscardEvents(prefs[KEY_FALSE_POSITIVE_DELETES])
+            .mapValues { (_, times) -> times.filter { it in (now - 7 * com.campuseats.core.DAY_MILLIS)..now } }
+            .filterValues { it.isNotEmpty() }
+
+    suspend fun recordFalsePositiveDelete(sourceId: String) {
+        dataStore.edit { prefs ->
+            val now = clock.nowEpochMillis()
+            val events = recentFalsePositives(prefs, now).toMutableMap()
+            events[sourceId] = events[sourceId].orEmpty() + now
+            prefs[KEY_FALSE_POSITIVE_DELETES] = backupJson.encodeToString(events)
+        }
+    }
+
+    fun observeFalsePositiveDeleteCounts(): Flow<Map<String, Int>> =
+        dataStore.data.map { prefs ->
+            recentFalsePositives(prefs, clock.nowEpochMillis()).mapValues { it.value.size }
+        }
+
     /** 观察全局词表。 */
     fun observeGlobalKeywords(): Flow<StoredKeywordList> =
         observePreferences().map { it.globalKeywords }
@@ -963,6 +982,7 @@ class UserPreferencesRepository(
         private val KEY_SUPPRESSED_AUTO_SESSIONS = stringSetPreferencesKey("suppressed_auto_capture_sessions")
         private val KEY_MUTED_UNBOUND_GROUPS = stringSetPreferencesKey("muted_unbound_group_names")
         private val KEY_HOSTED_RERUNS_JSON = stringPreferencesKey("hosted_rerun_markers_json")
+        private val KEY_FALSE_POSITIVE_DELETES = stringPreferencesKey("local_false_positive_deletes")
         private val KEY_UNBOUND_DISCARD_EVENTS_JSON = stringPreferencesKey("unbound_group_discard_events_json")
         private val KEY_NOTIFY_HEALTH_RECORDS_JSON = stringPreferencesKey("notify_health_records_json")
         private val KEY_ADVICE_AUTO_GENERATE_ENABLED = booleanPreferencesKey("advice_auto_generate_enabled")
