@@ -18,6 +18,10 @@ import androidx.navigation.NavDestination
 import androidx.navigation.NavHostController
 import androidx.test.core.app.ApplicationProvider
 import com.campuseats.core.AppContainer
+import com.campuseats.storage.GroupBuyActivityDraft
+import com.campuseats.storage.GroupBuyActivityMode
+import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.testutil.FakeClock
 import com.campuseats.testutil.FakeExternalLaunchPort
@@ -32,6 +36,7 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
@@ -250,5 +255,47 @@ class NavigationBaselineUiTest {
             composeRule.onNodeWithTag("capture_kind_picker").assertDoesNotExist()
         }
         assertThat(ocr.requestedUris).containsExactlyElementsIn(batches.flatten())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h820dp")
+    fun groupList_cancelReturnsToMerchantTabWithoutBinding() {
+        launch()
+        composeRule.waitForTag("tab_MERCHANTS").performClick()
+        composeRule.waitForTag("merchant_search_input")
+        composeRule.runOnIdle { nav.navigate("group-list/import") }
+        composeRule.waitForTag("group_list_confirm").performClick()
+        composeRule.waitForTag("group_list_error").assertExists()
+        composeRule.onNodeWithTag("group_list_cancel").performClick()
+        composeRule.waitForTag("merchant_search_input").assertIsDisplayed()
+        assertHome()
+        assertThat(runBlocking { container.watchSourceRepository.observeAll().first() }).isEmpty()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h820dp")
+    fun shareOrder_showsOpenOnlineActivityAndBackReturnsHomeWithoutWriting() {
+        val activity = runBlocking {
+            val merchant = container.merchantRepository.createMerchant(
+                MerchantDraft(name = "面包店", supplyMode = SupplyMode.ONLINE_BAKERY, channels = emptyList()),
+            )
+            container.groupBuyRepository.upsert(
+                GroupBuyActivityDraft(
+                    merchantId = merchant.merchant.id,
+                    activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
+                    summary = "贝果开团",
+                    openAtEpochMillis = container.clock.nowEpochMillis() - 60_000L,
+                    cutoffAtEpochMillis = container.clock.nowEpochMillis() + 3_600_000L,
+                ),
+            )
+        }
+        images = listOf("content://demo/paid.png")
+        launch()
+        composeRule.waitForTag("capture_kind_order").performClick()
+        val tag = "share_order_activity_${activity.id}"
+        composeRule.waitForTag(tag).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        assertHome()
+        assertThat(runBlocking { container.groupBuyOrderRepository.observeOrders().first() }).isEmpty()
     }
 }
