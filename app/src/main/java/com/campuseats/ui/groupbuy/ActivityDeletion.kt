@@ -15,7 +15,9 @@ import com.campuseats.parser.ParseMode
 import com.campuseats.parser.Redactor
 import com.campuseats.storage.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class LocalDeletion(
     val source: WatchSource,
@@ -42,7 +44,7 @@ internal fun activityDeletionHandler(
     return { activity, afterDelete ->
         app.groupBuyReminderScheduler.onActivityDeleted(activity)
         app.groupBuyRepository.delete(activity.id)
-        afterDelete()
+        withContext(Dispatchers.Main.immediate) { afterDelete() }
         val audit = if (app.preferencesRepository.isActiveImportActivity(activity.id)) {
             null
         } else {

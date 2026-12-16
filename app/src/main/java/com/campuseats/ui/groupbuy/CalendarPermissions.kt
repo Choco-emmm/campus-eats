@@ -8,7 +8,9 @@ import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal val LocalCalendarPermission = staticCompositionLocalOf<CalendarPermissionPort> { NoCalendarPermission }
 
@@ -47,7 +49,7 @@ internal class CalendarCoordinator(
                     message(e.message ?: "保存跟团订单失败")
                     return@launch
                 }
-                afterSave()
+                withContext(Dispatchers.Main.immediate) { afterSave() }
                 message(if (granted) saved.saveMessage() else "已保存跟团订单。$CALENDAR_FAILURE")
             }
         }
