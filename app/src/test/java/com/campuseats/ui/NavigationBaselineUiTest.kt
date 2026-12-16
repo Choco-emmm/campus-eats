@@ -14,13 +14,16 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.navigation.NavDestination
 import androidx.navigation.NavHostController
 import androidx.test.core.app.ApplicationProvider
+import com.campuseats.capture.MealPhotoPort
 import com.campuseats.core.AppContainer
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.MerchantDraft
+import com.campuseats.storage.PriceCheckPlanDraft
 import com.campuseats.storage.SupplyMode
 import com.campuseats.storage.UserPreferencesRepository
 import com.campuseats.testutil.FakeClock
@@ -54,6 +57,7 @@ class NavigationBaselineUiTest {
     private val temp = TemporaryFolder()
     @get:Rule val rules = uiTestRuleChain(resources, composeRule, temp)
 
+    private val attemptedPhotos = mutableListOf<String>()
     private val ocr = FakeOcrEngine(text = "美团\n甜品商家A\n收藏\n月售 100")
     private lateinit var container: AppContainer
     private lateinit var nav: NavHostController
@@ -72,6 +76,12 @@ class NavigationBaselineUiTest {
         container = AppContainer(
             clock = FakeClock(1_760_000_000_000L),
             database = db,
+            mealPhotoPort = object : MealPhotoPort {
+                override suspend fun importCompressed(imageUri: String): String? {
+                    attemptedPhotos += imageUri
+                    throw SecurityException("无法读取图片")
+                }
+            },
             preferencesRepository = UserPreferencesRepository(TestFixtures.newTestDataStore(temp.root, scope)),
             externalLaunchPort = FakeExternalLaunchPort(),
             ocrEngine = ocr,
@@ -149,9 +159,45 @@ class NavigationBaselineUiTest {
     }
 
     @Test
-    fun pantryImport_cancelReturnsWithoutWriting() {
+    fun ledger_unboundMealSurvivesFailedSaveAndCancelledEdit() {
+        val db = resources.database!!.openHelper.writableDatabase
+        db.execSQL("CREATE TRIGGER fail_meal BEFORE INSERT ON meal_records BEGIN SELECT RAISE(ABORT, '拒绝记餐'); END")
         launch()
-        composeRule.runOnIdle { nav.navigate(AppRoutes.pantryImport("content://demo/order.png")) }
+        composeRule.waitForTag("topbar_meal_ledger").performClick()
+        composeRule.waitForTag("meal_tab_add").performClick()
+        composeRule.waitForTag("meal_merchant_picker_skip").assertIsDisplayed().performClick()
+        composeRule.waitForTag("meal_merchant_snapshot").performScrollTo().performTextInput("校门口糖水铺")
+        composeRule.onNodeWithTag("meal_items_input").performScrollTo().performTextInput("绿豆沙")
+        composeRule.onNodeWithTag("save_meal_button").performScrollTo().performClick()
+        composeRule.waitForNode(hasText("拒绝记餐", substring = true))
+        composeRule.runOnIdle { assertThat(nav.currentDestination?.route).isEqualTo(AppRoutes.MEAL_NEW_UNBOUND) }
+        composeRule.onNodeWithText("绿豆沙").assertExists()
+        fun records() = runBlocking { container.mealRecordRepository.observeAllRecords().first() }
+        assertThat(records()).isEmpty()
+
+        db.execSQL("DROP TRIGGER fail_meal")
+        composeRule.onNodeWithTag("save_meal_button").performScrollTo().performClick()
+        composeRule.waitForTag("ledger_back")
+        val saved = records().single()
+        assertThat(saved.merchantId).isNull()
+        assertThat(saved.merchantNameSnapshot).isEqualTo("校门口糖水铺")
+        assertThat(saved.itemNames).containsExactly("绿豆沙")
+        composeRule.waitForTag("ledger_record_${saved.id}").performScrollTo().performClick()
+        composeRule.waitForTag("meal_items_input").performScrollTo().performTextReplacement("红豆沙")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.waitForTag("ledger_record_${saved.id}").assertIsDisplayed()
+        assertThat(records()).containsExactly(saved)
+        composeRule.onNodeWithTag("ledger_back").performClick()
+        assertHome()
+    }
+
+    @Test
+    fun pantryImport_deniedImageAccessKeepsDialogUntilCancelWithoutWriting() {
+        launch()
+        val uri = "content://demo/订单+%2F.png?x=1&y=2"
+        composeRule.runOnIdle { nav.navigate(AppRoutes.pantryImport(uri)) }
+        composeRule.waitForText("这张截图读取失败，换一张试试").assertExists()
+        assertThat(attemptedPhotos).containsExactly(uri)
         composeRule.waitForTag("pantry_import_cancel").performClick()
         assertHome()
         assertThat(runBlocking { resources.database!!.pantryItemDao().getAll() }).isEmpty()
@@ -168,6 +214,26 @@ class NavigationBaselineUiTest {
         composeRule.waitForNode(hasText("拒绝写入", substring = true))
         composeRule.onNodeWithText("午餐店").assertExists()
         composeRule.runOnIdle { assertThat(nav.currentDestination?.route).isEqualTo(AppRoutes.MERCHANT_NEW) }
+    }
+
+    @Test
+    fun priceCheck_cancelNewAndEditReturnsToScheduleAndKeepsPlan() {
+        val plans = container.priceCheckPlanRepository
+        val saved = runBlocking { plans.upsert(PriceCheckPlanDraft(name = "晚饭前比价", triggerMinuteOfDay = 18 * 60)) }
+        launch()
+        composeRule.waitForTag("tab_PROFILE").performClick()
+        composeRule.waitForTag("profile_schedule_reminder").performScrollTo().performClick()
+        composeRule.waitForTag("plan_list_create_button").performScrollTo().performClick()
+        composeRule.waitForTag("plan_name").performTextReplacement("未保存")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.waitForTag("plan_row_${saved.id}").performScrollTo().performClick()
+        composeRule.waitForNode(hasTestTag("plan_name") and hasText("晚饭前比价"))
+        composeRule.onNodeWithTag("plan_name").performTextReplacement("未保存")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.waitForTag("plan_row_${saved.id}").assertExists()
+        assertThat(runBlocking { plans.observePlans().first() }).containsExactly(saved)
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        assertHome()
     }
 
     @Test
