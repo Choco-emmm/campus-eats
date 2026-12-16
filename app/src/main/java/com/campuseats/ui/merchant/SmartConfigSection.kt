@@ -165,7 +165,7 @@ internal object SmartConfigTags {
 }
 
 /** 冷启动引导所需的最少累计样本数。 */
-private const val GUIDE_MIN_SAMPLES = 5
+internal const val GUIDE_MIN_SAMPLES = 5
 
 @Composable
 private fun SmartConfigPreview(
