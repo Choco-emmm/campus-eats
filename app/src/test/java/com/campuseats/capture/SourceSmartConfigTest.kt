@@ -25,7 +25,7 @@ class SourceSmartConfigTest {
     private val secret = FakeSecretStore()
     private val clock = FakeClock(1_760_000_000_000L)
     private val db = TestFixtures.newInMemoryDb(ApplicationProvider.getApplicationContext())
-    private val prefs by lazy { UserPreferencesRepository(TestFixtures.newTestDataStore(temp.root, scope)) }
+    private val prefs by lazy { UserPreferencesRepository(TestFixtures.newTestDataStore(temp.root, scope), clock) }
     private val app by lazy {
         AppContainer(clock, db, prefs, FakeExternalLaunchPort(), secretStoreOverride = secret, l2ClientOverride = client)
     }
@@ -33,6 +33,63 @@ class SourceSmartConfigTest {
     @After fun tearDown() {
         scope.cancel()
         db.close()
+    }
+
+    @Test fun deletedNotificationUsesOnlySafeBlockWordsAndRedactedConfirmedExamples() = runBlocking {
+        val source = prepare()
+        app.watchSourceRepository.setParseMode(source.id, ParseMode.LOCAL_ONLY)
+        app.groupBuyRepository.upsert(
+            GroupBuyActivityDraft(
+                merchantId = source.merchantId, summary = "广工取餐 13912345678",
+                openAtEpochMillis = clock.nowEpochMillis(), cutoffAtEpochMillis = clock.nowEpochMillis() + 60000,
+            ),
+        )
+        client.response = Result.success("""{"addBlockKeywords":["广工","取餐","外卖柜","编造","外卖柜"]}""")
+        val result = app.sourceSmartConfigService.suggestBlockKeywords(
+            source.merchantId, source.id, "广工外卖柜取餐 13812345678",
+        )
+        assertThat(result).containsExactly("外卖柜")
+        val request = client.calls.single()
+        assertThat(request.module).isEqualTo(AiModule.SOURCE_CONFIG_SUGGEST)
+        assertThat(request.text).contains("广工取餐")
+        assertThat(request.text).doesNotContain("13912345678")
+        assertThat(request.text).doesNotContain("13812345678")
+        assertThat(request.text).doesNotContain("私人备注")
+    }
+
+    @Test fun blockOnlyChangesTargetGroupAndInheritsGlobalListOnce() = runBlocking {
+        val source = prepare()
+        val service = app.sourceSmartConfigService
+        service.addBlockKeyword(source.merchantId, source.id, "外卖柜")
+        prefs.setGlobalKeywords(LocalKeywordCategory.BLOCK, listOf("新广告"))
+        service.addBlockKeyword(source.merchantId, source.id, "尾号取餐")
+        service.addBlockKeyword(source.merchantId, source.id, " 外卖柜 ")
+        val groups = app.watchSourceRepository.listForMerchant(source.merchantId)
+        val words = groups.single { it.id == source.id }.keywordList
+        assertThat(words.open).containsExactly("接龙")
+        assertThat(words.stop).containsExactly("停接")
+        assertThat(words.block).containsExactly("广告", "外卖柜", "尾号取餐")
+        assertThat(groups.single { it.id != source.id }.keywordList.block).isEmpty()
+    }
+
+    @Test fun threeRecentDeletesOfferHostingOnlyForTheAffectedLocalSource() = runBlocking {
+        val source = prepare()
+        app.watchSourceRepository.setParseMode(source.id, ParseMode.LOCAL_ONLY)
+        val sources = app.watchSourceRepository.listForMerchant(source.merchantId)
+        suspend fun hints(configured: Boolean = true, dismissed: Set<String> = emptySet()) =
+            IrregularSourceUpgradeEvaluator.evaluate(
+                sources, emptyList(), clock.nowEpochMillis(), configured, dismissed,
+                prefs.observeFalsePositiveDeleteCounts().first(),
+            )
+        repeat(2) { prefs.recordFalsePositiveDelete(source.id) }
+        assertThat(hints()).isEmpty()
+        prefs.recordFalsePositiveDelete(source.id)
+        assertThat(hints().keys).containsExactly(source.id)
+        assertThat(hints().getValue(source.id).message).contains("3 次误判删除")
+        assertThat(hints(configured = false)).isEmpty()
+        assertThat(hints(dismissed = setOf(source.id))).isEmpty()
+        clock.advanceByMillis(8 * com.campuseats.core.DAY_MILLIS)
+        assertThat(hints()).isEmpty()
     }
 
     @Test fun missingConfigurationOrSamplesSkipsInference() = runBlocking {

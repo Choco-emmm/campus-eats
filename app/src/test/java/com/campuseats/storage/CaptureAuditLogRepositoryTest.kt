@@ -41,6 +41,20 @@ class CaptureAuditLogRepositoryTest {
     }
 
     @Test
+    fun latestActivityAuditExpiresEvenWithoutFurtherWrites() = runTest {
+        suspend fun record(id: String, word: String) = repository.record(
+            "WECHAT_GROUP", null, "甜品群", "下单", "AutoPromoted", false,
+            activityId = id, hitKeyword = word, hitOrigin = "GROUP",
+        )
+        record("one", "接龙")
+        val latest = record("one", "下单")
+        record("two", "开团")
+        assertThat(repository.findLatestByActivityId("one")).isEqualTo(latest)
+        clock.advanceByMillis(8 * dayMillis)
+        assertThat(repository.findLatestByActivityId("one")).isNull()
+    }
+
+    @Test
     fun recordsAreLinkedWithSourceOutcomeAndCleanedFlag() = runTest {
         repository.record(
             sourceName = "WECHAT_GROUP",

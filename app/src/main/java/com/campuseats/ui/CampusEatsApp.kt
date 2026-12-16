@@ -97,6 +97,7 @@ import com.campuseats.ui.groupbuy.ActivityPickupMemory
 import com.campuseats.ui.groupbuy.activityChanged
 import com.campuseats.ui.groupbuy.activityDiffSummary
 import com.campuseats.ui.groupbuy.GroupBuyActivityDetailHost
+import com.campuseats.ui.groupbuy.activityDeletionHandler
 import com.campuseats.ui.groupbuy.GroupBuyActivityEditorScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureScreen
 import com.campuseats.ui.groupbuy.GroupBuyCaptureUiState
@@ -360,8 +361,12 @@ fun CampusEatsApp(
         var dismissedUpgradeSourceIds by remember { mutableStateOf(emptySet<String>()) }
         val aiCredentialsConfigured = preferences.l2BaseUrl.isNotBlank() &&
             preferences.l2ModelName.isNotBlank() &&
-            container.l2SecretStore.read() != null
+            !container.l2SecretStore.read().isNullOrBlank()
+        val deleteCounts by remember(container) {
+            container.preferencesRepository.observeFalsePositiveDeleteCounts()
+        }.collectAsState(initial = emptyMap())
         val irregularSourceHints = remember(
+            deleteCounts,
             watchSources,
             groupBuyActivities,
             aiCredentialsConfigured,
@@ -373,6 +378,7 @@ fun CampusEatsApp(
                 nowMillis = container.clock.nowEpochMillis(),
                 aiConfigured = aiCredentialsConfigured,
                 dismissedSourceIds = dismissedUpgradeSourceIds,
+                deleteCounts = deleteCounts,
             )
         }
         val upgradeSourceToAiHosted: (com.campuseats.storage.WatchSource) -> Unit = { source ->
@@ -383,6 +389,9 @@ fun CampusEatsApp(
                     .onSuccess { showMessage("已为「${source.sourceName}」开启 AI 托管") }
             }
         }
+        val deleteActivity = activityDeletionHandler(
+            container, snackbarHostState, irregularSourceHints, upgradeSourceToAiHosted,
+        ) { dismissedUpgradeSourceIds = dismissedUpgradeSourceIds + it }
         val pickupPoints by remember {
             container.pickupPointRepository.observeAll()
         }.collectAsState(initial = emptyList())
@@ -1003,22 +1012,7 @@ fun CampusEatsApp(
                         }
                     },
                     onDeleteActivity = { activity ->
-                        scope.launch {
-                            // 仅未人工改写的 AI 活动可作为误判删除样本。
-                            runCatching {
-                                if (!activity.manuallyEdited) {
-                                    container.merchantLearningService.recordFalsePositiveDelete(
-                                        activity.merchantId,
-                                        activity.toLearningSnapshot(),
-                                        activity.summary,
-                                        activityId = activity.id,
-                                    )
-                                }
-                            }
-                            container.groupBuyReminderScheduler.onActivityDeleted(activity)
-                            container.groupBuyRepository.delete(activity.id)
-                            showMessage("已记录误判，后续同类消息会跳过")
-                        }
+                        scope.launch { deleteActivity(activity) {} }
                     },
                     onFollow = { activity, followed ->
                         scope.launch {
@@ -2987,27 +2981,8 @@ fun CampusEatsApp(
                                         }
                                         .onFailure { showMessage(it.message ?: "保存失败") }
                                 },
-                                onDelete = { id ->
-                                    scope.launch {
-                                        val current = currentActivity!!
-                                        // 仅未人工改写的 AI 活动可作为误判删除样本。
-                                        runCatching {
-                                            if (!current.manuallyEdited) {
-                                                container.merchantLearningService.recordFalsePositiveDelete(
-                                                    current.merchantId,
-                                                    current.toLearningSnapshot(),
-                                                    current.summary,
-                                                    activityId = current.id,
-                                                )
-                                            }
-                                        }
-                                        container.groupBuyReminderScheduler.onActivityDeleted(current)
-                                        container.groupBuyRepository.delete(id)
-                                        withContext(Dispatchers.Main.immediate) {
-                                            navController.popBackStack()
-                                        }
-                                        showMessage("已记录误判，后续同类消息会跳过")
-                                    }
+                                onDelete = {
+                                    scope.launch { deleteActivity(currentActivity) { navController.popBackStack() } }
                                 },
                             )
                         }

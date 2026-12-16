@@ -138,7 +138,17 @@ fun GroupBuyActivityDetailHost(
         !it.isClosed && preferences.hostedReruns[it.id] != null
     } ?: false
 
+    val reason by produceState<String?>(null, activity) {
+        value = activity?.takeUnless { it.manuallyEdited }
+            ?.let { container.captureAuditLogRepository.findLatestByActivityId(it.id) }
+            ?.let { audit ->
+                audit.title?.let { name ->
+                    "来源：$name" + (audit.hitKeyword?.let { " · 命中开团词「$it」" } ?: "")
+                }
+            }
+    }
     GroupBuyActivityDetailScreen(
+        captureReason = reason,
         activity = activity,
         isLoading = state is DetailActivityState.Loading,
         merchants = merchants,
@@ -324,6 +334,7 @@ fun GroupBuyActivityDetailScreen(
     onImportOrder: (GroupBuyOrder, List<PantryItemDraft>) -> Unit = { _, _ -> },
     onConfirmReceipt: () -> Unit = {},
     onOpenAiSettings: () -> Unit = {},
+    captureReason: String? = null,
 ) {
     var joinDialogOpen by remember(activity?.id) { mutableStateOf(false) }
     var pantryDialogOpen by remember(activity?.id) { mutableStateOf(false) }
@@ -435,6 +446,9 @@ fun GroupBuyActivityDetailScreen(
                         zoneId = zoneId,
                         onLaunchChannel = onLaunchChannel,
                     )
+                    captureReason?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
 
                     if (isCampus) {
                         CampusMealDetailBlock(
