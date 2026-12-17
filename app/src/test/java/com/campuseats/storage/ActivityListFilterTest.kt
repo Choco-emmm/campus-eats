@@ -49,6 +49,20 @@ class ActivityListFilterTest {
     )
 
     @Test
+    fun mealFilterCombinesWithTagsAndKeywordOnlyForCampus() {
+        val items = (CampusMealSlot.entries + null).map { slot ->
+            searchable(activity(slot?.name ?: "unknown", tags = listOf("双拼")).copy(mealSlot = slot))
+        }
+        val online = searchable(activity("online", activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY))
+        val filter = ActivityListFilter(GroupBuyActivityMode.CAMPUS_GROUP_MEAL, "双拼", "13.8", TimelineMealFilter.BREAKFAST)
+        assertThat(filter.apply(items).single().activity.id).isEqualTo("BREAKFAST")
+        assertThat(filter.copy(meal = TimelineMealFilter.UNSPECIFIED).apply(items).single().activity.id).isEqualTo("unknown")
+        assertThat(filter.copy(keyword = "无匹配").apply(items)).isEmpty()
+        assertThat(filter.copy(tag = "其他").apply(items)).isEmpty()
+        assertThat(ActivityListFilter(meal = TimelineMealFilter.DINNER).apply(items + online)).hasSize(5)
+    }
+
+    @Test
     fun keyword_hitsMerchantName_alias_sourceName_summary_allFourSources() {
         val byName = searchable(
             activity("a-name", summary = "与名字无关的摘要"),

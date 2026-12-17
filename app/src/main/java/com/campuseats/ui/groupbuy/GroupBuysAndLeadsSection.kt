@@ -71,6 +71,8 @@ import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.ActivitySummary
 import com.campuseats.storage.ActivityCardState
 import com.campuseats.storage.ActivityListAssembler
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.campuseats.storage.TimelineMealFilter
 import com.campuseats.storage.ActivityListFilter
 import com.campuseats.storage.ActivityListSegment
 import com.campuseats.storage.ActivitySearchable
@@ -198,13 +200,14 @@ fun GroupBuysAndLeadsSection(
     var quickMerchantPickerOpen by remember { mutableStateOf(false) }
     var quickEditor by remember { mutableStateOf<QuickOrderTarget?>(null) }
 
-    var selectedMode by remember(initialMode) { mutableStateOf(initialMode) }
-    var selectedTag by remember { mutableStateOf<String?>(null) }
+    var selectedMeal by rememberSaveable(initialMode) { mutableStateOf(TimelineMealFilter.ALL) }
+    var selectedMode by rememberSaveable(initialMode) { mutableStateOf(initialMode) }
+    var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
     var segment by remember { mutableStateOf(initialSegment) }
     // 外部预选值变化时（首页兜底再次直达）同步分段，避免沿用上次手动选择。
     LaunchedEffect(initialSegment) { segment = initialSegment }
     var cutoffExpanded by remember { mutableStateOf(false) }
-    var keyword by remember { mutableStateOf("") }
+    var keyword by rememberSaveable { mutableStateOf("") }
 
     val availableTags = remember(activities) {
         activities.flatMap { it.tags }.distinct()
@@ -233,9 +236,10 @@ fun GroupBuysAndLeadsSection(
         }
     }
 
-    val filteredActivities = remember(searchables, selectedMode, selectedTag, keyword) {
+    val filteredActivities = remember(searchables, selectedMode, selectedTag, keyword, selectedMeal) {
         ActivityListFilter(
             mode = selectedMode,
+            meal = selectedMeal,
             tag = selectedTag,
             keyword = keyword,
         ).apply(searchables).map { it.activity }
@@ -393,6 +397,8 @@ fun GroupBuysAndLeadsSection(
         FilterChipsRow(
             selectedMode = selectedMode,
             onModeChange = { selectedMode = it },
+            selectedMeal = selectedMeal,
+            onMealChange = { selectedMeal = it },
             availableTags = availableTags,
             selectedTag = selectedTag,
             onTagChange = { selectedTag = it },
@@ -704,6 +710,8 @@ private fun ReminderSettingsCard(
 @Composable
 private fun FilterChipsRow(
     selectedMode: GroupBuyActivityMode?,
+    selectedMeal: TimelineMealFilter,
+    onMealChange: (TimelineMealFilter) -> Unit,
     onModeChange: (GroupBuyActivityMode?) -> Unit,
     availableTags: List<String>,
     selectedTag: String?,
@@ -724,6 +732,18 @@ private fun FilterChipsRow(
                     label = { Text(mode.displayName) },
                     modifier = Modifier.testTag("filter_mode_${mode.name}"),
                 )
+            }
+        }
+        if (selectedMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TimelineMealFilter.entries.forEach { meal ->
+                    FilterChip(
+                        selected = selectedMeal == meal,
+                        onClick = { onMealChange(meal) },
+                        label = { Text(meal.label) },
+                        modifier = Modifier.testTag("filter_meal_${meal.name}"),
+                    )
+                }
             }
         }
         if (availableTags.isNotEmpty()) {
@@ -1339,6 +1359,14 @@ private fun ActivityCard(
                 }
             }
 
+            if (campus) {
+                Text(
+                    text = activity.mealSessionLabel(zoneId),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("activity_meal_${activity.id}"),
+                )
+            }
             Text(
                 text = buildString {
                     activity.openAtEpochMillis?.let { append("开团 ${GroupBuyTimes.instantText(it, zoneId)}") }

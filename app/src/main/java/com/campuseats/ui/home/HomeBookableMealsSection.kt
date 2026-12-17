@@ -148,9 +148,9 @@ private fun BookableMealRow(
     val dayLabel = HomeGroupSummary.displayMealDate(activity, zoneId)?.let {
         HomeGroupSummary.mealDayLabel(it.toEpochDay(), todayEpochDay)
     }
-    val slotLabel = activity.mealSlot
-        ?.takeIf { activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL }
-        ?.displayName
+    val slotLabel = if (activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL) {
+        activity.mealSlot?.displayName ?: "未指定"
+    } else null
     val cutoffLabel = activity.cutoffAtEpochMillis
         ?.let { "截单 ${GroupBuyTimes.instantText(it, zoneId)}" }
         ?: GroupBuyTimes.cutoffMissingLabel(activity.bookingState)
