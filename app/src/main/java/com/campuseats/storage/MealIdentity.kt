@@ -4,10 +4,11 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 校园团餐用餐段：午餐 / 晚餐（ADR-0014）。与用餐记录的六档餐段解耦，
- * 团餐场次只按午 / 晚归场；null 表示归属含糊，保留待人工核实，不静默猜测。
+ * 校园团餐用餐段：早餐 / 午餐 / 晚餐。与用餐记录的六档餐段解耦，
+ * null 表示归属含糊，保留待人工核实，不静默猜测。
  */
 enum class CampusMealSlot(val displayName: String) {
+    BREAKFAST("早餐"),
     LUNCH("午餐"),
     DINNER("晚餐"),
     ;
@@ -91,6 +92,7 @@ object MealSlotTimeGuard {
 
     /** 取餐时刻与餐段倒挂：午餐过晚 / 晚餐过早。 */
     fun isPickupInverted(slot: CampusMealSlot?, minuteOfDay: Int): Boolean = when (slot) {
+        CampusMealSlot.BREAKFAST -> minuteOfDay !in 300..660
         CampusMealSlot.LUNCH -> minuteOfDay > LUNCH_PICKUP_LATE_MINUTE
         CampusMealSlot.DINNER -> minuteOfDay < DINNER_PICKUP_EARLY_MINUTE
         null -> false

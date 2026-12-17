@@ -58,7 +58,7 @@ data class MealBookingWindow(
  * 一条常用预订窗口规则：某餐段按固定节奏重复，开订时刻 → 截单时刻，以及可选的常规取餐时刻。
  *
  * @param id 规则稳定标识，供编辑 / 删除定位。
- * @param slot 餐段（午餐 / 晚餐）。
+ * @param slot 餐段（早餐 / 午餐 / 晚餐）。
  * @param repeat 重复节奏；默认每天。
  * @param weekDays 每周命中星期（ISO 1=周一 … 7=周日）；仅 [BookingRepeat.WEEKLY] 生效。
  * @param monthDays 每月命中日期（1..31）；仅 [BookingRepeat.MONTHLY] 生效。
@@ -79,18 +79,24 @@ data class BookingWindowRule(
     val cutoffMinuteOfDay: Int? = null,
     val openDayOffset: Int = 0,
     val pickupMinuteOfDay: Int? = null,
+    val cutoffDayOffset: Int = 0,
 ) {
     /** 任一时刻（开订 / 截单 / 常规取餐）已填即算规则已配置。 */
     val isConfigured: Boolean
         get() = openMinuteOfDay != null || cutoffMinuteOfDay != null || pickupMinuteOfDay != null
 
-    /** 校验常规取餐时刻不得早于截单时刻；非法返回中文错误提示，合法返回 null。 */
-    fun validatePickupAfterCutoff(): String? =
-        if (cutoffMinuteOfDay != null && pickupMinuteOfDay != null && pickupMinuteOfDay < cutoffMinuteOfDay) {
-            "常规取餐时刻不能早于截单时刻"
-        } else {
-            null
+    /** 相对用餐日零点比较，允许前一晚截单及特殊作息。 */
+    fun validatePickupAfterCutoff(): String? {
+        val open = openMinuteOfDay?.minus(openDayOffset * 1440L)
+        val cutoff = cutoffMinuteOfDay?.minus(cutoffDayOffset * 1440L)
+        return when {
+            openDayOffset < 0 || cutoffDayOffset < 0 -> "提前天数不能为负数"
+            open != null && cutoff != null && open > cutoff -> "开订时刻不能晚于截单时刻"
+            cutoff != null && pickupMinuteOfDay != null && cutoff > pickupMinuteOfDay -> "常规取餐时刻不能早于截单时刻"
+            open != null && pickupMinuteOfDay != null && open > pickupMinuteOfDay -> "常规取餐时刻不能早于开订时刻"
+            else -> null
         }
+    }
 
     fun describeRule(): String = describeRule(this)
 }
@@ -113,6 +119,7 @@ fun describeRule(rule: BookingWindowRule): String {
         }
         if (cutoff.isNotEmpty()) {
             append(if (open.isNotEmpty()) " → " else " ")
+            if (rule.cutoffDayOffset > 0) append("提前").append(rule.cutoffDayOffset).append("天 ")
             append(cutoff).append(" 截单")
         }
         if (pickup.isNotEmpty()) {
@@ -224,8 +231,10 @@ object BookingWindowResolver {
         // 开订晚于截单视为跨午夜（傍晚开订、次日早晨截单）；显式提前天数优先。
         val explicitOffset = rule.openDayOffset.coerceAtLeast(0)
         val offset = if (explicitOffset > 0) explicitOffset else if (openMinute > cutoffMinute) 1 else 0
-        val earliest = today.minusDays(1)
-        val latest = today.plusDays((offset + 1).toLong())
+        if (rule.cutoffDayOffset !in 0..offset || offset > 14) return null
+        if (rule.copy(openDayOffset = offset).validatePickupAfterCutoff() != null) return null
+        val earliest = today.plusDays(rule.cutoffDayOffset.toLong())
+        val latest = today.plusDays(offset.toLong())
         val now = Instant.ofEpochMilli(nowMillis)
         var matched: LocalDate? = null
         var date = earliest
@@ -234,7 +243,7 @@ object BookingWindowResolver {
                 val openInstant = date.minusDays(offset.toLong())
                     .atTime(LocalTime.of(openMinute / 60, openMinute % 60))
                     .atZone(zone).toInstant()
-                val cutoffInstant = date
+                val cutoffInstant = date.minusDays(rule.cutoffDayOffset.toLong())
                     .atTime(LocalTime.of(cutoffMinute / 60, cutoffMinute % 60))
                     .atZone(zone).toInstant()
                 if (!now.isBefore(openInstant) && now.isBefore(cutoffInstant)) {

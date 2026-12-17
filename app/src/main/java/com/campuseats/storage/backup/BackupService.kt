@@ -391,6 +391,7 @@ class BackupService(
         openMinuteOfDay = openMinuteOfDay,
         cutoffMinuteOfDay = cutoffMinuteOfDay,
         openDayOffset = openDayOffset,
+        cutoffDayOffset = cutoffDayOffset,
         pickupMinuteOfDay = pickupMinuteOfDay,
     )
 
@@ -406,6 +407,7 @@ class BackupService(
             openMinuteOfDay = openMinuteOfDay,
             cutoffMinuteOfDay = cutoffMinuteOfDay,
             openDayOffset = openDayOffset.coerceAtLeast(0),
+            cutoffDayOffset = cutoffDayOffset.coerceAtLeast(0),
             pickupMinuteOfDay = pickupMinuteOfDay,
         )
     }

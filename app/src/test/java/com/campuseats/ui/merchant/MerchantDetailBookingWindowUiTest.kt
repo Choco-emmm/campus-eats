@@ -35,6 +35,38 @@ class MerchantDetailBookingWindowUiTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun breakfastCutoffOffsetCanBeEditedIndependently() {
+        val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆", stance = MerchantStance.TO_EXPLORE)
+        val saved = mutableListOf<List<BookingWindowRule>>()
+
+        composeRule.setThemedContent {
+            MerchantDetailScreen(
+                profile = base,
+                onBack = {},
+                onEdit = {},
+                onUpdateStance = {},
+                onToggleArchive = {},
+                onSoftDelete = {},
+                onUpdateBookingWindowRules = { saved += it },
+                onLaunchChannel = {},
+                onLaunchNoteUrl = {},
+            )
+        }
+
+        composeRule.onNodeWithTag("detail_booking_rules_add").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_slot_breakfast").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_offset_prev_day").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_cutoff_offset_inc").performScrollTo().performClick()
+        composeRule.onNodeWithTag("rule_dialog_preview")
+            .assertTextContains("每天：前一天 09:00 开订 → 前一天 11:00 截单")
+        composeRule.onNodeWithTag("rule_dialog_save").performClick()
+        val rule = saved.single().single()
+        assertThat(rule.slot).isEqualTo(CampusMealSlot.BREAKFAST)
+        assertThat(rule.openDayOffset).isEqualTo(1)
+        assertThat(rule.cutoffDayOffset).isEqualTo(1)
+    }
+
+    @Test
     fun presetChip_fillsTimesAndCrossDayOffsetInOneTap_andUpdatesPreview() {
         val base = TestFixtures.merchantProfile(id = "m-1", name = "家常小馆", stance = MerchantStance.TO_EXPLORE)
         val saved = mutableListOf<List<BookingWindowRule>>()

@@ -52,6 +52,19 @@ class BookingWindowSuggestion241Test {
     )
 
     @Test
+    fun suggestionKeepsBothPreviousDayOffsetsForBreakfast() {
+        val merchant = TestFixtures.merchantProfile(
+            id = "m-1", name = "豆浆铺", supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
+        )
+        val today = LocalDate.of(2026, 12, 13)
+        val landed = campusActivity("a", "m-1", today.plusDays(1), today, 19, 0, 22, 0, CampusMealSlot.BREAKFAST)
+            .copy(cutoffAtEpochMillis = epoch(today, 22, 0))
+        val suggestion = BookingWindowSuggestionEvaluator.evaluate(merchant, landed, emptyList(), true, zone)!!
+        assertThat(suggestion.proposedRule.openDayOffset).isEqualTo(1)
+        assertThat(suggestion.proposedRule.cutoffDayOffset).isEqualTo(1)
+    }
+
+    @Test
     fun ac1_activeVision_unconfiguredMerchant_proposesNewWindowAndResolvesCleanly() {
         val merchant = TestFixtures.merchantProfile(
             id = "m-1",

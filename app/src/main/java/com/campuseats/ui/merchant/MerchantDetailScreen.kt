@@ -881,7 +881,10 @@ private fun BookingRuleCard(
                 cutoffText != null -> cutoffText
                 else -> null
             }
-            val summaryLine = listOfNotNull(windowPart, pickupText).joinToString(" · ")
+            val cutoffOffset = if (rule.cutoffDayOffset > 0 && cutoffText != null) {
+                "提前 ${rule.cutoffDayOffset} 天截单"
+            } else null
+            val summaryLine = listOfNotNull(windowPart, cutoffOffset, pickupText).joinToString(" · ")
             Text(
                 text = summaryLine.ifEmpty { "未配置时刻" },
                 style = MaterialTheme.typography.bodyMedium,
@@ -920,6 +923,7 @@ internal fun BookingRuleDialog(
     var openDayOffset by remember {
         mutableStateOf((existing?.openDayOffset ?: 0).coerceIn(0, MAX_CUSTOM_OPEN_DAY_OFFSET))
     }
+    var cutoffDayOffset by remember { mutableStateOf(existing?.cutoffDayOffset ?: 0) }
     var customOffsetExpanded by remember {
         mutableStateOf((existing?.openDayOffset ?: 0) >= MIN_CUSTOM_OPEN_DAY_OFFSET)
     }
@@ -934,6 +938,7 @@ internal fun BookingRuleDialog(
         openMinuteOfDay = openMinute,
         cutoffMinuteOfDay = cutoffMinute,
         openDayOffset = openDayOffset,
+        cutoffDayOffset = cutoffDayOffset,
         pickupMinuteOfDay = pickupMinute,
     )
 
@@ -958,7 +963,7 @@ internal fun BookingRuleDialog(
                         val matched = slot == preset.slot &&
                             openMinute == preset.openMinuteOfDay &&
                             cutoffMinute == preset.cutoffMinuteOfDay &&
-                            openDayOffset == preset.openDayOffset
+                            openDayOffset == preset.openDayOffset && cutoffDayOffset == 0
                         FilterChip(
                             selected = matched,
                             onClick = {
@@ -966,6 +971,7 @@ internal fun BookingRuleDialog(
                                 openMinute = preset.openMinuteOfDay
                                 cutoffMinute = preset.cutoffMinuteOfDay
                                 openDayOffset = preset.openDayOffset
+                                cutoffDayOffset = 0
                                 customOffsetExpanded = preset.openDayOffset >= MIN_CUSTOM_OPEN_DAY_OFFSET
                                 validationError = null
                             },
@@ -1173,6 +1179,19 @@ internal fun BookingRuleDialog(
                         }
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = { cutoffDayOffset--; validationError = null },
+                        enabled = cutoffDayOffset > 0,
+                        modifier = Modifier.testTag("rule_dialog_cutoff_offset_dec"),
+                    ) { Text("−") }
+                    Text(if (cutoffDayOffset == 0) "用餐当天截单" else "提前 $cutoffDayOffset 天截单")
+                    TextButton(
+                        onClick = { cutoffDayOffset++; validationError = null },
+                        enabled = cutoffDayOffset < MAX_CUSTOM_OPEN_DAY_OFFSET,
+                        modifier = Modifier.testTag("rule_dialog_cutoff_offset_inc"),
+                    ) { Text("+") }
+                }
                 Card(
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
@@ -1194,6 +1213,8 @@ internal fun BookingRuleDialog(
                     slot = slot,
                     openMinuteOfDay = openMinute,
                     cutoffMinuteOfDay = cutoffMinute,
+                    openDayOffset = openDayOffset,
+                    cutoffDayOffset = cutoffDayOffset,
                     pickupMinuteOfDay = pickupMinute,
                 ).validatePickupAfterCutoff()
                 val displayedError = validationError ?: livePickupError
@@ -1221,6 +1242,7 @@ internal fun BookingRuleDialog(
                         openMinuteOfDay = openMinute,
                         cutoffMinuteOfDay = cutoffMinute,
                         openDayOffset = openDayOffset,
+                        cutoffDayOffset = cutoffDayOffset,
                         pickupMinuteOfDay = pickupMinute,
                     )
                     val pickupError = candidate.validatePickupAfterCutoff()
@@ -1258,7 +1280,11 @@ internal fun BookingRuleDialog(
         val initialMinute = when (target) {
             BookingTimeTarget.OPEN -> openMinute ?: (9 * 60)
             BookingTimeTarget.CUTOFF -> cutoffMinute ?: (11 * 60)
-            BookingTimeTarget.PICKUP -> pickupMinute ?: if (slot == CampusMealSlot.LUNCH) 12 * 60 else 18 * 60
+            BookingTimeTarget.PICKUP -> pickupMinute ?: when (slot) {
+                CampusMealSlot.BREAKFAST -> 7 * 60 + 30
+                CampusMealSlot.LUNCH -> 12 * 60
+                CampusMealSlot.DINNER -> 18 * 60
+            }
         }
         val pickerState = rememberTimePickerState(
             initialHour = initialMinute / 60,

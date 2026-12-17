@@ -1102,11 +1102,17 @@ class BackupServiceTest {
 
     @Test
     fun fullBackupRoundTripsBookingWindowRules() = runTest {
+        val breakfast = BookingWindowRule(
+            id = "breakfast", slot = CampusMealSlot.BREAKFAST, openDayOffset = 2, cutoffDayOffset = 1,
+            openMinuteOfDay = 1140, cutoffMinuteOfDay = 1320, pickupMinuteOfDay = 270,
+            repeat = BookingRepeat.MONTHLY, monthDays = listOf(1, 15),
+        )
         val merchant = merchants.createMerchant(
             MerchantDraft(
                 name = "规则窗口店",
                 supplyMode = SupplyMode.CAMPUS_GROUP_MEAL,
                 bookingWindowRules = listOf(
+                    breakfast,
                     BookingWindowRule(
                         id = "rule-lunch",
                         slot = CampusMealSlot.LUNCH,
@@ -1128,6 +1134,9 @@ class BackupServiceTest {
             ),
         )
 
+        val activity = groupBuys.upsert(
+            GroupBuyActivityDraft(merchantId = merchant.merchant.id, mealSlot = CampusMealSlot.BREAKFAST, mealDateEpochDay = 20000),
+        )
         val file = service.exportFull()
         val text = service.encode(file)
 
@@ -1141,7 +1150,11 @@ class BackupServiceTest {
 
         val restored = MerchantRepository(targetDb, clock).observeMerchant(merchant.merchant.id).first()!!
         val rules = restored.merchant.bookingWindowRules
-        assertThat(rules).hasSize(2)
+        val restoredActivity = GroupBuyRepository(targetDb, clock).getActivity(activity.id)!!
+        assertThat(restoredActivity.mealSlot).isEqualTo(CampusMealSlot.BREAKFAST)
+        assertThat(restoredActivity.mealDateEpochDay).isEqualTo(20000)
+        assertThat(rules).contains(breakfast)
+        assertThat(rules).hasSize(3)
         val lunch = rules.single { it.slot == CampusMealSlot.LUNCH }
         assertThat(lunch.repeat).isEqualTo(BookingRepeat.DAILY)
         assertThat(lunch.openMinuteOfDay).isEqualTo(11 * 60)

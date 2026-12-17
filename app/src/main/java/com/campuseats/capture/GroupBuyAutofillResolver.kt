@@ -74,7 +74,7 @@ object GroupBuyAutofillResolver {
 
         val mealDate = LocalDate.ofEpochDay(mealDateEpochDay)
         matchedRule?.pickupMinuteOfDay?.let { minute ->
-            if (!MealSlotTimeGuard.isRejectedPickup(matchedRule.slot, minute)) {
+            if (matchedRule.validatePickupAfterCutoff() == null) {
                 return anchorMinuteOnDate(mealDate, minute, zoneId).takeIf(::valid)
             }
         }

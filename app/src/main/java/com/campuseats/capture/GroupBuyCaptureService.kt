@@ -1056,6 +1056,7 @@ class GroupBuyCaptureService(
                     if (open.isNotEmpty()) append(' ').append(offset).append(' ').append(open).append(" 开订")
                     if (cutoff.isNotEmpty()) {
                         append(if (open.isNotEmpty()) "→" else " ")
+                        if (r.cutoffDayOffset > 0) append("提前").append(r.cutoffDayOffset).append("天 ")
                         append(cutoff).append(" 截单")
                     }
                     if (pickup.isNotEmpty()) {
@@ -1607,12 +1608,8 @@ class GroupBuyCaptureService(
         val mode = GroupBuyActivityMode.fromSupplyMode(merchant.supplyMode)
         val isCampusMeal = mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
         val explicitTextSlot = if (isCampusMeal) slot?.bucket?.toMealSlot() else null
-        // 当日已有已截团/已结束活动且消息未写明确日期时，若当前时刻已落入下一场预订窗口，
-        // 自动归入下一场（如明日午场 / 今晚晚场）新建活动；未落入窗口时也不硬合并进已截团活动。
-        val todayClosed = if (isCampusMeal && slot?.hasExplicitDate != true) {
-            groupBuyRepository.listTodayClosedOrCutoffActivities(merchant.id)
-        } else emptyList()
-        val rawWindowMatch = if (todayClosed.isNotEmpty() && merchant.bookingWindowRules.isNotEmpty()) {
+        // 未写明日期时，前晚开订并截单的窗口也按次日归场。
+        val rawWindowMatch = if (isCampusMeal && slot?.hasExplicitDate != true && merchant.bookingWindowRules.isNotEmpty()) {
             BookingWindowResolver.resolve(clock.nowEpochMillis(), zone, merchant.bookingWindowRules)
         } else null
         val windowMatch = rawWindowMatch?.takeIf {
@@ -1659,10 +1656,14 @@ class GroupBuyCaptureService(
             return !explicitDawnContext && MealSlotTimeGuard.isDawn(minute)
         }
         val history = if (isCampusMeal && reuse) {
-            val session = inferredMealSlot?.let {
-                if (it == CampusMealSlot.LUNCH) MealSession.LUNCH else MealSession.EVENING
-            } ?: MealSession.sessionOf(clock.nowEpochMillis(), zone)
-            groupBuyRepository.latestActivityForMerchantInSession(merchant.id, session)?.takeIf { h ->
+            val candidate = when (inferredMealSlot) {
+                CampusMealSlot.BREAKFAST ->
+                    groupBuyRepository.listRecentConfirmedByMerchantAndSlot(merchant.id, inferredMealSlot, 1).firstOrNull()
+                CampusMealSlot.LUNCH -> groupBuyRepository.latestActivityForMerchantInSession(merchant.id, MealSession.LUNCH)
+                CampusMealSlot.DINNER -> groupBuyRepository.latestActivityForMerchantInSession(merchant.id, MealSession.EVENING)
+                null -> null
+            }
+            candidate?.takeIf { h ->
                 val o = h.openAtEpochMillis
                 val c = h.cutoffAtEpochMillis
                 val p = h.pickupAtEpochMillis
@@ -1682,8 +1683,8 @@ class GroupBuyCaptureService(
         fun minuteOf(millis: Long?): Int? = millis?.let {
             java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalTime().let { time -> time.hour * 60 + time.minute }
         }
-        fun at(minute: Int?): Long? = minute?.let {
-            java.time.LocalDate.ofEpochDay(today)
+        fun at(minute: Int?, daysBefore: Int = 0): Long? = minute?.let {
+            java.time.LocalDate.ofEpochDay(today).minusDays(daysBefore.toLong())
                 .atTime((it / 60).coerceIn(0, 23), (it % 60).coerceIn(0, 59))
                 .atZone(zone).toInstant().toEpochMilli()
         }
@@ -1695,7 +1696,7 @@ class GroupBuyCaptureService(
         val explicitParsedOpenAt = at(slot?.openMinuteOfDay)
         val provisionalOpenAt = explicitParsedOpenAt ?: clock.nowEpochMillis()
         val explicitPickupAt = if (isCampusMeal) at(slot?.pickupMinuteOfDay) else null
-        val ruleCutoffAt = matchedBookingRule?.cutoffMinuteOfDay?.let(::at)?.takeIf { cutoff ->
+        val ruleCutoffAt = matchedBookingRule?.let { at(it.cutoffMinuteOfDay, it.cutoffDayOffset) }?.takeIf { cutoff ->
             cutoff > provisionalOpenAt && (explicitPickupAt == null || cutoff <= explicitPickupAt)
         }
         val explicitOrRuleCutoffAt = at(slot?.cutoffMinuteOfDay)
@@ -1767,7 +1768,7 @@ class GroupBuyCaptureService(
             ruleCutoffAt == null &&
             reuse &&
             history != null
-        val rulePickupCandidate = matchedRule?.pickupMinuteOfDay?.let(::at)?.takeIf { candidate ->
+        val rulePickupCandidate = matchedRule?.pickupMinuteOfDay?.let { at(it) }?.takeIf { candidate ->
             explicitOrRuleCutoffAt == null || candidate >= explicitOrRuleCutoffAt
         }
         val pickupFromHistory = isCampusMeal &&

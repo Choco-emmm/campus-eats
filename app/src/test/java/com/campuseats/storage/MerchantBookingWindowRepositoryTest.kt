@@ -39,6 +39,53 @@ class MerchantBookingWindowRepositoryTest {
     }
 
     @Test
+    fun editedBreakfastAndLegacyLunchSurviveDatabaseReopen() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fun open() = Room.databaseBuilder(context, CampusEatsDatabase::class.java, "meal-reopen.db")
+            .allowMainThreadQueries().build()
+        val day = java.time.LocalDate.of(2026, 12, 11)
+        fun at(hour: Int, minute: Int = 0, daysBefore: Long = 0) =
+            day.minusDays(daysBefore).atTime(hour, minute).atZone(clock.zoneId()).toInstant().toEpochMilli()
+        val window = BookingWindowRule(
+            id = "previous-night", slot = CampusMealSlot.BREAKFAST,
+            openDayOffset = 1, cutoffDayOffset = 1, openMinuteOfDay = 1140,
+            cutoffMinuteOfDay = 1320, pickupMinuteOfDay = 450,
+        )
+        val first = open()
+        val merchants = MerchantRepository(first, clock)
+        val merchantId = merchants.createMerchant(
+            MerchantDraft(name = "早餐铺", supplyMode = SupplyMode.CAMPUS_GROUP_MEAL, channels = emptyList()),
+        ).merchant.id
+        val activities = GroupBuyRepository(first, clock)
+        val draft = GroupBuyActivityDraft(
+            merchantId = merchantId, mealSlot = CampusMealSlot.LUNCH, mealDateEpochDay = day.toEpochDay(),
+            openAtEpochMillis = at(19, daysBefore = 1), cutoffAtEpochMillis = at(22, daysBefore = 1),
+            pickupAtEpochMillis = at(7, 30),
+        )
+        val legacy = activities.upsert(draft)
+        val edited = activities.upsert(draft.copy(id = activities.upsert(draft).id, mealSlot = CampusMealSlot.BREAKFAST))
+        merchants.updateBookingWindowRules(merchantId, listOf(window))
+        first.close()
+
+        val second = open()
+        try {
+            val repo = GroupBuyRepository(second, clock)
+            assertThat(repo.getActivity(legacy.id)).isEqualTo(legacy)
+            val restored = repo.getActivity(edited.id)!!
+            assertThat(restored.mealSlot).isEqualTo(CampusMealSlot.BREAKFAST)
+            assertThat(restored.mealDateEpochDay).isEqualTo(day.toEpochDay())
+            assertThat(restored.openAtEpochMillis).isEqualTo(at(19, daysBefore = 1))
+            assertThat(restored.cutoffAtEpochMillis).isEqualTo(at(22, daysBefore = 1))
+            assertThat(restored.pickupAtEpochMillis).isEqualTo(at(7, 30))
+            val profile = MerchantRepository(second, clock).observeMerchant(merchantId).first()!!
+            assertThat(profile.merchant.bookingWindowRules).containsExactly(window)
+            assertThat(repo.upsert(draft.copy(id = edited.id, mealSlot = null, mealSlotResolved = false)).mealSlot).isNull()
+        } finally {
+            second.close()
+        }
+    }
+
+    @Test
     fun createMerchant_persistsLunchAndDinnerWindows() = runTest {
         val created = repository.createMerchant(
             MerchantDraft(

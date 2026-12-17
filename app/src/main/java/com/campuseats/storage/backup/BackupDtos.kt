@@ -92,6 +92,7 @@ data class BookingWindowRuleDto(
     val openMinuteOfDay: Int? = null,
     val cutoffMinuteOfDay: Int? = null,
     val openDayOffset: Int = 0,
+    val cutoffDayOffset: Int = 0,
     val pickupMinuteOfDay: Int? = null,
 )
 

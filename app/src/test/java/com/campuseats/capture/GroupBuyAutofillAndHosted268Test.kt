@@ -580,7 +580,7 @@ class GroupBuyAutofillAndHosted268Test {
         )
         assertThat(fromInvertedHistory.pickupAtEpochMillis).isNull()
 
-        // 预订窗口规则取餐倒挂：规则候选被拒，回落到历史有效时刻。
+        // 用户明确配置的特殊作息优先于常规历史。
         val lateRule = BookingWindowRule(
             id = "r-late",
             slot = CampusMealSlot.LUNCH,
@@ -591,7 +591,7 @@ class GroupBuyAutofillAndHosted268Test {
         val validHistory = listOf(
             sampleActivity("h-ok", pickupAt = epochMillis(dec14.minusDays(1), 12, 30)),
         )
-        val ruleRejectedFallsBack = GroupBuyAutofillResolver.resolve(
+        val explicitWindow = GroupBuyAutofillResolver.resolve(
             explicitPickupAt = null,
             explicitPointIds = emptyList(),
             cutoffAtEpochMillis = lunchCutoff,
@@ -602,7 +602,7 @@ class GroupBuyAutofillAndHosted268Test {
             zoneId = zone,
             mealSlot = CampusMealSlot.LUNCH,
         )
-        assertThat(ruleRejectedFallsBack.pickupAtEpochMillis).isEqualTo(epochMillis(dec14, 12, 30))
+        assertThat(explicitWindow.pickupAtEpochMillis).isEqualTo(epochMillis(dec14, 16, 30))
     }
 
     @Test
