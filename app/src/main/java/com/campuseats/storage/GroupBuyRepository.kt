@@ -124,6 +124,9 @@ class GroupBuyRepository(
             activities.filter { ActivityStageRules.derive(it, now, clock.zoneId()) == ActivityStage.BOOKABLE }
         }
 
+    internal fun displayMealDay(activity: GroupBuyActivity) =
+        HomeGroupSummary.displayMealDate(activity, clock.zoneId())?.toEpochDay()
+
     fun GroupBuyActivity.isUrgentAt(now: Long): Boolean {
         if (activityMode != GroupBuyActivityMode.CAMPUS_GROUP_MEAL) return false
         if (!acceptsReminders) return false

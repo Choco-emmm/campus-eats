@@ -8,6 +8,7 @@ import com.campuseats.storage.ChannelEntryDraft
 import com.campuseats.storage.ChannelPlatform
 import com.campuseats.storage.MealRecordRepository
 import com.campuseats.storage.MealRecordDraft
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MealSentiment
 import com.campuseats.storage.MerchantDraft
 import com.campuseats.storage.MerchantProfile
@@ -109,6 +110,23 @@ class RecommendationServiceTest {
             ),
         )
     )
+
+    @Test
+    fun targetDoesNotBorrowAnotherMealOrItsUrgency() = runTest {
+        val id = merchant("多场食堂", mode = SupplyMode.CAMPUS_GROUP_MEAL).merchant.id
+        val today = clock.today().toEpochDay()
+        val lunch = BookableMealActivity(id, today, CampusMealSlot.LUNCH, urgentCutoff = clock.nowEpochMillis() + 60_000L)
+        val dinner = BookableMealActivity(id, today + 1, CampusMealSlot.DINNER)
+        bookable.meals.value = listOf(lunch, dinner)
+        urgent.cutoffs.value = mapOf(id to lunch.urgentCutoff!!)
+        suspend fun picks(date: Long, meal: MealSlot) = service.observeRecommendations(
+            targetEpochDay = date, targetSlot = meal,
+        ).first()
+        assertThat(picks(today, MealSlot.LUNCH).single().urgentCutoffAtEpochMillis).isEqualTo(lunch.urgentCutoff)
+        assertThat(picks(today + 1, MealSlot.DINNER).single().urgentCutoffAtEpochMillis).isNull()
+        assertThat(picks(today, MealSlot.DINNER)).isEmpty()
+        assertThat(picks(today + 1, MealSlot.BREAKFAST)).isEmpty()
+    }
 
     @Test
     fun pool_excludesAvoidedAndBakeryMerchantsByDefault() = runTest {
