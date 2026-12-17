@@ -219,12 +219,12 @@ class AiRuleEditAndWindowAdjust261Test {
                 id = "s-1",
                 slot = CampusMealSlot.LUNCH,
                 repeat = BookingRepeat.DAILY,
-                openMinuteOfDay = 20 * 60,
+                openMinuteOfDay = 8 * 60,
                 cutoffMinuteOfDay = 11 * 60,
                 openDayOffset = 1,
             ),
             kind = WindowSuggestionKind.NEW_WINDOW,
-            message = "检测到「幸福小院」常在前一天 20:00–次日 11:00 预订午餐，保存为预订窗口？",
+            message = "检测到「幸福小院」常在前一天 08:00–次日 11:00 预订午餐，保存为预订窗口？",
         )
         var applied: BookingWindowSuggestion? = null
 
@@ -266,7 +266,7 @@ class AiRuleEditAndWindowAdjust261Test {
         composeRule.onNodeWithTag("booking_window_suggestion_bar").assertDoesNotExist()
         assertThat(applied).isNotNull()
         assertThat(applied!!.proposedRule.openDayOffset).isEqualTo(0)
-        assertThat(applied!!.proposedRule.openMinuteOfDay).isEqualTo(20 * 60)
+        assertThat(applied!!.proposedRule.openMinuteOfDay).isEqualTo(8 * 60)
         assertThat(applied!!.proposedRule.cutoffMinuteOfDay).isEqualTo(11 * 60)
     }
 }

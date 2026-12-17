@@ -206,6 +206,14 @@ class CampusEatsUiTest {
         composeRule.onNodeWithTag("merchant_import_group_list").assertIsDisplayed()
     }
 
+    private fun openFirstMerchantEditor() {
+        composeRule.waitForTag("meal_planning_onboarding_skip").performClick()
+        composeRule.waitForCondition("引导收起后再点击首位商家入口") {
+            composeRule.onAllNodesWithTag("meal_planning_onboarding_skip").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
+    }
+
     @Test
     fun merchantFlow_createFilterAndLaunchPreferredChannelThroughPort() {
         runBlocking {
@@ -216,12 +224,7 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
-        composeRule.waitForTag("meal_planning_onboarding_skip").performClick()
-        composeRule.waitForCondition("引导收起后再点击首位商家入口") {
-            composeRule.onAllNodesWithTag("meal_planning_onboarding_skip").fetchSemanticsNodes().isEmpty()
-        }
-        // Navigate from home empty state CTA to create merchant
-        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
+        openFirstMerchantEditor()
 
         // Fill merchant name
         composeRule.waitForTag("merchant_name_input").performTextInput("测试餐馆A")
@@ -261,7 +264,7 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
-        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
+        openFirstMerchantEditor()
         composeRule.waitForTag("merchant_name_input").performTextInput("小程序面包C")
         composeRule.onNodeWithTag("channel_0_platform_MINI_PROGRAM").performScrollTo().performClick()
         composeRule.onNodeWithTag("channel_0_target_input").performScrollTo()
@@ -298,7 +301,7 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
-        composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
+        openFirstMerchantEditor()
         composeRule.waitForTag("merchant_name_input").performTextInput("整段分享商家")
         composeRule.onNodeWithTag("channel_0_platform_TAOBAO_SHANGOU").performScrollTo().performClick()
         composeRule.onNodeWithTag("channel_0_target_input").performScrollTo()
