@@ -7,6 +7,8 @@ import com.campuseats.storage.db.CampusEatsDatabase
 import com.campuseats.testutil.FakeClock
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertThrows
@@ -389,6 +391,22 @@ class GroupBuyRepositoryTest {
         repository.setDisposition(target.id, GroupBuyDisposition.JOINED)
 
         assertThat(orders.observeOrdersForActivity(target.id).first()).hasSize(1)
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun watchedSessionEntersAndLeavesUrgentWindowWithoutAnotherWrite() = runTest {
+        val start = now
+        val campus = createMerchant("校园小馆")
+        val watched = activity(campus.merchant.id, start + 31 * 60_000L, disposition = GroupBuyDisposition.WATCHING)
+        val timed = GroupBuyRepository(database, object : com.campuseats.core.Clock {
+            override fun nowEpochMillis() = start + testScheduler.currentTime
+            override fun zoneId() = clock.zoneId()
+        })
+        val emissions = timed.observeUrgentActivities().take(3).toList()
+        assertThat(emissions.map { list -> list.map { it.id } })
+            .containsExactly(emptyList<String>(), listOf(watched.id), emptyList<String>()).inOrder()
+        assertThat(timed.observeBookableActivities().first()).isEmpty()
     }
 
     @Test

@@ -1506,7 +1506,7 @@ class GroupBuyUiTest {
             pickupAtEpochMillis = now + 3_600_000L,
             summary = "截单团",
             isClosed = false,
-            disposition = GroupBuyDisposition.PENDING,
+            disposition = GroupBuyDisposition.JOINED,
             manuallyEdited = true,
             tags = emptyList(),
             bookingState = BookingState.UNKNOWN,

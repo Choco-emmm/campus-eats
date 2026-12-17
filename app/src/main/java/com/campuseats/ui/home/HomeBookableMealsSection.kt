@@ -32,7 +32,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.campuseats.core.Clock
-import com.campuseats.core.DAY_MILLIS
+import com.campuseats.storage.nextActivityChange
 import com.campuseats.storage.GroupBuyActivity
 import com.campuseats.storage.GroupBuyActivityMode
 import com.campuseats.storage.GroupBuyTimes
@@ -52,21 +52,7 @@ internal fun rememberActivityStageTime(activities: List<GroupBuyActivity>, clock
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 now = clock.nowEpochMillis()
-                var next = clock.today().plusDays(1).atStartOfDay(clock.zoneId()).toInstant().toEpochMilli()
-                fun consider(time: Long?) {
-                    if (time != null && time > now && time < next) next = time
-                }
-                for (activity in activities) {
-                    if (activity.isClosed) continue
-                    consider(activity.openAtEpochMillis)
-                    consider(activity.cutoffAtEpochMillis)
-                    consider(activity.pickupAtEpochMillis)
-                    if (activity.mealDateEpochDay == null && activity.cutoffAtEpochMillis == null &&
-                        activity.pickupAtEpochMillis == null
-                    ) {
-                        consider(activity.createdAtEpochMillis + DAY_MILLIS)
-                    }
-                }
+                val next = nextActivityChange(activities, clock, now)
                 delay((next - clock.nowEpochMillis()).coerceAtLeast(1L))
             }
         }

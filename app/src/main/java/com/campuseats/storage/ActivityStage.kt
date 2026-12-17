@@ -121,8 +121,7 @@ object ActivityStageRules {
                     activity.disposition == GroupBuyDisposition.JOINED))
 
     /**
-     * 是否进入历史分区：已结束的活动直接归历史；校园团餐满足归档规则的沉入历史；
-     * 线上团购不按时长自动归档。
+     * 未跟团（包括仅关注）截单即进历史。保留已跟团与旧版未完成订单的处理入口。
      */
     fun isInHistory(
         activity: GroupBuyActivity,
@@ -132,6 +131,10 @@ object ActivityStageRules {
         zone: ZoneId = ZoneId.systemDefault(),
     ): Boolean {
         val stage = derive(activity, nowMillis, zone)
+        if (stage == ActivityStage.CUTOFF) {
+            return activity.disposition != GroupBuyDisposition.JOINED &&
+                orders.none { it.id !in importedOrderIds }
+        }
         return stage == ActivityStage.ENDED ||
             isAutoArchived(activity, orders, importedOrderIds, nowMillis)
     }

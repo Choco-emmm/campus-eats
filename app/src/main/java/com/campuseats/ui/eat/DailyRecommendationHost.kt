@@ -1,6 +1,7 @@
 package com.campuseats.ui.eat
 
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -53,6 +54,15 @@ fun rememberDailyRecommendationHost(
         coordinator.aiAvailable = config.isConfigured && container.networkAvailabilityPort.isOnline()
         coordinator.recallLastAi(container.lastAiRecommendationStore.recall())
         coordinator.load()
+    }
+    val availability by remember(container) {
+        container.dailyRecommendationService.observeAvailability()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val displayed = coordinator.result?.availability
+    LaunchedEffect(coordinator, availability, displayed, coordinator.loading) {
+        if (!coordinator.loading && displayed != null && availability != null && displayed != availability) {
+            coordinator.refreshLocal()
+        }
     }
     return remember(coordinator, activeStatuses) {
         DailyRecommendationHost(

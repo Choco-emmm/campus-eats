@@ -374,6 +374,36 @@ class HomeBookableMealsUiTest {
     }
 
     @Test
+    fun watchedSessionEntersUrgentWindowAndLeavesOnReturnFromBackground() {
+        val cutoff = millis(today, 10, 30)
+        clock.setMillis(millis(today, 9, 59))
+        val activities = listOf(activity("watched", "shop", today, CampusMealSlot.LUNCH,
+            cutoffAt = cutoff, disposition = GroupBuyDisposition.WATCHING))
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            override val lifecycle = androidx.lifecycle.LifecycleRegistry(this)
+        }
+        composeRule.runOnIdle { owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+        composeRule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
+                val time = rememberActivityStageTime(activities, clock)
+                Text(when {
+                    time >= cutoff -> "历史"
+                    time >= cutoff - 30 * 60_000L -> "紧急"
+                    else -> "可订"
+                })
+            }
+        }
+        composeRule.onNodeWithText("可订").assertExists()
+        clock.advanceByMillis(60_000)
+        composeRule.mainClock.advanceTimeBy(60_100)
+        composeRule.onNodeWithText("紧急").assertExists()
+        composeRule.runOnIdle { owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.CREATED }
+        clock.setMillis(millis(today, 11, 6))
+        composeRule.runOnIdle { owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+        composeRule.onNodeWithText("历史").assertExists()
+    }
+
+    @Test
     fun bookable_rowExitsAtCutoffWithoutDatabaseChange() {
         val activities = listOf(activity("live", "shop", today, CampusMealSlot.DINNER, cutoffAt = now + 1000))
         composeRule.setContent {

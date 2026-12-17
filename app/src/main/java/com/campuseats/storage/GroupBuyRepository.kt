@@ -14,6 +14,9 @@ import com.campuseats.storage.db.CaptureLeadEntity
 import com.campuseats.storage.db.GroupBuyActivityDao
 import com.campuseats.storage.db.GroupBuyActivityEntity
 import androidx.room.withTransaction
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -99,28 +102,26 @@ class GroupBuyRepository(
         }
     }
 
-    /**
-     * 临期校园团餐：仅「校园团餐」形态、30 分钟内即将截单、未停接、且处置不是「已跟团 / 已跳过」。
-     */
-    fun observeUrgentActivities(): Flow<List<GroupBuyActivity>> =
-        activityDao.observeAll().map { activities ->
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun observeTimedActivities(
+        select: (List<GroupBuyActivity>, Long) -> List<GroupBuyActivity>,
+    ): Flow<List<GroupBuyActivity>> = activityDao.observeAll().transformLatest { rows ->
+        val activities = rows.toDomainWithLinks()
+        while (true) {
             val now = clock.nowEpochMillis()
-            activities
-                .toDomainWithLinks()
-                .filter { it.isUrgentAt(now) }
-                .sortedBy { it.cutoffAtEpochMillis }
+            emit(select(activities, now))
+            delay((nextActivityChange(activities, clock, now) - clock.nowEpochMillis()).coerceAtLeast(1L))
+        }
+    }.distinctUntilChanged()
+
+    fun observeUrgentActivities(): Flow<List<GroupBuyActivity>> =
+        observeTimedActivities { activities, now ->
+            activities.filter { it.isUrgentAt(now) }.sortedBy { it.cutoffAtEpochMillis }
         }
 
-    /**
-     * 此刻可订中的全部开团活动：阶段派生为 [ActivityStage.BOOKABLE]，供推荐候选池实时准入。
-     * 与「30 分钟内临期」口径正交：这里不限临期窗口，只要尚未截单 / 停接 / 结束即纳入。
-     */
     fun observeBookableActivities(): Flow<List<GroupBuyActivity>> =
-        activityDao.observeAll().map { rows ->
-            val now = clock.nowEpochMillis()
-            rows.toDomainWithLinks().filter {
-                ActivityStageRules.derive(it, now) == ActivityStage.BOOKABLE
-            }
+        observeTimedActivities { activities, now ->
+            activities.filter { ActivityStageRules.derive(it, now, clock.zoneId()) == ActivityStage.BOOKABLE }
         }
 
     fun GroupBuyActivity.isUrgentAt(now: Long): Boolean {

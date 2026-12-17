@@ -1386,7 +1386,7 @@ private fun ActivityCard(
                 }
             }
 
-            if (minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders &&
+            if (stage == ActivityStage.BOOKABLE && minutesLeft != null && minutesLeft in 0..30 && activity.acceptsReminders &&
                 activity.activityMode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL
             ) {
                 Text(
@@ -1506,7 +1506,9 @@ private fun ActivityCard(
             }
 
             // 主操作随主状态唯一：待开团关注 / 设提醒，可订记跟团，已跟团查看订单与取餐。
-            when (cardState) {
+            val backfill = activity.disposition != GroupBuyDisposition.JOINED &&
+                (stage == ActivityStage.CUTOFF || stage == ActivityStage.ENDED)
+            when (if (backfill) ActivityCardState.BOOKABLE else cardState) {
                 ActivityCardState.UPCOMING_PREVIEW -> {
                     if (!activity.followed) {
                         FilledTonalButton(
@@ -1537,7 +1539,7 @@ private fun ActivityCard(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (campus) "已跟团" else "记跟团")
+                        Text(if (backfill) "补记跟团" else if (campus) "已跟团" else "记跟团")
                     }
                 }
                 ActivityCardState.JOINED -> {
@@ -1550,7 +1552,7 @@ private fun ActivityCard(
                 }
             }
 
-            if (ActivityStageRules.shouldShowReceiptConfirm(activity, nowEpochMillis, zoneId)) {
+            if (!backfill && ActivityStageRules.shouldShowReceiptConfirm(activity, nowEpochMillis, zoneId)) {
                 FilledTonalButton(
                     onClick = onConfirmReceipt,
                     modifier = Modifier.testTag("confirm_receipt_${activity.id}"),

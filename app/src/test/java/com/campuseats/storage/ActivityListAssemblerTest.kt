@@ -50,6 +50,18 @@ class ActivityListAssemblerTest {
     )
 
     @Test
+    fun cutoffArchivesOnlyUnjoinedSessionsIncludingWatchedOnes() {
+        val watched = activity("watched", cutoffAt = now, disposition = GroupBuyDisposition.WATCHING)
+        val joined = watched.copy(id = "joined", disposition = GroupBuyDisposition.JOINED)
+        val online = activity("online", activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY, cutoffAt = now)
+        val later = activity("later", cutoffAt = now + 1)
+        val bucket = partition(listOf(watched, joined, online, later))
+        assertThat(bucket.history).containsExactly(watched, online)
+        assertThat(bucket.all).containsExactly(joined, later)
+        assertThat(bucket.bookable).containsExactly(later)
+    }
+
+    @Test
     fun pending_missingTimesWithUnknownBooking_goesToPending() {
         // a) 三时间全空 + 预订状态 UNKNOWN → 待核实档。
         val pending = activity(id = "a-pending")
