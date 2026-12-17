@@ -15,7 +15,6 @@ class RecommendationCache(private val clock: Clock) {
         val targetEpochDay: Long,
         var regularResult: DailyRecommendationResult?,
         var oneShotResult: DailyRecommendationResult?,
-        var dirty: Boolean,
     )
 
     private val entries = mutableMapOf<String, Entry>()
@@ -23,16 +22,12 @@ class RecommendationCache(private val clock: Clock) {
     fun regular(
         slot: MealSlot?,
         targetEpochDay: Long = clock.today().toEpochDay(),
-    ): DailyRecommendationResult? = entry(slot, targetEpochDay)?.let {
-        if (it.dirty || it.storedOn != clock.today()) null else it.regularResult
-    }
+    ): DailyRecommendationResult? = entry(slot, targetEpochDay)?.regularResult
 
     fun oneShot(
         slot: MealSlot?,
         targetEpochDay: Long = clock.today().toEpochDay(),
-    ): DailyRecommendationResult? = entry(slot, targetEpochDay)?.let {
-        if (it.storedOn != clock.today()) null else it.oneShotResult
-    }
+    ): DailyRecommendationResult? = entry(slot, targetEpochDay)?.oneShotResult
 
     fun storeRegular(
         slot: MealSlot?,
@@ -42,9 +37,8 @@ class RecommendationCache(private val clock: Clock) {
         val existing = entry(slot, targetEpochDay)
         if (existing != null) {
             existing.regularResult = result
-            existing.dirty = false
         } else {
-            entries[key(slot, targetEpochDay)] = Entry(clock.today(), targetEpochDay, result, null, dirty = false)
+            entries[key(slot, targetEpochDay)] = Entry(clock.today(), targetEpochDay, result, null)
         }
     }
 
@@ -58,16 +52,17 @@ class RecommendationCache(private val clock: Clock) {
         if (existing != null) {
             existing.oneShotResult = result
         } else {
-            entries[key(slot, targetEpochDay)] = Entry(clock.today(), targetEpochDay, null, result, dirty = false)
+            entries[key(slot, targetEpochDay)] = Entry(clock.today(), targetEpochDay, null, result)
         }
     }
 
     /** 画像 / 记录 / 避雷变更：仅本地标脏，待回到首页或手动刷新时再发单次请求。 */
     fun markDirty() {
-        entries.values.forEach { it.dirty = true }
+        entries.clear()
     }
 
-    private fun entry(slot: MealSlot?, targetEpochDay: Long): Entry? = entries[key(slot, targetEpochDay)]
+    private fun entry(slot: MealSlot?, targetEpochDay: Long): Entry? =
+        entries[key(slot, targetEpochDay)]?.takeIf { it.storedOn == clock.today() }
 
     private fun key(slot: MealSlot?, targetEpochDay: Long): String =
         "${slot?.name ?: "ANY"}|$targetEpochDay"

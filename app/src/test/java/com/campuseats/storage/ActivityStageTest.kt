@@ -175,11 +175,12 @@ class ActivityStageTest {
     }
 
     @Test
-    fun historyBucket_endedAndArchivedGoToHistory_onlineOldCutoffStaysActive() {
+    fun historyBucket_endedAndArchivedGoToHistory_joinedOnlineOldCutoffStaysActive() {
         val ended = activity(id = "a-ended", isClosed = true, cutoffAt = now - DAY_MILLIS)
         val archivedCampus = activity(id = "a-archived", cutoffAt = now - 8 * DAY_MILLIS)
         val onlineOld = activity(
             id = "a-online-old",
+            disposition = GroupBuyDisposition.JOINED,
             activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             cutoffAt = now - 30 * DAY_MILLIS,
         )
@@ -195,6 +196,7 @@ class ActivityStageTest {
         val sooner = activity(id = "a-sooner", cutoffAt = now + 3_600_000L, openAt = now - 3_600_000L)
         val cutoff = activity(
             id = "a-cutoff",
+            disposition = GroupBuyDisposition.JOINED,
             cutoffAt = now - 3_600_000L,
             openAt = now - 4 * 3_600_000L,
             pickupAt = now + 3_600_000L,

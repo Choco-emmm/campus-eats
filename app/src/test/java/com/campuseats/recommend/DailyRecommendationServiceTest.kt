@@ -189,6 +189,52 @@ class DailyRecommendationServiceTest {
     }
 
     @Test
+    fun cachedSessionsLoseExpiredReasonBeforeLosingTheirLastEligibleMealWithoutCallingAi() = runTest {
+        val shop = merchant("食堂", mode = SupplyMode.CAMPUS_GROUP_MEAL)
+        val id = shop.merchant.id
+        val today = clock.today().toEpochDay()
+        val lunch = BookableMealActivity(id, today, com.campuseats.storage.CampusMealSlot.LUNCH)
+        val dinner = lunch.copy(mealSlot = com.campuseats.storage.CampusMealSlot.DINNER)
+        val meals = MutableStateFlow(listOf(lunch, dinner))
+        val service = service(object : BookableActivityProvider {
+            override fun observeBookableMeals() = meals
+        })
+        urgent.cutoffs.value = mapOf(id to clock.nowEpochMillis() + 1)
+        assertThat(service.recommend(null, null).items.single().reason).contains("正在截单")
+        service.recommend(null, "吃饭")
+        configureByok()
+        clock.advanceByMillis(1)
+        meals.value = listOf(dinner)
+        urgent.cutoffs.value = emptyMap()
+        assertThat(service.recommend(null, null).items.single().reason).doesNotContain("截单")
+        meals.value = emptyList()
+        assertThat(service.recommend(null, null).items).isEmpty()
+        assertThat(service.recommend(null, "吃饭").items).isEmpty()
+        preferences.updatePoolPolicy(RecommendationPoolPolicy(includePermanentCampusGroupMealWithoutActivity = true))
+        assertThat(service.recommend(null, null).items.single().reason).doesNotContain("截单")
+        assertThat(transport.callCount).isEqualTo(0)
+    }
+
+    @Test
+    fun rewritingTomorrowCacheAfterMidnightDoesNotReviveYesterdayOtherSlot() {
+        val cache = RecommendationCache(clock)
+        val tomorrow = clock.today().toEpochDay() + 1
+        val old = DailyRecommendationResult(emptyList(), RecommendationSource.AI, null)
+        val fresh = old.copy(source = RecommendationSource.LOCAL_FALLBACK)
+        for (slot in listOf(MealSlot.LUNCH, MealSlot.DINNER)) {
+            cache.storeRegular(slot, tomorrow, old)
+            cache.storeOneShot(slot, tomorrow, old)
+        }
+        clock.advanceByMillis(86_400_000L)
+        cache.storeRegular(MealSlot.LUNCH, tomorrow, fresh)
+        cache.storeOneShot(MealSlot.DINNER, tomorrow, fresh)
+        assertThat(cache.regular(MealSlot.LUNCH, tomorrow)).isEqualTo(fresh)
+        assertThat(cache.oneShot(MealSlot.LUNCH, tomorrow)).isNull()
+        assertThat(cache.oneShot(MealSlot.DINNER, tomorrow)).isEqualTo(fresh)
+        assertThat(cache.regular(MealSlot.DINNER, tomorrow)).isNull()
+    }
+
+    @Test
     fun configuredAiRequestUsesShortCodesAndPipeTable() = runTest {
         configureByok()
         val a = merchant("麻辣香锅")

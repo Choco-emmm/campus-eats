@@ -3,6 +3,7 @@ package com.campuseats.ui.home
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,7 +77,7 @@ internal fun rememberDefaultHomeSlots(
 ): HomeScreenSlots {
     val urgentActivities by remember {
         container.groupBuyRepository.observeUrgentActivities()
-    }.collectAsState(initial = emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val chainLauncher = remember {
         PriceCheckChainLauncher(container.channelLauncher)
@@ -85,7 +86,7 @@ internal fun rememberDefaultHomeSlots(
     var eatFilters by remember { mutableStateOf(RecommendationFilters()) }
     val recommendations by remember(eatFilters) {
         container.recommendationService.observeRecommendations(eatFilters)
-    }.collectAsState(initial = emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     fun launchPlanChain(plan: PriceCheckPlan, merchants: List<MerchantProfile>) {
         val targets = merchants.filter { plan.includes(it) }

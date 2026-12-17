@@ -39,6 +39,12 @@ class GroupBuyReminderPlannerTest {
     )
 
     @Test
+    fun alarmGraceNeverRevivesWatchedSessionAtCutoff() {
+        val watched = activity("watched", cutoffAt = 100_000L, disposition = GroupBuyDisposition.WATCHING)
+        assertThat(GroupBuyReminderPlanner.triggers(watched, 0, 100_000L, pastGraceMillis = 1_000L)).isEmpty()
+    }
+
+    @Test
     fun bucketKey_floorsToFiveMinuteWindow() {
         // 基准本身对齐到 5 分钟桶起点。
         val base = 1_760_000_100_000L

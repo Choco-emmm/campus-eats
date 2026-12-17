@@ -165,9 +165,19 @@ class ActivityCardActionUiTest {
     }
 
     @Test
+    fun watchedCutoffCanBeRecordedFromHistoryWithoutReminderOrReceiptAction() {
+        mount(listOf(activity("old", GroupBuyDisposition.WATCHING, BookingState.CLOSED, now - 1000,
+            followed = true).copy(cutoffAtEpochMillis = now)))
+        rule.onNodeWithTag("segment_HISTORY").performScrollTo().performClick()
+        shown("record_order_old")
+        rule.onNodeWithTag("card_main_preview_reminder_old").assertDoesNotExist()
+        rule.onNodeWithTag("confirm_receipt_old").assertDoesNotExist()
+    }
+
+    @Test
     fun receiptConfirmButton_onlyOnCutoffWithoutPickup_andClickInvokesCallback() {
         val cutoffNoPickup = activity(
-            "a-cut-nopick", GroupBuyDisposition.PENDING, BookingState.UNKNOWN, now - 3_600_000L,
+            "a-cut-nopick", GroupBuyDisposition.JOINED, BookingState.UNKNOWN, now - 3_600_000L,
         ).copy(
             activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY,
             cutoffAtEpochMillis = now - 3_600_000L,

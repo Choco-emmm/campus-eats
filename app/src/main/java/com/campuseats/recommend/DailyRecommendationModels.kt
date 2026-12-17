@@ -65,4 +65,12 @@ data class DailyRecommendationResult(
     val source: RecommendationSource,
     /** 兜底至本地离线推荐时的一行克制提示；在线正常结果为 null。 */
     val fallbackNotice: String?,
+    internal val availability: MealAvailability? = null,
+)
+
+/** 仅供会话内缓存复核，不写入 AI 回看记录。 */
+data class MealAvailability(
+    val meals: List<BookableMealActivity>,
+    val urgent: Map<String, Long>,
+    val policy: com.campuseats.storage.RecommendationPoolPolicy,
 )

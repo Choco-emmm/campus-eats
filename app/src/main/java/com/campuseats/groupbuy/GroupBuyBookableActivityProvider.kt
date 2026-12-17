@@ -17,6 +17,7 @@ class GroupBuyBookableActivityProvider(
         repository.observeBookableActivities().map { activities ->
             activities.map { activity ->
                 BookableMealActivity(
+                    activityId = activity.id,
                     merchantId = activity.merchantId,
                     mealDateEpochDay = activity.mealDateEpochDay,
                     mealSlot = activity.mealSlot,

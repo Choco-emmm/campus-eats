@@ -430,7 +430,7 @@ private fun CampusEatsContent(
         }
 
         // 首页「待核实开团」兜底：近 24 小时新落库的待核实活动；超过 24 小时或已关闭自动退出。
-        val homePendingVerificationActivities = remember(groupBuyActivities) {
+        val homePendingVerificationActivities = remember(groupBuyActivities, stageTime) {
             val now = container.clock.nowEpochMillis()
             groupBuyActivities.filter { HomeGroupSummary.isHomePendingVerification(it, now) }
         }
