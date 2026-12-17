@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -23,7 +25,7 @@ import com.campuseats.storage.GroupBuyOrder
 import com.campuseats.storage.GroupBuyOrderItem
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
-import com.campuseats.storage.MealHomeSection
+import com.campuseats.storage.MealPlanningScene
 import com.campuseats.storage.MealPlanningPreferences
 import com.campuseats.storage.PendingPickupEntry
 import com.campuseats.storage.SupplyMode
@@ -211,6 +213,38 @@ class HomeHierarchyUiTest {
         val upper = bounds(upperTag)
         val lower = bounds(lowerTag)
         assertWithMessage("「$upperTag」应渲染在「$lowerTag」之上").that(upper.bottom).isLessThan(lower.top)
+    }
+
+    @Test
+    fun groupOnlyKeepsOnlineMerchantsEvenWhenHomeSectionsAreHidden() {
+        val online = profile("shop", "线上面包店")
+        mountHome(
+            merchants = listOf(online.copy(merchant = online.merchant.copy(supplyMode = SupplyMode.ONLINE_BAKERY))),
+            mealPlanningPreferences = MealPlanningPreferences(
+                enabledScenes = setOf(MealPlanningScene.GROUP_BUYS),
+                homeSections = emptySet(),
+            ),
+        )
+        composeRule.onNodeWithTag("meal_target_selector").assertDoesNotExist()
+        composeRule.onNodeWithText("开团").performClick()
+        composeRule.onNodeWithTag("group_subtab_PANTRY").assertDoesNotExist()
+        composeRule.onNodeWithText("线上面包店").assertIsDisplayed()
+    }
+
+    @Test
+    fun disablingAllScenesKeepsPickupAndSettingsButRemovesFeatureEntrances() {
+        mountHome(
+            merchants = emptyList(),
+            pending = listOf(pendingEntry("m-a", "一号食堂")),
+            mealPlanningPreferences = MealPlanningPreferences(enabledScenes = emptySet()),
+        )
+        composeRule.onNodeWithTag("home_today_todos").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_GROUP_BUYS").assertDoesNotExist()
+        composeRule.onNodeWithTag("topbar_meal_ledger").assertDoesNotExist()
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.onNodeWithTag("profile_meal_planning").assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_notify").assertDoesNotExist()
+        composeRule.onNodeWithTag("profile_meal_ledger").assertDoesNotExist()
     }
 
     @Test

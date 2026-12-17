@@ -226,7 +226,10 @@ class UserPreferencesRepository(
             mealPlanning = MealPlanningPreferences(
                 enabledScenes = if (prefs[KEY_MEAL_PREFERENCES_INITIALIZED] == true) {
                     prefs[KEY_MEAL_SCENES].orEmpty().mapNotNullTo(mutableSetOf()) {
-                        runCatching { MealPlanningScene.valueOf(it) }.getOrNull()
+                        when (it) {
+                            "CAMPUS_GROUP_MEALS", "ONLINE_GROUP_BUYS" -> MealPlanningScene.GROUP_BUYS
+                            else -> MealPlanningScene.entries.find { scene -> scene.name == it }
+                        }
                     }
                 } else MealPlanningScene.entries.toSet(),
                 homeSections = if (prefs[KEY_MEAL_PREFERENCES_INITIALIZED] == true) {
@@ -273,6 +276,10 @@ class UserPreferencesRepository(
     }
 
     /** 保存个人选餐习惯，不改变候选池规则、记餐、团餐活动或提醒设置。 */
+    suspend fun completeMealPlanningOnboarding() {
+        dataStore.edit { it[KEY_MEAL_ONBOARDING_COMPLETED] = true }
+    }
+
     suspend fun updateMealPlanningPreferences(preferences: MealPlanningPreferences) {
         require(preferences.decisionTimes.values.all { it.matches(Regex("""(?:[01]\d|2[0-3]):[0-5]\d""")) }) {
             "用餐决策时间需使用 HH:mm 格式"

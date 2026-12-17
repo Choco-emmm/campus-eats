@@ -113,7 +113,7 @@ class UserPreferencesRepositoryTest {
         assertThat(defaults.mealPlanning.onboardingCompleted).isFalse()
 
         val updated = MealPlanningPreferences(
-            enabledScenes = setOf(MealPlanningScene.CAMPUS_GROUP_MEALS),
+            enabledScenes = setOf(MealPlanningScene.GROUP_BUYS),
             homeSections = setOf(MealHomeSection.GROUP_OVERVIEW),
             usualMealSlots = setOf(MealSlot.LUNCH, MealSlot.DINNER),
             decisionTimes = mapOf(MealSlot.LUNCH to "08:30", MealSlot.DINNER to "17:00"),

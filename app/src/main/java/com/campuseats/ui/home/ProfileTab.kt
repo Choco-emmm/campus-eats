@@ -29,6 +29,9 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ProfileTabBody(
     contentPadding: PaddingValues,
+    dailyEnabled: Boolean = true,
+    groupsEnabled: Boolean = true,
+    pantryEnabled: Boolean = true,
     keepAlivePending: Boolean = false,
     defaultProvince: String? = null,
     onOpenProvince: () -> Unit = {},
@@ -54,13 +57,13 @@ fun ProfileTabBody(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        tasteProfileEntry()
+        if (dailyEnabled) tasteProfileEntry()
         Text(
             "数据与档案",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        ProfileEntryCard(
+        if (dailyEnabled) ProfileEntryCard(
             title = "用餐复盘",
             description = "回看全部用餐记录，补录价格、体感与照片。",
             tag = "profile_meal_ledger",
@@ -79,13 +82,13 @@ fun ProfileTabBody(
             tag = "profile_province",
             onClick = onOpenProvince,
         )
-        ProfileEntryCard(
+        if (groupsEnabled) ProfileEntryCard(
             title = "常用取餐点",
             description = "宿舍、工位、三饭、南门等自提点与匹配别名，仅记自提点不记外卖地址。",
             tag = "profile_pickup_points",
             onClick = onOpenPickupPoints,
         )
-        ProfileEntryCard(
+        if (dailyEnabled) ProfileEntryCard(
             title = "推荐候选池规则",
             description = "开关外卖 / 校园团餐 / 无活动常驻团餐 / 囤货现货，设定团餐取餐窗口。",
             tag = "profile_pool_rules",
@@ -97,17 +100,17 @@ fun ProfileTabBody(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         ProfileEntryCard(
-            title = "选餐习惯与首页展示",
-            description = "选择常吃餐次、首页区块和优先来源。设置只影响推荐与展示，不改变记餐、团餐或提醒。",
+            title = "功能模块、选餐习惯与首页展示",
+            description = "选择常用场景、常吃餐次、首页区块和优先来源。隐藏入口会保留数据和提醒。",
             tag = "profile_meal_planning",
             onClick = onOpenMealPlanningPreferences,
         )
         Text(
-            "自动捕获与解析",
+            if (groupsEnabled) "自动捕获与解析" else "解析",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        ProfileEntryCard(
+        if (groupsEnabled) ProfileEntryCard(
             title = "通知捕获设置",
             description = "查看与自定义开团关键词、已屏蔽来源和捕获日志。",
             tag = "profile_notify",
@@ -121,12 +124,12 @@ fun ProfileTabBody(
             tag = "profile_byok",
             onClick = onOpenByokSettings,
         )
-        Text(
+        if (pantryEnabled) Text(
             "定时与提醒",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        ProfileEntryCard(
+        if (pantryEnabled) ProfileEntryCard(
             title = "定时与提醒",
             description = "临期汇总、每日 AI 采购建议与查价计划统一在这里管理。",
             tag = "profile_schedule_reminder",
