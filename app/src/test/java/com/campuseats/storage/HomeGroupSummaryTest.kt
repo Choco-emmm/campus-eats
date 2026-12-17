@@ -190,6 +190,8 @@ class HomeGroupSummaryTest {
         val mon = LocalDate.of(2026, 12, 14)
         val withPickup = activity("p", mealDate = sun, cutoffAt = millis(sun, 22, 0), pickupAt = millis(mon, 12, 0))
         val withCutoffOnly = activity("c", mealDate = sun, cutoffAt = millis(mon, 8, 0), pickupAt = null)
+        val previousNight = activity("night", mealDate = mon, cutoffAt = millis(sun, 22, 0), pickupAt = null)
+        assertThat(HomeGroupSummary.displayMealDate(previousNight, zone)).isEqualTo(mon)
         val storedOnly = activity("s", mealDate = sun, cutoffAt = null, pickupAt = null)
 
         assertThat(HomeGroupSummary.displayMealDate(withPickup, zone)).isEqualTo(mon)

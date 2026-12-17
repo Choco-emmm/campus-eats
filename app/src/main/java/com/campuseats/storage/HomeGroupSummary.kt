@@ -48,16 +48,16 @@ object HomeGroupSummary {
             activity.disposition != GroupBuyDisposition.SKIPPED &&
             ActivityStageRules.derive(activity, nowEpochMillis, zoneId) == ActivityStage.BOOKABLE
 
-    /** 首页「现在可订」卡片展示用的用餐日：优先取餐或截单时刻所在自然日，缺失时回退存储的用餐日。 */
+    /** 取餐日优先。旧记录可能把开订日当用餐日，跨日预订也可能前晚就截单。 */
     fun displayMealDate(
         activity: GroupBuyActivity,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): LocalDate? {
-        val anchorMillis = activity.pickupAtEpochMillis ?: activity.cutoffAtEpochMillis
-        if (anchorMillis != null) {
-            return Instant.ofEpochMilli(anchorMillis).atZone(zoneId).toLocalDate()
-        }
-        return activity.mealDateEpochDay?.let(LocalDate::ofEpochDay)
+        fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(zoneId).toLocalDate()
+        activity.pickupAtEpochMillis?.let { return day(it) }
+        val cutoff = activity.cutoffAtEpochMillis?.let(::day)
+        val stored = activity.mealDateEpochDay?.let(LocalDate::ofEpochDay)
+        return listOfNotNull(stored, cutoff).maxOrNull()
     }
 
     /** 校园团餐待取餐准入：校园团餐、已跟团且尚未点击「已取餐 / 结束」。 */

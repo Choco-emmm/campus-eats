@@ -90,6 +90,11 @@ import java.time.format.DateTimeFormatter
 private val DETAIL_MD_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d")
 private val DETAIL_MEAL_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
 
+internal fun GroupBuyActivity.mealSessionLabel(zoneId: ZoneId): String {
+    val day = com.campuseats.storage.HomeGroupSummary.displayMealDate(this, zoneId)
+    return "用餐场次：${day?.format(DETAIL_MEAL_DAY_FORMATTER) ?: "日期待核实"} ${mealSlot?.displayName ?: "未指定"}"
+}
+
 private sealed interface DetailActivityState {
     data object Loading : DetailActivityState
     data object NotFound : DetailActivityState
@@ -754,15 +759,9 @@ private fun ReadOnlyActivityHeader(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (isCampus && (activity.mealDateEpochDay != null || activity.mealSlot != null)) {
-                val mealParts = buildList {
-                    activity.mealDateEpochDay?.let {
-                        add(LocalDate.ofEpochDay(it).format(DETAIL_MEAL_DAY_FORMATTER))
-                    }
-                    activity.mealSlot?.let { add(it.displayName) }
-                }
+            if (isCampus) {
                 Text(
-                    text = "用餐场次：${mealParts.joinToString(" ")}",
+                    text = activity.mealSessionLabel(zoneId),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
