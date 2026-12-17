@@ -112,6 +112,16 @@ class DailyRecommendationSectionUiTest {
     }
 
     @Test
+    fun poolRuleChangesRecalculateLocallyEvenWhenAiIsOnline() {
+        val spy = Spy()
+        val coordinator = coordinator(null, spy)
+        coordinator.refreshLocal()
+        assertThat(spy.localCalls).isEqualTo(1)
+        assertThat(spy.runnerCalls).isEqualTo(0)
+        assertThat(coordinator.result).isNotNull()
+    }
+
+    @Test
     fun rendersPlaceholderStatusBadgeAndReason() {
         val profile = TestFixtures.merchantProfile(id = "m1", name = "麻辣香锅")
         val result = DailyRecommendationResult(

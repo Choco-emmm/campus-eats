@@ -79,6 +79,7 @@ class UserPreferencesRepositoryTest {
         assertThat(defaults.includePermanentCampusGroupMealWithoutActivity).isFalse()
         assertThat(defaults.includePantryStock).isFalse()
         assertThat(defaults.campusPickupWindow).isEqualTo(CampusPickupWindow.TODAY_AND_TOMORROW)
+        assertThat(defaults.tomorrowBreakfast).isTrue()
         assertThat(defaults.tomorrowLunch).isTrue()
         assertThat(defaults.tomorrowDinner).isTrue()
 
@@ -88,6 +89,7 @@ class UserPreferencesRepositoryTest {
             includePermanentCampusGroupMealWithoutActivity = true,
             includePantryStock = true,
             campusPickupWindow = CampusPickupWindow.TODAY_ONLY,
+            tomorrowBreakfast = false,
             tomorrowLunch = false,
             tomorrowDinner = true,
         )

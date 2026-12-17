@@ -42,6 +42,8 @@ import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
 import com.campuseats.storage.TemporaryStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -67,42 +69,42 @@ class DailyRecommendationCoordinator(
     /** AI 路径是否已配置且在线：决定底部换一批走 AI 刷新还是本地翻牌；由宿主装配时回填。 */
     var aiAvailable by mutableStateOf(true)
 
-    /** 进入首页的自动加载：不算手动请求，不写回看快照；加载 / 失败期间不触碰已落盘的回看快照。 */
-    fun load(forceRefresh: Boolean = false) {
-        if (loading) return
-        scope.launch {
-            loading = true
-            result = runner(slot, oneShotInput.ifBlank { null }, forceRefresh, false)
-            loading = false
-        }
-    }
+    private var request: kotlinx.coroutines.Job? = null
 
-    /** 输入框右侧发送箭头：提交单次当下需求，按手动 AI 请求发起；与底部换一批是独立动作。 */
-    fun submitOneShot() {
+    private fun launchRequest(block: suspend () -> DailyRecommendationResult) {
         if (loading) return
-        scope.launch {
-            loading = true
-            val aiResult = runner(slot, oneShotInput.ifBlank { null }, true, true)
-            if (aiResult.source == RecommendationSource.AI) lastAi = recallSnapshot()
-            result = aiResult
-            loading = false
-        }
-    }
-
-    /** 底部换一批：AI 可用时走手动 AI 刷新；未配置或离线时回退本地翻牌。 */
-    fun refreshBatch() {
-        if (loading) return
-        scope.launch {
-            loading = true
-            result = if (aiAvailable) {
-                val aiResult = runner(slot, oneShotInput.ifBlank { null }, true, true)
-                if (aiResult.source == RecommendationSource.AI) lastAi = recallSnapshot()
-                aiResult
-            } else {
-                localRunner(slot)
+        loading = true
+        request = scope.launch {
+            try {
+                val next = block()
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                result = next
+            } finally {
+                if (kotlinx.coroutines.currentCoroutineContext().isActive) loading = false
             }
-            loading = false
         }
+    }
+
+    fun load(forceRefresh: Boolean = false) = launchRequest {
+        runner(slot, oneShotInput.ifBlank { null }, forceRefresh, false)
+    }
+
+    fun refreshLocal() {
+        request?.cancel()
+        loading = false
+        launchRequest { localRunner(slot) }
+    }
+
+    fun submitOneShot() = launchRequest { manualRequest() }
+
+    fun refreshBatch() = launchRequest {
+        if (aiAvailable) manualRequest() else localRunner(slot)
+    }
+
+    private suspend fun manualRequest(): DailyRecommendationResult {
+        val next = runner(slot, oneShotInput.ifBlank { null }, true, true)
+        if (next.source == RecommendationSource.AI) lastAi = recallSnapshot()
+        return next
     }
 
     fun recallLastAi(snapshot: LastAiRecommendation?) {

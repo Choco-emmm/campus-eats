@@ -111,15 +111,21 @@ class RecommendationPoolAdmissionTest {
     }
 
     @Test
-    fun todayAndTomorrowWindow_subdividesTomorrowLunchAndDinner() {
+    fun todayAndTomorrowWindow_subdividesTomorrowBreakfastLunchAndDinner() {
+        val tomorrowBreakfast = meal("campus", (today + 1).toLong(), CampusMealSlot.BREAKFAST)
         val tomorrowLunch = meal("campus", (today + 1).toLong(), CampusMealSlot.LUNCH)
         val tomorrowDinner = meal("campus", (today + 1).toLong(), CampusMealSlot.DINNER)
         val todayMeal = meal("campus", today.toLong(), CampusMealSlot.DINNER)
 
         val bothOn = RecommendationPoolPolicy.DEFAULT
+        assertThat(admits(SupplyMode.CAMPUS_GROUP_MEAL, listOf(tomorrowBreakfast), bothOn)).isTrue()
         assertThat(admits(SupplyMode.CAMPUS_GROUP_MEAL, listOf(tomorrowLunch), bothOn)).isTrue()
         assertThat(admits(SupplyMode.CAMPUS_GROUP_MEAL, listOf(tomorrowDinner), bothOn)).isTrue()
         assertThat(admits(SupplyMode.CAMPUS_GROUP_MEAL, listOf(todayMeal), bothOn)).isTrue()
+
+        val breakfastOff = bothOn.copy(tomorrowBreakfast = false)
+        assertThat(admits(SupplyMode.CAMPUS_GROUP_MEAL, listOf(tomorrowBreakfast), breakfastOff)).isFalse()
+        assertThat(admits(SupplyMode.CAMPUS_GROUP_MEAL, listOf(tomorrowLunch), breakfastOff)).isTrue()
 
         val dinnerOff = bothOn.copy(tomorrowDinner = false)
         assertThat(admits(SupplyMode.CAMPUS_GROUP_MEAL, listOf(tomorrowLunch), dinnerOff)).isTrue()

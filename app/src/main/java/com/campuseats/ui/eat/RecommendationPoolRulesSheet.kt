@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -24,7 +25,7 @@ import com.campuseats.storage.RecommendationPoolPolicy
 
 /**
  * 「推荐候选池规则」快捷配置面板（ADR-0017 §5）：四个供给来源开关 + 三档校园团餐取餐窗口，
- * 「今日 + 明天」档下再细分明天午餐 / 晚餐勾选。改动经 [onUpdate] 落 DataStore 后立即刷新推荐候选。
+ * 「今日 + 明天」档下再细分明天三餐勾选。改动经 [onUpdate] 落 DataStore 后立即刷新推荐候选。
  *
  * 避雷商家与当日未出摊的临时出摊是硬性排除底线，不在本面板内提供开关。
  */
@@ -37,6 +38,7 @@ fun RecommendationPoolRulesSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("pool_rules_sheet"),
     ) {
         Column(
@@ -113,12 +115,19 @@ fun RecommendationPoolRulesSheet(
                 },
             )
             if (policy.campusPickupWindow == CampusPickupWindow.TODAY_AND_TOMORROW) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        .padding(start = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    PoolSwitchRow(
+                        title = "明天早餐",
+                        checked = policy.tomorrowBreakfast,
+                        testTag = "pool_tomorrow_breakfast",
+                        compact = true,
+                        onCheckedChange = { onUpdate(policy.copy(tomorrowBreakfast = it)) },
+                    )
                     PoolSwitchRow(
                         title = "明天午餐",
                         checked = policy.tomorrowLunch,
@@ -165,7 +174,7 @@ private fun PoolSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag(testTag),
+            .testTag("$testTag.row"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -179,7 +188,7 @@ private fun PoolSwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = Modifier.testTag(testTag))
     }
 }
 
@@ -193,11 +202,11 @@ private fun WindowOption(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag(testTag),
+            .testTag("$testTag.row"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RadioButton(selected = selected, onClick = onSelect)
+        RadioButton(selected = selected, onClick = onSelect, modifier = Modifier.testTag(testTag))
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
