@@ -54,8 +54,8 @@ fun MealPlanningPreferencesScreen(
     var timePickerSlot by remember { mutableStateOf<MealSlot?>(null) }
 
     fun update(next: MealPlanningPreferences) {
-        preferences = next
-        onUpdate(next)
+        preferences = next.copy(onboardingCompleted = true)
+        onUpdate(preferences)
     }
 
     Scaffold(
@@ -77,7 +77,7 @@ fun MealPlanningPreferencesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "这些偏好只会影响首页推荐和区块展示。记餐的六种餐段、已关联来源、团餐活动和取餐提醒都会照常保留。你可以先按默认设置使用，之后随时回来修改。",
+                "常吃哪几顿会影响翻牌和帮我安排。场景控制功能入口，首页显示可单独调整。记餐的六种餐段、已关联来源、团餐活动和取餐提醒都会照常保留。你可以先按默认设置使用，之后随时回来修改。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

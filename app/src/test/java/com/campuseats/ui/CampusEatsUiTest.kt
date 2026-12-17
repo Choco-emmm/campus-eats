@@ -37,6 +37,7 @@ import com.campuseats.testutil.FakeExternalLaunchPort
 import com.campuseats.testutil.FakeOcrEngine
 import com.campuseats.testutil.UiResourceLifecycleRule
 import com.campuseats.testutil.uiTestRuleChain
+import com.campuseats.testutil.waitForCondition
 import com.campuseats.testutil.waitForTag
 import com.campuseats.testutil.waitForText
 import com.google.common.truth.Truth.assertThat
@@ -99,6 +100,41 @@ class CampusEatsUiTest {
         )
         resourceRule.database = database
         resourceRule.prefsScope = prefsScope
+    }
+
+    @Test
+    fun freshInstallCanSkipMealOnboardingAndReopenSettings() {
+        composeRule.setContent { CampusEatsApp(container = container) }
+        composeRule.waitForTag("meal_planning_onboarding_skip").performClick()
+        composeRule.waitForCondition("跳过后不再展示引导") {
+            runBlocking { container.preferencesRepository.observePreferences().first().mealPlanning.onboardingCompleted }
+        }
+        composeRule.onNodeWithTag("tab_PROFILE").performClick()
+        composeRule.waitForTag("profile_meal_planning").performScrollTo().performClick()
+        composeRule.waitForTag("meal_scene_group_buys").assertIsDisplayed()
+        composeRule.onNodeWithTag("meal_scene_pantry").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun upgradeWithMerchantsAndNoPriorSettingsSilentlyCompletesOnboarding() {
+        runBlocking {
+            container.merchantRepository.createMerchant(
+                MerchantDraft(
+                    name = "已有商家",
+                    aliases = emptyList(),
+                    supplyMode = SupplyMode.DELIVERY,
+                    stance = MerchantStance.TO_EXPLORE,
+                    noteUrl = null,
+                    channels = emptyList(),
+                ),
+            )
+        }
+        composeRule.setContent { CampusEatsApp(container = container) }
+        composeRule.waitForTag("meal_target_selector")
+        composeRule.waitForCondition("已有商家时静默完成引导") {
+            runBlocking { container.preferencesRepository.observePreferences().first().mealPlanning.onboardingCompleted }
+        }
+        composeRule.onNodeWithTag("meal_planning_onboarding").assertDoesNotExist()
     }
 
     @Test
@@ -183,7 +219,7 @@ class CampusEatsUiTest {
         composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
 
         // Fill merchant name
-        composeRule.onNodeWithTag("merchant_name_input").performTextInput("测试餐馆A")
+        composeRule.waitForTag("merchant_name_input").performTextInput("测试餐馆A")
 
         // Select stance 收藏
         composeRule.onNodeWithTag("stance_FAVORITE").performScrollTo().performClick()
@@ -221,7 +257,7 @@ class CampusEatsUiTest {
         }
 
         composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
-        composeRule.onNodeWithTag("merchant_name_input").performTextInput("小程序面包C")
+        composeRule.waitForTag("merchant_name_input").performTextInput("小程序面包C")
         composeRule.onNodeWithTag("channel_0_platform_MINI_PROGRAM").performScrollTo().performClick()
         composeRule.onNodeWithTag("channel_0_target_input").performScrollTo()
             .performTextInput("#小程序://面包店/demoC")
@@ -258,7 +294,7 @@ class CampusEatsUiTest {
         }
 
         composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
-        composeRule.onNodeWithTag("merchant_name_input").performTextInput("整段分享商家")
+        composeRule.waitForTag("merchant_name_input").performTextInput("整段分享商家")
         composeRule.onNodeWithTag("channel_0_platform_TAOBAO_SHANGOU").performScrollTo().performClick()
         composeRule.onNodeWithTag("channel_0_target_input").performScrollTo()
             .performTextInput(taobaoSample)

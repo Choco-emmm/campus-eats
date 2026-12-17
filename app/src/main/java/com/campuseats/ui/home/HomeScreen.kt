@@ -159,18 +159,22 @@ fun HomeScreen(
     var groupInitialMode by rememberSaveable { mutableStateOf<GroupBuyActivityMode?>(null) }
     var groupInitialSegment by rememberSaveable { mutableStateOf(ActivityListSegment.BOOKABLE) }
 
+    val daily = MealPlanningScene.DELIVERY in mealPlanningPreferences.enabledScenes
+    val groups = MealPlanningScene.GROUP_BUYS in mealPlanningPreferences.enabledScenes
+    val pantry = MealPlanningScene.PANTRY in mealPlanningPreferences.enabledScenes
+    val singleTab = when {
+        groups && !pantry -> GroupSubtab.GROUP
+        pantry && !groups -> GroupSubtab.PANTRY
+        else -> null
+    }
+    val groupLabel = singleTab?.label ?: HomeTab.GROUP_BUYS.label
     val dailyMerchants = merchants.filter {
-        MealPlanningScene.DELIVERY in mealPlanningPreferences.enabledScenes &&
-            it.merchant.supplyMode.feedsDailyRecommendation &&
+        it.merchant.supplyMode.feedsDailyRecommendation &&
             it.merchant.isEligibleForDailyPool(mealTargetEpochDay.toInt())
     }
     val groupBuyMerchants = merchants.filter { profile ->
-        when (profile.merchant.supplyMode) {
-            SupplyMode.ONLINE_BAKERY -> MealPlanningScene.ONLINE_GROUP_BUYS in mealPlanningPreferences.enabledScenes &&
-                MealHomeSection.ONLINE_GROUP_BUYS in mealPlanningPreferences.homeSections
-            SupplyMode.CAMPUS_GROUP_MEAL -> MealPlanningScene.CAMPUS_GROUP_MEALS in mealPlanningPreferences.enabledScenes
-            else -> false
-        }
+        profile.merchant.supplyMode == SupplyMode.ONLINE_BAKERY ||
+            profile.merchant.supplyMode == SupplyMode.CAMPUS_GROUP_MEAL
     }
 
     Scaffold(
@@ -183,7 +187,9 @@ fun HomeScreen(
                 title = {
                     Column {
                         Text(
-                            text = selectedTab.label,
+                            text = if (selectedTab == HomeTab.GROUP_BUYS && !(groups && pantry)) {
+                                groupSubtab.label
+                            } else selectedTab.label,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -191,7 +197,12 @@ fun HomeScreen(
                             modifier = Modifier.testTag("home_top_bar_title"),
                         )
                         Text(
-                            text = selectedTab.subtitle,
+                            text = when {
+                                selectedTab == HomeTab.TODAY && !groups -> "今日待办"
+                                selectedTab != HomeTab.GROUP_BUYS || groups && pantry -> selectedTab.subtitle
+                                groupSubtab == GroupSubtab.GROUP -> "开团活动与捕获线索"
+                                else -> "现货与历史批次"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -209,7 +220,7 @@ fun HomeScreen(
                         Icon(Icons.Default.Add, contentDescription = "智能捕获")
                     }
                     // 双入口之一：今日页右上角直达用餐记录完整列表（另一入口在「我的」页复盘卡片）。
-                    if (selectedTab == HomeTab.TODAY) {
+                    if (daily && selectedTab == HomeTab.TODAY) {
                         IconButton(
                             onClick = onOpenMealLedger,
                             modifier = Modifier.testTag("topbar_meal_ledger"),
@@ -229,17 +240,18 @@ fun HomeScreen(
                     label = { Text(HomeTab.TODAY.label) },
                     modifier = Modifier.testTag("tab_TODAY"),
                 )
-                NavigationBarItem(
+                if (groups || pantry) NavigationBarItem(
                     selected = selectedTab == HomeTab.GROUP_BUYS,
                     onClick = {
                         if (selectedTab != HomeTab.GROUP_BUYS) {
                             groupInitialMode = null
                             groupInitialSegment = ActivityListSegment.BOOKABLE
                         }
+                        singleTab?.let { groupSubtab = it }
                         selectedTab = HomeTab.GROUP_BUYS
                     },
                     icon = { Icon(Icons.AutoMirrored.Filled.EventNote, contentDescription = null) },
-                    label = { Text(HomeTab.GROUP_BUYS.label) },
+                    label = { Text(groupLabel) },
                     modifier = Modifier.testTag("tab_GROUP_BUYS"),
                 )
                 NavigationBarItem(
@@ -262,7 +274,7 @@ fun HomeScreen(
         when (selectedTab) {
             HomeTab.TODAY -> TodayActionHomeBody(
                 merchants = dailyMerchants,
-                slots = slots,
+                slots = if (groups) slots else slots.copy(keepAliveHint = null),
                 contentPadding = innerPadding,
                 onCreateMerchant = { onCreateMerchant(SupplyMode.DELIVERY) },
                 onOpenMerchants = onOpenMerchants,
@@ -276,8 +288,8 @@ fun HomeScreen(
                 zoneId = zoneId,
                 bookableActivities = bookableActivities,
                 showGroupOverview = MealHomeSection.GROUP_OVERVIEW in mealPlanningPreferences.homeSections &&
-                    MealPlanningScene.CAMPUS_GROUP_MEALS in mealPlanningPreferences.enabledScenes,
-                showFlipCards = MealHomeSection.FLIP_CARDS in mealPlanningPreferences.homeSections,
+                    groups,
+                showFlipCards = daily && MealHomeSection.FLIP_CARDS in mealPlanningPreferences.homeSections,
                 mealPlanningOnboardingPending = mealPlanningOnboardingPending,
                 onOpenMealPlanningPreferences = onOpenMealPlanningPreferences,
                 onSkipMealPlanningOnboarding = onSkipMealPlanningOnboarding,
@@ -316,7 +328,7 @@ fun HomeScreen(
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                TabRow(
+                if (groups && pantry) TabRow(
                     selectedTabIndex = if (groupSubtab == GroupSubtab.GROUP) 0 else 1,
                     containerColor = MaterialTheme.colorScheme.background,
                 ) {
@@ -334,7 +346,7 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        slots.groupPurchaseGuide()
+                        if (pantry) slots.groupPurchaseGuide()
                         GroupBuysAndLeadsTabBody(
                             merchants = groupBuyMerchants,
                             slots = slots,
@@ -353,7 +365,7 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        slots.pantryPurchaseEntry()
+                        if (pantry) slots.pantryPurchaseEntry()
                         slots.pantryBody(
                             Modifier.weight(1f).fillMaxWidth(),
                             PaddingValues(0.dp),
@@ -369,6 +381,9 @@ fun HomeScreen(
                 slots.merchantManagementBody()
             }
             HomeTab.PROFILE -> ProfileTabBody(
+                dailyEnabled = daily,
+                groupsEnabled = groups,
+                pantryEnabled = pantry,
                 contentPadding = innerPadding,
                 keepAlivePending = keepAlivePending,
                 defaultProvince = defaultProvince,
@@ -451,7 +466,7 @@ private fun TodayActionHomeBody(
                 )
             }
         }
-        item {
+        if (showFlipCards || showGroupOverview) item {
             HomeMealTargetSelector(
                 todayEpochDay = todayEpochDayLong,
                 selectedEpochDay = mealTargetEpochDay,
@@ -571,7 +586,7 @@ private fun MealPlanningOnboardingCard(
         ) {
             Text("让首页更懂你", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text(
-                "选好常用场景和餐段，今吃就能按你的习惯展示选餐与团餐提醒。设置可随时修改。",
+                "常吃哪几顿会影响翻牌和帮我安排，之后可以在「我的」修改。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )

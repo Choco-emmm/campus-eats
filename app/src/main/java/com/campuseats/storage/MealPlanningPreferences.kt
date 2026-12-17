@@ -2,9 +2,9 @@ package com.campuseats.storage
 
 /** 面向首页推荐与入口的使用场景。与候选池规则分开保存。 */
 enum class MealPlanningScene(val title: String, val description: String) {
-    DELIVERY("日常选餐", "浏览外卖与常去商家"),
-    CAMPUS_GROUP_MEALS("校园团餐", "查看开团、截团和待取餐"),
-    ONLINE_GROUP_BUYS("线上团购", "浏览线上团购与收货进度"),
+    GROUP_BUYS("团购与开团追踪", "微信群团餐、线上团购和通知捕获"),
+    DELIVERY("日常吃什么与外卖复盘", "翻牌选餐、饮食偏好和用餐复盘"),
+    PANTRY("囤货与临期管理", "囤货、采购建议和查价计划"),
 }
 
 /** 首页可独立开关的展示区块，不会删除关联业务数据。 */

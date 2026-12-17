@@ -263,6 +263,20 @@ private fun CampusEatsContent(
         val preferences by remember {
             container.preferencesRepository.observePreferences()
         }.collectAsState(initial = UserPreferences())
+        // 等到真实数据返回再显示引导，避免把 Room 首帧的空列表当成新安装。
+        val onboardingCompleted = preferences.mealPlanning.onboardingCompleted
+        val showMealOnboarding by produceState(false, container, onboardingCompleted) {
+            value = false
+            if (!onboardingCompleted) {
+                val hasHistory = container.merchantRepository.observeAllMerchants().first().isNotEmpty() ||
+                    container.groupBuyRepository.getAllActivities().isNotEmpty()
+                if (hasHistory) {
+                    container.preferencesRepository.completeMealPlanningOnboarding()
+                } else {
+                    value = true
+                }
+            }
+        }
         var mealTargetDayOffset by rememberSaveable { mutableStateOf(0) }
         var mealTargetSlot by rememberSaveable { mutableStateOf(MealSlot.LUNCH) }
         val availableMealSlots = remember(preferences.mealPlanning.usualMealSlots) {
@@ -597,20 +611,16 @@ private fun CampusEatsContent(
                         mealTargetDayOffset = (selected - todayEpochDay.toLong()).toInt().coerceIn(0, 6)
                     },
                     onMealTargetSlotChange = { mealTargetSlot = it },
-                    mealPlanningOnboardingPending = !preferences.mealPlanning.onboardingCompleted,
+                    mealPlanningOnboardingPending = showMealOnboarding && !onboardingCompleted,
                     onOpenMealPlanningPreferences = {
                         scope.launch {
-                            container.preferencesRepository.updateMealPlanningPreferences(
-                                preferences.mealPlanning.copy(onboardingCompleted = true),
-                            )
+                            container.preferencesRepository.completeMealPlanningOnboarding()
                         }
                         navController.navigate(AppRoutes.MEAL_PLANNING_PREFERENCES)
                     },
                     onSkipMealPlanningOnboarding = {
                         scope.launch {
-                            container.preferencesRepository.updateMealPlanningPreferences(
-                                preferences.mealPlanning.copy(onboardingCompleted = true),
-                            )
+                            container.preferencesRepository.completeMealPlanningOnboarding()
                         }
                     },
                     keepAlivePending = keepAlivePending,
