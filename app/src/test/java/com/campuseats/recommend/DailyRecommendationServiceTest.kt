@@ -121,7 +121,8 @@ class DailyRecommendationServiceTest {
         LastAiRecommendationStore(preferences, merchants, clock)
     }
 
-    private fun service() = DailyRecommendationService(
+    private fun service(bookable: BookableActivityProvider = NoBookableMeals) = DailyRecommendationService(
+        bookableProvider = bookable,
         merchantRepository = merchants,
         mealRecordRepository = records,
         urgentProvider = urgent,
@@ -171,6 +172,20 @@ class DailyRecommendationServiceTest {
             mapOf("choices" to listOf(mapOf("message" to mapOf("content" to content)))),
         )
         return Result.success(body)
+    }
+
+    @Test
+    fun tomorrowBreakfastUsesRealTodayForAdmissionEvenWhenTargetIsTomorrow() = runTest {
+        val shop = merchant("早餐铺", mode = SupplyMode.CAMPUS_GROUP_MEAL)
+        val tomorrow = clock.today().toEpochDay() + 1
+        val breakfast = BookableMealActivity(shop.merchant.id, tomorrow, com.campuseats.storage.CampusMealSlot.BREAKFAST)
+        val service = service(object : BookableActivityProvider {
+            override fun observeBookableMeals() = MutableStateFlow(listOf(breakfast))
+        })
+        preferences.updatePoolPolicy(RecommendationPoolPolicy(tomorrowBreakfast = false))
+        assertThat(service.localFlip(MealSlot.BREAKFAST, tomorrow).items).isEmpty()
+        preferences.updatePoolPolicy(RecommendationPoolPolicy(tomorrowBreakfast = true))
+        assertThat(service.localFlip(MealSlot.BREAKFAST, tomorrow).items).hasSize(1)
     }
 
     @Test

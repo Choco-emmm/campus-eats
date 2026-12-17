@@ -19,7 +19,7 @@ internal fun PoolRulesHost(
             container.preferencesRepository.updatePoolPolicy(policy)
             // 规则变更后立即失效缓存并重算推荐候选。
             dailyHost.markDirty()
-            dailyHost.coordinator.load(forceRefresh = true)
+            dailyHost.coordinator.refreshLocal()
         }
     }
 
