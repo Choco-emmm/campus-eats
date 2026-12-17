@@ -154,6 +154,49 @@ class GroupBuyUiTest {
     )
 
     @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    fun campusMealChipsDistinguishSameShopAndHideForOnline() {
+        val campus = profile("campus", "小饭堂")
+        val online = profile("online", "面包", SupplyMode.ONLINE_BAKERY)
+        val meals = (CampusMealSlot.entries + null).map { slot ->
+            activity(slot?.name ?: "UNSPECIFIED", "campus", now + 3_600_000L).copy(
+                mealSlot = slot, mealDateEpochDay = today.plusDays(1).toEpochDay(),
+                pickupAtEpochMillis = today.plusDays(1).atTime(8, 0).atZone(zone).toInstant().toEpochMilli(),
+            )
+        }
+        val other = activity("other", "online", now + 3_600_000L, "线上面包", activityMode = GroupBuyActivityMode.ONLINE_GROUP_BUY)
+        composeRule.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, 1.6f),
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    GroupBuysAndLeadsSection(
+                        activities = meals + other, leads = emptyList(), merchants = listOf(campus, online),
+                        zoneId = zone, nowEpochMillis = now, onConvertLead = { _, _, _, _, _, _ -> },
+                        onDiscardLead = {}, onOpenActivity = {}, onCreateActivity = {},
+                        onSetDisposition = { _, _ -> }, onDeleteActivity = {},
+                    )
+                }
+            }
+        }
+        fun tap(tag: String) = composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().performClick()
+        tap("filter_mode_CAMPUS_GROUP_MEAL")
+        for (meal in meals) {
+            tap("filter_meal_${meal.id}")
+            composeRule.onNodeWithTag("activity_meal_${meal.id}", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            meals.filterNot { it.id == meal.id }.forEach { composeRule.onNodeWithTag("activity_meal_${it.id}", useUnmergedTree = true).assertDoesNotExist() }
+        }
+        tap("filter_mode_ONLINE_GROUP_BUY")
+        composeRule.onNodeWithTag("filter_meal_ALL").assertDoesNotExist()
+        composeRule.onNodeWithTag("activity_meal_other", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("线上面包").performScrollTo().assertIsDisplayed()
+        tap("filter_mode_CAMPUS_GROUP_MEAL")
+        tap("filter_meal_ALL")
+        meals.forEach { composeRule.onNodeWithTag("activity_meal_${it.id}", useUnmergedTree = true).performScrollTo().assertIsDisplayed() }
+    }
+
+    @Test
     fun section_showsEmptyStatesAndSingleRecordAction() {
         composeRule.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {

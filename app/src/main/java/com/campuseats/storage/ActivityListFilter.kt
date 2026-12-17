@@ -11,8 +11,16 @@ data class ActivitySearchable(
     val sourceNames: List<String>,
 )
 
+enum class TimelineMealFilter(val label: String, val slot: CampusMealSlot? = null) {
+    ALL("全部餐段"),
+    BREAKFAST("早餐", CampusMealSlot.BREAKFAST),
+    LUNCH("午餐", CampusMealSlot.LUNCH),
+    DINNER("晚餐", CampusMealSlot.DINNER),
+    UNSPECIFIED("未指定"),
+}
+
 /**
- * 列表筛选条件：形态、标签、关键词三个维度叠加生效，互不清空；
+ * 列表筛选条件：形态、餐段、标签、关键词叠加生效，互不清空；
  * 关键词只作用于分区结果之上，不改变分区归属。
  *
  * 匹配为纯函数：仓库层只取数并解析商家名 / 别名 / 来源群名，Compose 只负责连线。
@@ -22,10 +30,14 @@ data class ActivityListFilter(
     val mode: GroupBuyActivityMode? = null,
     val tag: String? = null,
     val keyword: String = "",
+    val meal: TimelineMealFilter = TimelineMealFilter.ALL,
 ) {
     fun matches(item: ActivitySearchable): Boolean {
         val activity = item.activity
         if (mode != null && activity.activityMode != mode) return false
+        if (mode == GroupBuyActivityMode.CAMPUS_GROUP_MEAL && meal != TimelineMealFilter.ALL &&
+            activity.mealSlot != meal.slot
+        ) return false
         if (tag != null) {
             val normalizedTag = ActivityTags.normalizeKey(tag)
             if (activity.tags.none { ActivityTags.normalizeKey(it) == normalizedTag }) return false
