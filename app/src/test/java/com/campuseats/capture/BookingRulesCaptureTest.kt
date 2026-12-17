@@ -142,6 +142,25 @@ class BookingRulesCaptureTest {
     )
 
     @Test
+    fun previousEveningRelayResolvesBreakfastEvenWithoutAnEarlierActivity() = runTest {
+        clock.setMillis(millis(2026, 12, 11, 20, 0))
+        val target = merchant("豆浆铺")
+        watchSources.save(target.merchant.id, "豆浆铺团购群", WatchSourceType.GROUP_CHAT)
+        val window = BookingWindowRule(
+            id = "breakfast", slot = CampusMealSlot.BREAKFAST,
+            openDayOffset = 1, cutoffDayOffset = 1, openMinuteOfDay = 1140,
+            cutoffMinuteOfDay = 1320, pickupMinuteOfDay = 450,
+        )
+        merchants.updateBookingWindowRules(target.merchant.id, listOf(window))
+        service.ingestNotification("豆浆铺团购群", "m1", "@所有人 豆浆铺开团，开始接龙", clock.nowEpochMillis())
+        val saved = groupBuys.getAllActivities().single()
+        assertThat(saved.mealSlot).isEqualTo(CampusMealSlot.BREAKFAST)
+        assertThat(saved.mealDateEpochDay).isEqualTo(LocalDate.of(2026, 12, 12).toEpochDay())
+        assertThat(saved.cutoffAtEpochMillis).isEqualTo(millis(2026, 12, 11, 22, 0))
+        assertThat(saved.pickupAtEpochMillis).isEqualTo(millis(2026, 12, 12, 7, 30))
+    }
+
+    @Test
     fun uniqueWindowMatch_locatesExistingSessionByInferredDateAndSlot() = runTest {
         val target = merchant("黄焖鸡")
         watchSources.save(

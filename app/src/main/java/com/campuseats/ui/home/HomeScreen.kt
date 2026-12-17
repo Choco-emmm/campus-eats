@@ -469,6 +469,7 @@ private fun TodayActionHomeBody(
 
         // ② 此刻能跟的团：无团时折叠为单行，不占首屏空间。
         val targetCampusSlot = when (mealTargetSlot) {
+            MealSlot.BREAKFAST -> com.campuseats.storage.CampusMealSlot.BREAKFAST
             MealSlot.LUNCH -> com.campuseats.storage.CampusMealSlot.LUNCH
             MealSlot.DINNER -> com.campuseats.storage.CampusMealSlot.DINNER
             else -> null

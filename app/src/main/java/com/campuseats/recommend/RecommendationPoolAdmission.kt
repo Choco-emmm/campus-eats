@@ -42,6 +42,7 @@ object RecommendationPoolAdmission {
                 if (date == todayEpochDay.toLong()) return true
                 if (date != todayEpochDay + 1L) return false
                 return when (activity.mealSlot) {
+                    CampusMealSlot.BREAKFAST -> true
                     CampusMealSlot.LUNCH -> policy.tomorrowLunch
                     CampusMealSlot.DINNER -> policy.tomorrowDinner
                     // 明天场次餐段归属含糊：不猜午 / 晚，保守排除。

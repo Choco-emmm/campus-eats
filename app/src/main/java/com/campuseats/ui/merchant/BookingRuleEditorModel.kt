@@ -82,6 +82,7 @@ internal fun formatBookingRulePreview(
     cutoffMinuteOfDay: Int?,
     openDayOffset: Int,
     pickupMinuteOfDay: Int? = null,
+    cutoffDayOffset: Int = 0,
 ): String {
     val repeatPrefix = when (repeat) {
         BookingRepeat.DAILY -> "每天"
@@ -102,13 +103,18 @@ internal fun formatBookingRulePreview(
         1 -> "前一天"
         else -> "提前 $offset 天"
     }
+    val cutoffDayLabel = when (cutoffDayOffset) {
+        0 -> "当天"
+        1 -> "前一天"
+        else -> "提前 $cutoffDayOffset 天"
+    }
     val openStr = MealBookingWindow.formatMinute(openMinuteOfDay)
     val cutoffStr = MealBookingWindow.formatMinute(cutoffMinuteOfDay)
     val pickupStr = MealBookingWindow.formatMinute(pickupMinuteOfDay)
     val windowPart = when {
-        openStr.isNotEmpty() && cutoffStr.isNotEmpty() -> "$openDayLabel $openStr 开订 → 当天 $cutoffStr 截单"
+        openStr.isNotEmpty() && cutoffStr.isNotEmpty() -> "$openDayLabel $openStr 开订 → $cutoffDayLabel $cutoffStr 截单"
         openStr.isNotEmpty() -> "$openDayLabel $openStr 开订"
-        cutoffStr.isNotEmpty() -> "当天 $cutoffStr 截单"
+        cutoffStr.isNotEmpty() -> "$cutoffDayLabel $cutoffStr 截单"
         else -> ""
     }
     val pickupPart = if (pickupStr.isNotEmpty()) "取餐 $pickupStr" else ""

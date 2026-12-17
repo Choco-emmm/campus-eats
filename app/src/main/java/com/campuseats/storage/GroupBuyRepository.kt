@@ -181,7 +181,7 @@ class GroupBuyRepository(
         }
         val mealSlot = if (isCampusMeal) {
             draft.mealSlot
-                ?: existing?.mealSlot
+                ?: existing?.mealSlot?.takeIf { draft.mealSlotResolved }
                 ?: draft.takeIf { it.mealSlotResolved }?.let {
                     MealIdentity.mealSlot(
                         draft.openAtEpochMillis, draft.cutoffAtEpochMillis, draft.pickupAtEpochMillis, zone,
@@ -564,7 +564,7 @@ class GroupBuyRepository(
         return listActivitiesForMerchant(merchantId)
             .filter { activity ->
                 val anchor = MealSession.anchorOf(activity) ?: return@filter false
-                MealSession.sessionOf(anchor, zone) == session
+                activity.mealSlot != CampusMealSlot.BREAKFAST && MealSession.sessionOf(anchor, zone) == session
             }
             .maxByOrNull { MealSession.anchorOf(it) ?: 0L }
     }

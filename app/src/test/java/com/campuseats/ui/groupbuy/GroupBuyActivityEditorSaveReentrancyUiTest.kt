@@ -1,8 +1,11 @@
 package com.campuseats.ui.groupbuy
 
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.campuseats.storage.CampusMealSlot
 import com.campuseats.storage.GroupBuyActivityDraft
 import com.campuseats.storage.Merchant
 import com.campuseats.storage.MerchantProfile
@@ -42,6 +45,34 @@ class GroupBuyActivityEditorSaveReentrancyUiTest {
             updatedAtEpochMillis = now,
         )
         return MerchantProfile(merchant = merchant, channels = emptyList(), groups = emptyList())
+    }
+
+    @Test
+    fun tomorrowBreakfastSavesPickupOnMealDay() {
+        val saved = mutableListOf<GroupBuyActivityDraft>()
+        val profile = merchantProfile()
+        rule.setThemedContent {
+            GroupBuyActivityEditorScreen(
+                merchants = listOf(profile.copy(merchant = profile.merchant.copy(supplyMode = SupplyMode.CAMPUS_GROUP_MEAL))),
+                existing = null,
+                zoneId = zone,
+                nowEpochMillis = now,
+                onBack = {},
+                onSave = { saved += it },
+            )
+        }
+        rule.onNodeWithTag("activity_date_1").performScrollTo().performClick()
+        rule.onNodeWithTag("activity_slot_BREAKFAST").performScrollTo().performClick()
+        rule.onNodeWithTag("activity_pickup_date_1").performScrollTo().performClick()
+        rule.onNodeWithTag("save_activity_button").assertIsNotEnabled()
+        rule.onNodeWithTag("activity_pickup_date_2").performScrollTo().performClick()
+        rule.onNodeWithTag("save_activity_button").performClick()
+        rule.waitForIdle()
+        val breakfast = saved.single()
+        val tomorrow = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1)
+        assertThat(breakfast.mealSlot).isEqualTo(CampusMealSlot.BREAKFAST)
+        assertThat(breakfast.mealDateEpochDay).isEqualTo(tomorrow.toEpochDay())
+        assertThat(breakfast.pickupAtEpochMillis).isEqualTo(tomorrow.atTime(7, 30).atZone(zone).toInstant().toEpochMilli())
     }
 
     @Test

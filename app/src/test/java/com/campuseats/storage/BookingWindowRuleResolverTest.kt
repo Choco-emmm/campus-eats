@@ -16,6 +16,25 @@ class BookingWindowRuleResolverTest {
     private fun millis(y: Int, m: Int, d: Int, h: Int, minute: Int): Long =
         LocalDate.of(y, m, d).atTime(h, minute).atZone(zone).toInstant().toEpochMilli()
 
+    @Test
+    fun previousEveningBreakfastUsesMealWeekdayAndStopsAtPreviousCutoff() {
+        val rule = BookingWindowRule(
+            id = "breakfast", slot = CampusMealSlot.BREAKFAST,
+            repeat = BookingRepeat.WEEKLY, weekDays = listOf(5),
+            openMinuteOfDay = 19 * 60, cutoffMinuteOfDay = 22 * 60, pickupMinuteOfDay = 450,
+            openDayOffset = 1, cutoffDayOffset = 1,
+        )
+        fun match(hour: Int) = BookingWindowResolver.resolve(millis(2026, 12, 10, hour, 0), zone, listOf(rule))
+        assertThat(rule.validatePickupAfterCutoff()).isNull()
+        assertThat(match(19)).isEqualTo(
+            BookingWindowResolver.Match(LocalDate.of(2026, 12, 11).toEpochDay(), CampusMealSlot.BREAKFAST),
+        )
+        assertThat(match(22)).isNull()
+        assertThat(rule.copy(openDayOffset = 0).validatePickupAfterCutoff()).isNotNull()
+        assertThat(rule.copy(cutoffDayOffset = 0).validatePickupAfterCutoff()).isNotNull()
+        assertThat(rule.copy(cutoffMinuteOfDay = null, openDayOffset = 0).validatePickupAfterCutoff()).isNotNull()
+    }
+
     private fun rule(
         slot: CampusMealSlot,
         repeat: BookingRepeat = BookingRepeat.DAILY,

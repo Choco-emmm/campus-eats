@@ -452,6 +452,7 @@ fun GroupBuyActivityDetailScreen(
                                     MealRecordDraft(
                                         merchantId = activity.merchantId,
                                         mealSlot = when (activity.mealSlot) {
+                                            CampusMealSlot.BREAKFAST -> MealSlot.BREAKFAST
                                             CampusMealSlot.LUNCH -> MealSlot.LUNCH
                                             CampusMealSlot.DINNER -> MealSlot.DINNER
                                             null -> null

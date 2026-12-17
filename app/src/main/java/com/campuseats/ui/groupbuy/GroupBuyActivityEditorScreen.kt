@@ -123,47 +123,48 @@ fun GroupBuyActivityEditorScreen(
 
     val scope = rememberCoroutineScope()
     // 保存防重入：异步保存完成前忽略重复点击，避免重复提交同一场活动。
-    var saveInFlight by remember(existing?.id) { mutableStateOf(false) }
+    val existingId = existing?.id
+    var saveInFlight by remember(existingId) { mutableStateOf(false) }
 
-    var merchantId by remember(existing?.id) {
+    var merchantId by remember(existingId) {
         mutableStateOf(existing?.merchantId ?: merchants.firstOrNull()?.merchant?.id)
     }
     // 三段时刻各自归属日期：允许前晚开订、次日截单与取餐，或提前数天开订。
-    var openDate by remember(existing?.id) { mutableStateOf(dateOf(existing?.openAtEpochMillis, zoneId) ?: today) }
-    var cutoffDate by remember(existing?.id) { mutableStateOf(dateOf(existing?.cutoffAtEpochMillis, zoneId) ?: today) }
-    var pickupDate by remember(existing?.id) { mutableStateOf(dateOf(existing?.pickupAtEpochMillis, zoneId) ?: today) }
+    var openDate by remember(existingId) { mutableStateOf(dateOf(existing?.openAtEpochMillis, zoneId) ?: today) }
+    var cutoffDate by remember(existingId) { mutableStateOf(dateOf(existing?.cutoffAtEpochMillis, zoneId) ?: today) }
+    var pickupDate by remember(existingId) { mutableStateOf(dateOf(existing?.pickupAtEpochMillis, zoneId) ?: today) }
     // 校园团餐用餐日与用餐段：归场依据；未明确时保留可人工核实，不静默猜测。
-    var mealDate by remember(existing?.id) {
+    var mealDate by remember(existingId) {
         mutableStateOf(existing?.mealDateEpochDay?.let(LocalDate::ofEpochDay) ?: today)
     }
-    var mealSlot by remember(existing?.id) { mutableStateOf(existing?.mealSlot) }
-    var openMinute by remember(existing?.id) { mutableStateOf(minuteOfDay(existing?.openAtEpochMillis, zoneId)) }
-    var cutoffMinute by remember(existing?.id) { mutableStateOf(minuteOfDay(existing?.cutoffAtEpochMillis, zoneId)) }
-    var pickupMinute by remember(existing?.id) { mutableStateOf(minuteOfDay(existing?.pickupAtEpochMillis, zoneId)) }
-    var cutoffAuto by remember(existing?.id) { mutableStateOf(existing?.cutoffIsEstimated ?: true) }
-    var summary by remember(existing?.id) { mutableStateOf(existing?.summary.orEmpty()) }
-    var closed by remember(existing?.id) { mutableStateOf(existing?.isClosed ?: false) }
-    var disposition by remember(existing?.id) {
+    var mealSlot by remember(existingId) { mutableStateOf(existing?.mealSlot) }
+    var openMinute by remember(existingId) { mutableStateOf(minuteOfDay(existing?.openAtEpochMillis, zoneId)) }
+    var cutoffMinute by remember(existingId) { mutableStateOf(minuteOfDay(existing?.cutoffAtEpochMillis, zoneId)) }
+    var pickupMinute by remember(existingId) { mutableStateOf(minuteOfDay(existing?.pickupAtEpochMillis, zoneId)) }
+    var cutoffAuto by remember(existingId) { mutableStateOf(existing?.cutoffIsEstimated ?: true) }
+    var summary by remember(existingId) { mutableStateOf(existing?.summary.orEmpty()) }
+    var closed by remember(existingId) { mutableStateOf(existing?.isClosed ?: false) }
+    var disposition by remember(existingId) {
         mutableStateOf(existing?.disposition ?: GroupBuyDisposition.PENDING)
     }
-    var openOverride by remember(existing?.id) { mutableStateOf(existing?.openLeadMinutesOverride) }
-    var cutoffOverride by remember(existing?.id) { mutableStateOf(existing?.cutoffLeadMinutesOverride) }
-    var showAdvanced by remember(existing?.id) { mutableStateOf(false) }
+    var openOverride by remember(existingId) { mutableStateOf(existing?.openLeadMinutesOverride) }
+    var cutoffOverride by remember(existingId) { mutableStateOf(existing?.cutoffLeadMinutesOverride) }
+    var showAdvanced by remember(existingId) { mutableStateOf(false) }
     // null = 未手动选择：新建时跟随商家供给形态，编辑时沿用活动自身形态（不会被换商家改掉）。
-    var modeOverride by remember(existing?.id) {
+    var modeOverride by remember(existingId) {
         mutableStateOf(existing?.activityMode)
     }
-    var tags by remember(existing?.id) { mutableStateOf(existing?.tags ?: emptyList()) }
+    var tags by remember(existingId) { mutableStateOf(existing?.tags ?: emptyList()) }
     var tagInput by remember { mutableStateOf("") }
     // 这场活动提供的取餐点集合；主点取首个选中。旧活动只有主点时回填为唯一提供点。
-    var providedPointIds by remember(existing?.id) {
+    var providedPointIds by remember(existingId) {
         mutableStateOf(
             existing?.providedPickupPointIds?.takeIf { it.isNotEmpty() }
                 ?: listOfNotNull(existing?.pickupPointId),
         )
     }
-    var pickupPointRaw by remember(existing?.id) { mutableStateOf(existing?.pickupPointRaw) }
-    var timeSource by remember(existing?.id) {
+    var pickupPointRaw by remember(existingId) { mutableStateOf(existing?.pickupPointRaw) }
+    var timeSource by remember(existingId) {
         mutableStateOf(existing?.timeSource ?: com.campuseats.storage.TimeSource.MANUAL)
     }
     // 活动渠道入口三态：无入口 / 引用商家入口 / 本场专用入口。
@@ -173,20 +174,20 @@ fun GroupBuyActivityEditorScreen(
         is ActivityChannelChoice.Referenced -> ChannelChoiceMode.REFERENCED
         is ActivityChannelChoice.Custom -> ChannelChoiceMode.CUSTOM
     }
-    var channelMode by remember(existing?.id) { mutableStateOf(initialChannelMode) }
-    var referencedEntryId by remember(existing?.id) {
+    var channelMode by remember(existingId) { mutableStateOf(initialChannelMode) }
+    var referencedEntryId by remember(existingId) {
         mutableStateOf((initialChannelChoice as? ActivityChannelChoice.Referenced)?.entryId)
     }
-    var customPlatform by remember(existing?.id) {
+    var customPlatform by remember(existingId) {
         mutableStateOf((initialChannelChoice as? ActivityChannelChoice.Custom)?.entry?.platform ?: ChannelPlatform.MEITUAN)
     }
-    var customLabel by remember(existing?.id) {
+    var customLabel by remember(existingId) {
         mutableStateOf((initialChannelChoice as? ActivityChannelChoice.Custom)?.entry?.label.orEmpty())
     }
-    var customTarget by remember(existing?.id) {
+    var customTarget by remember(existingId) {
         mutableStateOf((initialChannelChoice as? ActivityChannelChoice.Custom)?.entry?.rawTarget.orEmpty())
     }
-    var showDeleteConfirm by remember(existing?.id) { mutableStateOf(false) }
+    var showDeleteConfirm by remember(existingId) { mutableStateOf(false) }
     var datePickerTarget by remember { mutableStateOf<DateTarget?>(null) }
     var timePickerTarget by remember { mutableStateOf<TimeTarget?>(null) }
 
@@ -253,6 +254,21 @@ fun GroupBuyActivityEditorScreen(
         }
     }
 
+    val openAt = openMinute?.let { atDate(openDate, it, zoneId) }
+    val pickup = pickupMinute?.let { atDate(pickupDate, it, zoneId) }
+    val cutoff = when {
+        cutoffMinute != null -> atDate(cutoffDate, cutoffMinute!!, zoneId)
+        cutoffAuto && isCampusMeal -> pickup?.minus(ESTIMATED_CUTOFF_LEAD_MILLIS)
+        else -> null
+    }
+    val invalidTimeline = isCampusMeal && listOfNotNull(openAt, cutoff, pickup).zipWithNext().any { (a, b) -> a > b }
+
+    fun selectMealDate(date: LocalDate) {
+        if (pickupDate == mealDate) pickupDate = date
+        if (cutoffDate == mealDate && cutoffMinute == null) cutoffDate = date
+        mealDate = date
+    }
+
     fun resolveChannelChoice(): ActivityChannelChoice = when (channelMode) {
         ChannelChoiceMode.NONE -> ActivityChannelChoice.None
         ChannelChoiceMode.REFERENCED ->
@@ -300,16 +316,9 @@ fun GroupBuyActivityEditorScreen(
                 Button(
                     onClick = {
                         if (saveInFlight) return@Button
-                        val openAt = openMinute?.let { atDate(openDate, it, zoneId) }
-                        val pickup = pickupMinute?.let { atDate(pickupDate, it, zoneId) }
-                        val cutoff = when {
-                            cutoffMinute != null -> atDate(cutoffDate, cutoffMinute!!, zoneId)
-                            cutoffAuto && isCampusMeal -> pickup?.minus(ESTIMATED_CUTOFF_LEAD_MILLIS)
-                            else -> null
-                        }
                         val resolvedChannel = resolveChannelChoice()
                         val draft = GroupBuyActivityDraft(
-                            id = existing?.id,
+                            id = existingId,
                             merchantId = merchantId.orEmpty(),
                             activityMode = activityMode,
                             channelEntryId = (resolvedChannel as? ActivityChannelChoice.Referenced)?.entryId,
@@ -332,6 +341,7 @@ fun GroupBuyActivityEditorScreen(
                             timeSource = timeSource,
                             mealDateEpochDay = if (isCampusMeal) mealDate.toEpochDay() else null,
                             mealSlot = if (isCampusMeal) mealSlot else null,
+                            mealSlotResolved = mealSlot != null,
                             bookingKey = existing?.bookingKey,
                             bookingState = if (closed) BookingState.CLOSED else BookingState.ACCEPTING,
                         )
@@ -344,7 +354,7 @@ fun GroupBuyActivityEditorScreen(
                             }
                         }
                     },
-                    enabled = merchantId != null && !saveInFlight,
+                    enabled = merchantId != null && !saveInFlight && !invalidTimeline,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -611,7 +621,7 @@ fun GroupBuyActivityEditorScreen(
                     }
                     FilterChip(
                         selected = mealDate == date,
-                        onClick = { mealDate = date },
+                        onClick = { selectMealDate(date) },
                         label = { Text("${date.format(DateTimeFormatter.ofPattern("M/d"))}$suffix") },
                         modifier = Modifier.testTag("activity_date_$offset"),
                     )
@@ -630,6 +640,12 @@ fun GroupBuyActivityEditorScreen(
             if (isCampusMeal) {
                 Text("用餐段", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = mealSlot == null,
+                        onClick = { mealSlot = null },
+                        label = { Text("未指定") },
+                        modifier = Modifier.testTag("activity_slot_unspecified"),
+                    )
                     CampusMealSlot.entries.forEach { slot ->
                         FilterChip(
                             selected = mealSlot == slot,
@@ -695,6 +711,9 @@ fun GroupBuyActivityEditorScreen(
             }
 
             if (isCampusMeal) {
+                if (invalidTimeline) {
+                    Text("请检查日期和时刻，开团不能晚于截单或取餐，截单不能晚于取餐。", color = MaterialTheme.colorScheme.error)
+                }
                 timeWarnings.forEach { warning ->
                     Row(
                         modifier = Modifier
@@ -923,7 +942,7 @@ fun GroupBuyActivityEditorScreen(
                         dateState.selectedDateMillis?.let { millis ->
                             val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
                             when (target) {
-                                DateTarget.MEAL -> mealDate = picked
+                                DateTarget.MEAL -> selectMealDate(picked)
                                 DateTarget.OPEN -> openDate = picked
                                 DateTarget.CUTOFF -> cutoffDate = picked
                                 DateTarget.PICKUP -> pickupDate = picked
@@ -1227,11 +1246,13 @@ private fun minuteText(minuteOfDay: Int): String = "%02d:%02d".format(minuteOfDa
 
 /** 选定餐段后，截单 / 取餐选择器的合理初值。 */
 private fun defaultCutoffMinute(slot: CampusMealSlot): Int = when (slot) {
+    CampusMealSlot.BREAKFAST -> 7 * 60
     CampusMealSlot.LUNCH -> 10 * 60
     CampusMealSlot.DINNER -> 16 * 60
 }
 
 private fun defaultPickupMinute(slot: CampusMealSlot): Int = when (slot) {
+    CampusMealSlot.BREAKFAST -> 7 * 60 + 30
     CampusMealSlot.LUNCH -> 12 * 60
     CampusMealSlot.DINNER -> 17 * 60 + 30
 }

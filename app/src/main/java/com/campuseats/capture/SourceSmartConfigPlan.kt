@@ -82,7 +82,8 @@ private fun JsonObject.number(key: String) = (get(key) as? JsonPrimitive)?.intOr
 
 private fun JsonObject.window(): BookingWindowRule? {
     val offset = if ("openDayOffset" in this) number("openDayOffset") ?: return null else 0
-    if (offset !in 0..14) return null
+    val cutoffOffset = if ("cutoffDayOffset" in this) number("cutoffDayOffset") ?: return null else 0
+    if (offset !in 0..14 || cutoffOffset !in 0..14) return null
     val pickup = number("pickupMinuteOfDay")
     if (this["pickupMinuteOfDay"] != null && this["pickupMinuteOfDay"] != JsonNull &&
         (pickup == null || pickup !in 0..1439)
@@ -94,6 +95,7 @@ private fun JsonObject.window(): BookingWindowRule? {
         cutoffMinuteOfDay = number("cutoffMinuteOfDay")?.takeIf { it in 0..1439 } ?: return null,
         pickupMinuteOfDay = pickup,
         openDayOffset = offset,
+        cutoffDayOffset = cutoffOffset,
     ).takeIf { it.validatePickupAfterCutoff() == null }
 }
 

@@ -40,7 +40,7 @@ data class BookingWindowSuggestion(
 ) {
     /** 用于忽略去重的稳定键（同一商家+餐段+提议时刻不重复打扰）。 */
     val dedupeKey: String
-        get() = "$merchantId:${slot.name}:${proposedRule.openDayOffset}:${proposedRule.openMinuteOfDay}:${proposedRule.cutoffMinuteOfDay}"
+        get() = "$merchantId:${slot.name}:${proposedRule.openDayOffset}:${proposedRule.cutoffDayOffset}:${proposedRule.openMinuteOfDay}:${proposedRule.cutoffMinuteOfDay}"
 }
 
 /**
@@ -56,6 +56,7 @@ object BookingWindowSuggestionEvaluator {
         val openMinute: Int,
         val cutoffMinute: Int,
         val openDayOffset: Int,
+        val cutoffDayOffset: Int,
     )
 
     fun evaluate(
@@ -94,7 +95,7 @@ object BookingWindowSuggestionEvaluator {
         val window = timings.take(CONSISTENT_HISTORY_MIN_COUNT)
         val openSpread = window.maxOf { it.openMinute } - window.minOf { it.openMinute }
         val cutoffSpread = window.maxOf { it.cutoffMinute } - window.minOf { it.cutoffMinute }
-        val sameOffset = window.map { it.openDayOffset }.distinct().size == 1
+        val sameOffset = window.map { it.openDayOffset to it.cutoffDayOffset }.distinct().size == 1
         if (openSpread > CONSISTENT_HISTORY_TOLERANCE_MINUTES ||
             cutoffSpread > CONSISTENT_HISTORY_TOLERANCE_MINUTES ||
             !sameOffset
@@ -124,7 +125,9 @@ object BookingWindowSuggestionEvaluator {
         val mealDate = activity.mealDateEpochDay?.let { LocalDate.ofEpochDay(it) } ?: cutoffZdt.toLocalDate()
         val rawOffset = ChronoUnit.DAYS.between(openZdt.toLocalDate(), mealDate).toInt().coerceIn(0, 14)
         val offset = if (rawOffset == 0 && openMin > cutoffMin) 1 else rawOffset
-        return ExtractedTiming(openMinute = openMin, cutoffMinute = cutoffMin, openDayOffset = offset)
+        val cutoffOffset = ChronoUnit.DAYS.between(cutoffZdt.toLocalDate(), mealDate).toInt()
+        if (cutoffOffset !in 0..offset || cutoffMillis < openMillis) return null
+        return ExtractedTiming(openMin, cutoffMin, offset, cutoffOffset)
     }
 
     private fun isSignificantlyDeviating(
@@ -135,7 +138,8 @@ object BookingWindowSuggestionEvaluator {
         val existingCutoff = existing.cutoffMinuteOfDay ?: return true
         val openDiff = abs(candidate.openMinute - existingOpen)
         val cutoffDiff = abs(candidate.cutoffMinute - existingCutoff)
-        val offsetChanged = existing.openDayOffset.coerceAtLeast(0) != candidate.openDayOffset
+        val offsetChanged = existing.openDayOffset.coerceAtLeast(0) != candidate.openDayOffset ||
+            existing.cutoffDayOffset != candidate.cutoffDayOffset
         return openDiff >= SIGNIFICANT_DEVIATION_MINUTES ||
             cutoffDiff >= SIGNIFICANT_DEVIATION_MINUTES ||
             offsetChanged
@@ -149,7 +153,9 @@ object BookingWindowSuggestionEvaluator {
     ): BookingWindowSuggestion {
         val openText = MealBookingWindow.formatMinute(timing.openMinute)
         val cutoffText = MealBookingWindow.formatMinute(timing.cutoffMinute)
-        val rangeText = when (timing.openDayOffset) {
+        val rangeText = if (timing.cutoffDayOffset > 0) {
+            "提前 ${timing.openDayOffset} 天 $openText–提前 ${timing.cutoffDayOffset} 天 $cutoffText"
+        } else when (timing.openDayOffset) {
             0 -> "当日 $openText–$cutoffText"
             1 -> "前一天 $openText–次日 $cutoffText"
             else -> "提前 ${timing.openDayOffset} 天 $openText–当天 $cutoffText"
@@ -167,6 +173,7 @@ object BookingWindowSuggestionEvaluator {
             openMinuteOfDay = timing.openMinute,
             cutoffMinuteOfDay = timing.cutoffMinute,
             openDayOffset = timing.openDayOffset,
+            cutoffDayOffset = timing.cutoffDayOffset,
         )
         return BookingWindowSuggestion(
             merchantId = merchant.merchant.id,
