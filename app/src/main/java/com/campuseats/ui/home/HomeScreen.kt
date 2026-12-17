@@ -490,7 +490,8 @@ private fun TodayActionHomeBody(
             else -> null
         }
         val activitiesForTarget = bookableActivities.filter { activity ->
-            (activity.mealDateEpochDay == null || activity.mealDateEpochDay == mealTargetEpochDay) &&
+            val day = com.campuseats.storage.HomeGroupSummary.displayMealDate(activity, zoneId)?.toEpochDay()
+            (day == null || day == mealTargetEpochDay) &&
                 (targetCampusSlot == null && activity.mealSlot == null ||
                     targetCampusSlot != null && (activity.mealSlot == null || activity.mealSlot == targetCampusSlot))
         }

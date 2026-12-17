@@ -43,6 +43,8 @@ class RecommendationService(
 ) {
     fun observeRecommendations(
         filters: RecommendationFilters = RecommendationFilters(),
+        targetEpochDay: Long? = null,
+        targetSlot: com.campuseats.storage.MealSlot? = null,
     ): Flow<List<Recommendation>> {
         val merchants: Flow<List<MerchantProfile>> = merchantRepository.observeMerchants()
         val records: Flow<List<MealRecord>> = mealRecordRepository.observeAllRecords()
@@ -53,15 +55,18 @@ class RecommendationService(
             bookableProvider.observeBookableMeals(),
             policyFlow,
         ) { merchantList, recordList, urgent, bookableMeals, policy ->
+            val available = MealAvailability(bookableMeals, urgent, policy).forTarget(
+                targetEpochDay, targetSlot, clock.today().toEpochDay().toInt(), clock.nowEpochMillis(),
+            )
             engine.rank(
                 candidates = merchantList,
                 recordsByMerchant = recordList.assignedOnly().groupBy { it.merchantId!! },
-                urgentCutoffs = urgent,
+                urgentCutoffs = available.urgent,
                 filters = filters,
                 nowEpochMillis = clock.nowEpochMillis(),
                 todayEpochDay = clock.today().toEpochDay().toInt(),
                 policy = policy,
-                bookableMeals = bookableMeals,
+                bookableMeals = available.meals,
             )
         }
     }

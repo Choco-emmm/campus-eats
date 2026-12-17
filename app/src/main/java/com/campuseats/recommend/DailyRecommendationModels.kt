@@ -1,6 +1,8 @@
 package com.campuseats.recommend
 
+import com.campuseats.storage.MealSlot
 import com.campuseats.storage.MerchantProfile
+import com.campuseats.storage.GroupBuyRepository
 
 /**
  * 推荐槽位合同（GLOSSARY.md「AI 每日推荐」）：稳妥复购 / 贴合当下 / 待探尝鲜。
@@ -73,4 +75,19 @@ data class MealAvailability(
     val meals: List<BookableMealActivity>,
     val urgent: Map<String, Long>,
     val policy: com.campuseats.storage.RecommendationPoolPolicy,
-)
+) {
+    fun forTarget(day: Long?, slot: MealSlot?, today: Int, now: Long): MealAvailability {
+        if (day == null || slot == null) return this
+        val matching = meals.filter { meal ->
+            (meal.mealDateEpochDay == null || meal.mealDateEpochDay == day) &&
+                (meal.mealSlot == null || meal.mealSlot.name == slot.name) &&
+                RecommendationPoolAdmission.matchesPickupWindow(meal, today, policy)
+        }
+        val deadlines = matching.mapNotNull { meal ->
+            val cutoff = meal.urgentCutoff ?: return@mapNotNull null
+            if (cutoff <= now || cutoff > now + GroupBuyRepository.URGENT_WINDOW_MILLIS) return@mapNotNull null
+            meal.merchantId to cutoff
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.min() }
+        return copy(meals = matching, urgent = deadlines)
+    }
+}

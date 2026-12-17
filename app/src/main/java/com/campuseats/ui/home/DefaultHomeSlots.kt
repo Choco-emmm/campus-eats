@@ -84,8 +84,8 @@ internal fun rememberDefaultHomeSlots(
     }
 
     var eatFilters by remember { mutableStateOf(RecommendationFilters()) }
-    val recommendations by remember(eatFilters) {
-        container.recommendationService.observeRecommendations(eatFilters)
+    val recommendations by remember(eatFilters, mealTargetEpochDay, mealTargetSlot) {
+        container.recommendationService.observeRecommendations(eatFilters, mealTargetEpochDay, mealTargetSlot)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     fun launchPlanChain(plan: PriceCheckPlan, merchants: List<MerchantProfile>) {

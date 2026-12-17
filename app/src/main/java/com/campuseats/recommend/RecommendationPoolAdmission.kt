@@ -15,6 +15,7 @@ data class BookableMealActivity(
     val mealDateEpochDay: Long?,
     val mealSlot: CampusMealSlot?,
     val activityId: String? = null,
+    val urgentCutoff: Long? = null,
 )
 
 /**

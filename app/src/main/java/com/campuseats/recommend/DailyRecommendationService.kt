@@ -103,10 +103,11 @@ class DailyRecommendationService(
 
         val excluded = excludedFor(slot).toSet()
         val todayEpochDay = clock.today().toEpochDay().toInt()
+        val available = availability.forTarget(targetEpochDay, slot, todayEpochDay, clock.nowEpochMillis())
         val candidates = recall.recall(
             profiles = profiles,
             records = records,
-            urgentCutoffs = urgent,
+            urgentCutoffs = available.urgent,
             excludedMerchantIds = excluded,
             oneShotDemand = demand,
             slot = slot,
@@ -114,7 +115,7 @@ class DailyRecommendationService(
             todayEpochDay = todayEpochDay,
             budget = profile.userLocked.budget,
             policy = policy,
-            bookableMeals = bookableMeals,
+            bookableMeals = available.meals,
         )
 
         val config = configResolver.resolve()
@@ -287,16 +288,19 @@ class DailyRecommendationService(
     ): DailyRecommendationResult {
         val policy = preferencesRepository.observePoolPolicy().first()
         val bookableMeals = bookableProvider.observeBookableMeals().first()
+        val available = MealAvailability(bookableMeals, urgent, policy).forTarget(
+            targetEpochDay, slot, clock.today().toEpochDay().toInt(), clock.nowEpochMillis(),
+        )
         val ranked = engine.rank(
             candidates = profiles,
             recordsByMerchant = records.assignedOnly().groupBy { it.merchantId!! },
-            urgentCutoffs = urgent,
+            urgentCutoffs = available.urgent,
             filters = RecommendationFilters(),
             nowEpochMillis = clock.nowEpochMillis(),
             todayEpochDay = clock.today().toEpochDay().toInt(),
             antiRepeatMode = AntiRepeatMode.DOWNGRAGE,
             policy = policy,
-            bookableMeals = bookableMeals,
+            bookableMeals = available.meals,
         )
         val effectiveBudget = budget?.effectiveFor(slot)
         // 离线兜底同时遵守预算软参考与槽位不变量；槽位内无合法候选时退回预算内原始排序，避免空卡。

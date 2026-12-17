@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -215,6 +216,10 @@ class CampusEatsUiTest {
             CampusEatsApp(container = container)
         }
 
+        composeRule.waitForTag("meal_planning_onboarding_skip").performClick()
+        composeRule.waitForCondition("引导收起后再点击首位商家入口") {
+            composeRule.onAllNodesWithTag("meal_planning_onboarding_skip").fetchSemanticsNodes().isEmpty()
+        }
         // Navigate from home empty state CTA to create merchant
         composeRule.onNodeWithText("添加第一家商家").performScrollTo().performClick()
 
